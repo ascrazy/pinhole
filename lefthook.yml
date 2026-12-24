@@ -1,10 +1,10 @@
 pre-commit:
   commands:
-    gitleaks:
-      run: sh scripts/scan-secrets.sh staged
+    trufflehog:
+      run: bash scripts/scan-secrets.sh staged
 
 pre-push:
   commands:
-    gitleaks:
+    trufflehog:
       use_stdin: true
-      run: sh scripts/scan-secrets.sh push
+      run: bash scripts/scan-secrets.sh push
