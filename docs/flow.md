@@ -66,7 +66,7 @@ Rules for every fact:
 
 ## What the first photos showed
 
-15 photos from one evening, read by hand and compared with OSM. The matches are likely but unconfirmed: the copies had no location data.
+15 photos from one evening, read by Claude in the planning chat and compared with OSM. The app's own model has not been tested on them. The matches are likely but unconfirmed: the copies had no location data.
 
 | Result | Photos |
 | --- | --- |
