@@ -13,6 +13,8 @@ Experiments for [Milestone 0 of the backend plan](backend-plan.md#0-check-the-as
 
 ## Run it
 
+Install the tools first; see the [README](../README.md#setup).
+
 Keep photos, places and results outside the repository, for example in `~/osm-companion-m0`. Run commands from `experiments/m0`.
 
 **Photos.** Transfer about ten photos the way you normally would, then:

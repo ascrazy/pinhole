@@ -1,0 +1,8 @@
+[tools]
+rust = { version = "1.101.0", profile = "default" }
+node = "26.15.1" # needed by the Cloudflare CLI and experiments/m0/compare_hours.js
+"npm:cf" = "1.4.0" # Cloudflare CLI. Plain "cf" is Cloud Foundry in mise's registry.
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "macos-arm64"]
