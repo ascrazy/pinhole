@@ -5,11 +5,8 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::{Element, Point, distance};
-use crate::{
-    remote::{self, RemoteError},
-    rules::kinds,
-};
-use osm_companion_api::{ObjectId, ObjectType, Tags};
+use crate::remote::{self, RemoteError};
+use osm_companion_api::{ObjectId, ObjectType, Tags, kinds};
 
 /// Change the number with the query.
 pub const QUERY_VERSION: i64 = 2;

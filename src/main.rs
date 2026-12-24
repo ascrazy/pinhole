@@ -13,7 +13,12 @@ use osm_companion::{
     store::{Store, backup, database_path, jobs},
     vision::Vision,
 };
-use tokio::{net::TcpListener, signal::unix::SignalKind, sync::Notify, task::JoinSet};
+use tokio::{
+    net::TcpListener,
+    signal::unix::SignalKind,
+    sync::{Notify, watch},
+    task::JoinSet,
+};
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
@@ -82,34 +87,39 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
     let context = Arc::new(api::Context::new(Arc::clone(&store), config));
     let mut work = start_work(&store, &context, config).await?;
-    let listener = TcpListener::bind(config.bind)
-        .await
-        .with_context(|| format!("cannot listen on {}", config.bind))?;
-    if !config.bind.ip().is_loopback() && config.allowed_clients.is_empty() {
+    if config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");
     }
-    tracing::info!(address = %listener.local_addr()?, "listening");
-
-    let stopping = Arc::new(Notify::new());
-    let signal = {
-        let stopping = Arc::clone(&stopping);
-        async move {
-            stop_signal().await;
-            tracing::info!("stopping");
-            stopping.notify_one();
-        }
-    };
-    let server = axum::serve(
-        listener,
-        api::router(Arc::clone(&context)).into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(signal)
-    .into_future();
-    tokio::select! {
-        result = server => result?,
-        () = async { stopping.notified().await; tokio::time::sleep(SHUTDOWN).await } => {
-            tracing::warn!("some requests did not finish in time");
-        }
+    let (stop, stopped) = watch::channel(false);
+    let mut servers = JoinSet::new();
+    for address in &config.bind {
+        let listener = TcpListener::bind(address)
+            .await
+            .with_context(|| format!("cannot listen on {address}"))?;
+        tracing::info!(address = %listener.local_addr()?, "listening");
+        let service =
+            api::router(Arc::clone(&context)).into_make_service_with_connect_info::<SocketAddr>();
+        let mut stopped = stopped.clone();
+        let signal = async move {
+            let _ = stopped.wait_for(|stopped| *stopped).await;
+        };
+        servers.spawn(
+            axum::serve(listener, service)
+                .with_graceful_shutdown(signal)
+                .into_future(),
+        );
+    }
+    stop_signal().await;
+    tracing::info!("stopping");
+    stop.send_replace(true);
+    if tokio::time::timeout(SHUTDOWN, async {
+        while servers.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        tracing::warn!("some requests did not finish in time");
+        servers.shutdown().await;
     }
     // What is cut off now starts over after the next start.
     work.shutdown().await;

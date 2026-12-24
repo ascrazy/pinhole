@@ -4,17 +4,14 @@
 
 use std::collections::BTreeMap;
 
-use osm_companion_api::{Fact, HoursRule, ObjectId, Owner, PlaceAnswer, Tags};
+use osm_companion_api::{Fact, HoursRule, ObjectId, Owner, PlaceAnswer, Tags, kinds::KINDS};
 use serde_json::{Map, Value, json};
 
 use super::{Element, kind};
 use crate::{
     gateway::Gateway,
     remote::RemoteError,
-    rules::{
-        kinds::KINDS,
-        text::{self, Likeness},
-    },
+    rules::text::{self, Likeness},
 };
 
 /// From here on, the app settles an ordinary match by itself. In the comparison, no match at or

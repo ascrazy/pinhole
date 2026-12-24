@@ -401,3 +401,33 @@ async fn only_known_devices_hosts_and_origins_are_served() {
     unknown.extensions_mut().clear();
     assert_eq!(api.send(unknown).await.problem().1, "client_not_allowed");
 }
+
+#[tokio::test]
+async fn behind_a_proxy_the_original_device_counts() {
+    let api = Api::new().await;
+    for (address, forwarded, allowed) in [
+        ("127.0.0.1", &["100.64.0.2"][..], true),
+        ("127.0.0.1", &["100.64.0.3"], false),
+        ("127.0.0.1", &["100.64.0.2, 100.64.0.3"], false),
+        ("127.0.0.1", &["100.64.0.2", "100.64.0.3"], false),
+        ("127.0.0.1", &["someone"], false),
+        ("127.0.0.1", &[""], false),
+        // An unknown device cannot pretend to be a proxy.
+        ("100.64.0.3", &["100.64.0.2"], false),
+        ("100.64.0.3", &["127.0.0.1"], false),
+    ] {
+        let mut request = request("GET", "/healthz", "");
+        from(&mut request, address);
+        for value in forwarded {
+            request
+                .headers_mut()
+                .append("x-forwarded-for", value.parse().unwrap());
+        }
+        let reply = api.send(request).await;
+        assert_eq!(
+            reply.status.is_success(),
+            allowed,
+            "{address} {forwarded:?}"
+        );
+    }
+}

@@ -2,5 +2,4 @@
 
 pub mod edit;
 pub mod hours;
-pub mod kinds;
 pub mod text;

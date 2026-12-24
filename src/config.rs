@@ -16,7 +16,8 @@ pub const DEFAULT_FILE: &str = "osm-companion.toml";
 pub struct Config {
     /// Holds the database. Created if missing.
     pub data_dir: PathBuf,
-    pub bind: SocketAddr,
+    /// The addresses to listen on.
+    pub bind: Vec<SocketAddr>,
     /// Addresses of the devices that may connect, besides this machine.
     pub allowed_clients: Vec<IpAddr>,
     /// Host names clients may use, besides localhost. Without port.
@@ -37,7 +38,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             data_dir: "data".into(),
-            bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700),
+            bind: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700)],
             allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
@@ -82,11 +83,16 @@ mod tests {
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);
         assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
-        assert!(defaults.bind.ip().is_loopback());
+        assert!(
+            defaults
+                .bind
+                .iter()
+                .all(|address| address.ip().is_loopback())
+        );
     }
 
     #[test]
     fn a_misspelled_setting_is_an_error() {
-        assert!(toml::from_str::<Config>("bnd = '127.0.0.1:1'").is_err());
+        assert!(toml::from_str::<Config>("bnd = ['127.0.0.1:1']").is_err());
     }
 }

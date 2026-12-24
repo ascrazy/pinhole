@@ -3,12 +3,12 @@
 # Holds the database, with all photos. Relative to where the service starts.
 data_dir = "data"
 
-# The service has no login. Keep it on this machine, or bind to a private network
-# address such as Tailscale's. Never expose it to the internet.
-bind = "127.0.0.1:8700"
+# The service has no login. Keep it on this machine and let `tailscale serve` forward to it, or
+# add a private network address such as Tailscale's. Never expose it to the internet.
+bind = ["127.0.0.1:8700"]
 
 # Devices that may connect, besides this machine: the phone's Tailscale address.
-# Everyone else on the network is refused.
+# Everyone else on the network is refused, also behind `tailscale serve`.
 # allowed_clients = ["100.64.0.2"]
 
 # Names or addresses under which clients reach this service, besides localhost. Without port.

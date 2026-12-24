@@ -166,9 +166,41 @@ pub fn tags(kind: &str) -> impl Iterator<Item = (&str, &str)> {
     kind.split(' ').filter_map(|tag| tag.split_once('='))
 }
 
+/// A short name, such as "nails", "insurance office" or "car repair".
+pub fn label(key: &str, value: &str) -> String {
+    let words = value.replace(['_', ';'], " ");
+    match key {
+        _ if value == "yes" => key.to_owned(),
+        "office" => format!("{words} office"),
+        _ => words,
+    }
+}
+
+/// The short name of a kind, such as `shop=beauty beauty=nails`.
+pub fn kind_label(kind: &str) -> String {
+    tags(kind)
+        .last()
+        .map_or_else(|| kind.to_owned(), |(key, value)| label(key, value))
+}
+
+/// What a place is, by its most important tag.
+pub fn place_label(tags: &crate::Tags) -> Option<String> {
+    KEYS.iter()
+        .find_map(|key| Some(label(key, tags.get(*key)?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kinds_have_short_names() {
+        assert_eq!(kind_label("shop=beauty beauty=nails"), "nails");
+        assert_eq!(kind_label("office=insurance"), "insurance office");
+        assert_eq!(kind_label("shop=car_repair"), "car repair");
+        let tags = [("shop", "yes"), ("name", "A")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+        assert_eq!(place_label(&tags.into()).as_deref(), Some("shop"));
+    }
 
     #[test]
     fn every_kind_is_a_tag_that_says_what_a_place_is() {

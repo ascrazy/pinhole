@@ -3,6 +3,7 @@
 //! Times ending in `_at` are RFC 3339 in UTC. `captured_local` is the camera's own clock, as
 //! `2026-12-24T19:58:03`, without a time zone.
 
+pub mod kinds;
 mod object;
 mod text;
 

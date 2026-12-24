@@ -5,7 +5,7 @@ mod tickets;
 mod walks;
 
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Instant,
 };
@@ -13,7 +13,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{ConnectInfo, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -79,11 +79,11 @@ pub fn router(context: Shared) -> Router {
 /// Web pages on those devices are the other risk: checking `Host` stops DNS rebinding, and
 /// checking `Origin` stops cross-site requests.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
-    let client = request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_canonical());
-    if !client.is_some_and(|ip| ip.is_loopback() || context.allowed_clients.contains(&ip)) {
+    let known = |ip: IpAddr| ip.is_loopback() || context.allowed_clients.contains(&ip);
+    let client = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    if !client.is_some_and(|info| known(info.0.ip().to_canonical()))
+        || !forwarded_for(request.headers()).is_none_or(|all| all.into_iter().all(known))
+    {
         return Problem::new(
             StatusCode::FORBIDDEN,
             "client_not_allowed",
@@ -121,6 +121,24 @@ async fn guard(State(context): State<Shared>, request: Request, next: Next) -> R
         .into_response();
     }
     next.run(request).await
+}
+
+/// The devices for which a proxy on this machine, such as `tailscale serve`, made the request.
+/// Without looking at them, everyone who reaches the proxy would count as this machine. Something
+/// that is no address counts as an unknown device.
+fn forwarded_for(headers: &HeaderMap) -> Option<Vec<IpAddr>> {
+    let mut all = headers.get_all("x-forwarded-for").iter().peekable();
+    all.peek()?;
+    let unknown = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    Some(
+        all.flat_map(|value| value.to_str().unwrap_or_default().split(','))
+            .map(|ip| {
+                ip.trim()
+                    .parse()
+                    .map_or(unknown, |ip: IpAddr| ip.to_canonical())
+            })
+            .collect(),
+    )
 }
 
 fn without_port(host: &str) -> &str {

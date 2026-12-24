@@ -5,11 +5,10 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use osm_companion_api::{Action, Decision, Fact, Owner, PlaceAnswer};
+use osm_companion_api::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
 
 use super::{
     hours::{self, Comparison},
-    kinds,
     text::{self, Likeness},
 };
 

@@ -1,12 +1,14 @@
 //! What the mapper decides: which place a photo shows, and what to change about it.
 
-use osm_companion_api::{Action, Change, Decision, ObjectId, PlaceAnswer, Tags, TicketState};
+use osm_companion_api::{
+    Action, Change, Decision, ObjectId, PlaceAnswer, Tags, TicketState, kinds,
+};
 use serde_json::json;
 
 use crate::{
     app::{Error, Result, new_id},
     places::{self, Element, Point},
-    rules::{edit, hours, kinds},
+    rules::{edit, hours},
     store::{
         Store, Tx, edits,
         jobs::{self, JobKind},

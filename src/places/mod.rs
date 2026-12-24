@@ -3,10 +3,8 @@
 pub mod matcher;
 pub mod overpass;
 
-use osm_companion_api::{ObjectId, Tags};
+use osm_companion_api::{ObjectId, Tags, kinds};
 use serde::{Deserialize, Serialize};
-
-use crate::rules::kinds;
 
 /// Latitude and longitude.
 pub type Point = (f64, f64);
