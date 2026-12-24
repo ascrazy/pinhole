@@ -40,6 +40,38 @@ text_enum!(
 );
 
 text_enum!(
+    /// Which place the photo shows, and what happened to it.
+    PlaceAnswer {
+        /// The place is listed. Update its details.
+        Same = "same",
+        /// The same business has a new name.
+        Renamed = "renamed",
+        /// Another business is there now.
+        TakenOver = "taken_over",
+        /// The place is not listed yet.
+        New = "new",
+        /// The business has closed or left.
+        Gone = "gone",
+    }
+);
+
+text_enum!(
+    Action {
+        Set = "set",
+        Remove = "remove",
+    }
+);
+
+text_enum!(
+    Decision {
+        /// The mapper has to decide.
+        Pending = "pending",
+        Accepted = "accepted",
+        Rejected = "rejected",
+    }
+);
+
+text_enum!(
     /// A day on a sign, in the order of a week.
     #[derive(PartialOrd, Ord)]
     Day {
