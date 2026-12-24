@@ -1,5 +1,6 @@
 //! Commands: each does its work in one transaction.
 
+use osm_companion_api::TicketState;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -23,6 +24,12 @@ pub enum Error {
     HasApprovals,
     #[error("nothing has failed that could be tried again")]
     NothingToRetry,
+    #[error("not possible while the ticket is {}", .0.as_str())]
+    WrongState(TicketState),
+    #[error("some changes still need a decision")]
+    Undecided,
+    #[error("the place is not near this walk; choose from the list")]
+    UnknownPlace,
     #[error("{0}")]
     InvalidValue(&'static str),
     #[error("database error")]

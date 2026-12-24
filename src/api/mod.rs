@@ -1,6 +1,7 @@
 //! HTTP routes and JSON. No SQL here.
 
 mod error;
+mod tickets;
 mod walks;
 
 use std::{
@@ -60,7 +61,7 @@ pub type Shared = Arc<Context>;
 pub fn router(context: Shared) -> Router {
     Router::new()
         .route("/healthz", get(health))
-        .nest("/api/v1", walks::routes())
+        .nest("/api/v1", walks::routes().merge(tickets::routes()))
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {
             Problem::new(

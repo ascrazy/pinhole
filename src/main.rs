@@ -5,7 +5,11 @@ use clap::{Parser, Subcommand};
 use osm_companion::{
     api, app,
     config::Config,
-    reader::{self, Reader},
+    finder::Finder,
+    gateway::Gateway,
+    places::{matcher::Matcher, overpass::Overpass},
+    queue::{self, Queue, Work},
+    reader::Reader,
     store::{Store, backup, database_path, jobs},
     vision::Vision,
 };
@@ -77,7 +81,7 @@ async fn main() -> anyhow::Result<ExitCode> {
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
     let context = Arc::new(api::Context::new(Arc::clone(&store), config));
-    let mut reading = start_reader(&store, &context, config).await?;
+    let mut work = start_work(&store, &context, config).await?;
     let listener = TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
@@ -107,8 +111,8 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
             tracing::warn!("some requests did not finish in time");
         }
     }
-    // A photo that is being read now will be read again after the next start.
-    reading.shutdown().await;
+    // What is cut off now starts over after the next start.
+    work.shutdown().await;
     drop(context);
     if let Some(store) = Arc::into_inner(store) {
         store.close().await;
@@ -116,7 +120,7 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn start_reader(
+async fn start_work(
     store: &Arc<Store>,
     context: &api::Context,
     config: &Config,
@@ -128,20 +132,33 @@ async fn start_reader(
         tracing::info!(interrupted, "work that was cut off starts over");
     }
     let mut tasks = JoinSet::new();
-    match Vision::from_env(&config.vision_model)? {
-        Some(vision) => {
+    match Gateway::from_env()? {
+        Some(gateway) => {
             let reader = Reader {
                 store: Arc::clone(store),
-                vision,
-                wake: Arc::clone(&context.wake),
+                vision: Vision::new(gateway.clone(), &config.vision_model),
                 max_per_day: config.max_readings_per_day,
-                pauses: reader::pauses(),
             };
-            tasks.spawn(reader.run());
+            let finder = Finder {
+                store: Arc::clone(store),
+                overpass: Overpass::new(&config.overpass_url)?,
+                matcher: Matcher::new(gateway, &config.decision_model),
+            };
+            tasks.spawn(queue(store, &context.wake, reader).run());
+            tasks.spawn(queue(store, &context.wake, finder).run());
         }
-        None => tracing::warn!("photos will not be read: the Cloudflare settings are missing"),
+        None => tracing::warn!("photos will not be worked on: the Cloudflare settings are missing"),
     }
     Ok(tasks)
+}
+
+fn queue<W: Work>(store: &Arc<Store>, wake: &Arc<Notify>, work: W) -> Queue<W> {
+    Queue {
+        store: Arc::clone(store),
+        work,
+        wake: Arc::clone(wake),
+        pauses: queue::pauses(),
+    }
 }
 
 async fn stop_signal() {

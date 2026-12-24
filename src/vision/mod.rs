@@ -2,12 +2,13 @@
 
 mod answer;
 
-use std::{env, time::Duration};
-
-use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
-use reqwest::{StatusCode, header::RETRY_AFTER};
 use serde_json::{Value, json};
+
+use crate::{
+    gateway::Gateway,
+    remote::{RemoteError, Retry},
+};
 
 pub use answer::{NewFact, facts};
 
@@ -20,10 +21,7 @@ const MAX_OUTPUT_TOKENS: u32 = 8000;
 
 #[derive(Clone)]
 pub struct Vision {
-    client: reqwest::Client,
-    url: String,
-    token: String,
-    gateway: String,
+    gateway: Gateway,
     model: String,
 }
 
@@ -34,71 +32,15 @@ pub struct Reply {
     pub request_id: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
-    pub facts: Result<Vec<NewFact>, VisionError>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisionError {
-    /// Stored, and explained to the mapper by the API.
-    pub code: &'static str,
-    pub retry: Retry,
-    /// For the log. Never contains the photo or the answer.
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Retry {
-    /// Try again later, or after at least this time.
-    Later(Option<Duration>),
-    /// The model's answer was unusable, which another try may fix.
-    Once,
-    Never,
-}
-
-impl VisionError {
-    fn new(code: &'static str, retry: Retry, detail: impl ToString) -> Self {
-        Self {
-            code,
-            retry,
-            detail: detail.to_string(),
-        }
-    }
+    pub facts: Result<Vec<NewFact>, RemoteError>,
 }
 
 impl Vision {
-    /// None if the environment has no gateway settings.
-    pub fn from_env(model: &str) -> anyhow::Result<Option<Self>> {
-        let get = |name| {
-            env::var(name)
-                .ok()
-                .filter(|value: &String| !value.trim().is_empty())
-        };
-        let (Some(account), Some(gateway), Some(token)) = (
-            get("CLOUDFLARE_ACCOUNT_ID"),
-            get("CLOUDFLARE_GATEWAY_ID"),
-            get("CLOUDFLARE_AI_GATEWAY_TOKEN"),
-        ) else {
-            return Ok(None);
-        };
-        let url = format!("https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1");
-        Self::new(&url, &gateway, &token, model).map(Some)
-    }
-
-    pub fn new(url: &str, gateway: &str, token: &str, model: &str) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
-            // A redirect could carry the photo and the token elsewhere.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("cannot prepare requests to the vision model")?;
-        Ok(Self {
-            client,
-            url: url.to_owned(),
-            token: token.trim().to_owned(),
-            gateway: gateway.trim().to_owned(),
+    pub fn new(gateway: Gateway, model: &str) -> Self {
+        Self {
+            gateway,
             model: model.to_owned(),
-        })
+        }
     }
 
     pub fn model(&self) -> &str {
@@ -127,7 +69,7 @@ impl Vision {
                     { "type": "text", "text": QUESTION },
                 ] }],
             });
-            return ("messages", body);
+            return ("v1/messages", body);
         }
         let body = json!({
             "model": self.model,
@@ -144,45 +86,12 @@ impl Vision {
                 ] },
             ],
         });
-        ("chat/completions", body)
+        ("v1/chat/completions", body)
     }
 
-    pub async fn read(&self, jpeg: &[u8]) -> Result<Reply, VisionError> {
+    pub async fn read(&self, jpeg: &[u8]) -> Result<Reply, RemoteError> {
         let (path, body) = self.body(jpeg);
-        let response = self
-            .client
-            .post(format!("{}/{path}", self.url))
-            .bearer_auth(&self.token)
-            .header("cf-aig-gateway-id", &self.gateway)
-            // Neither the photo nor the answer belongs in the gateway's log.
-            .header("cf-aig-collect-log-payload", "false")
-            .header("cf-aig-skip-cache", "true")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| {
-                VisionError::new("unavailable", Retry::Later(None), error.without_url())
-            })?;
-        let status = response.status();
-        let wait = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|value| value.to_str().ok()?.parse().ok())
-            .map(Duration::from_secs);
-        let bytes = response.bytes().await.map_err(|error| {
-            VisionError::new("unavailable", Retry::Later(None), error.without_url())
-        })?;
-        if !status.is_success() {
-            return Err(refused(status, wait, &bytes));
-        }
-        let raw: Value = serde_json::from_slice(&bytes).map_err(|error| {
-            VisionError::new(
-                "unavailable",
-                Retry::Later(None),
-                format!("not JSON: {error}"),
-            )
-        })?;
-        Ok(self.reply(raw))
+        Ok(self.reply(self.gateway.post(path, &body).await?))
     }
 
     fn reply(&self, raw: Value) -> Reply {
@@ -215,23 +124,18 @@ impl Vision {
             )
         };
         let facts = match stopped.as_str() {
-            Some("length" | "max_tokens") => Err(VisionError::new(
+            Some("length" | "max_tokens") => Err(RemoteError::new(
                 "too_long",
                 Retry::Once,
                 "the answer was cut off",
             )),
-            Some("refusal" | "content_filter") => Err(VisionError::new(
+            Some("refusal" | "content_filter") => Err(RemoteError::new(
                 "refused",
                 Retry::Never,
                 "the model refused the photo",
             )),
-            _ => facts(&text).map_err(|error| {
-                VisionError::new(
-                    "bad_answer",
-                    Retry::Once,
-                    format!("unusable answer: {error}"),
-                )
-            }),
+            _ => facts(&text)
+                .map_err(|error| RemoteError::bad_answer(format!("unusable answer: {error}"))),
         };
         Reply {
             request_id: raw["id"].as_str().map(str::to_owned),
@@ -240,19 +144,5 @@ impl Vision {
             facts,
             raw,
         }
-    }
-}
-
-fn refused(status: StatusCode, wait: Option<Duration>, body: &[u8]) -> VisionError {
-    let detail = format!(
-        "{status}: {}",
-        String::from_utf8_lossy(&body[..body.len().min(300)])
-    );
-    match status.as_u16() {
-        // Also Cloudflare's answers for a spending limit or missing credits.
-        401..=403 => VisionError::new("not_allowed", Retry::Later(wait), detail),
-        429 => VisionError::new("limit", Retry::Later(wait), detail),
-        408 | 500.. => VisionError::new("unavailable", Retry::Later(wait), detail),
-        _ => VisionError::new("rejected", Retry::Never, detail),
     }
 }

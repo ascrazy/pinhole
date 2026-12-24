@@ -90,6 +90,9 @@ impl From<app::Error> for Problem {
             app::Error::NothingToRetry => {
                 Self::new(StatusCode::CONFLICT, "nothing_to_retry", detail)
             }
+            app::Error::WrongState(_) => Self::new(StatusCode::CONFLICT, "wrong_state", detail),
+            app::Error::Undecided => Self::new(StatusCode::CONFLICT, "undecided", detail),
+            app::Error::UnknownPlace => Self::new(StatusCode::CONFLICT, "unknown_place", detail),
             app::Error::Database(error) => error.into(),
         }
     }

@@ -1,8 +1,11 @@
 //! Tickets, their jobs and their history.
 
-use osm_companion_api::{TicketState, text_enum};
+use osm_companion_api::{ObjectId, ObjectType, PlaceAnswer, TicketState, text_enum};
 use serde_json::Value;
-use sqlx::{FromRow, SqliteConnection};
+use sqlx::{FromRow, Row, SqliteConnection, sqlite::SqliteRow};
+
+use super::Text;
+use crate::places::Point;
 
 text_enum!(LocationSource {
     Exif = "exif",
@@ -14,19 +17,71 @@ text_enum!(Actor {
     Worker = "worker",
 });
 
-#[derive(Debug, Clone, PartialEq, FromRow)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ticket {
     pub id: String,
     pub walk_id: String,
-    #[sqlx(try_from = "String")]
     pub state: TicketState,
     pub generation: i64,
     pub revision: i64,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
+    /// Where the photo was taken.
+    pub location: Option<Point>,
+    pub place: Option<Placed>,
+    pub search_id: Option<String>,
+    pub snapshot_id: Option<String>,
 }
 
-const COLUMNS: &str = "t.id, t.walk_id, t.state, t.generation, t.revision, t.lat, t.lon";
+/// The answer to which place a ticket is about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub answer: PlaceAnswer,
+    pub by_app: bool,
+    /// None for a new place.
+    pub object: Option<ObjectId>,
+    /// Where a new place goes.
+    pub new_location: Option<Point>,
+    /// What a new business is.
+    pub kind: Option<String>,
+}
+
+impl FromRow<'_, SqliteRow> for Ticket {
+    fn from_row(row: &SqliteRow) -> sqlx::Result<Self> {
+        let point = |lat, lon| -> sqlx::Result<Option<Point>> {
+            Ok(row
+                .try_get::<Option<f64>, _>(lat)?
+                .zip(row.try_get::<Option<f64>, _>(lon)?))
+        };
+        let answer: Option<Text<PlaceAnswer>> = row.try_get("place_answer")?;
+        let object_type: Option<Text<ObjectType>> = row.try_get("target_type")?;
+        let object_id: Option<i64> = row.try_get("target_id")?;
+        let new_location = point("new_lat", "new_lon")?;
+        let kind = row.try_get("new_kind")?;
+        let by: Option<String> = row.try_get("place_answered_by")?;
+        Ok(Self {
+            id: row.try_get("id")?,
+            walk_id: row.try_get("walk_id")?,
+            state: row.try_get::<Text<TicketState>, _>("state")?.0,
+            generation: row.try_get("generation")?,
+            revision: row.try_get("revision")?,
+            location: point("lat", "lon")?,
+            place: answer.map(|Text(answer)| Placed {
+                answer,
+                by_app: by.as_deref() == Some("app"),
+                object: object_type
+                    .zip(object_id)
+                    .map(|(Text(kind), id)| ObjectId { kind, id }),
+                new_location,
+                kind,
+            }),
+            search_id: row.try_get("current_search_id")?,
+            snapshot_id: row.try_get("current_snapshot_id")?,
+        })
+    }
+}
+
+const COLUMNS: &str = "t.id, t.walk_id, t.state, t.generation, t.revision, t.lat, t.lon,
+    t.place_answer, t.place_answered_by, t.target_type, t.target_id, t.new_lat, t.new_lon,
+    t.new_kind, t.current_search_id, t.current_snapshot_id";
 
 /// A new ticket, waiting for its photo to be read.
 pub async fn insert(
@@ -112,7 +167,7 @@ pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Moves a ticket on after its photos were read, and marks it as changed.
+/// Moves a ticket on, and marks it as changed.
 pub async fn set_state(
     db: &mut SqliteConnection,
     id: &str,
@@ -128,6 +183,84 @@ pub async fn set_state(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Remembers the latest search. The place question stays open.
+pub async fn set_search(db: &mut SqliteConnection, id: &str, search_id: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tickets SET current_search_id = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(search_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Stores the place answer. The ticket is then ready for review.
+pub async fn set_place(
+    db: &mut SqliteConnection,
+    id: &str,
+    place: &Placed,
+    snapshot_id: Option<&str>,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tickets SET place_answer = ?2, place_answered_by = ?3, target_type = ?4,
+             target_id = ?5, new_lat = ?6, new_lon = ?7, new_kind = ?8, current_snapshot_id = ?9,
+             state = 'needs_review', revision = revision + 1, updated_at = ?10
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(place.answer.as_str())
+    .bind(if place.by_app { "app" } else { "user" })
+    .bind(place.object.map(|object| object.kind.as_str()))
+    .bind(place.object.map(|object| object.id))
+    .bind(place.new_location.map(|(lat, _)| lat))
+    .bind(place.new_location.map(|(_, lon)| lon))
+    .bind(&place.kind)
+    .bind(snapshot_id)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Moves the photo to where the mapper says it was taken, and forgets the place.
+pub async fn set_location(
+    db: &mut SqliteConnection,
+    id: &str,
+    (lat, lon): Point,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tickets SET lat = ?2, lon = ?3, location_source = 'user', place_answer = NULL,
+             place_answered_by = NULL, target_type = NULL, target_id = NULL, new_lat = NULL,
+             new_lon = NULL, new_kind = NULL, current_snapshot_id = NULL,
+             current_search_id = NULL, state = 'working', generation = generation + 1,
+             revision = revision + 1, updated_at = ?4
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(lat)
+    .bind(lon)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The day of the ticket's first photo, as the camera saw it.
+pub async fn capture_day(
+    db: &mut SqliteConnection,
+    id: &str,
+) -> sqlx::Result<Option<chrono::NaiveDate>> {
+    let first: Option<String> = sqlx::query_scalar(
+        "SELECT min(p.captured_local) FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
+         WHERE tp.ticket_id = ?1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    Ok(first.and_then(|time| time.get(..10)?.parse().ok()))
 }
 
 pub async fn add_event(

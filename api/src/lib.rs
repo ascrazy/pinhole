@@ -3,10 +3,17 @@
 //! Times ending in `_at` are RFC 3339 in UTC. `captured_local` is the camera's own clock, as
 //! `2026-12-24T19:58:03`, without a time zone.
 
+mod object;
 mod text;
 
+use std::collections::BTreeMap;
+
+pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use text::UnknownValue;
+
+/// An object's tags in OpenStreetMap.
+pub type Tags = BTreeMap<String, String>;
 
 text_enum!(
     /// What a ticket is waiting for. See docs/data-model.md.
@@ -112,8 +119,16 @@ pub struct Walk {
     /// When the first photo was taken, if any photo says so.
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
-    /// How many tickets still wait for their photos to be read.
+    /// How many tickets the app still works on.
     pub unread_count: u32,
+    /// How many wait for the mapper.
+    #[serde(default)]
+    pub to_check_count: u32,
+    /// How many are done and not sent yet.
+    #[serde(default)]
+    pub ready_count: u32,
+    #[serde(default)]
+    pub sent_count: u32,
     /// The first few photos, in the order they were taken.
     pub covers: Vec<Cover>,
 }
@@ -146,6 +161,168 @@ pub struct Ticket {
     pub problem: Option<String>,
     /// What the photos show. Empty until they are read.
     pub facts: Vec<Fact>,
+    /// True if the background work gave up. `POST /tickets/{id}/retry` starts it again.
+    #[serde(default)]
+    pub stuck: bool,
+    /// Which place it might be. None until the app has looked.
+    #[serde(default)]
+    pub suggestion: Option<Suggestion>,
+    /// Which place it is. None until the app or the mapper has answered.
+    #[serde(default)]
+    pub place: Option<TicketPlace>,
+    /// What would change in OpenStreetMap, in the order to show it.
+    #[serde(default)]
+    pub changes: Vec<Change>,
+}
+
+/// How the app sorts a ticket for the mapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    Working,
+    NeedsChoice,
+    /// Something would change on the map.
+    Changes,
+    /// The map is right. Only the date of the check would be added.
+    StillCorrect,
+    Ready,
+    Sent,
+    Skipped,
+}
+
+impl Ticket {
+    pub fn outcome(&self) -> Outcome {
+        match self.state {
+            TicketState::Working => Outcome::Working,
+            TicketState::NeedsChoice => Outcome::NeedsChoice,
+            TicketState::NeedsReview if self.changes.iter().any(Change::matters) => {
+                Outcome::Changes
+            }
+            TicketState::NeedsReview => Outcome::StillCorrect,
+            TicketState::Ready => Outcome::Ready,
+            TicketState::Sent => Outcome::Sent,
+            TicketState::Skipped => Outcome::Skipped,
+        }
+    }
+
+    /// How many changes still wait for a decision.
+    pub fn pending(&self) -> usize {
+        let pending = |change: &&Change| change.decision == Decision::Pending;
+        self.changes.iter().filter(pending).count()
+    }
+}
+
+/// An object in OpenStreetMap near a photo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub object: ObjectId,
+    pub location: Location,
+    pub tags: Tags,
+    /// From where the photo was taken, which is often wrong by 100 metres and more.
+    pub distance_m: f64,
+    /// How likely the photo shows this place, from 0 to 1. None if that was not checked.
+    pub chance: Option<f64>,
+}
+
+/// `GET /tickets/{id}/places`, closest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Places {
+    pub places: Vec<Place>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// None if the sign says too little.
+    pub answer: Option<PlaceAnswer>,
+    /// What kind of business the sign shows, such as `shop=massage`.
+    pub kind: Option<String>,
+    /// The likeliest places, best first.
+    pub places: Vec<Place>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TicketPlace {
+    pub answer: PlaceAnswer,
+    /// True if the app was sure enough to answer by itself.
+    pub by_app: bool,
+    /// None for a new place.
+    pub object: Option<ObjectId>,
+    pub location: Option<Location>,
+    /// The object's tags before any change. Empty for a new place.
+    pub tags: Tags,
+    /// For a new or another business, what it is.
+    pub kind: Option<String>,
+}
+
+/// One tag that would change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub key: String,
+    pub action: Action,
+    /// None if the object does not have the tag.
+    pub old: Option<String>,
+    pub suggested: Option<String>,
+    /// What would be sent: the suggestion, or what the mapper wrote instead.
+    pub value: Option<String>,
+    pub decision: Decision,
+    /// `fact`, `place_answer`, `check_date` or `user`.
+    pub source: String,
+    pub fact_id: Option<String>,
+    /// An extra, which is left out unless the mapper adds it.
+    pub optional: bool,
+    /// Why to look twice: `unsure`, `from_capitals`, `spelling`, `replaces`, `unusual_notation`,
+    /// `kind_guess` or `too_long`.
+    pub issues: Vec<String>,
+}
+
+impl Change {
+    /// False for what is no news: check dates, and extras that were not added.
+    pub fn matters(&self) -> bool {
+        self.source != "check_date" && (!self.optional || self.decision == Decision::Accepted)
+    }
+}
+
+/// `POST /tickets/{id}/place`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerPlace {
+    pub expected_revision: i64,
+    pub answer: PlaceAnswer,
+    /// For every answer except `new`.
+    #[serde(default)]
+    pub object: Option<ObjectId>,
+    /// For `new`: where it is.
+    #[serde(default)]
+    pub location: Option<Location>,
+    /// For `new` and `taken_over`: what it is. Without it, the suggested kind counts.
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+/// `POST /tickets/{id}/decision`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decide {
+    pub expected_revision: i64,
+    pub key: String,
+    pub decision: Decision,
+    /// Another value than the suggested one.
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+/// `PUT /tickets/{id}/location`: where the photo was taken.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetLocation {
+    pub expected_revision: i64,
+    pub location: Location,
+}
+
+/// `POST /tickets/{id}/done`, `/reopen` and `/skip`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtRevision {
+    pub expected_revision: i64,
 }
 
 /// Something a photo shows, as the vision model read it.

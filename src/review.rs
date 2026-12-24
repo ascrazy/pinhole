@@ -1,0 +1,407 @@
+//! What the mapper decides: which place a photo shows, and what to change about it.
+
+use osm_companion_api::{Action, Change, Decision, ObjectId, PlaceAnswer, Tags, TicketState};
+use serde_json::json;
+
+use crate::{
+    app::{Error, Result, new_id},
+    places::{self, Element, Point},
+    rules::{edit, hours, kinds},
+    store::{
+        Store, Tx, edits,
+        jobs::{self, JobKind},
+        places as stored, readings,
+        tickets::{self, Actor, Placed, Ticket},
+    },
+};
+
+/// The longest value OpenStreetMap accepts.
+const LONGEST: usize = 255;
+
+/// The ticket, if nobody changed it since the mapper last saw it.
+async fn at_revision(tx: &mut Tx, id: &str, expected: i64) -> Result<Ticket> {
+    let ticket = tickets::get(tx, id).await?.ok_or(Error::NoTicket)?;
+    if ticket.revision != expected {
+        return Err(Error::RevisionConflict {
+            expected,
+            current: ticket.revision,
+        });
+    }
+    Ok(ticket)
+}
+
+fn in_state(ticket: &Ticket, allowed: &[TicketState]) -> Result<()> {
+    if allowed.contains(&ticket.state) {
+        Ok(())
+    } else {
+        Err(Error::WrongState(ticket.state))
+    }
+}
+
+/// Stores which place a ticket is about, and suggests changes to it. `object` is the place's
+/// current state.
+pub async fn place(
+    tx: &mut Tx,
+    ticket_id: &str,
+    placed: &Placed,
+    object: Option<&Element>,
+    now: i64,
+) -> sqlx::Result<()> {
+    let snapshot_id = object.map(|_| new_id());
+    if let (Some(id), Some(object)) = (&snapshot_id, object) {
+        stored::add_snapshot(tx, id, ticket_id, object, now).await?;
+    }
+    tickets::set_place(tx, ticket_id, placed, snapshot_id.as_deref(), now).await?;
+    let none = Tags::new();
+    let tags = object.map_or(&none, |object| &object.tags);
+    build(tx, ticket_id, placed, tags, snapshot_id.as_deref(), now).await
+}
+
+/// Builds the ticket's edit from its facts. Decisions of the mapper about suggestions that stay
+/// the same are kept.
+async fn build(
+    tx: &mut Tx,
+    ticket_id: &str,
+    placed: &Placed,
+    tags: &Tags,
+    snapshot_id: Option<&str>,
+    now: i64,
+) -> sqlx::Result<()> {
+    let facts = readings::facts_of_ticket(tx, ticket_id).await?;
+    let day = tickets::capture_day(tx, ticket_id).await?;
+    let known = edits::changes_of_ticket(tx, ticket_id).await?;
+    let changes = edit::changes(edit::Input {
+        answer: placed.answer,
+        tags,
+        facts: &facts,
+        kind: placed.kind.as_deref(),
+        day,
+    });
+    let changes: Vec<_> = changes
+        .into_iter()
+        .map(|change| {
+            let mut change = Change {
+                key: change.key,
+                action: change.action,
+                old: change.old,
+                value: change.new.clone(),
+                suggested: change.new,
+                decision: change.decision,
+                source: change.source.as_str().into(),
+                fact_id: change.fact_id,
+                optional: change.optional,
+                issues: change.issues.into_iter().map(str::to_owned).collect(),
+            };
+            if change
+                .value
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > LONGEST)
+            {
+                change.value = None;
+                change.decision = Decision::Pending;
+                change.issues.push("too_long".into());
+            }
+            let before = known.iter().find(|(before, by_user)| {
+                *by_user
+                    && (&before.key, before.action, &before.old, &before.suggested)
+                        == (&change.key, change.action, &change.old, &change.suggested)
+            });
+            if let Some((before, _)) = before {
+                change.decision = before.decision;
+                change.value.clone_from(&before.value);
+            }
+            (change, before.is_some())
+        })
+        .collect();
+    edits::supersede(tx, ticket_id, now).await?;
+    edits::insert(tx, ticket_id, snapshot_id, edit::VERSION, &changes, now).await
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub answer: PlaceAnswer,
+    pub object: Option<ObjectId>,
+    pub location: Option<Point>,
+    pub kind: Option<String>,
+}
+
+/// The mapper says which place it is, and what happened to it.
+pub async fn answer_place(
+    store: &Store,
+    id: &str,
+    expected_revision: i64,
+    answer: &Answer,
+    now: i64,
+) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(
+        &ticket,
+        &[TicketState::NeedsChoice, TicketState::NeedsReview],
+    )?;
+    let other_business = matches!(answer.answer, PlaceAnswer::New | PlaceAnswer::TakenOver);
+    let mut kind = answer.kind.clone().filter(|_| other_business);
+    if kind.as_deref().is_some_and(|kind| !is_kind(kind)) {
+        return Err(Error::InvalidValue("that is not a kind of business"));
+    }
+    if other_business && kind.is_none() {
+        kind = stored::suggested_kind(&mut tx, id).await?;
+    }
+    let mut placed = Placed {
+        answer: answer.answer,
+        by_app: false,
+        object: None,
+        new_location: None,
+        kind,
+    };
+    let element = if answer.answer == PlaceAnswer::New {
+        placed.new_location = Some(valid(answer.location)?);
+        None
+    } else {
+        let object = answer
+            .object
+            .ok_or(Error::InvalidValue("choose a place first"))?;
+        placed.object = Some(object);
+        Some(find(&mut tx, &ticket, object).await?)
+    };
+    place(&mut tx, id, &placed, element.as_ref(), now).await?;
+    let detail = json!({ "answer": answer.answer.as_str() });
+    tickets::add_event(&mut tx, id, Actor::User, "answer_place", &detail, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+fn valid(point: Option<Point>) -> Result<Point> {
+    point
+        .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon))
+        .ok_or(Error::InvalidValue("set a position on the map first"))
+}
+
+/// Tags like `shop=beauty beauty=nails`, of which the first says what the place is.
+fn is_kind(kind: &str) -> bool {
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text.len() <= 60
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-;:".contains(c))
+    };
+    kind.split(' ').all(|tag| {
+        tag.split_once('=')
+            .is_some_and(|(key, value)| plain(key) && plain(value))
+    }) && kinds::tags(kind)
+        .next()
+        .is_some_and(|(key, _)| kinds::KEYS.contains(&key))
+}
+
+/// The object from the walk's surroundings, or as the ticket knows it.
+async fn find(tx: &mut Tx, ticket: &Ticket, object: ObjectId) -> Result<Element> {
+    let area = stored::area(tx, &ticket.walk_id, 0).await?;
+    let found = area.and_then(|area| area.places.into_iter().find(|place| place.object == object));
+    if let Some(found) = found {
+        return Ok(found);
+    }
+    let snapshot = stored::snapshot_of_ticket(tx, &ticket.id).await?;
+    snapshot
+        .filter(|snapshot| snapshot.object == object)
+        .and_then(|snapshot| {
+            let (lat, lon) = snapshot.location?;
+            Some(Element {
+                object,
+                version: snapshot.version,
+                lat,
+                lon,
+                tags: snapshot.tags,
+            })
+        })
+        .ok_or(Error::UnknownPlace)
+}
+
+/// Businesses around a ticket's photo, closest first.
+pub async fn places_near(store: &Store, id: &str, radius: f64) -> Result<Vec<(Element, f64)>> {
+    let mut tx = store.read().await?;
+    let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
+    let area = stored::area(&mut tx, &ticket.walk_id, 0).await?;
+    Ok(match ticket.location.zip(area) {
+        Some((point, area)) => places::near(&area.places, point, radius),
+        None => Vec::new(),
+    })
+}
+
+/// The mapper accepts, changes or rejects one suggestion.
+pub async fn decide(
+    store: &Store,
+    id: &str,
+    expected_revision: i64,
+    key: &str,
+    decision: Decision,
+    value: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(&ticket, &[TicketState::NeedsReview])?;
+    let changes = edits::changes_of_ticket(&mut tx, id).await?;
+    let edit = edits::current(&mut tx, id).await?;
+    let found = changes.into_iter().find(|(change, _)| change.key == key);
+    let (Some((change, _)), Some(edit)) = (found, edit) else {
+        return Err(Error::InvalidValue("there is no such change"));
+    };
+    let value = value.map(str::trim).filter(|value| !value.is_empty());
+    let value = match (change.action, decision) {
+        (Action::Remove, _) => None,
+        // Starting over also takes back what the mapper wrote.
+        (Action::Set, Decision::Pending) => value.map(str::to_owned).or(change.suggested),
+        (Action::Set, _) => value.map(str::to_owned).or(change.value),
+    };
+    let mut decision = decision;
+    if change.action == Action::Set && decision == Decision::Accepted {
+        let Some(value) = &value else {
+            return Err(Error::InvalidValue("write a value first"));
+        };
+        check(key, value)?;
+        if Some(value) == change.old.as_ref() {
+            // What the map already says is no change.
+            decision = Decision::Rejected;
+        }
+    }
+    edits::decide(&mut tx, &edit, key, decision, value.as_deref(), now).await?;
+    tickets::set_state(&mut tx, id, ticket.state, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+fn check(key: &str, value: &str) -> Result<()> {
+    if value.chars().count() > LONGEST {
+        return Err(Error::InvalidValue(
+            "OpenStreetMap accepts at most 255 characters",
+        ));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(Error::InvalidValue("the value must be a single line"));
+    }
+    if key == "opening_hours" && !hours::is_valid(value) {
+        return Err(Error::InvalidValue(
+            "these are not valid opening hours, such as Mo-Fr 09:00-17:00",
+        ));
+    }
+    Ok(())
+}
+
+/// The mapper has checked everything. What was accepted is frozen until it is sent.
+pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(&ticket, &[TicketState::NeedsReview])?;
+    let edit = edits::current(&mut tx, id).await?;
+    let (Some(edit), Some(place)) = (edit, &ticket.place) else {
+        return Err(Error::InvalidValue("choose a place first"));
+    };
+    let changes = edits::changes_of_ticket(&mut tx, id).await?;
+    if changes
+        .iter()
+        .any(|(change, _)| change.decision == Decision::Pending)
+    {
+        return Err(Error::Undecided);
+    }
+    let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
+    let accepted: Vec<_> = changes
+        .iter()
+        .filter(|(change, _)| change.decision == Decision::Accepted)
+        .map(|(change, _)| json!({ "key": change.key, "old": change.old, "new": change.value }))
+        .collect();
+    let payload = json!({
+        "format": 1,
+        "answer": place.answer,
+        "object": place.object,
+        "version": snapshot.map(|snapshot| snapshot.version),
+        "location": place.new_location.map(|(lat, lon)| json!({ "lat": lat, "lon": lon })),
+        "changes": accepted,
+    });
+    edits::approve(&mut tx, id, &edit, &payload, now).await?;
+    tickets::set_state(&mut tx, id, TicketState::Ready, now).await?;
+    tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The mapper leaves a photo out.
+pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(
+        &ticket,
+        &[TicketState::NeedsChoice, TicketState::NeedsReview],
+    )?;
+    tickets::set_state(&mut tx, id, TicketState::Skipped, now).await?;
+    tickets::add_event(&mut tx, id, Actor::User, "skip", &json!({}), now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Takes back "done" or "skip".
+pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(&ticket, &[TicketState::Ready, TicketState::Skipped])?;
+    edits::withdraw(&mut tx, id, now).await?;
+    let state = if ticket.place.is_some() {
+        TicketState::NeedsReview
+    } else {
+        TicketState::NeedsChoice
+    };
+    tickets::set_state(&mut tx, id, state, now).await?;
+    tickets::add_event(&mut tx, id, Actor::User, "reopen", &json!({}), now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The mapper says where the photo was taken, which starts a new search.
+pub async fn set_location(
+    store: &Store,
+    id: &str,
+    expected_revision: i64,
+    location: Point,
+    now: i64,
+) -> Result<()> {
+    let location = valid(Some(location))?;
+    let mut tx = store.write().await?;
+    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    in_state(
+        &ticket,
+        &[TicketState::NeedsChoice, TicketState::NeedsReview],
+    )?;
+    edits::supersede(&mut tx, id, now).await?;
+    tickets::set_location(&mut tx, id, location, now).await?;
+    jobs::enqueue(&mut tx, &new_id(), id, JobKind::FindPlace, &json!({}), now).await?;
+    tickets::add_event(&mut tx, id, Actor::User, "set_location", &json!({}), now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_are_tags_that_say_what_a_place_is() {
+        for good in [
+            "shop=massage",
+            "shop=beauty beauty=nails",
+            "shop=e-cigarette",
+        ] {
+            assert!(is_kind(good), "{good}");
+        }
+        for bad in [
+            "",
+            "shop",
+            "shop=",
+            "name=Bakery",
+            "shop=Bakery",
+            "shop=a  b=c",
+            "building=yes",
+        ] {
+            assert!(!is_kind(bad), "{bad}");
+        }
+    }
+}

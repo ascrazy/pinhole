@@ -4,6 +4,7 @@ use osm_companion_api::{Area, Fact, HoursRule, Owner};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
 
+use super::{from_json, to_json};
 use crate::{
     images::ModelImage,
     vision::{NewFact, PROMPT_VERSION, Reply, SCHEMA_VERSION},
@@ -88,7 +89,7 @@ pub async fn add_fact(
         text: fact.text.clone(),
         hours: fact.hours.clone(),
     };
-    let content = serde_json::to_string(&content).map_err(|e| sqlx::Error::Encode(e.into()))?;
+    let content = to_json(&content)?;
     sqlx::query(
         "INSERT INTO facts (id, reading_id, kind, value_json, quote, owner, certainty, temporary,
              x, y, w, h)
@@ -134,7 +135,23 @@ pub async fn facts_of_walk(
     db: &mut SqliteConnection,
     walk_id: &str,
 ) -> sqlx::Result<Vec<(String, Fact)>> {
-    let rows: Vec<Row> = sqlx::query_as(
+    facts(db, "t.walk_id", walk_id).await
+}
+
+pub async fn facts_of_ticket(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Vec<Fact>> {
+    let facts = facts(db, "t.id", ticket_id).await?;
+    Ok(facts.into_iter().map(|(_, fact)| fact).collect())
+}
+
+async fn facts(
+    db: &mut SqliteConnection,
+    column: &str,
+    id: &str,
+) -> sqlx::Result<Vec<(String, Fact)>> {
+    let sql = format!(
         "SELECT tp.ticket_id, f.id, r.photo_id, f.kind, f.value_json, f.quote, f.owner,
                 f.certainty = 'clear' AS certain, f.temporary, f.x, f.y, f.w, f.h
          FROM tickets t
@@ -143,14 +160,14 @@ pub async fn facts_of_walk(
                                     WHERE photo_id = tp.photo_id AND status = 'succeeded'
                                     ORDER BY started_at DESC, id DESC LIMIT 1)
          JOIN facts f ON f.reading_id = r.id
-         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position, f.id",
-    )
-    .bind(walk_id)
-    .fetch_all(db)
-    .await?;
+         WHERE {column} = ?1 ORDER BY tp.ticket_id, tp.position, f.id"
+    );
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_all(db)
+        .await?;
     let fact = |row: Row| {
-        let content: Content =
-            serde_json::from_str(&row.value_json).map_err(|e| sqlx::Error::Decode(e.into()))?;
+        let content: Content = from_json(&row.value_json)?;
         let area = row.x.zip(row.y).zip(row.w.zip(row.h));
         let fact = Fact {
             id: row.id,

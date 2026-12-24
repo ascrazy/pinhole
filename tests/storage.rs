@@ -8,8 +8,10 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use common::{PLACE, WALK, add, photo};
 use osm_companion::{
     app,
-    store::{OpenError, Store, backup, database_path},
+    store::{MIGRATIONS, OpenError, Store, backup, database_path, tickets},
 };
+use osm_companion_api::TicketState;
+use sqlx::{ConnectOptions, Connection, migrate::Migrator, sqlite::SqliteConnectOptions};
 
 async fn count(store: &Store, table: &'static str) -> i64 {
     let mut tx = store.read().await.unwrap();
@@ -183,31 +185,41 @@ async fn check_finds_damage() {
 }
 
 #[tokio::test]
-async fn a_schema_update_starts_with_a_backup() {
-    let (dir, store) = common::store().await;
-    add(&store, 1, 1000).await;
-    // Pretend this database was made by an older version.
-    let mut tx = store.write().await.unwrap();
-    sqlx::raw_sql("UPDATE _sqlx_migrations SET version = 0")
-        .execute(&mut *tx)
+async fn an_older_database_is_backed_up_and_updated() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = SqliteConnectOptions::new()
+        .filename(database_path(dir.path()))
+        .create_if_missing(true);
+    let mut old = options.connect().await.unwrap();
+    let first: Vec<_> = MIGRATIONS.iter().take(1).cloned().collect();
+    Migrator::with_migrations(first)
+        .run(&mut old)
         .await
         .unwrap();
-    tx.commit().await.unwrap();
-    store.close().await;
+    sqlx::raw_sql(
+        "INSERT INTO walks VALUES ('w', NULL, 1);
+         INSERT INTO tickets (id, walk_id, state, created_at, updated_at)
+         VALUES ('t', 'w', 'needs_choice', 1, 1);",
+    )
+    .execute(&mut old)
+    .await
+    .unwrap();
+    old.close().await.unwrap();
 
-    let data = dir.path().join("data");
-    // The pretend version cannot really be updated; the backup must exist regardless.
-    assert!(matches!(
-        Store::open(&data).await,
-        Err(OpenError::Migrate(_))
-    ));
-    let backups: Vec<_> = fs::read_dir(data.join("backups"))
+    let store = Store::open(dir.path()).await.unwrap();
+    let mut tx = store.read().await.unwrap();
+    let ticket = tickets::get(&mut tx, "t").await.unwrap().unwrap();
+    assert_eq!(
+        (ticket.state, ticket.place),
+        (TicketState::NeedsChoice, None)
+    );
+    let backups: Vec<_> = fs::read_dir(dir.path().join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(backups.len(), 1);
     assert!(
-        backups[0].starts_with("before-update-of-schema-0-"),
+        backups[0].starts_with("before-update-of-schema-1-"),
         "{backups:?}"
     );
 }

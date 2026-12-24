@@ -19,6 +19,14 @@ bind = "127.0.0.1:8700"
 # "anthropic/claude-haiku-5.5" also works.
 vision_model = "meta/muse-ember-1.1"
 
+# Decides which nearby place a sign belongs to, through the same gateway. It gets the text on the
+# sign and public map data, but not the photo. Costs about $0.0004 per photo.
+decision_model = "typesafe/jev-1.14.0"
+
+# Knows what is around a photo. The public server is free, and gets one request per walk with the
+# places where its photos were taken, rounded to about 10 metres.
+overpass_url = "https://overpass-api.de/api/interpreter"
+
 # A safety net against endless requests. One reading costs about $0.001.
 max_readings_per_day = 300
 

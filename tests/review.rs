@@ -1,0 +1,506 @@
+//! From a read sign to a checked edit, with a fake map server and a fake decision model.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{Json, Router, body::Body, extract::ConnectInfo, http::Request, routing::post};
+use common::{PLACE, WALK};
+use http_body_util::BodyExt;
+use osm_companion::{
+    api::{self, Context},
+    app,
+    config::Config,
+    finder::Finder,
+    gateway::Gateway,
+    places::{matcher::Matcher, overpass::Overpass},
+    queue::Queue,
+    store::{Store, jobs, tickets},
+    vision,
+};
+use osm_companion_api::{Decision, Outcome, PlaceAnswer, Ticket, TicketState, WalkDetail};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::sleep};
+use tower::ServiceExt;
+
+/// The fakes' answers, and what they were asked.
+#[derive(Default)]
+struct World {
+    map: Mutex<Value>,
+    chances: Mutex<Value>,
+    relation: Mutex<&'static str>,
+    queries: Mutex<Vec<String>>,
+    questions: Mutex<Vec<Value>>,
+}
+
+struct Service {
+    _dir: TempDir,
+    store: Arc<Store>,
+    router: Router,
+    wake: Arc<Notify>,
+    world: Arc<World>,
+    _tasks: JoinSet<()>,
+}
+
+fn place(id: i64, north: f64, tags: Value) -> Value {
+    json!({ "type": "node", "id": id, "version": 3, "lat": PLACE.0 + north, "lon": PLACE.1,
+            "user": "someone", "uid": 7, "tags": tags })
+}
+
+impl Service {
+    /// `chances` are for the nearby places by distance: `p001`, `p002`, ..., and `none`.
+    async fn new(places: &[Value], chances: Value, relation: &'static str) -> Self {
+        let world = Arc::new(World::default());
+        *world.map.lock().unwrap() = json!({
+            "osm3s": { "timestamp_osm_base": "2026-12-24T10:00:00Z" }, "elements": places });
+        *world.chances.lock().unwrap() = chances;
+        *world.relation.lock().unwrap() = relation;
+        let (map, model) = (Arc::clone(&world), Arc::clone(&world));
+        let routes = Router::new()
+            .route(
+                "/map",
+                post(async move |query: String| {
+                    map.queries.lock().unwrap().push(query);
+                    Json(map.map.lock().unwrap().clone())
+                }),
+            )
+            .route(
+                "/run",
+                post(async move |Json(body): Json<Value>| {
+                    model.questions.lock().unwrap().push(body);
+                    let answers = json!({
+                        "place": { "probabilities": *model.chances.lock().unwrap() },
+                        "relation": { "choice": *model.relation.lock().unwrap() },
+                        "kind": { "choice": "shop=massage" },
+                    });
+                    Json(json!({ "result": { "result": {
+                        "answers": answers, "usage": { "input_tokens": 9000 } } } }))
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+
+        let (dir, store) = common::store().await;
+        let store = Arc::new(store);
+        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()));
+        let wake = Arc::clone(&context.wake);
+        let gateway = Gateway::new(&url, "gw", "secret").unwrap();
+        let queue = Queue {
+            store: Arc::clone(&store),
+            work: Finder {
+                store: Arc::clone(&store),
+                overpass: Overpass::new(&format!("{url}/map")).unwrap(),
+                matcher: Matcher::new(gateway, "typesafe/jev-1.14.0"),
+            },
+            wake: Arc::clone(&wake),
+            pauses: vec![Duration::from_millis(20); 3],
+        };
+        tasks.spawn(queue.run());
+        Self {
+            _dir: dir,
+            router: api::router(context),
+            store,
+            wake,
+            world,
+            _tasks: tasks,
+        }
+    }
+
+    /// Adds photo `n`, taken a bit further north each time, that has already been read.
+    async fn add(&self, n: usize, sign: &Value) -> String {
+        app::put_walk(&self.store, WALK, None, 1).await.unwrap();
+        let photo = common::photo(n, Some((PLACE.0 + n as f64 * 0.001, PLACE.1)));
+        let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
+        let facts = vision::facts(&sign.to_string()).unwrap();
+        let mut tx = self.store.write().await.unwrap();
+        let reading = format!("r{n}");
+        sqlx::query(
+            "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
+                 sent_sha256, sent_width, sent_height, started_at)
+             VALUES (?1, ?2, 'succeeded', 'm', 1, 1, 'x', 1, 1, 1)",
+        )
+        .bind(&reading)
+        .bind(&added.photo_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        for (i, fact) in facts.iter().enumerate() {
+            let id = format!("{reading}-{i}");
+            osm_companion::store::readings::add_fact(&mut tx, &id, &reading, fact)
+                .await
+                .unwrap();
+        }
+        // As the reader does when it is done.
+        let job = jobs::claim(&mut tx, jobs::JobKind::ReadPhotos, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(jobs::succeed(&mut tx, &job.id, 1).await.unwrap());
+        let kind = jobs::JobKind::FindPlace;
+        jobs::enqueue(
+            &mut tx,
+            &app::new_id(),
+            &added.ticket_id,
+            kind,
+            &json!({}),
+            2,
+        )
+        .await
+        .unwrap();
+        tickets::set_state(&mut tx, &added.ticket_id, TicketState::Working, 2)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.wake.notify_waiters();
+        added.ticket_id
+    }
+
+    async fn call(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(address));
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn ticket(&self, id: &str) -> Ticket {
+        let (_, body) = self
+            .call("GET", &format!("/tickets/{id}"), &Value::Null)
+            .await;
+        serde_json::from_value(body).unwrap()
+    }
+
+    /// The ticket, once the app is done with it.
+    async fn found(&self, id: &str) -> Ticket {
+        for _ in 0..500 {
+            let ticket = self.ticket(id).await;
+            if ticket.state != TicketState::Working || ticket.stuck {
+                return ticket;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still working: {:?}", self.ticket(id).await);
+    }
+
+    /// Sends a command, with the ticket's current revision, and expects it to work.
+    async fn act(&self, id: &str, command: &str, body: Value) -> Ticket {
+        let (status, answer) = self.try_act(id, command, body).await;
+        assert_eq!(status, 200, "{command}: {answer}");
+        serde_json::from_value(answer).unwrap()
+    }
+
+    async fn try_act(&self, id: &str, command: &str, mut body: Value) -> (u16, Value) {
+        body["expected_revision"] = json!(self.ticket(id).await.revision);
+        let method = if command == "location" { "PUT" } else { "POST" };
+        self.call(method, &format!("/tickets/{id}/{command}"), &body)
+            .await
+    }
+}
+
+fn sign(name: &str, open: &str) -> Value {
+    let frame = json!({ "left": 100, "top": 200, "right": 500, "bottom": 400 });
+    json!({
+        "name": { "value": name, "quote": name, "certainty": "clear", "box": frame },
+        "category": "massage salon",
+        "hours": { "quote": "x", "certainty": "clear", "box": frame, "not_representable": null,
+            "rules": [{ "days": ["Mo", "Tu", "We", "Th", "Fr"], "closed": false,
+                        "intervals": [{ "open": open, "close": "17:00" }] }] },
+        "facts": [{ "kind": "phone", "value": "22 668 60 06", "quote": "22 668 60 06",
+                    "owner": "business", "certainty": "unsure", "box": frame },
+                  { "kind": "wifi", "value": "available", "quote": "wifi",
+                    "owner": "business", "certainty": "clear", "box": frame }],
+        "notices": [],
+    })
+}
+
+fn values(ticket: &Ticket) -> Vec<(&str, Option<&str>, Decision)> {
+    let mut all: Vec<_> = ticket
+        .changes
+        .iter()
+        .map(|change| {
+            (
+                change.key.as_str(),
+                change.value.as_deref(),
+                change.decision,
+            )
+        })
+        .collect();
+    all.sort_by_key(|(key, ..)| *key);
+    all
+}
+
+use Decision::{Accepted, Pending, Rejected};
+
+#[tokio::test]
+async fn a_clear_match_goes_straight_to_review() {
+    let shop = json!({ "shop": "massage", "name": "Tao", "opening_hours": "Mo-Fr 09:00-17:00" });
+    let places = [
+        place(1, 0.0, json!({ "amenity": "bench" })),
+        place(2, 0.001, shop),
+    ];
+    let service = Service::new(&places, json!({ "p001": 0.97, "none": 0.03 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    let ticket = service.found(&id).await;
+    assert_eq!(
+        (ticket.state, ticket.outcome()),
+        (TicketState::NeedsReview, Outcome::Changes)
+    );
+    let place = ticket.place.as_ref().unwrap();
+    assert!(place.by_app && place.answer == PlaceAnswer::Same);
+    assert_eq!(place.object.unwrap().to_string(), "node/2");
+    assert_eq!(place.tags["name"], "Tao");
+    assert_eq!(
+        values(&ticket),
+        [
+            ("check_date", Some("2026-12-20"), Accepted),
+            ("check_date:opening_hours", Some("2026-12-20"), Accepted),
+            ("internet_access", Some("wlan"), Rejected),
+            ("opening_hours", Some("Mo-Fr 10:00-17:00"), Accepted),
+            ("phone", Some("+48 22 668 60 06"), Pending),
+        ]
+    );
+    let suggestion = ticket.suggestion.unwrap();
+    assert_eq!(suggestion.places.len(), 1, "a bench is no business");
+    assert_eq!(suggestion.places[0].chance, Some(0.97));
+
+    // What the model was asked: the sign and the place, but not where the photo was taken.
+    let question = service.world.questions.lock().unwrap()[0].to_string();
+    assert!(
+        question.contains("Tao; massage shop; hours Mo-Fr 09:00-17:00; 0 m away"),
+        "{question}"
+    );
+    assert!(!question.contains("52.37") && !question.contains("someone"));
+}
+
+#[tokio::test]
+async fn one_map_query_serves_a_whole_walk() {
+    let places = [place(1, 0.001, json!({ "shop": "massage", "name": "Tao" }))];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let first = service.add(1, &sign("Tao", "10:00")).await;
+    service.found(&first).await;
+    let second = service.add(2, &sign("Tao", "10:00")).await;
+    service.found(&second).await;
+    // Photos of the first query are not asked about again, and new ones include all others.
+    let queries = service.world.queries.lock().unwrap().clone();
+    assert_eq!(queries.len(), 2);
+    assert_eq!(queries[1].matches("[shop]").count(), 2);
+}
+
+#[tokio::test]
+async fn the_mapper_decides_and_the_result_is_frozen() {
+    let shop = json!({ "shop": "massage", "name": "Tao", "phone": "+48 22 111 11 11" });
+    let places = [place(1, 0.001, shop)];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    service.found(&id).await;
+
+    let (status, problem) = service.try_act(&id, "done", json!({})).await;
+    assert_eq!((status, &problem["code"]), (409, &json!("undecided")));
+    let wrong = json!({ "key": "opening_hours", "decision": "accepted", "value": "at noon" });
+    assert_eq!(service.try_act(&id, "decision", wrong).await.0, 422);
+    let own =
+        json!({ "key": "opening_hours", "decision": "accepted", "value": "Mo-Fr 10:00-18:00" });
+    service.act(&id, "decision", own).await;
+    // The number that is on the map already is no change.
+    let same = json!({ "key": "phone", "decision": "accepted", "value": "+48 22 111 11 11" });
+    let ticket = service.act(&id, "decision", same).await;
+    assert_eq!(ticket.pending(), 0);
+    let extra = json!({ "key": "internet_access", "decision": "accepted" });
+    service.act(&id, "decision", extra).await;
+
+    // An outdated screen cannot overwrite a newer decision.
+    let old = json!({ "expected_revision": 3, "key": "phone", "decision": "accepted" });
+    let (status, problem) = service
+        .call("POST", &format!("/tickets/{id}/decision"), &old)
+        .await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (409, &json!("revision_conflict"))
+    );
+
+    let ticket = service.act(&id, "done", json!({})).await;
+    assert_eq!(ticket.outcome(), Outcome::Ready);
+    let mut tx = service.store.read().await.unwrap();
+    let payload: String = sqlx::query_scalar("SELECT payload_json FROM approvals")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    drop(tx);
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(
+        (&payload["object"], &payload["version"]),
+        (&json!("node/1"), &json!(3))
+    );
+    let sent: Vec<_> = payload["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["key"])
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "opening_hours",
+            "internet_access",
+            "check_date",
+            "check_date:opening_hours"
+        ]
+    );
+
+    // Taking it back keeps the decisions.
+    let ticket = service.act(&id, "reopen", json!({})).await;
+    assert_eq!(ticket.state, TicketState::NeedsReview);
+    let hours = ticket
+        .changes
+        .iter()
+        .find(|c| c.key == "opening_hours")
+        .unwrap();
+    assert_eq!(hours.value.as_deref(), Some("Mo-Fr 10:00-18:00"));
+    let ticket = service.act(&id, "skip", json!({})).await;
+    assert_eq!(ticket.outcome(), Outcome::Skipped);
+    service.act(&id, "reopen", json!({})).await;
+    service.act(&id, "done", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_doubtful_match_waits_for_the_mapper() {
+    let places = [
+        place(
+            1,
+            0.001,
+            json!({ "shop": "massage", "name": "Tao", "phone": "+48 1" }),
+        ),
+        place(2, 0.002, json!({ "shop": "books", "name": "Lira" })),
+    ];
+    let chances = json!({ "p001": 0.3, "p002": 0.1, "none": 0.6 });
+    let service = Service::new(&places, chances, "not_listed").await;
+    let id = service.add(1, &sign("Thaim", "10:00")).await;
+    let ticket = service.found(&id).await;
+    assert_eq!(
+        (ticket.outcome(), ticket.place),
+        (Outcome::NeedsChoice, None)
+    );
+    let suggestion = ticket.suggestion.unwrap();
+    assert_eq!(suggestion.answer, Some(PlaceAnswer::New));
+    assert_eq!(suggestion.kind.as_deref(), Some("shop=massage"));
+    let (_, near) = service
+        .call("GET", &format!("/tickets/{id}/places"), &Value::Null)
+        .await;
+    assert_eq!(near["places"][1]["object"], "node/2");
+
+    // A new place needs a position.
+    let (status, _) = service
+        .try_act(&id, "place", json!({ "answer": "new" }))
+        .await;
+    assert_eq!(status, 422);
+    let here = json!({ "answer": "new", "location": { "lat": 52.1, "lon": 4.9 } });
+    let ticket = service.act(&id, "place", here).await;
+    let place = ticket.place.as_ref().unwrap();
+    assert_eq!(
+        (place.object, place.kind.as_deref()),
+        (None, Some("shop=massage"))
+    );
+    assert_eq!(place.location.unwrap().lat, 52.1);
+    assert!(values(&ticket).contains(&("shop", Some("massage"), Pending)));
+
+    // Changing one's mind starts over, but keeps decisions that still fit.
+    let phone = json!({ "key": "phone", "decision": "accepted" });
+    service.act(&id, "decision", phone).await;
+    let taken = json!({ "answer": "taken_over", "object": "node/2", "kind": "amenity=cafe" });
+    let ticket = service.act(&id, "place", taken).await;
+    let changes = values(&ticket);
+    for expected in [
+        ("amenity", Some("cafe"), Pending),
+        ("shop", None, Accepted),
+        ("name", Some("Thaim"), Accepted),
+        ("phone", Some("+48 22 668 60 06"), Accepted),
+    ] {
+        assert!(changes.contains(&expected), "{expected:?} in {changes:?}");
+    }
+    let unknown = json!({ "answer": "same", "object": "node/99" });
+    let (status, problem) = service.try_act(&id, "place", unknown).await;
+    assert_eq!((status, &problem["code"]), (409, &json!("unknown_place")));
+}
+
+#[tokio::test]
+async fn another_name_is_never_settled_by_the_app() {
+    let shop = json!({ "shop": "massage", "name": "Boucherie de Varsovie" });
+    let places = [place(1, 0.001, shop)];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Buczeria", "10:00")).await;
+    let ticket = service.found(&id).await;
+    assert_eq!(ticket.outcome(), Outcome::NeedsChoice);
+    assert_eq!(
+        ticket.suggestion.unwrap().answer,
+        Some(PlaceAnswer::Renamed)
+    );
+    let renamed = json!({ "answer": "renamed", "object": "node/1" });
+    let ticket = service.act(&id, "place", renamed).await;
+    let changes = values(&ticket);
+    assert!(changes.contains(&("old_name", Some("Boucherie de Varsovie"), Accepted)));
+}
+
+#[tokio::test]
+async fn a_failing_map_server_is_asked_again_and_then_explained() {
+    let service = Service::new(&[], json!({}), "same").await;
+    *service.world.map.lock().unwrap() =
+        json!({ "elements": [], "remark": "runtime error: out of memory" });
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    let ticket = service.found(&id).await;
+    assert!(ticket.stuck);
+    assert_eq!(
+        ticket.problem.as_deref(),
+        Some("The map data service did not answer.")
+    );
+    assert_eq!(service.world.queries.lock().unwrap().len(), 4);
+
+    // With no business nearby, only the kind is asked.
+    *service.world.map.lock().unwrap() = json!({ "elements": [] });
+    let (status, _) = service
+        .call("POST", &format!("/tickets/{id}/retry"), &json!({}))
+        .await;
+    assert_eq!(status, 204);
+    let ticket = service.found(&id).await;
+    assert_eq!(ticket.suggestion.unwrap().answer, Some(PlaceAnswer::New));
+    let question = service.world.questions.lock().unwrap()[0]["input"]["questions"].clone();
+    assert!(question["place"].is_null() && question["kind"].is_object());
+}
+
+#[tokio::test]
+async fn moving_the_photo_searches_again() {
+    let places = [place(1, 0.001, json!({ "shop": "massage", "name": "Tao" }))];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    service.found(&id).await;
+    let far = json!({ "location": { "lat": 50.0, "lon": 20.0 } });
+    let ticket = service.act(&id, "location", far).await;
+    assert_eq!((ticket.state, ticket.place), (TicketState::Working, None));
+    let ticket = service.found(&id).await;
+    assert_eq!(ticket.location.unwrap().lat, 50.0);
+    assert_eq!(
+        ticket.outcome(),
+        Outcome::NeedsChoice,
+        "nothing is near the new position"
+    );
+    let (_, body) = service
+        .call("GET", &format!("/walks/{WALK}"), &Value::Null)
+        .await;
+    let walk: WalkDetail = serde_json::from_value(body).unwrap();
+    assert_eq!((walk.walk.to_check_count, walk.walk.unread_count), (1, 0));
+}

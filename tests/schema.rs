@@ -56,7 +56,8 @@ async fn seeded(store: &Store) -> Tx {
          VALUES ('f1', 'r1', 'phone', '\"1\"', 'business', 'clear')",
         "INSERT INTO searches (id, ticket_id, lat, lon, radius_m, provider, query_version, fetched_at)
          VALUES ('s1', 't1', 1.0, 1.0, 50, 'overpass', 1, 1)",
-        "INSERT INTO osm_snapshots VALUES ('n1', 't1', 'node', 1, 3, '{}', 1)",
+        "INSERT INTO osm_snapshots (id, ticket_id, osm_type, osm_id, osm_version, tags_json,
+             fetched_at) VALUES ('n1', 't1', 'node', 1, 3, '{}', 1)",
         "INSERT INTO edits VALUES ('e1', 't1', 'n1', 1, 'open', 1, 1)",
     ] {
         accepts(&mut tx, sql).await;

@@ -25,7 +25,9 @@ use osm_companion::{
     api::{self, Context},
     app,
     config::Config,
+    gateway::Gateway,
     images,
+    queue::Queue,
     reader::Reader,
     store::{Store, jobs},
     vision::Vision,
@@ -102,8 +104,8 @@ impl Service {
         let fake = Arc::new(Fake::default());
         fake.answers.lock().unwrap().extend(answers);
         let routes = Router::new()
-            .route("/chat/completions", post(answer))
-            .route("/messages", post(answer))
+            .route("/v1/chat/completions", post(answer))
+            .route("/v1/messages", post(answer))
             .layer(DefaultBodyLimit::disable())
             .with_state(Arc::clone(&fake));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -128,14 +130,18 @@ impl Service {
     }
 
     fn start_with(&mut self, model: &str, max_per_day: u32) {
-        let reader = Reader {
+        let gateway = Gateway::new(&self.url, "gw", "secret").unwrap();
+        let queue = Queue {
             store: Arc::clone(&self.store),
-            vision: Vision::new(&self.url, "gw", "secret", model).unwrap(),
+            work: Reader {
+                store: Arc::clone(&self.store),
+                vision: Vision::new(gateway, model),
+                max_per_day,
+            },
             wake: Arc::clone(&self.wake),
-            max_per_day,
             pauses: vec![Duration::from_millis(20); 3],
         };
-        self.reading.spawn(reader.run());
+        self.reading.spawn(queue.run());
     }
 
     fn start(&mut self) {

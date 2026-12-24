@@ -23,6 +23,10 @@ pub struct Config {
     pub allowed_hosts: Vec<String>,
     /// Reads the photos, through Cloudflare AI Gateway.
     pub vision_model: String,
+    /// Recognises a photo's place among those nearby, through the same gateway.
+    pub decision_model: String,
+    /// The Overpass server that knows what is around a photo.
+    pub overpass_url: String,
     /// Stops reading more photos after this many in 24 hours.
     pub max_readings_per_day: u32,
     /// Web origins that may call the API, for example `https://example.org`.
@@ -38,6 +42,8 @@ impl Default for Config {
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             vision_model: "meta/muse-ember-1.1".into(),
+            decision_model: "typesafe/jev-1.14.0".into(),
+            overpass_url: "https://overpass-api.de/api/interpreter".into(),
             max_readings_per_day: 300,
         }
     }
@@ -73,6 +79,8 @@ mod tests {
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
         assert_eq!(example.vision_model, defaults.vision_model);
+        assert_eq!(example.decision_model, defaults.decision_model);
+        assert_eq!(example.overpass_url, defaults.overpass_url);
         assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
         assert!(defaults.bind.ip().is_loopback());
     }

@@ -1,8 +1,10 @@
 //! SQLite storage: opening, migrations and transactions. It does not decide workflow.
 
 pub mod backup;
+pub mod edits;
 pub mod jobs;
 pub mod photos;
+pub mod places;
 pub mod readings;
 pub mod tickets;
 pub mod walks;
@@ -198,6 +200,37 @@ macro_rules! sql_text {
             }
         }
     )+};
+}
+
+/// Reads an enum of the API crate, for which sqlx cannot be implemented here.
+pub struct Text<T>(pub T);
+
+impl<T> sqlx::Type<Sqlite> for Text<T> {
+    fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
+        <str as sqlx::Type<Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &sqlx::sqlite::SqliteTypeInfo) -> bool {
+        <str as sqlx::Type<Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'r, T: TryFrom<String, Error = osm_companion_api::UnknownValue>> sqlx::Decode<'r, Sqlite>
+    for Text<T>
+{
+    fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        Ok(Self(T::try_from(
+            <String as sqlx::Decode<Sqlite>>::decode(value)?,
+        )?))
+    }
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> sqlx::Result<T> {
+    serde_json::from_str(text).map_err(|error| sqlx::Error::Decode(error.into()))
+}
+
+fn to_json(value: &impl serde::Serialize) -> sqlx::Result<String> {
+    serde_json::to_string(value).map_err(|error| sqlx::Error::Encode(error.into()))
 }
 
 sql_text!(

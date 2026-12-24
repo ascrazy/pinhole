@@ -9,7 +9,11 @@ pub struct Walk {
     pub created_at: i64,
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
+    /// Tickets that the app works on.
     pub unread_count: u32,
+    pub to_check_count: u32,
+    pub ready_count: u32,
+    pub sent_count: u32,
     /// A JSON list.
     pub covers: String,
 }
@@ -55,8 +59,13 @@ fn select(filter: &str) -> String {
                 min(s.captured_local) AS first_captured_local,
                 count(DISTINCT s.id) AS photo_count,
                 (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-                 WHERE t.walk_id = w.id AND j.kind = 'read_photos'
-                   AND j.status IN ('queued', 'running')) AS unread_count,
+                 WHERE t.walk_id = w.id AND j.status IN ('queued', 'running')) AS unread_count,
+                (SELECT count(*) FROM tickets WHERE walk_id = w.id
+                   AND state IN ('needs_choice', 'needs_review')) AS to_check_count,
+                (SELECT count(*) FROM tickets WHERE walk_id = w.id
+                   AND state = 'ready') AS ready_count,
+                (SELECT count(*) FROM tickets WHERE walk_id = w.id
+                   AND state = 'sent') AS sent_count,
                 json_group_array(json_object('id', s.id, 'sha256', s.sha256,
                                              'captured_local', s.captured_local) ORDER BY s.place)
                     FILTER (WHERE s.place <= {COVERS}) AS covers

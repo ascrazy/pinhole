@@ -149,36 +149,43 @@ pub async fn failed_kind(
         .map(|(kind, _)| kind))
 }
 
-/// How reading a ticket's photos is going.
+/// How the background work on a ticket is going.
 #[derive(Debug, FromRow)]
-pub struct Reading {
+pub struct Progress {
     pub ticket_id: String,
+    kind: JobKind,
     status: String,
     pub error_code: Option<String>,
 }
 
-impl Reading {
-    pub fn state(&self) -> ReadingState {
-        match self.status.as_str() {
-            "succeeded" => ReadingState::Done,
-            "running" => ReadingState::Reading,
-            "failed" => ReadingState::Failed,
+impl Progress {
+    pub fn reading(&self) -> ReadingState {
+        match (self.kind, self.status.as_str()) {
+            // Everything else comes after reading.
+            (JobKind::FindPlace | JobKind::FetchObject, _) | (_, "succeeded") => ReadingState::Done,
+            (_, "running") => ReadingState::Reading,
+            (_, "failed") => ReadingState::Failed,
             _ => ReadingState::Waiting,
         }
     }
+
+    /// Whether the work failed and will not be tried again.
+    pub fn stuck(&self) -> bool {
+        self.status == "failed"
+    }
 }
 
-/// The latest reading job of every ticket in a walk.
-pub async fn readings_of_walk(
+/// The latest job of every ticket in a walk.
+pub async fn progress_of_walk(
     db: &mut SqliteConnection,
     walk_id: &str,
-) -> sqlx::Result<Vec<Reading>> {
+) -> sqlx::Result<Vec<Progress>> {
     sqlx::query_as(
-        "SELECT ticket_id, status, error_code FROM (
+        "SELECT ticket_id, kind, status, error_code FROM (
              SELECT j.*, row_number() OVER (PARTITION BY j.ticket_id
                                             ORDER BY j.created_at DESC, j.id DESC) AS place
              FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-             WHERE t.walk_id = ?1 AND j.kind = 'read_photos')
+             WHERE t.walk_id = ?1)
          WHERE place = 1",
     )
     .bind(walk_id)
