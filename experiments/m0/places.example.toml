@@ -1,0 +1,9 @@
+# Copy this outside the repository and fill in five places you know well.
+# Stand where you would take the photo, for example across the street.
+# "expect" lists businesses as they are named in OpenStreetMap.
+
+[[place]]
+label = "Example: Oudezijds Voorburgwal, Amsterdam"
+lat = 52.37020
+lon = 4.89520
+expect = ["La Cuisine Ronde"]
