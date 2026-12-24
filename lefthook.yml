@@ -1,0 +1,10 @@
+pre-commit:
+  commands:
+    trufflehog:
+      run: bash scripts/scan-secrets.sh staged
+
+pre-push:
+  commands:
+    trufflehog:
+      use_stdin: true
+      run: bash scripts/scan-secrets.sh push

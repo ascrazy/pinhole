@@ -1,0 +1,12 @@
+detectors:
+  - name: cloudflare-oauth
+    keywords: [cfoat_]
+    regex:
+      token: '\bcfoat_[A-Za-z0-9_-]{40,}'
+  - name: cloudflare-ai-gateway
+    keywords: [cloudflare_ai_gateway_token]
+    regex:
+      token: |-
+        (?i)\bCLOUDFLARE_AI_GATEWAY_TOKEN["']?[ \t]*[:=][ \t]*(?:\{[ \t]*value[ \t]*=[ \t]*)?["']?([^\s"'{},]+)
+    # Ignore only the literal placeholder in the README.
+    exclude_regexes_capture: ['^\.\.\.$']
