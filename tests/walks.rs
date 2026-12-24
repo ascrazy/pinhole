@@ -431,3 +431,49 @@ async fn behind_a_proxy_the_original_device_counts() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_newest_app_is_offered() {
+    let folder = tempfile::tempdir().unwrap();
+    for (file, content) in [
+        ("osm-companion-0.1.9.apk", "old"),
+        ("osm-companion-0.1.10.apk", "the new app"),
+        ("osm-companion-0.1.11.apk.partial", ""),
+        ("notes.txt", ""),
+    ] {
+        std::fs::write(folder.path().join(file), content).unwrap();
+    }
+    let (_dir, store) = common::store().await;
+    let config = Config {
+        app_dir: Some(folder.path().to_owned()),
+        ..Config::default()
+    };
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &config)));
+    let get = async |path: &str, range: Option<&str>| {
+        let mut request = request("GET", path, "");
+        if let Some(range) = range {
+            request
+                .headers_mut()
+                .insert("range", range.parse().unwrap());
+        }
+        let response = router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        (parts, body.collect().await.unwrap().to_bytes())
+    };
+    let (_, page) = get("/app/", None).await;
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    assert_eq!(page.matches(".apk").count(), 1, "{page}");
+    assert!(page.contains("href=\"/app/files/osm-companion-0.1.10.apk\""));
+    assert!(page.contains("obtainium://add/https://localhost:8700/app/"));
+    let (parts, body) = get("/app/files/osm-companion-0.1.10.apk", None).await;
+    assert_eq!(&body[..], b"the new app");
+    assert_eq!(
+        parts.headers["content-type"],
+        "application/vnd.android.package-archive"
+    );
+    // Updaters read only the part with the version.
+    let (parts, body) = get("/app/files/osm-companion-0.1.10.apk", Some("bytes=4-6")).await;
+    assert_eq!((parts.status.as_u16(), &body[..]), (206, &b"new"[..]));
+    let (parts, _) = get("/app/files/../../data/osm-companion.db", None).await;
+    assert_eq!(parts.status, 404);
+}

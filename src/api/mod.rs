@@ -1,11 +1,13 @@
 //! HTTP routes and JSON. No SQL here.
 
+mod download;
 mod error;
 mod tickets;
 mod walks;
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
     sync::Arc,
     time::Instant,
 };
@@ -39,6 +41,7 @@ pub struct Context {
     allowed_clients: Vec<IpAddr>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
+    app_dir: Option<PathBuf>,
 }
 
 impl Context {
@@ -52,6 +55,7 @@ impl Context {
             allowed_clients: config.allowed_clients.clone(),
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
             allowed_origins: lower(&config.allowed_origins),
+            app_dir: config.app_dir.clone(),
         }
     }
 }
@@ -59,8 +63,10 @@ impl Context {
 pub type Shared = Arc<Context>;
 
 pub fn router(context: Shared) -> Router {
+    let app = context.app_dir.as_deref().map(download::routes);
     Router::new()
         .route("/healthz", get(health))
+        .merge(app.unwrap_or_default())
         .nest("/api/v1", walks::routes().merge(tickets::routes()))
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {

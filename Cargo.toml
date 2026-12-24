@@ -25,6 +25,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 thiserror = "2.0.24"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net", "fs", "sync"] }
 toml = "1.2.3"
+tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1.45"
 tracing-subscriber = "0.3.24"
 uuid = { version = "1.30", features = ["v7"] }

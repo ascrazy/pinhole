@@ -30,6 +30,8 @@ pub struct Config {
     pub overpass_url: String,
     /// Stops reading more photos after this many in 24 hours.
     pub max_readings_per_day: u32,
+    /// Holds versions of the phone app, which are then offered under `/app/`.
+    pub app_dir: Option<PathBuf>,
     /// Web origins that may call the API, for example `https://example.org`.
     pub allowed_origins: Vec<String>,
 }
@@ -42,6 +44,7 @@ impl Default for Config {
             allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
+            app_dir: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),

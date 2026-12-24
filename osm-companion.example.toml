@@ -30,5 +30,9 @@ overpass_url = "https://overpass-api.de/api/interpreter"
 # A safety net against endless requests. One reading costs about $0.001.
 max_readings_per_day = 300
 
+# Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
+# versions into ~/.local/share/osm-companion/app.
+# app_dir = "/home/me/.local/share/osm-companion/app"
+
 # Web pages that may call the API. The mobile app does not need this.
 # allowed_origins = ["https://example.org"]
