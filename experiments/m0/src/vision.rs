@@ -84,7 +84,7 @@ pub async fn run(
     } else {
         let account = required("CLOUDFLARE_ACCOUNT_ID")?;
         let id = required("CLOUDFLARE_GATEWAY_ID")?;
-        Some(gateway(&account, &id, &required("CLOUDFLARE_API_TOKEN")?).build()?)
+        Some(gateway(&account, &id, &required("CLOUDFLARE_AI_GATEWAY_TOKEN")?).build()?)
     };
     let (mut succeeded, mut cost) = (0, 0.0);
     for photo in photos {

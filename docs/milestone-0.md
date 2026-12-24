@@ -41,7 +41,7 @@ cargo run -- hours
 
 `compare_hours.js` repeats the comparison with opening_hours.js; its header has the commands.
 
-**Model.** Set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN`. Start with the made-up sign, which contains nothing private:
+**Model.** Put the Cloudflare settings in `mise.local.toml`; see the [README](../README.md#secrets). Start with the made-up sign, which contains nothing private:
 
 ```sh
 cargo run -- vision fixtures/sign-rotated-gps.jpg --out ~/osm-companion-m0/results

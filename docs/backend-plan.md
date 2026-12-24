@@ -740,7 +740,7 @@ Develop against `https://master.apis.dev.openstreetmap.org`, which has separate 
 
 ### Configuration
 
-A TOML file for `data_dir`, `bind`, `allowed_hosts`, `contact`, `default_region`, Overpass URL, vision base URL, gateway ID, model, effort and daily limit. `contact` and `default_region` are required. The Cloudflare token comes from `CLOUDFLARE_API_TOKEN`, never the file. Without it, the service starts and everything except extraction works.
+A TOML file for `data_dir`, `bind`, `allowed_hosts`, `contact`, `default_region`, Overpass URL, vision base URL, gateway ID, model, effort and daily limit. `contact` and `default_region` are required. The gateway token comes from `CLOUDFLARE_AI_GATEWAY_TOKEN`, never the file. Do not name it `CLOUDFLARE_API_TOKEN`: the Cloudflare CLI would use it instead of its own login. Without it, the service starts and everything except extraction works.
 
 Commands: `serve`, `backup <dir>`, `check` (integrity and foreign keys), and `eval` (Milestone 6). Run it as a systemd service with its own user, `Restart=on-failure`, and a data directory with mode 0700.
 

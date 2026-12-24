@@ -15,3 +15,16 @@ mise trust && mise install
 Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Without shell activation, prefix commands with `mise exec --`.
 
 To change a version, edit `mise.toml`, run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
+
+## Secrets
+
+Put them in `mise.local.toml`, which git ignores. mise loads them inside this folder.
+
+```toml
+[env]
+CLOUDFLARE_ACCOUNT_ID = "..."
+CLOUDFLARE_GATEWAY_ID = "osm-companion"
+CLOUDFLARE_AI_GATEWAY_TOKEN = { value = "...", redact = true }
+```
+
+The token needs only the *Individual AI Gateway Run* permission. Don't name it `CLOUDFLARE_API_TOKEN`: the Cloudflare CLI would use it instead of its own login.
