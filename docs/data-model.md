@@ -186,5 +186,5 @@ Added when sending is built: `changesets`, several per walk if some photos are f
 
 ## Open questions
 
-- Can the app's model reliably say where on the photo a fact is? If not, `x`, `y`, `w` and `h` stay empty and the screen shows quotes without numbers. The AI test should answer this.
-- Is the photo's capture day available after upload? The phone test should answer this.
+- ~~Can a model say where on the photo a fact is?~~ Yes. In the [comparison](../experiments/vision/README.md), the opening hours box was right in 140 of 142 readings.
+- Is the photo's capture day available? Yes in the [phone test](../experiments/phone/README.md) on an emulator; still to check on the real phone.

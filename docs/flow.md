@@ -66,7 +66,7 @@ Rules for every fact:
 
 ## What the first photos showed
 
-15 photos from one evening, read by Claude in the planning chat and compared with OSM. The app's own model has not been tested on them. The matches are likely but unconfirmed: the copies had no location data.
+15 photos from one evening, read by Claude in the planning chat and compared with OSM. Several cheaper models then read them too, with good results ([comparison](../experiments/vision/README.md)). The matches are likely but unconfirmed: the copies had no location data.
 
 | Result | Photos |
 | --- | --- |
@@ -96,4 +96,4 @@ Storage, backups, the job queue and the opening-hours checks still fit.
 
 - Is one upload always one walk, or are photos from different days split automatically?
 - Which extras are worth offering first?
-- Do original phone photos keep their location when they reach the app?
+- Does the mapper's phone save a location in its photos? Android's own photo picker removes it, so the app needs its own photo grid ([test](../experiments/phone/README.md)).

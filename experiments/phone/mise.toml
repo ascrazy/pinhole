@@ -1,0 +1,8 @@
+# Android tools for this experiment only. Rust comes from the repository's mise.toml.
+[tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+kotlin = "2.5.0"
+android-sdk = "24.0"
+
+[settings]
+lockfile = false

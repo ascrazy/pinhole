@@ -1,0 +1,22 @@
+[package]
+name = "phone-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Throwaway test: which ways of adding photos keep their location on Android?"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kamadak-exif = "0.6"
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
