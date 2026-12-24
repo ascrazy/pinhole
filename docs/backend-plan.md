@@ -897,7 +897,7 @@ None of these blocks Milestone 1. Each has a default if left unanswered.
 
 | Question | Default | Needed by |
 | --- | --- | --- |
-| Which phone, and does it produce HEIC? | JPEG, PNG and WebP only. If HEIC is needed, prefer conversion in the client that keeps EXIF; otherwise add `libheif` | Milestone 1 |
+| ~~Which phone, and does it produce HEIC?~~ | Answered: a Pixel 10, which produces JPEG. JPEG, PNG and WebP are enough | Done |
 | Where will the service run, and where do backups go? | Always-on Linux machine at home, reached by Tailscale; restic to a second machine | Milestone 1 for backups, 5 for access |
 | Which country's phone format applies? | None; `default_region` must be set | Milestone 4 |
 | Is sending storefront photos to Cloudflare and the model's host acceptable? | Yes, resized, without metadata, with zero retention and no payload logs | Milestone 3 |

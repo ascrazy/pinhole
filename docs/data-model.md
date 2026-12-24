@@ -187,4 +187,4 @@ Added when sending is built: `changesets`, several per walk if some photos are f
 ## Open questions
 
 - ~~Can a model say where on the photo a fact is?~~ Yes. In the [comparison](../experiments/vision/README.md), the opening hours box was right in 140 of 142 readings.
-- Is the photo's capture day available? Yes in the [phone test](../experiments/phone/README.md) on an emulator; still to check on the real phone.
+- ~~Is the photo's capture day available?~~ Yes. Photos from the mapper's phone keep their time and time zone ([test](../experiments/phone/README.md)).

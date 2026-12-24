@@ -20,15 +20,15 @@ Installing the SDK means accepting Google's licence. The build prints warnings a
 
 ## Result, 2026-12-24
 
-On an emulator with Android 16, using a made-up photo that has a location:
+| Way | Pixel 10, 3 real photos | Emulator, Android 16, made-up photo |
+| --- | --- | --- |
+| 1. Android's standard picker, which Rune uses | Location blanked out | Blanked out |
+| 2. The same picker, asking for the location | **Kept** | Blanked out; this version ignores the request |
+| 3. Reading the gallery directly, with photo and photo location access | Kept | Kept |
+| 4. Shared to the app | Not tested | Kept, but shared from a test command |
 
-| Way | Location |
-| --- | --- |
-| 1. Android's standard picker, which Rune uses | Blanked out |
-| 2. The same picker, asking for the location | Blanked out; this Android version ignores the request |
-| 3. Reading the gallery directly, with photo and photo location access | Kept |
-| 4. Shared to the app | Kept, but shared from a test command and not from a real gallery app |
+The Pixel's photos are JPEG, 2 to 3 MB, and have the capture time with its time zone.
 
-So the app needs its own photo grid with photo access. `android/src/PhotoActivity.kt` shows that this fits into Rune without changing Rune.
+So the app can use the standard picker with one extra option, and needs no photo grid of its own. `android/src/PhotoActivity.kt` adds that option without changing Rune. On older Android versions, which ignore it, reading the gallery directly is the fallback.
 
-Still to check on the real phone: whether the camera saves a location, the photo format, and sharing from the real gallery app.
+Still open: whether way 2 also works before the app has any photo access, because the order of the taps on the phone is not known, and sharing from the real gallery app.
