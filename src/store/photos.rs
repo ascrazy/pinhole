@@ -127,6 +127,19 @@ pub async fn ids_of_ticket(
         .await
 }
 
+/// Photos of a ticket that no model has read yet.
+pub async fn unread(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT photo_id FROM ticket_photos tp WHERE ticket_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM readings
+                           WHERE photo_id = tp.photo_id AND status = 'succeeded')
+         ORDER BY position",
+    )
+    .bind(ticket_id)
+    .fetch_all(db)
+    .await
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Thumbnail,

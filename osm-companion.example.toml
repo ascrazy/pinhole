@@ -14,5 +14,13 @@ bind = "127.0.0.1:8700"
 # Names or addresses under which clients reach this service, besides localhost. Without port.
 # allowed_hosts = ["100.64.0.1", "my-server.example.ts.net"]
 
+# Reads the photos, through Cloudflare AI Gateway. The environment must have
+# CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID and CLOUDFLARE_AI_GATEWAY_TOKEN.
+# "anthropic/claude-haiku-5.5" also works.
+vision_model = "meta/muse-ember-1.1"
+
+# A safety net against endless requests. One reading costs about $0.001.
+max_readings_per_day = 300
+
 # Web pages that may call the API. The mobile app does not need this.
 # allowed_origins = ["https://example.org"]

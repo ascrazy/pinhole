@@ -20,6 +20,43 @@ text_enum!(
     }
 );
 
+text_enum!(
+    /// How far the photos of a ticket have been read.
+    ReadingState {
+        Waiting = "waiting",
+        Reading = "reading",
+        Done = "done",
+        Failed = "failed",
+    }
+);
+
+text_enum!(
+    /// Whose fact it is. Doors also show numbers of security companies and the like.
+    Owner {
+        Business = "business",
+        SomeoneElse = "someone_else",
+        Unsure = "unsure",
+    }
+);
+
+text_enum!(
+    /// A day on a sign, in the order of a week.
+    #[derive(PartialOrd, Ord)]
+    Day {
+        Mo = "Mo",
+        Tu = "Tu",
+        We = "We",
+        Th = "Th",
+        Fr = "Fr",
+        Sa = "Sa",
+        Su = "Su",
+        /// The few Sundays a year on which Polish shops may open.
+        TradingSu = "TradingSu",
+        /// Public holidays.
+        Ph = "PH",
+    }
+);
+
 /// `PUT /walks/{id}`. The phone chooses the ID, a UUID, so a walk can start offline.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +107,57 @@ pub struct Ticket {
     pub revision: i64,
     pub location: Option<Location>,
     pub photos: Vec<Photo>,
+    pub reading: ReadingState,
+    /// Why reading failed or has to wait, for people.
+    pub problem: Option<String>,
+    /// What the photos show. Empty until they are read.
+    pub facts: Vec<Fact>,
+}
+
+/// Something a photo shows, as the vision model read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fact {
+    pub id: String,
+    pub photo_id: String,
+    /// `name`, `category`, `hours`, `phone`, `website`, `email`, `wifi`, `payment`, `dogs`,
+    /// `parcels`, `appointment`, `accessibility`, `notice` or `other`.
+    pub kind: String,
+    /// What it says. For hours that do not fit `hours`, the text on the sign.
+    pub text: Option<String>,
+    pub hours: Option<Vec<HoursRule>>,
+    /// Exactly as written on the sign.
+    pub quote: Option<String>,
+    pub owner: Owner,
+    /// False if the model was not sure what it read.
+    pub certain: bool,
+    /// True for dated notices such as holiday hours.
+    pub temporary: bool,
+    /// Where it is on the photo, if known.
+    pub area: Option<Area>,
+}
+
+/// Days that share the same opening hours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoursRule {
+    pub days: Vec<Day>,
+    pub closed: bool,
+    pub intervals: Vec<Interval>,
+}
+
+/// Times as `HH:MM`. A closing time before the opening time is on the next day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interval {
+    pub open: String,
+    pub close: String,
+}
+
+/// A part of a photo. The full width and height are 1, and the origin is at the top left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

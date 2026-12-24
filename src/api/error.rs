@@ -87,6 +87,9 @@ impl From<app::Error> for Problem {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_value", detail)
             }
             app::Error::HasApprovals => Self::new(StatusCode::CONFLICT, "has_approvals", detail),
+            app::Error::NothingToRetry => {
+                Self::new(StatusCode::CONFLICT, "nothing_to_retry", detail)
+            }
             app::Error::Database(error) => error.into(),
         }
     }

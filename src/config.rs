@@ -21,6 +21,10 @@ pub struct Config {
     pub allowed_clients: Vec<IpAddr>,
     /// Host names clients may use, besides localhost. Without port.
     pub allowed_hosts: Vec<String>,
+    /// Reads the photos, through Cloudflare AI Gateway.
+    pub vision_model: String,
+    /// Stops reading more photos after this many in 24 hours.
+    pub max_readings_per_day: u32,
     /// Web origins that may call the API, for example `https://example.org`.
     pub allowed_origins: Vec<String>,
 }
@@ -33,6 +37,8 @@ impl Default for Config {
             allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
+            vision_model: "meta/muse-ember-1.1".into(),
+            max_readings_per_day: 300,
         }
     }
 }
@@ -66,6 +72,8 @@ mod tests {
         let defaults = Config::default();
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
+        assert_eq!(example.vision_model, defaults.vision_model);
+        assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
         assert!(defaults.bind.ip().is_loopback());
     }
 

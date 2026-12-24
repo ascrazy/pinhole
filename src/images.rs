@@ -4,13 +4,20 @@ use std::io::Cursor;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use exif::{Exif, In, Rational, Tag, Value};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::jpeg::JpegEncoder,
+    imageops::FilterType,
+};
 use sha2::{Digest, Sha256};
 
 use crate::store::photos::{MimeType, NewPhoto};
 
 const THUMBNAIL_EDGE: u32 = 512;
 const MAX_PIXELS: u64 = 64_000_000;
+/// Enough for the phone's screen, also when zoomed in on a sign.
+const LARGE_EDGE: u32 = 2000;
+/// Larger images did not improve the readings in experiments/vision.
+const MODEL_EDGE: u32 = 3000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
@@ -42,10 +49,7 @@ pub fn prepare(bytes: Vec<u8>, original_filename: Option<String>) -> Result<NewP
     picture.apply_orientation(orientation);
     let metadata = metadata(&bytes);
     Ok(NewPhoto {
-        sha256: Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        sha256: hash(&bytes),
         mime_type,
         width: picture.width().into(),
         height: picture.height().into(),
@@ -57,21 +61,68 @@ pub fn prepare(bytes: Vec<u8>, original_filename: Option<String>) -> Result<NewP
             .map(|time| time.to_string().replace(' ', "T")),
         captured_offset: metadata.captured_offset,
         captured_at: metadata.captured_at.map(|time| time.timestamp_millis()),
-        thumbnail: thumbnail(&picture)?,
+        thumbnail: small_jpeg(&picture, THUMBNAIL_EDGE, 80)?,
         original: bytes,
     })
 }
 
 /// A new JPEG, so it carries none of the original's metadata.
-fn thumbnail(picture: &DynamicImage) -> Result<Vec<u8>, ImageError> {
-    let small = if picture.width().max(picture.height()) > THUMBNAIL_EDGE {
-        picture.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE).to_rgb8()
-    } else {
+fn small_jpeg(picture: &DynamicImage, edge: u32, quality: u8) -> Result<Vec<u8>, ImageError> {
+    let small = if picture.width().max(picture.height()) <= edge {
         picture.to_rgb8()
+    } else if edge <= THUMBNAIL_EDGE {
+        picture.thumbnail(edge, edge).to_rgb8()
+    } else {
+        // Slower, and keeps small letters readable.
+        picture.resize(edge, edge, FilterType::CatmullRom).to_rgb8()
     };
     let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&small)?;
+    JpegEncoder::new_with_quality(&mut jpeg, quality).encode_image(&small)?;
     Ok(jpeg)
+}
+
+/// Decodes a stored original, upright.
+fn upright(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| ImageError::Unsupported)?
+        .into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(orientation);
+    Ok(picture)
+}
+
+/// A copy for looking at closely on the phone.
+pub fn large(original: &[u8]) -> Result<Vec<u8>, ImageError> {
+    small_jpeg(&upright(original)?, LARGE_EDGE, 85)
+}
+
+/// The image that is sent to the vision model: upright, and without location or other metadata.
+pub struct ModelImage {
+    pub jpeg: Vec<u8>,
+    pub sha256: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn for_model(original: &[u8]) -> Result<ModelImage, ImageError> {
+    let jpeg = small_jpeg(&upright(original)?, MODEL_EDGE, 90)?;
+    let (width, height) =
+        ImageReader::with_format(Cursor::new(&jpeg), ImageFormat::Jpeg).into_dimensions()?;
+    Ok(ModelImage {
+        sha256: hash(&jpeg),
+        jpeg,
+        width,
+        height,
+    })
+}
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -179,6 +230,17 @@ mod tests {
         assert_eq!(small.width().max(small.height()), THUMBNAIL_EDGE);
         assert_eq!(small.width() > small.height(), photo.width > photo.height);
         assert_eq!(metadata(&photo.thumbnail), Metadata::default());
+    }
+
+    #[test]
+    fn the_model_gets_an_upright_image_without_metadata() {
+        let photo = prepare(SIGN.to_vec(), None).unwrap();
+        let sent = for_model(SIGN).unwrap();
+        assert_eq!(metadata(&sent.jpeg), Metadata::default());
+        assert_eq!(sent.width > sent.height, photo.width > photo.height);
+        assert!(sent.width.max(sent.height) <= MODEL_EDGE);
+        assert_eq!(sent.sha256.len(), 64);
+        assert_eq!(metadata(&large(SIGN).unwrap()), Metadata::default());
     }
 
     #[test]

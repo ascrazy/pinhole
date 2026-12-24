@@ -4,4 +4,6 @@ pub mod api;
 pub mod app;
 pub mod config;
 pub mod images;
+pub mod reader;
 pub mod store;
+pub mod vision;

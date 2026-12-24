@@ -85,7 +85,7 @@ impl Api {
             allowed_origins: vec!["https://app.example".into()],
             ..Config::default()
         };
-        let context = Arc::new(Context::new(store, &config));
+        let context = Arc::new(Context::new(Arc::new(store), &config));
         Self {
             _dir: dir,
             router: api::router(context.clone()),

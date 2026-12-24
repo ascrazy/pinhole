@@ -44,7 +44,7 @@ fn serve(listener: TcpListener, folder: &Path) -> tokio::runtime::Runtime {
         .build()
         .unwrap();
     let store = runtime.block_on(Store::open(folder)).unwrap();
-    let router = api::router(Arc::new(Context::new(store, &Config::default())));
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &Config::default())));
     listener.set_nonblocking(true).unwrap();
     runtime.spawn(async move {
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();

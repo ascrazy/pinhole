@@ -5,8 +5,9 @@ use uuid::Uuid;
 
 use crate::store::{
     Store,
+    jobs::{self, JobKind},
     photos::{self, NewPhoto},
-    tickets::{self, Actor, JobKind},
+    tickets::{self, Actor},
     walks,
 };
 
@@ -20,6 +21,8 @@ pub enum Error {
     RevisionConflict { expected: i64, current: i64 },
     #[error("the ticket has approvals, so it is kept")]
     HasApprovals,
+    #[error("nothing has failed that could be tried again")]
+    NothingToRetry,
     #[error("{0}")]
     InvalidValue(&'static str),
     #[error("database error")]
@@ -33,7 +36,7 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
@@ -103,7 +106,7 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
         now,
     )
     .await?;
-    tickets::enqueue(
+    jobs::enqueue(
         &mut tx,
         &new_id(),
         &ticket_id,
@@ -146,6 +149,20 @@ pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> R
     let photo_ids = photos::ids_of_ticket(&mut tx, id).await?;
     tickets::delete(&mut tx, id).await?;
     photos::delete_unused(&mut tx, &photo_ids).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Queues a ticket's failed work again.
+pub async fn retry(store: &Store, id: &str, now: i64) -> Result<()> {
+    let mut tx = store.write().await?;
+    let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
+    let kind = jobs::failed_kind(&mut tx, id)
+        .await?
+        .ok_or(Error::NothingToRetry)?;
+    jobs::enqueue(&mut tx, &new_id(), id, kind, &json!({}), now).await?;
+    tickets::set_state(&mut tx, id, ticket.state, now).await?;
+    tickets::add_event(&mut tx, id, Actor::User, "retry", &json!({}), now).await?;
     tx.commit().await?;
     Ok(())
 }

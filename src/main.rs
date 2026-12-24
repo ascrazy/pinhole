@@ -3,11 +3,13 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Du
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use osm_companion::{
-    api,
+    api, app,
     config::Config,
-    store::{Store, backup, database_path},
+    reader::{self, Reader},
+    store::{Store, backup, database_path, jobs},
+    vision::Vision,
 };
-use tokio::{net::TcpListener, signal::unix::SignalKind, sync::Notify};
+use tokio::{net::TcpListener, signal::unix::SignalKind, sync::Notify, task::JoinSet};
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
@@ -73,8 +75,9 @@ async fn main() -> anyhow::Result<ExitCode> {
 }
 
 async fn serve(config: &Config) -> anyhow::Result<()> {
-    let store = Store::open(&config.data_dir).await?;
-    let context = Arc::new(api::Context::new(store, config));
+    let store = Arc::new(Store::open(&config.data_dir).await?);
+    let context = Arc::new(api::Context::new(Arc::clone(&store), config));
+    let mut reading = start_reader(&store, &context, config).await?;
     let listener = TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
@@ -104,10 +107,41 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
             tracing::warn!("some requests did not finish in time");
         }
     }
-    if let Some(context) = Arc::into_inner(context) {
-        context.store.close().await;
+    // A photo that is being read now will be read again after the next start.
+    reading.shutdown().await;
+    drop(context);
+    if let Some(store) = Arc::into_inner(store) {
+        store.close().await;
     }
     Ok(())
+}
+
+async fn start_reader(
+    store: &Arc<Store>,
+    context: &api::Context,
+    config: &Config,
+) -> anyhow::Result<JoinSet<()>> {
+    let mut tx = store.write().await?;
+    let interrupted = jobs::recover(&mut tx, app::now()).await?;
+    tx.commit().await?;
+    if interrupted > 0 {
+        tracing::info!(interrupted, "work that was cut off starts over");
+    }
+    let mut tasks = JoinSet::new();
+    match Vision::from_env(&config.vision_model)? {
+        Some(vision) => {
+            let reader = Reader {
+                store: Arc::clone(store),
+                vision,
+                wake: Arc::clone(&context.wake),
+                max_per_day: config.max_readings_per_day,
+                pauses: reader::pauses(),
+            };
+            tasks.spawn(reader.run());
+        }
+        None => tracing::warn!("photos will not be read: the Cloudflare settings are missing"),
+    }
+    Ok(tasks)
 }
 
 async fn stop_signal() {

@@ -1,7 +1,9 @@
 //! SQLite storage: opening, migrations and transactions. It does not decide workflow.
 
 pub mod backup;
+pub mod jobs;
 pub mod photos;
+pub mod readings;
 pub mod tickets;
 pub mod walks;
 
@@ -200,7 +202,7 @@ macro_rules! sql_text {
 
 sql_text!(
     tickets::LocationSource,
-    tickets::JobKind,
+    jobs::JobKind,
     tickets::Actor,
     photos::MimeType,
 );

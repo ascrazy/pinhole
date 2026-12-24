@@ -21,8 +21,9 @@ use super::{
 use crate::{
     app, images,
     store::{
+        jobs,
         photos::{self, Size},
-        tickets, walks,
+        readings, tickets, walks,
     },
 };
 
@@ -37,7 +38,9 @@ pub fn routes() -> Router<Shared> {
             post(add_photo).layer(DefaultBodyLimit::max(MAX_PHOTO_BYTES)),
         )
         .route("/tickets/{id}", delete(delete_ticket))
+        .route("/tickets/{id}/retry", post(retry))
         .route("/photos/{id}/thumbnail", get(thumbnail))
+        .route("/photos/{id}/large", get(large))
         .route("/photos/{id}/original", get(original))
 }
 
@@ -92,6 +95,15 @@ async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Pr
                 captured_offset: photo.captured_offset,
             });
     }
+    let mut progress: HashMap<_, _> = jobs::readings_of_walk(&mut tx, id)
+        .await?
+        .into_iter()
+        .map(|reading| (reading.ticket_id.clone(), reading))
+        .collect();
+    let mut facts = HashMap::<String, Vec<json::Fact>>::new();
+    for (ticket_id, fact) in readings::facts_of_walk(&mut tx, id).await? {
+        facts.entry(ticket_id).or_default().push(fact);
+    }
     let tickets = tickets::of_walk(&mut tx, id)
         .await?
         .into_iter()
@@ -101,6 +113,14 @@ async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Pr
                 .lat
                 .zip(ticket.lon)
                 .map(|(lat, lon)| json::Location { lat, lon }),
+            reading: progress
+                .get(&ticket.id)
+                .map_or(json::ReadingState::Waiting, jobs::Reading::state),
+            problem: progress
+                .remove(&ticket.id)
+                .and_then(|reading| reading.error_code)
+                .map(|code| explain(&code).to_owned()),
+            facts: facts.remove(&ticket.id).unwrap_or_default(),
             id: ticket.id,
             state: ticket.state,
             revision: ticket.revision,
@@ -110,6 +130,19 @@ async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Pr
         walk: view(walk)?,
         tickets,
     }))
+}
+
+/// Why a photo was not read, in words for the mapper.
+fn explain(code: &str) -> &'static str {
+    match code {
+        "unavailable" => "The AI service did not answer.",
+        "limit" => "The AI service has reached a limit.",
+        "not_allowed" => "The AI service refused access, or the budget is used up.",
+        "too_long" | "bad_answer" => "The AI gave an unusable answer.",
+        "refused" => "The AI refused to read this photo.",
+        "photo_purged" => "The photo was deleted.",
+        _ => "Something went wrong; see the service log.",
+    }
 }
 
 #[derive(Deserialize)]
@@ -132,6 +165,7 @@ async fn add_photo(
         .await
         .map_err(|error| Problem::internal(&error))??;
     let added = app::add_photo(&context.store, &walk_id, &photo, app::now()).await?;
+    context.wake.notify_waiters();
     let status = if added.duplicate {
         StatusCode::OK
     } else {
@@ -156,20 +190,39 @@ async fn original(context: State<Shared>, id: Path<String>) -> Result<Response, 
     image(context, id, Size::Original).await
 }
 
+/// Made when asked for. The phone keeps its copy.
+async fn large(State(context): State<Shared>, Path(id): Path<String>) -> Result<Response, Problem> {
+    let original = load(&context, &id, Size::Original).await?.1;
+    let _turn = context.images.acquire().await;
+    let bytes = tokio::task::spawn_blocking(move || images::large(&original))
+        .await
+        .map_err(|error| Problem::internal(&error))??;
+    Ok(serve("image/jpeg", bytes))
+}
+
 async fn image(
     State(context): State<Shared>,
     Path(id): Path<String>,
     size: Size,
 ) -> Result<Response, Problem> {
+    let (mime_type, bytes) = load(&context, &id, size).await?;
+    Ok(serve(mime_type, bytes))
+}
+
+async fn load(context: &Shared, id: &str, size: Size) -> Result<(&'static str, Vec<u8>), Problem> {
     let mut tx = context.store.read().await?;
-    let image = photos::image(&mut tx, &id, size)
+    let image = photos::image(&mut tx, id, size)
         .await?
         .ok_or_else(|| Problem::not_found("no such photo"))?;
     let bytes = image
         .bytes
         .ok_or_else(|| Problem::new(StatusCode::GONE, "photo_purged", "the image was deleted"))?;
+    Ok((image.mime_type.as_str(), bytes))
+}
+
+fn serve(mime_type: &'static str, bytes: Vec<u8>) -> Response {
     let headers = [
-        (header::CONTENT_TYPE, image.mime_type.as_str()),
+        (header::CONTENT_TYPE, mime_type),
         // A photo never changes, so clients can keep it.
         (
             header::CACHE_CONTROL,
@@ -178,7 +231,16 @@ async fn image(
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ]
     .map(|(name, value)| (name, HeaderValue::from_static(value)));
-    Ok((headers, bytes).into_response())
+    (headers, bytes).into_response()
+}
+
+async fn retry(
+    State(context): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Problem> {
+    app::retry(&context.store, &id, app::now()).await?;
+    context.wake.notify_waiters();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

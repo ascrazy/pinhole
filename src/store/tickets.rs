@@ -1,7 +1,6 @@
 //! Tickets, their jobs and their history.
 
 use osm_companion_api::{TicketState, text_enum};
-use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, SqliteConnection};
 
@@ -13,13 +12,6 @@ text_enum!(LocationSource {
 text_enum!(Actor {
     User = "user",
     Worker = "worker",
-});
-
-text_enum!(JobKind {
-    /// Read the ticket's photos with the vision model.
-    ReadPhotos = "read_photos",
-    FindPlace = "find_place",
-    FetchObject = "fetch_object",
 });
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
@@ -120,22 +112,18 @@ pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn enqueue(
+/// Moves a ticket on after its photos were read, and marks it as changed.
+pub async fn set_state(
     db: &mut SqliteConnection,
     id: &str,
-    ticket_id: &str,
-    kind: JobKind,
-    input: &Value,
+    state: TicketState,
     now: i64,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after, created_at)
-         SELECT ?1, id, ?3, generation, ?4, 'queued', ?5, ?5 FROM tickets WHERE id = ?2",
+        "UPDATE tickets SET state = ?2, revision = revision + 1, updated_at = ?3 WHERE id = ?1",
     )
     .bind(id)
-    .bind(ticket_id)
-    .bind(kind)
-    .bind(input.to_string())
+    .bind(state.as_str())
     .bind(now)
     .execute(db)
     .await?;
@@ -162,23 +150,4 @@ pub async fn add_event(
     .execute(db)
     .await?;
     Ok(())
-}
-
-#[derive(Debug, Clone, FromRow, Serialize)]
-pub struct QueueStatus {
-    pub queued: i64,
-    pub running: i64,
-    #[serde(skip)]
-    pub oldest_due_at: Option<i64>,
-}
-
-pub async fn queue_status(db: &mut SqliteConnection) -> sqlx::Result<QueueStatus> {
-    sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE status = 'queued') AS queued,
-                count(*) FILTER (WHERE status = 'running') AS running,
-                min(run_after) FILTER (WHERE status = 'queued') AS oldest_due_at
-         FROM jobs WHERE status IN ('queued', 'running')",
-    )
-    .fetch_one(db)
-    .await
 }

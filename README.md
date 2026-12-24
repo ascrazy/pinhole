@@ -10,7 +10,7 @@ Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap
 | `deploy/` | systemd service for the backend |
 | `experiments/` | Throwaway tests, with their results |
 
-So far, the app can collect photos into walks. It does not read them yet.
+So far, the app collects photos into walks, and the backend reads them with an AI model. Finding the places in OpenStreetMap comes next.
 
 ## Setup
 
@@ -40,9 +40,10 @@ cd phone && cargo test                  # includes the app against a real backen
 The backend has no login. Instead it only accepts devices listed in `allowed_clients`, by their Tailscale address.
 
 1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` as a full path, `bind` and `allowed_hosts` to this computer's Tailscale address, and `allowed_clients` to the phone's.
-2. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
-3. Put the backend's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "http://100.64.0.1:8700"`.
-4. Build the app and copy the APK to the phone:
+2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/osm-companion/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
+3. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
+4. Put the backend's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "http://100.64.0.1:8700"`.
+5. Build the app and copy the APK to the phone:
 
 ```sh
 cd phone && mise trust && mise install

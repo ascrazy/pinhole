@@ -18,19 +18,21 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::{
     config::Config,
     store::{
         Store, backup,
-        tickets::{QueueStatus, queue_status},
+        jobs::{self, QueueStatus},
     },
 };
 use error::Problem;
 
 pub struct Context {
-    pub store: Store,
+    pub store: Arc<Store>,
+    /// Tells the reader about new jobs.
+    pub wake: Arc<Notify>,
     /// Held while a photo is decoded.
     images: Semaphore,
     allowed_clients: Vec<IpAddr>,
@@ -39,11 +41,12 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(store: Store, config: &Config) -> Self {
+    pub fn new(store: Arc<Store>, config: &Config) -> Self {
         let local = ["localhost", "127.0.0.1", "[::1]"].map(str::to_owned);
         let lower = |names: &[String]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
         Self {
             store,
+            wake: Arc::default(),
             images: Semaphore::new(1),
             allowed_clients: config.allowed_clients.clone(),
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
@@ -152,7 +155,7 @@ struct Health {
 
 async fn health(State(context): State<Shared>) -> Result<Json<Health>, Problem> {
     let mut tx = context.store.read().await?;
-    let jobs = queue_status(&mut tx).await?;
+    let jobs = jobs::status(&mut tx).await?;
     let disk = rustix::fs::statvfs(context.store.dir()).ok();
     Ok(Json(Health {
         status: "ok",
