@@ -680,7 +680,7 @@ A `temporary` or `closure` notice is shown as a note and never becomes a tag. If
 
 ### Identity check
 
-Compare the normalized sign name with the object's `name`, `brand`, `operator`, `alt_name` and `old_name`.
+Take the sign name from the observation's `supporting_text`, because the name sent as context can influence the capitals in `value`. Compare it, normalized, with the object's `name`, `brand`, `operator`, `alt_name` and `old_name`.
 
 - Any match, shared distinctive word, or missing sign name: `ok`.
 - No overlap, or the model says the subject is not visible: `mismatch`.

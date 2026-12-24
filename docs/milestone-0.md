@@ -8,8 +8,8 @@ Experiments for [Milestone 0 of the backend plan](backend-plan.md#0-check-the-as
 | Real phone photos | Waiting for photos |
 | HEIC decision | Waiting for photos |
 | Nearby search at five places | Tool works at one test location; waiting for places |
-| Model through Cloudflare | Request checked offline; waiting for a gateway and token |
-| No photos in gateway logs | Waiting for the first live request |
+| Model through Cloudflare | Works with the made-up sign; waiting for real photos |
+| No photos in gateway logs | Waiting for a look at the dashboard |
 
 ## Run it
 
@@ -86,7 +86,26 @@ Checked with the SDK's mock client; nothing was sent.
 
 - `anthropic` 0.5.0 supports a gateway address and bearer token. It calls Cloudflare's documented `/ai/v1/messages` address with the schema, effort and logging headers.
 - The image sent is upright and contains no EXIF.
-- Not yet known: whether Cloudflare accepts the SDK's API version and structured output.
+
+### First live request, 2026-12-24
+
+The made-up sign went through the `osm-companion` gateway to Claude Haiku 5.5, using the SDK unchanged.
+
+- Cloudflare accepted the image, the SDK's API version and the structured output. No Reqwest fallback is needed.
+- Name, phone, website and hours were all correct: `Mo-Fr 09:00-17:30; Sa 10:00-16:00`. The December closure was reported as a notice, not as hours.
+- It used 4,852 input and 891 output tokens and took 11 seconds, for about $0.001. The plan assumed 7,500 and 1,500 tokens. This image was smaller than a phone photo will be.
+- The gateway-only token was enough.
+
+The same sign was then sent with different name hints, to see whether the model repeats the hint instead of reading:
+
+| Hint | Name returned | Subject visible |
+| --- | --- | --- |
+| Bakkerij Voorbeeld | Bakkerij Voorbeeld | Yes |
+| None | BAKKERIJ VOORBEELD | Yes |
+| Fietsenwinkel De Trapper | BAKKERIJ VOORBEELD | **No** |
+| Bakkerij Voorbeeldt & Zonen | Bakkerij Voorbeeld | **Unsure** |
+
+It never returned a name that was not on the sign, and it noticed the wrong business. The hint did change the capitals, so the plan now takes the name from `supporting_text`. Phone, website and hours were the same in all four runs. One run marked the clear hours as ambiguous, so expect some needless warnings. This is one clean, made-up sign; real photos will be harder.
 
 ## Data
 
