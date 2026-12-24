@@ -17,6 +17,8 @@ pub struct Config {
     /// Holds the database. Created if missing.
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
+    /// Addresses of the devices that may connect, besides this machine.
+    pub allowed_clients: Vec<IpAddr>,
     /// Host names clients may use, besides localhost. Without port.
     pub allowed_hosts: Vec<String>,
     /// Web origins that may call the API, for example `https://example.org`.
@@ -28,6 +30,7 @@ impl Default for Config {
         Self {
             data_dir: "data".into(),
             bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700),
+            allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
         }

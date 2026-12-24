@@ -1,4 +1,4 @@
-use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
@@ -78,8 +78,8 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
-    if !config.bind.ip().is_loopback() {
-        tracing::warn!("anyone who can reach this address can see and change everything");
+    if !config.bind.ip().is_loopback() && config.allowed_clients.is_empty() {
+        tracing::warn!("no other device can connect until allowed_clients lists it");
     }
     tracing::info!(address = %listener.local_addr()?, "listening");
 
@@ -92,9 +92,12 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
             stopping.notify_one();
         }
     };
-    let server = axum::serve(listener, api::router(Arc::clone(&context)))
-        .with_graceful_shutdown(signal)
-        .into_future();
+    let server = axum::serve(
+        listener,
+        api::router(Arc::clone(&context)).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(signal)
+    .into_future();
     tokio::select! {
         result = server => result?,
         () = async { stopping.notified().await; tokio::time::sleep(SHUTDOWN).await } => {

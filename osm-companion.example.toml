@@ -7,8 +7,12 @@ data_dir = "data"
 # address such as Tailscale's. Never expose it to the internet.
 bind = "127.0.0.1:8700"
 
-# Host names clients may use, besides localhost. Without port.
-# allowed_hosts = ["my-server.example.ts.net"]
+# Devices that may connect, besides this machine: the phone's Tailscale address.
+# Everyone else on the network is refused.
+# allowed_clients = ["100.64.0.2"]
+
+# Names or addresses under which clients reach this service, besides localhost. Without port.
+# allowed_hosts = ["100.64.0.1", "my-server.example.ts.net"]
 
 # Web pages that may call the API. The mobile app does not need this.
 # allowed_origins = ["https://example.org"]

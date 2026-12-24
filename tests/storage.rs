@@ -1,11 +1,11 @@
-//! Imports, locking, backup and restore on real files.
+//! Adding photos, locking, backup and restore on real files.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
-use common::{PLACE, import, photo};
+use common::{PLACE, WALK, add, photo};
 use osm_companion::{
     app,
     store::{OpenError, Store, backup, database_path},
@@ -26,7 +26,7 @@ async fn the_same_photo_uploaded_at_once_gives_one_ticket() {
     let uploads: Vec<_> = (0..8)
         .map(|_| {
             let store = Arc::clone(&store);
-            tokio::spawn(async move { import(&store, 1, 1000).await })
+            tokio::spawn(async move { add(&store, 1, 1000).await })
         })
         .collect();
     let mut results = Vec::new();
@@ -40,31 +40,32 @@ async fn the_same_photo_uploaded_at_once_gives_one_ticket() {
 }
 
 #[tokio::test]
-async fn importing_a_purged_photo_again_restores_its_images() {
+async fn adding_a_purged_photo_again_restores_its_images() {
     let (_dir, store) = common::store().await;
-    let first = import(&store, 1, 1000).await;
+    let first = add(&store, 1, 1000).await;
     let mut tx = store.write().await.unwrap();
     sqlx::raw_sql("DELETE FROM photo_blobs; UPDATE photos SET purged_at = 5;")
         .execute(&mut *tx)
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let again = import(&store, 1, 2000).await;
+    let again = add(&store, 1, 2000).await;
     assert_eq!(again.ticket_id, first.ticket_id);
     assert!(again.duplicate);
     assert_eq!(count(&store, "photo_blobs").await, 1);
 }
 
 #[tokio::test]
-async fn a_failed_import_leaves_nothing_behind() {
+async fn a_failed_upload_leaves_nothing_behind() {
     let (_dir, store) = common::store().await;
     // The database rejects the location after the photo was already written.
     let bad = photo(1, Some((200.0, 0.0)));
-    assert!(app::import(&store, &bad, 1000).await.is_err());
+    app::put_walk(&store, WALK, None, 1000).await.unwrap();
+    assert!(app::add_photo(&store, WALK, &bad, 1000).await.is_err());
     for table in ["photos", "photo_blobs", "tickets", "jobs", "ticket_events"] {
         assert_eq!(count(&store, table).await, 0, "{table}");
     }
-    assert!(!import(&store, 1, 1000).await.duplicate);
+    assert!(!add(&store, 1, 1000).await.duplicate);
 }
 
 #[tokio::test]
@@ -79,7 +80,7 @@ async fn one_data_directory_has_one_service() {
 #[tokio::test]
 async fn files_are_private() {
     let (dir, store) = common::store().await;
-    import(&store, 1, 1000).await;
+    add(&store, 1, 1000).await;
     let data = dir.path().join("data");
     let copy = backup::run(&data, &dir.path().join("backups"), None)
         .await
@@ -93,16 +94,14 @@ async fn files_are_private() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn backups_taken_during_imports_restore_completely() {
+async fn backups_taken_during_uploads_restore_completely() {
     let (dir, store) = common::store().await;
     let store = Arc::new(store);
     let writer = {
         let store = Arc::clone(&store);
         tokio::spawn(async move {
             for n in 0..150 {
-                app::import(&store, &photo(n, Some(PLACE)), 1000)
-                    .await
-                    .unwrap();
+                add(&store, n, 1000).await;
             }
         })
     };
@@ -125,14 +124,14 @@ async fn backups_taken_during_imports_restore_completely() {
         for table in ["photos", "photo_blobs", "ticket_photos", "jobs"] {
             assert_eq!(count(&restored, table).await, tickets, "{table}");
         }
-        assert!(import(&restored, 1000 + n, 1000).await.ticket_id.len() == 36);
+        assert!(add(&restored, 1000 + n, 1000).await.ticket_id.len() == 36);
     }
 }
 
 #[tokio::test]
 async fn old_backups_are_removed_but_other_files_are_not() {
     let (dir, store) = common::store().await;
-    import(&store, 1, 1000).await;
+    add(&store, 1, 1000).await;
     let target = dir.path().join("backups");
     fs::create_dir(&target).unwrap();
     for name in [
@@ -162,7 +161,7 @@ async fn old_backups_are_removed_but_other_files_are_not() {
 async fn check_finds_damage() {
     let (dir, store) = common::store().await;
     for n in 0..20 {
-        import(&store, n, 1000).await;
+        add(&store, n, 1000).await;
     }
     let copy = backup::run(&dir.path().join("data"), &dir.path().join("b"), None)
         .await
@@ -186,7 +185,7 @@ async fn check_finds_damage() {
 #[tokio::test]
 async fn a_schema_update_starts_with_a_backup() {
     let (dir, store) = common::store().await;
-    import(&store, 1, 1000).await;
+    add(&store, 1, 1000).await;
     // Pretend this database was made by an older version.
     let mut tx = store.write().await.unwrap();
     sqlx::raw_sql("UPDATE _sqlx_migrations SET version = 0")
@@ -216,20 +215,22 @@ async fn a_schema_update_starts_with_a_backup() {
 /// Run with: cargo test --release --test storage -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "writes about 1 GB"]
-async fn a_thousand_tickets_with_real_sized_photos_list_quickly() {
+async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
     let (_dir, store) = common::store().await;
+    app::put_walk(&store, WALK, None, 1000).await.unwrap();
     for n in 0..1000 {
         let mut large = photo(n, Some(PLACE));
         large.original = vec![n as u8; 1_000_000];
-        app::import(&store, &large, 1000 + n as i64).await.unwrap();
+        app::add_photo(&store, WALK, &large, 1000).await.unwrap();
     }
     let started = std::time::Instant::now();
     let mut tx = store.read().await.unwrap();
-    let rows = osm_companion::store::tickets::list(&mut tx, &app::inbox_states(), None, 1001)
+    let walks = osm_companion::store::walks::list(&mut tx).await.unwrap();
+    let tickets = osm_companion::store::tickets::of_walk(&mut tx, WALK)
         .await
         .unwrap();
     let elapsed = started.elapsed();
-    println!("listed {} tickets in {elapsed:?}", rows.len());
-    assert_eq!(rows.len(), 1000);
+    println!("listed {} tickets in {elapsed:?}", tickets.len());
+    assert_eq!((walks[0].photo_count, tickets.len()), (1000, 1000));
     assert!(elapsed.as_millis() < 100);
 }

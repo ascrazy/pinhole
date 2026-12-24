@@ -1,34 +1,27 @@
-//! Commands: load a ticket, ask the workflow rules, store the result in one transaction.
+//! Commands: each does its work in one transaction.
 
-use serde_json::{Value, json};
-use sqlx::SqliteConnection;
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::{
-    domain::ticket::{
-        self, JobKind, Rejection, Resolution, State, Transition, Trigger, transition,
-    },
-    store::{
-        Store, Tx,
-        photos::{self, NewPhoto},
-        tickets::{self, Actor, LocationSource, Ticket},
-    },
+use crate::store::{
+    Store,
+    photos::{self, NewPhoto},
+    tickets::{self, Actor, JobKind},
+    walks,
 };
-
-pub const DEFAULT_RADIUS_M: u32 = 50;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("no such walk")]
+    NoWalk,
     #[error("no such ticket")]
-    NotFound,
+    NoTicket,
     #[error("expected revision {expected}, found {current}")]
     RevisionConflict { expected: i64, current: i64 },
-    #[error(transparent)]
-    Rejected(#[from] Rejection),
-    #[error("{0}")]
-    InvalidValue(String),
     #[error("the ticket has approvals, so it is kept")]
     HasApprovals,
+    #[error("{0}")]
+    InvalidValue(&'static str),
     #[error("database error")]
     Database(#[from] sqlx::Error),
 }
@@ -44,25 +37,50 @@ fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
+/// Creates a walk under an ID chosen by the phone, or changes its title. Safe to repeat.
+pub async fn put_walk(store: &Store, id: &str, title: Option<&str>, now: i64) -> Result<()> {
+    // One spelling per ID, so the same walk cannot exist twice.
+    if Uuid::parse_str(id).map(|uuid| uuid.to_string()).as_deref() != Ok(id) {
+        return Err(Error::InvalidValue("the walk ID must be a lowercase UUID"));
+    }
+    let title = title.map(str::trim).filter(|title| !title.is_empty());
+    if title.is_some_and(|title| title.chars().count() > 100) {
+        return Err(Error::InvalidValue(
+            "a title can have at most 100 characters",
+        ));
+    }
+    let mut tx = store.write().await?;
+    walks::put(&mut tx, id, title, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Imported {
+pub struct Added {
+    pub photo_id: String,
     pub ticket_id: String,
+    pub walk_id: String,
     pub duplicate: bool,
 }
 
-/// Stores a photo and its ticket, or finds the ticket of an identical photo.
-pub async fn import(store: &Store, photo: &NewPhoto, now: i64) -> Result<Imported> {
+/// Adds a photo to a walk as a new ticket, or finds the ticket that already has it.
+pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64) -> Result<Added> {
     // Writes run one at a time, so two identical uploads cannot both find nothing here.
     let mut tx = store.write().await?;
+    if !walks::exists(&mut tx, walk_id).await? {
+        return Err(Error::NoWalk);
+    }
     let known = photos::find_by_hash(&mut tx, &photo.sha256).await?;
     if let Some((id, purged)) = &known {
         if *purged {
             photos::restore_images(&mut tx, id, photo).await?;
         }
-        if let Some(ticket_id) = tickets::latest_with_photo(&mut tx, id).await? {
+        if let Some(ticket) = tickets::latest_with_photo(&mut tx, id).await? {
             tx.commit().await?;
-            return Ok(Imported {
-                ticket_id,
+            return Ok(Added {
+                photo_id: id.clone(),
+                ticket_id: ticket.id,
+                walk_id: ticket.walk_id,
                 duplicate: true,
             });
         }
@@ -75,222 +93,59 @@ pub async fn import(store: &Store, photo: &NewPhoto, now: i64) -> Result<Importe
             id
         }
     };
-    let ticket_id = create_ticket(&mut tx, &photo_id, photo.exif_location, now).await?;
+    let ticket_id = new_id();
+    tickets::insert(
+        &mut tx,
+        &ticket_id,
+        walk_id,
+        &photo_id,
+        photo.exif_location,
+        now,
+    )
+    .await?;
+    tickets::enqueue(
+        &mut tx,
+        &new_id(),
+        &ticket_id,
+        JobKind::ReadPhotos,
+        &json!({}),
+        now,
+    )
+    .await?;
+    tickets::add_event(
+        &mut tx,
+        &ticket_id,
+        Actor::User,
+        "add_photo",
+        &json!({}),
+        now,
+    )
+    .await?;
     tx.commit().await?;
-    Ok(Imported {
+    Ok(Added {
+        photo_id,
         ticket_id,
+        walk_id: walk_id.to_owned(),
         duplicate: false,
     })
 }
 
-async fn create_ticket(
-    tx: &mut Tx,
-    photo_id: &str,
-    location: Option<(f64, f64)>,
-    now: i64,
-) -> Result<String> {
-    let start = ticket::initial(location.is_some());
-    let ticket = Ticket {
-        id: new_id(),
-        state: start.to,
-        resolution: None,
-        generation: 1,
-        revision: 1,
-        lat: location.map(|(lat, _)| lat),
-        lon: location.map(|(_, lon)| lon),
-        location_source: location.map(|_| LocationSource::Exif),
-        target_type: None,
-        target_id: None,
-        current_search_id: None,
-        current_snapshot_id: None,
-        created_at: now,
-        updated_at: now,
-        closed_at: None,
-    };
-    tickets::insert(tx, &ticket, photo_id).await?;
-    enqueue(tx, &ticket, start.enqueue, now).await?;
-    let detail = json!({ "to": start.to });
-    tickets::add_event(tx, &ticket.id, Actor::User, "import", &detail, now).await?;
-    Ok(ticket.id)
-}
-
-/// Sets or corrects where the photo was taken, and searches there.
-pub async fn set_location(
-    store: &Store,
-    id: &str,
-    expected_revision: i64,
-    lat: f64,
-    lon: f64,
-    now: i64,
-) -> Result<()> {
-    if !((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
-        return Err(Error::InvalidValue(
-            "lat must be from -90 to 90 and lon from -180 to 180".into(),
-        ));
-    }
-    let detail = json!({ "lat": lat, "lon": lon });
-    command(
-        store,
-        id,
-        expected_revision,
-        Trigger::SetLocation,
-        detail,
-        now,
-        |ticket| {
-            ticket.lat = Some(lat);
-            ticket.lon = Some(lon);
-            ticket.location_source = Some(LocationSource::User);
-        },
-    )
-    .await
-}
-
-pub async fn close(
-    store: &Store,
-    id: &str,
-    expected_revision: i64,
-    resolution: Resolution,
-    now: i64,
-) -> Result<()> {
-    let detail = json!({ "resolution": resolution });
-    command(
-        store,
-        id,
-        expected_revision,
-        Trigger::Close(resolution),
-        detail,
-        now,
-        |ticket| {
-            ticket.resolution = Some(resolution);
-            ticket.closed_at = Some(now);
-        },
-    )
-    .await
-}
-
-pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
-    command(
-        store,
-        id,
-        expected_revision,
-        Trigger::Reopen,
-        json!({}),
-        now,
-        |ticket| {
-            ticket.resolution = None;
-            ticket.closed_at = None;
-        },
-    )
-    .await
-}
-
 /// Deletes a ticket and any photo that only it used.
-pub async fn delete(store: &Store, id: &str, expected_revision: i64) -> Result<()> {
+pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> Result<()> {
     let mut tx = store.write().await?;
-    let ticket = load(&mut tx, id, expected_revision).await?;
-    if tickets::has_approvals(&mut tx, &ticket.id).await? {
-        return Err(Error::HasApprovals);
-    }
-    let photo_ids: Vec<_> = photos::of_ticket(&mut tx, &ticket.id)
-        .await?
-        .into_iter()
-        .map(|photo| photo.id)
-        .collect();
-    tickets::delete(&mut tx, &ticket.id).await?;
-    photos::delete_unused(&mut tx, &photo_ids).await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-async fn load(db: &mut SqliteConnection, id: &str, expected_revision: i64) -> Result<Ticket> {
-    let ticket = tickets::get(db, id).await?.ok_or(Error::NotFound)?;
+    let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
     if ticket.revision != expected_revision {
         return Err(Error::RevisionConflict {
             expected: expected_revision,
             current: ticket.revision,
         });
     }
-    Ok(ticket)
-}
-
-/// Runs one user action from start to finish.
-async fn command(
-    store: &Store,
-    id: &str,
-    expected_revision: i64,
-    trigger: Trigger,
-    mut detail: Value,
-    now: i64,
-    edit: impl FnOnce(&mut Ticket),
-) -> Result<()> {
-    let mut tx = store.write().await?;
-    let mut ticket = load(&mut tx, id, expected_revision).await?;
-    let job = tickets::latest_job(&mut tx, id).await?;
-    let facts = tickets::facts(&mut tx, &ticket, job.as_ref()).await?;
-    let change = transition(&facts, trigger)?;
-    let from = ticket.state;
-    apply(&mut tx, &mut ticket, &change, now, edit).await?;
-    detail["from"] = json!(from);
-    detail["to"] = json!(ticket.state);
-    tickets::add_event(&mut tx, id, Actor::User, trigger.name(), &detail, now).await?;
+    if tickets::has_approvals(&mut tx, id).await? {
+        return Err(Error::HasApprovals);
+    }
+    let photo_ids = photos::ids_of_ticket(&mut tx, id).await?;
+    tickets::delete(&mut tx, id).await?;
+    photos::delete_unused(&mut tx, &photo_ids).await?;
     tx.commit().await?;
     Ok(())
-}
-
-async fn apply(
-    tx: &mut Tx,
-    ticket: &mut Ticket,
-    change: &Transition,
-    now: i64,
-    edit: impl FnOnce(&mut Ticket),
-) -> Result<()> {
-    if change.new_generation {
-        tickets::cancel_live_jobs(tx, &ticket.id, now).await?;
-        ticket.generation += 1;
-    }
-    if change.supersede_proposal {
-        tickets::supersede_proposal(tx, &ticket.id, now).await?;
-    }
-    if change.forget_search {
-        ticket.current_search_id = None;
-    }
-    if change.forget_target {
-        ticket.target_type = None;
-        ticket.target_id = None;
-    }
-    if change.forget_snapshot {
-        ticket.current_snapshot_id = None;
-    }
-    ticket.state = change.to;
-    ticket.revision += 1;
-    ticket.updated_at = now;
-    edit(ticket);
-    tickets::update(tx, ticket).await?;
-    enqueue(tx, ticket, change.enqueue, now).await
-}
-
-async fn enqueue(tx: &mut Tx, ticket: &Ticket, kind: Option<JobKind>, now: i64) -> Result<()> {
-    let Some(kind) = kind else { return Ok(()) };
-    // The input is fixed when the job is queued, so a retry repeats exactly the same work.
-    let input = match kind {
-        JobKind::SearchNearby => {
-            json!({ "lat": ticket.lat, "lon": ticket.lon, "radius_m": DEFAULT_RADIUS_M })
-        }
-        JobKind::FetchObject => {
-            json!({ "osm_type": ticket.target_type, "osm_id": ticket.target_id })
-        }
-        JobKind::Extract => json!({ "snapshot_id": ticket.current_snapshot_id }),
-    };
-    tickets::enqueue(tx, &new_id(), ticket, kind, &input, now).await?;
-    Ok(())
-}
-
-/// The states shown in the inbox. The history has the others.
-pub fn inbox_states() -> Vec<State> {
-    let finished = [State::Approved, State::Closed];
-    State::ALL
-        .iter()
-        .copied()
-        .filter(|state| !finished.contains(state))
-        .collect()
 }

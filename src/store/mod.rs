@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod photos;
 pub mod tickets;
+pub mod walks;
 
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -20,8 +21,6 @@ use sqlx::{
         SqliteSynchronous,
     },
 };
-
-use crate::domain::ticket::{JobKind, JobStatus, Resolution, State};
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
@@ -200,12 +199,8 @@ macro_rules! sql_text {
 }
 
 sql_text!(
-    State,
-    Resolution,
-    JobKind,
-    JobStatus,
     tickets::LocationSource,
-    tickets::OsmType,
+    tickets::JobKind,
     tickets::Actor,
     photos::MimeType,
 );

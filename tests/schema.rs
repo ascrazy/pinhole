@@ -24,33 +24,40 @@ async fn rejects(tx: &mut Tx, sql: &str, reason: &str) {
     assert!(error.contains(reason), "{sql}\n{error}");
 }
 
-fn ticket(id: &str, state: &str, location: &str, target: &str) -> String {
+/// `place` is the answer, who gave it, the object, and the position of a new place.
+fn ticket(id: &str, state: &str, location: &str, place: &str) -> String {
     format!(
-        "INSERT INTO tickets (id, state, lat, lon, location_source, target_type, target_id,
-             created_at, updated_at) VALUES ('{id}', '{state}', {location}, {target}, 1, 1)"
+        "INSERT INTO tickets (id, walk_id, state, lat, lon, location_source, place_answer,
+             place_answered_by, target_type, target_id, new_lat, new_lon, created_at, updated_at)
+         VALUES ('{id}', 'w', '{state}', {location}, {place}, 1, 1)"
     )
 }
 
 const HERE: &str = "1.0, 1.0, 'exif'";
 const NOWHERE: &str = "NULL, NULL, NULL";
-const NODE: &str = "'node', 1";
-const NONE: &str = "NULL, NULL";
+const SAME: &str = "'same', 'app', 'node', 1, NULL, NULL";
+const NEW: &str = "'new', 'user', NULL, NULL, 1.0, 1.0";
+const NONE: &str = "NULL, NULL, NULL, NULL, NULL, NULL";
 
-/// Two tickets, the first with a search, a snapshot, an extraction and a proposal.
+/// Two tickets, the first with a photo, a reading, a fact, a snapshot and an edit.
 async fn seeded(store: &Store) -> Tx {
     let mut tx = store.write().await.unwrap();
-    accepts(&mut tx, &ticket("t1", "needs_review", HERE, NODE)).await;
-    accepts(&mut tx, &ticket("t2", "matching", HERE, NONE)).await;
+    accepts(&mut tx, "INSERT INTO walks VALUES ('w', NULL, 1)").await;
+    accepts(&mut tx, &ticket("t1", "needs_review", HERE, SAME)).await;
+    accepts(&mut tx, &ticket("t2", "working", HERE, NONE)).await;
     for sql in [
+        "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, imported_at)
+         VALUES ('p1', printf('%064d', 1), 'image/jpeg', 1, 1, 1, 1)",
+        "INSERT INTO ticket_photos VALUES ('t1', 'p1', 0)",
+        "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
+             sent_sha256, sent_width, sent_height, started_at)
+         VALUES ('r1', 'p1', 'succeeded', 'm', 1, 1, 'x', 1, 1, 1)",
+        "INSERT INTO facts (id, reading_id, kind, value_json, owner, certainty)
+         VALUES ('f1', 'r1', 'phone', '\"1\"', 'business', 'clear')",
         "INSERT INTO searches (id, ticket_id, lat, lon, radius_m, provider, query_version, fetched_at)
          VALUES ('s1', 't1', 1.0, 1.0, 50, 'overpass', 1, 1)",
         "INSERT INTO osm_snapshots VALUES ('n1', 't1', 'node', 1, 3, '{}', 1)",
-        "INSERT INTO extractions (id, ticket_id, snapshot_id, generation, status, model,
-             prompt_version, schema_version, observations_json, started_at)
-         VALUES ('e1', 't1', 'n1', 1, 'succeeded', 'm', 1, 1, '{}', 1)",
-        "INSERT INTO proposals (id, ticket_id, snapshot_id, extraction_id, rules_version, status,
-             identity, created_at, updated_at)
-         VALUES ('p1', 't1', 'n1', 'e1', 1, 'active', 'ok', 1, 1)",
+        "INSERT INTO edits VALUES ('e1', 't1', 'n1', 1, 'open', 1, 1)",
     ] {
         accepts(&mut tx, sql).await;
     }
@@ -87,26 +94,50 @@ async fn settings_from_the_plan_are_active() {
 }
 
 #[tokio::test]
-async fn ticket_state_must_match_its_data() {
+async fn a_ticket_must_match_its_place_answer() {
     let (_dir, store) = common::store().await;
     let mut tx = store.write().await.unwrap();
-    accepts(&mut tx, &ticket("a", "needs_location", NOWHERE, NONE)).await;
-    for (state, location, target) in [
-        ("needs_location", HERE, NONE),
-        ("matching", NOWHERE, NONE),
-        ("needs_selection", NOWHERE, NONE),
-        ("preparing", HERE, NONE),
-        ("needs_review", HERE, NONE),
-        ("approved", HERE, NONE),
-        ("closed", HERE, NONE), // no resolution
+    accepts(&mut tx, "INSERT INTO walks VALUES ('w', NULL, 1)").await;
+    accepts(&mut tx, &ticket("a", "needs_choice", NOWHERE, NONE)).await;
+    accepts(&mut tx, &ticket("b", "needs_review", HERE, NEW)).await;
+    for (state, location, place) in [
         ("invented", HERE, NONE),
-        ("matching", "91.0, 1.0, 'exif'", NONE),
-        ("matching", "1.0, NULL, 'exif'", NONE),
-        ("matching", "1.0, 1.0, NULL", NONE),
-        ("preparing", HERE, "'node', NULL"),
-        ("preparing", HERE, "'node', 0"),
+        ("needs_review", HERE, NONE),
+        ("ready", HERE, NONE),
+        ("working", "91.0, 1.0, 'exif'", NONE),
+        ("working", "1.0, NULL, 'exif'", NONE),
+        ("working", "1.0, 1.0, NULL", NONE),
+        // Only the mapper can say that a business changed.
+        (
+            "needs_review",
+            HERE,
+            "'renamed', 'app', 'node', 1, NULL, NULL",
+        ),
+        (
+            "needs_review",
+            HERE,
+            "'renamed', NULL, 'node', 1, NULL, NULL",
+        ),
+        // Every answer but "new" needs an object, and "new" needs a position instead.
+        (
+            "needs_review",
+            HERE,
+            "'gone', 'user', NULL, NULL, NULL, NULL",
+        ),
+        (
+            "needs_review",
+            HERE,
+            "'new', 'user', NULL, NULL, NULL, NULL",
+        ),
+        ("needs_review", HERE, "'new', 'user', 'node', 1, 1.0, 1.0"),
+        ("needs_review", HERE, "'same', 'user', 'node', 1, 1.0, 1.0"),
+        (
+            "needs_review",
+            HERE,
+            "'same', 'user', 'node', 0, NULL, NULL",
+        ),
     ] {
-        rejects(&mut tx, &ticket("b", state, location, target), "CHECK").await;
+        rejects(&mut tx, &ticket("c", state, location, place), "CHECK").await;
     }
 }
 
@@ -114,47 +145,40 @@ async fn ticket_state_must_match_its_data() {
 async fn tickets_cannot_share_each_others_records() {
     let (_dir, store) = common::store().await;
     let mut tx = seeded(&store).await;
-    accepts(
-        &mut tx,
-        "UPDATE tickets SET current_search_id = 's1' WHERE id = 't1'",
-    )
-    .await;
-    accepts(
-        &mut tx,
-        "UPDATE tickets SET current_snapshot_id = 'n1' WHERE id = 't1'",
-    )
-    .await;
+    for column in ["current_search_id = 's1'", "current_snapshot_id = 'n1'"] {
+        accepts(
+            &mut tx,
+            &format!("UPDATE tickets SET {column} WHERE id = 't1'"),
+        )
+        .await;
+        let other = format!("UPDATE tickets SET {column} WHERE id = 't2'");
+        rejects(&mut tx, &other, "FOREIGN KEY").await;
+    }
     for sql in [
-        "UPDATE tickets SET current_search_id = 's1' WHERE id = 't2'",
-        "UPDATE tickets SET current_snapshot_id = 'n1' WHERE id = 't2'",
-        "INSERT INTO extractions (id, ticket_id, snapshot_id, generation, status, model,
-             prompt_version, schema_version, started_at)
-         VALUES ('e2', 't2', 'n1', 1, 'running', 'm', 1, 1, 1)",
-        "INSERT INTO approvals (id, ticket_id, proposal_id, payload_json, approved_at)
-         VALUES ('a2', 't2', 'p1', '{}', 1)",
+        "INSERT INTO edits VALUES ('e2', 't2', 'n1', 1, 'open', 1, 1)",
+        "INSERT INTO approvals (id, ticket_id, edit_id, payload_json, approved_at)
+         VALUES ('a2', 't2', 'e1', '{}', 1)",
+        "DELETE FROM walks",
     ] {
         rejects(&mut tx, sql, "FOREIGN KEY").await;
     }
 }
 
 #[tokio::test]
-async fn only_one_proposal_job_and_approval_can_be_live() {
+async fn only_one_edit_job_and_approval_can_be_live() {
     let (_dir, store) = common::store().await;
     let mut tx = seeded(&store).await;
-    let proposal = |id: &str, status: &str| {
-        format!(
-            "INSERT INTO proposals (id, ticket_id, snapshot_id, rules_version, status, identity,
-                 created_at, updated_at) VALUES ('{id}', 't1', 'n1', 1, '{status}', 'ok', 1, 1)"
-        )
+    let edit = |id: &str, status: &str| {
+        format!("INSERT INTO edits VALUES ('{id}', 't1', 'n1', 1, '{status}', 1, 1)")
     };
-    accepts(&mut tx, &proposal("p2", "superseded")).await;
-    rejects(&mut tx, &proposal("p3", "active"), "UNIQUE").await;
-    rejects(&mut tx, &proposal("p3", "approved"), "UNIQUE").await;
+    accepts(&mut tx, &edit("e2", "superseded")).await;
+    rejects(&mut tx, &edit("e3", "open"), "UNIQUE").await;
+    rejects(&mut tx, &edit("e3", "approved"), "UNIQUE").await;
 
     let job = |id: &str, status: &str| {
         format!(
             "INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after,
-                 created_at) VALUES ('{id}', 't1', 'extract', 1, '{{}}', '{status}', 1, 1)"
+                 created_at) VALUES ('{id}', 't1', 'read_photos', 1, '{{}}', '{status}', 1, 1)"
         )
     };
     accepts(&mut tx, &job("j1", "cancelled")).await;
@@ -163,14 +187,14 @@ async fn only_one_proposal_job_and_approval_can_be_live() {
 
     let approval = |id: &str| {
         format!(
-            "INSERT INTO approvals (id, ticket_id, proposal_id, payload_json, approved_at)
-             VALUES ('{id}', 't1', 'p1', '{{}}', 1)"
+            "INSERT INTO approvals (id, ticket_id, edit_id, payload_json, approved_at)
+             VALUES ('{id}', 't1', 'e1', '{{}}', 1)"
         )
     };
     accepts(&mut tx, &approval("a1")).await;
     rejects(&mut tx, &approval("a2"), "UNIQUE").await;
-    let edit = "UPDATE approvals SET payload_json = '[]' WHERE id = 'a1'";
-    rejects(&mut tx, edit, "approvals are immutable").await;
+    let change = "UPDATE approvals SET payload_json = '[]' WHERE id = 'a1'";
+    rejects(&mut tx, change, "approvals are immutable").await;
     accepts(
         &mut tx,
         "UPDATE approvals SET withdrawn_at = 2 WHERE id = 'a1'",
@@ -189,26 +213,37 @@ async fn only_one_proposal_job_and_approval_can_be_live() {
 async fn an_accepted_change_must_change_something() {
     let (_dir, store) = common::store().await;
     let mut tx = seeded(&store).await;
-    let change = |id: &str, old: &str, new: &str, decision: &str, at: &str| {
+    // Columns: action, optional, old value, final value, decision, decided by.
+    let change = |id: &str, rest: &str| {
         format!(
-            "INSERT INTO changes (id, proposal_id, tag_key, old_value, final_value, decision,
-                 decided_at) VALUES ('{id}', 'p1', 'key-{id}', {old}, {new}, '{decision}', {at})"
+            "INSERT INTO changes (id, edit_id, tag_key, source, fact_id, action, optional,
+                 old_value, final_value, decision, decided_by)
+             VALUES ('{id}', 'e1', 'key-{id}', 'fact', 'f1', {rest})"
         )
     };
-    let quoted = |text: String| format!("'{text}'");
-    accepts(&mut tx, &change("1", "NULL", "'+31'", "accepted", "1")).await;
     // OSM counts characters, not bytes.
-    let longest = quoted("é".repeat(255));
-    accepts(&mut tx, &change("2", "NULL", &longest, "pending", "NULL")).await;
-    let too_long = quoted("é".repeat(256));
-    for sql in [
-        change("3", "'A'", "'A'", "accepted", "1"),
-        change("3", "'A'", "NULL", "accepted", "1"),
-        change("3", "'A'", "''", "pending", "NULL"),
-        change("3", "'A'", &too_long, "pending", "NULL"),
-        change("3", "'A'", "'B'", "accepted", "NULL"),
+    let longest = "é".repeat(255);
+    for (id, rest) in [
+        ("1", "'set', 0, NULL, '+31', 'accepted', 'app'".to_owned()),
+        ("2", format!("'set', 0, NULL, '{longest}', 'pending', NULL")),
+        ("3", "'remove', 0, 'A', NULL, 'accepted', 'app'".to_owned()),
+        ("4", "'set', 1, NULL, 'wlan', 'rejected', 'app'".to_owned()),
+        ("5", "'set', 1, NULL, 'wlan', 'accepted', 'user'".to_owned()),
     ] {
-        rejects(&mut tx, &sql, "CHECK").await;
+        accepts(&mut tx, &change(id, &rest)).await;
+    }
+    for rest in [
+        "'set', 0, 'A', 'A', 'accepted', 'app'".to_owned(),
+        "'set', 0, 'A', NULL, 'accepted', 'app'".to_owned(),
+        "'set', 0, 'A', '', 'pending', NULL".to_owned(),
+        format!("'set', 0, 'A', '{longest}é', 'pending', NULL"),
+        "'set', 0, 'A', 'B', 'accepted', NULL".to_owned(),
+        "'remove', 0, NULL, NULL, 'accepted', 'app'".to_owned(),
+        "'remove', 0, 'A', 'B', 'accepted', 'app'".to_owned(),
+        // The app never adds an extra by itself.
+        "'set', 1, NULL, 'wlan', 'accepted', 'app'".to_owned(),
+    ] {
+        rejects(&mut tx, &change("6", &rest), "CHECK").await;
     }
 }
 
@@ -217,7 +252,8 @@ async fn deleting_a_ticket_removes_everything_about_it() {
     let (_dir, store) = common::store().await;
     let mut tx = seeded(&store).await;
     accepts(&mut tx, "DELETE FROM tickets WHERE id = 't1'").await;
-    for table in ["searches", "osm_snapshots", "extractions", "proposals"] {
+    accepts(&mut tx, "DELETE FROM photos WHERE id = 'p1'").await;
+    for table in ["searches", "osm_snapshots", "edits", "readings", "facts"] {
         let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
             .fetch_one(&mut *tx)
             .await

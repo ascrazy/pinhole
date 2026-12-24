@@ -1,9 +1,7 @@
 //! Photos and their image data. Lists never read `photo_blobs`.
 
-use serde::Serialize;
+use osm_companion_api::text_enum;
 use sqlx::{FromRow, SqliteConnection};
-
-use crate::domain::text_enum;
 
 text_enum!(MimeType {
     Jpeg = "image/jpeg",
@@ -28,18 +26,14 @@ pub struct NewPhoto {
     pub thumbnail: Vec<u8>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct Photo {
+    pub ticket_id: String,
     pub id: String,
-    pub mime_type: MimeType,
-    pub width: i64,
-    pub height: i64,
-    pub exif_lat: Option<f64>,
-    pub exif_lon: Option<f64>,
+    pub width: u32,
+    pub height: u32,
     pub captured_local: Option<String>,
     pub captured_offset: Option<String>,
-    pub captured_at: Option<i64>,
-    pub purged_at: Option<i64>,
 }
 
 pub async fn insert(
@@ -108,16 +102,59 @@ pub async fn find_by_hash(
         .await
 }
 
-pub async fn of_ticket(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Vec<Photo>> {
+/// The photos of every ticket in a walk.
+pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Photo>> {
     sqlx::query_as(
-        "SELECT p.id, p.mime_type, p.width, p.height, p.exif_lat, p.exif_lon, p.captured_local,
-                p.captured_offset, p.captured_at, p.purged_at
-         FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
-         WHERE tp.ticket_id = ?1 ORDER BY tp.position",
+        "SELECT tp.ticket_id, p.id, p.width, p.height, p.captured_local, p.captured_offset
+         FROM tickets t
+         JOIN ticket_photos tp ON tp.ticket_id = t.id
+         JOIN photos p ON p.id = tp.photo_id
+         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position",
     )
-    .bind(ticket_id)
+    .bind(walk_id)
     .fetch_all(db)
     .await
+}
+
+pub async fn ids_of_ticket(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT photo_id FROM ticket_photos WHERE ticket_id = ?1")
+        .bind(ticket_id)
+        .fetch_all(db)
+        .await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Thumbnail,
+    Original,
+}
+
+#[derive(Debug, FromRow)]
+pub struct ImageData {
+    pub mime_type: MimeType,
+    /// None once the photo was purged.
+    pub bytes: Option<Vec<u8>>,
+}
+
+pub async fn image(
+    db: &mut SqliteConnection,
+    id: &str,
+    size: Size,
+) -> sqlx::Result<Option<ImageData>> {
+    let sql = match size {
+        Size::Thumbnail => {
+            "SELECT 'image/jpeg' AS mime_type, b.thumbnail AS bytes
+             FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
+        }
+        Size::Original => {
+            "SELECT p.mime_type, b.original AS bytes
+             FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
+        }
+    };
+    sqlx::query_as(sql).bind(id).fetch_optional(db).await
 }
 
 /// Deletes photos of a deleted ticket that no other ticket uses.

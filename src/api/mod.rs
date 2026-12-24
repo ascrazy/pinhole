@@ -1,19 +1,24 @@
 //! HTTP routes and JSON. No SQL here.
 
 mod error;
-mod tickets;
+mod walks;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Instant,
+};
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use crate::{
     config::Config,
@@ -26,6 +31,9 @@ use error::Problem;
 
 pub struct Context {
     pub store: Store,
+    /// Held while a photo is decoded.
+    images: Semaphore,
+    allowed_clients: Vec<IpAddr>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
 }
@@ -36,6 +44,8 @@ impl Context {
         let lower = |names: &[String]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
         Self {
             store,
+            images: Semaphore::new(1),
+            allowed_clients: config.allowed_clients.clone(),
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
             allowed_origins: lower(&config.allowed_origins),
         }
@@ -47,7 +57,7 @@ pub type Shared = Arc<Context>;
 pub fn router(context: Shared) -> Router {
     Router::new()
         .route("/healthz", get(health))
-        .nest("/api/v1", tickets::routes())
+        .nest("/api/v1", walks::routes())
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {
             Problem::new(
@@ -61,9 +71,22 @@ pub fn router(context: Shared) -> Router {
         .with_state(context)
 }
 
-/// There is no login, so requests from web pages are the main risk on a private network.
-/// Checking `Host` stops DNS rebinding, and checking `Origin` stops cross-site requests.
+/// There is no login. Only listed devices may connect, which Tailscale addresses make reliable.
+/// Web pages on those devices are the other risk: checking `Host` stops DNS rebinding, and
+/// checking `Origin` stops cross-site requests.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
+    let client = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip().to_canonical());
+    if !client.is_some_and(|ip| ip.is_loopback() || context.allowed_clients.contains(&ip)) {
+        return Problem::new(
+            StatusCode::FORBIDDEN,
+            "client_not_allowed",
+            "add this device's address to allowed_clients to use it",
+        )
+        .into_response();
+    }
     let headers = request.headers();
     let text = |name| {
         headers

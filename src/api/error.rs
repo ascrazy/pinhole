@@ -1,10 +1,12 @@
 //! Errors as `application/problem+json`, each with a stable `code`.
 
+use std::fmt::Display;
+
 use axum::{
     Json,
     extract::{
         FromRequest, FromRequestParts, Query, Request,
-        rejection::{JsonRejection, QueryRejection},
+        rejection::{BytesRejection, JsonRejection, QueryRejection},
     },
     http::{HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
@@ -12,7 +14,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::{app, domain::ticket::Rejection};
+use crate::{app, images::ImageError};
 
 #[derive(Debug)]
 pub struct Problem {
@@ -38,6 +40,16 @@ impl Problem {
 
     pub fn malformed(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "malformed_request", detail)
+    }
+
+    /// The details are for the log. They may quote stored data.
+    pub fn internal(error: &impl Display) -> Self {
+        tracing::error!(%error, "internal error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "something went wrong; see the service log",
+        )
     }
 }
 
@@ -66,17 +78,11 @@ impl From<app::Error> for Problem {
     fn from(error: app::Error) -> Self {
         let detail = error.to_string();
         match error {
-            app::Error::NotFound => Self::not_found(&detail),
+            app::Error::NoWalk | app::Error::NoTicket => Self::not_found(&detail),
             app::Error::RevisionConflict { current, .. } => Self {
                 current_revision: Some(current),
                 ..Self::new(StatusCode::CONFLICT, "revision_conflict", detail)
             },
-            app::Error::Rejected(Rejection::NotAllowed { .. }) => {
-                Self::new(StatusCode::CONFLICT, "invalid_transition", detail)
-            }
-            app::Error::Rejected(Rejection::NothingToReview) => {
-                Self::new(StatusCode::CONFLICT, "nothing_to_review", detail)
-            }
             app::Error::InvalidValue(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_value", detail)
             }
@@ -88,14 +94,31 @@ impl From<app::Error> for Problem {
 
 impl From<sqlx::Error> for Problem {
     fn from(error: sqlx::Error) -> Self {
-        // The details are for the log. They may quote stored data.
-        tracing::error!(%error, "database error");
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "something went wrong; see the service log",
-        )
+        Self::internal(&error)
     }
+}
+
+impl From<ImageError> for Problem {
+    fn from(error: ImageError) -> Self {
+        let (status, code) = match error {
+            ImageError::Unsupported => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
+            ImageError::TooManyPixels | ImageError::Damaged(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_image")
+            }
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+pub fn body_error(error: &BytesRejection) -> Problem {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return Problem::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "photo_too_large",
+            "a photo can have at most 25 MB",
+        );
+    }
+    Problem::malformed(error.body_text())
 }
 
 /// A JSON body, with our error format if it is wrong.

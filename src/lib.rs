@@ -1,7 +1,7 @@
-//! Backend of OSM Companion. See docs/backend-plan.md.
+//! Backend of OSM Companion. See docs/flow.md and docs/data-model.md.
 
 pub mod api;
 pub mod app;
 pub mod config;
-pub mod domain;
+pub mod images;
 pub mod store;

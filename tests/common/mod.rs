@@ -1,7 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use osm_companion::{
-    app::{self, Imported},
+    app::{self, Added},
     store::{
         Store,
         photos::{MimeType, NewPhoto},
@@ -10,6 +10,7 @@ use osm_companion::{
 use tempfile::TempDir;
 
 pub const PLACE: (f64, f64) = (52.3702, 4.8952);
+pub const WALK: &str = "0193f0c2-0000-7000-8000-000000000001";
 
 pub async fn store() -> (TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -35,8 +36,10 @@ pub fn photo(n: usize, location: Option<(f64, f64)>) -> NewPhoto {
     }
 }
 
-pub async fn import(store: &Store, n: usize, now: i64) -> Imported {
-    app::import(store, &photo(n, Some(PLACE)), now)
+/// Adds photo `n` to [`WALK`], creating the walk if needed.
+pub async fn add(store: &Store, n: usize, now: i64) -> Added {
+    app::put_walk(store, WALK, None, now).await.unwrap();
+    app::add_photo(store, WALK, &photo(n, Some(PLACE)), now)
         .await
         .unwrap()
 }

@@ -1,0 +1,397 @@
+//! Walks and photos through the HTTP API.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::{io::Cursor, net::SocketAddr, sync::Arc};
+
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    extract::ConnectInfo,
+    http::{HeaderMap, Request, StatusCode},
+};
+use common::WALK;
+use http_body_util::BodyExt;
+use osm_companion::{
+    api::{self, Context},
+    config::Config,
+};
+use osm_companion_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
+use serde::de::DeserializeOwned;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const SIGN: &[u8] = include_bytes!("data/sign-rotated-gps.jpg");
+const LATER: &str = "0193f0c2-0000-7000-8000-000000000002";
+
+struct Api {
+    _dir: TempDir,
+    context: Arc<Context>,
+    router: Router,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl Reply {
+    fn json<T: DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|error| panic!("{error}: {} {:?}", self.status, self.body))
+    }
+
+    /// The status and code of an error.
+    fn problem(&self) -> (u16, String) {
+        assert_eq!(self.headers["content-type"], "application/problem+json");
+        (self.status.as_u16(), self.json::<Problem>().code)
+    }
+}
+
+fn request(method: &str, path: &str, body: impl Into<Body>) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "localhost:8700")
+        .header("content-type", "application/json")
+        .body(body.into())
+        .unwrap();
+    from(&mut request, "127.0.0.1");
+    request
+}
+
+fn from(request: &mut Request<Body>, address: &str) {
+    let address: SocketAddr = SocketAddr::new(address.parse().unwrap(), 50000);
+    request.extensions_mut().insert(ConnectInfo(address));
+}
+
+/// A plain picture, different for each `shade`.
+fn png(shade: u8) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+impl Api {
+    async fn new() -> Self {
+        let (dir, store) = common::store().await;
+        let config = Config {
+            allowed_clients: vec!["100.64.0.2".parse().unwrap()],
+            allowed_hosts: vec!["My-Server.example".into()],
+            allowed_origins: vec!["https://app.example".into()],
+            ..Config::default()
+        };
+        let context = Arc::new(Context::new(store, &config));
+        Self {
+            _dir: dir,
+            router: api::router(context.clone()),
+            context,
+        }
+    }
+
+    async fn send(&self, request: Request<Body>) -> Reply {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: body.collect().await.unwrap().to_bytes(),
+        }
+    }
+
+    async fn call(&self, method: &str, path: &str, body: impl Into<Body>) -> Reply {
+        self.send(request(method, &format!("/api/v1{path}"), body))
+            .await
+    }
+
+    async fn walk(&self, id: &str) -> WalkDetail {
+        self.call("GET", &format!("/walks/{id}"), "").await.json()
+    }
+
+    async fn add(&self, walk: &str, photo: impl Into<Body>) -> Reply {
+        let path = format!("/walks/{walk}/photos?name=PXL_1.jpg");
+        self.call("POST", &path, photo).await
+    }
+}
+
+#[tokio::test]
+async fn a_photo_added_to_a_walk_appears_in_it() {
+    let api = Api::new().await;
+    let empty: WalkDetail = api
+        .call("PUT", &format!("/walks/{WALK}"), "{}")
+        .await
+        .json();
+    assert_eq!((empty.walk.photo_count, empty.tickets.len()), (0, 0));
+
+    let reply = api.add(WALK, SIGN).await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let added: AddedPhoto = reply.json();
+    assert_eq!((added.walk_id.as_str(), added.duplicate), (WALK, false));
+
+    let detail = api.walk(WALK).await;
+    let ticket = &detail.tickets[0];
+    assert_eq!(
+        (&ticket.id, ticket.state),
+        (&added.ticket_id, TicketState::Working)
+    );
+    assert!(ticket.location.is_some());
+    assert_eq!(ticket.photos[0].id, added.photo_id);
+    assert_eq!(
+        detail.walk.first_captured_local,
+        ticket.photos[0].captured_local
+    );
+
+    let home: Walks = api.call("GET", "/walks", "").await.json();
+    assert_eq!(home.walks, [detail.walk]);
+    assert_eq!(home.walks[0].cover_photo_ids, [added.photo_id.as_str()]);
+
+    // The photo now waits to be read.
+    let mut tx = api.context.store.read().await.unwrap();
+    let jobs: Vec<(String, String)> = sqlx::query_as("SELECT kind, status FROM jobs")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(jobs, [("read_photos".into(), "queued".into())]);
+}
+
+#[tokio::test]
+async fn images_come_back_and_can_be_kept_by_the_phone() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let id = api.add(WALK, SIGN).await.json::<AddedPhoto>().photo_id;
+    let original = api.call("GET", &format!("/photos/{id}/original"), "").await;
+    assert_eq!(original.body, SIGN);
+    let small = api
+        .call("GET", &format!("/photos/{id}/thumbnail"), "")
+        .await;
+    assert!(small.body.len() < SIGN.len());
+    for reply in [&original, &small] {
+        assert_eq!(reply.headers["content-type"], "image/jpeg");
+        assert!(
+            reply.headers["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+    }
+
+    let mut tx = api.context.store.write().await.unwrap();
+    sqlx::raw_sql("DELETE FROM photo_blobs")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let gone = api
+        .call("GET", &format!("/photos/{id}/thumbnail"), "")
+        .await;
+    assert_eq!(gone.problem(), (410, "photo_purged".into()));
+}
+
+#[tokio::test]
+async fn repeating_a_request_after_a_lost_answer_changes_nothing() {
+    let api = Api::new().await;
+    let path = format!("/walks/{WALK}");
+    api.call("PUT", &path, r#"{"title":" Old town "}"#).await;
+    let again: WalkDetail = api.call("PUT", &path, "{}").await.json();
+    assert_eq!(again.walk.title.as_deref(), Some("Old town"));
+
+    let first: AddedPhoto = api.add(WALK, SIGN).await.json();
+    let reply = api.add(WALK, SIGN).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let second: AddedPhoto = reply.json();
+    assert_eq!(
+        second,
+        AddedPhoto {
+            duplicate: true,
+            ..first.clone()
+        }
+    );
+
+    // In another walk, it still points to where the photo already is.
+    api.call("PUT", &format!("/walks/{LATER}"), "{}").await;
+    let elsewhere: AddedPhoto = api.add(LATER, SIGN).await.json();
+    assert_eq!(
+        (elsewhere.walk_id.as_str(), elsewhere.duplicate),
+        (WALK, true)
+    );
+    assert!(api.walk(LATER).await.tickets.is_empty());
+}
+
+#[tokio::test]
+async fn walks_are_newest_first_and_show_a_few_covers() {
+    let api = Api::new().await;
+    for id in [WALK, LATER] {
+        api.call("PUT", &format!("/walks/{id}"), "{}").await;
+    }
+    // The sign was taken before today, so its walk belongs below the one without photos.
+    api.add(LATER, SIGN).await;
+    let order = async || -> Vec<(String, u32, usize)> {
+        let home: Walks = api.call("GET", "/walks", "").await.json();
+        let row = |w: osm_companion_api::Walk| (w.id, w.photo_count, w.cover_photo_ids.len());
+        home.walks.into_iter().map(row).collect()
+    };
+    assert_eq!(order().await, [(WALK.into(), 0, 0), (LATER.into(), 1, 1)]);
+    for shade in 0..8 {
+        api.add(LATER, png(shade)).await;
+    }
+    assert_eq!(order().await[1], (LATER.into(), 9, 6));
+    // Photos without a time come after those with one.
+    let detail = api.walk(LATER).await;
+    assert!(detail.tickets[0].photos[0].captured_local.is_some());
+    assert_eq!(detail.tickets.len(), 9);
+}
+
+#[tokio::test]
+async fn deleting_a_ticket_deletes_its_photo() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let added: AddedPhoto = api.add(WALK, SIGN).await.json();
+    let path = |revision| format!("/tickets/{}?expected_revision={revision}", added.ticket_id);
+    let stale = api.call("DELETE", &path(9), "").await;
+    assert_eq!(stale.problem(), (409, "revision_conflict".into()));
+    assert_eq!(
+        api.call("DELETE", &path(1), "").await.status,
+        StatusCode::NO_CONTENT
+    );
+    let image = format!("/photos/{}/original", added.photo_id);
+    assert_eq!(
+        api.call("GET", &image, "").await.problem(),
+        (404, "not_found".into())
+    );
+    assert!(!api.add(WALK, SIGN).await.json::<AddedPhoto>().duplicate);
+}
+
+#[tokio::test]
+async fn errors_have_stable_codes() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let photos = format!("/walks/{WALK}/photos");
+    let long = format!(r#"{{"title":"{}"}}"#, "a".repeat(101));
+    for (method, path, body, status, code) in [
+        ("GET", "/nope", vec![], 404, "not_found"),
+        ("GET", "/walks/nope", vec![], 404, "not_found"),
+        (
+            "POST",
+            "/walks/nope/photos",
+            SIGN.to_vec(),
+            404,
+            "not_found",
+        ),
+        (
+            "DELETE",
+            "/tickets/nope?expected_revision=1",
+            vec![],
+            404,
+            "not_found",
+        ),
+        ("DELETE", "/walks", vec![], 405, "method_not_allowed"),
+        ("PUT", "/walks/nope", b"{}".to_vec(), 422, "invalid_value"),
+        (
+            "PUT",
+            "/walks/0193F0C2-0000-7000-8000-000000000001",
+            b"{}".to_vec(),
+            422,
+            "invalid_value",
+        ),
+        (
+            "PUT",
+            &format!("/walks/{LATER}"),
+            long.into_bytes(),
+            422,
+            "invalid_value",
+        ),
+        (
+            "PUT",
+            &format!("/walks/{LATER}"),
+            b"{\"name\":1}".to_vec(),
+            400,
+            "malformed_request",
+        ),
+        (
+            "POST",
+            &format!("{photos}?nam=x"),
+            SIGN.to_vec(),
+            400,
+            "malformed_request",
+        ),
+        ("POST", &photos, b"text".to_vec(), 415, "unsupported_image"),
+        ("POST", &photos, SIGN[..500].to_vec(), 422, "invalid_image"),
+        (
+            "POST",
+            &photos,
+            vec![0; 26 * 1024 * 1024],
+            413,
+            "photo_too_large",
+        ),
+    ] {
+        let reply = api.call(method, path, body).await;
+        assert_eq!(reply.problem(), (status, code.into()), "{method} {path}");
+    }
+    assert!(api.walk(WALK).await.tickets.is_empty());
+    assert_eq!(
+        api.call("GET", "/walks", "")
+            .await
+            .json::<Walks>()
+            .walks
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn only_known_devices_hosts_and_origins_are_served() {
+    let api = Api::new().await;
+    for (address, host, origin, expected) in [
+        ("127.0.0.1", "localhost:8700", None, None),
+        ("::1", "[::1]:8700", None, None),
+        (
+            "100.64.0.2",
+            "my-server.example",
+            Some("https://app.example"),
+            None,
+        ),
+        ("::ffff:100.64.0.2", "my-server.example", None, None),
+        ("100.64.0.3", "localhost", None, Some("client_not_allowed")),
+        ("192.168.1.9", "localhost", None, Some("client_not_allowed")),
+        ("127.0.0.1", "evil.example", None, Some("host_not_allowed")),
+        (
+            "127.0.0.1",
+            "localhost.evil.example",
+            None,
+            Some("host_not_allowed"),
+        ),
+        (
+            "127.0.0.1",
+            "localhost",
+            Some("https://evil.example"),
+            Some("origin_not_allowed"),
+        ),
+        (
+            "127.0.0.1",
+            "localhost",
+            Some("null"),
+            Some("origin_not_allowed"),
+        ),
+    ] {
+        let mut request = request("GET", "/healthz", "");
+        from(&mut request, address);
+        request.headers_mut().insert("host", host.parse().unwrap());
+        if let Some(origin) = origin {
+            request
+                .headers_mut()
+                .insert("origin", origin.parse().unwrap());
+        }
+        let reply = api.send(request).await;
+        match expected {
+            None => assert!(reply.status.is_success(), "{address} {host} {origin:?}"),
+            Some(code) => assert_eq!(reply.problem(), (403, code.into()), "{address} {host}"),
+        }
+    }
+    let mut unknown = request("GET", "/healthz", "");
+    unknown.extensions_mut().clear();
+    assert_eq!(api.send(unknown).await.problem().1, "client_not_allowed");
+}
