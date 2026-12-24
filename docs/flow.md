@@ -8,13 +8,26 @@ Draft 1, 2026-12-24. It builds on the [product brief](product.md) and wins where
 
 ## A session
 
-1. **Add** all the photos from a walk.
+1. **Add photos** from the gallery. The chosen photos become one walk.
 2. **Wait for nothing.** In the background, the app reads every photo, finds the business, and compares the facts with OSM.
-3. **Open the inbox.** Each photo has one result: *needs your choice*, *changes*, or *still correct*.
+3. **Open the walk.** Each photo has one result: *needs your choice*, *changes*, or *still correct*.
 4. **Check each one** against its photo.
 5. **Send** the whole walk to OSM together.
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
+
+## Screens
+
+| Screen | Purpose |
+| --- | --- |
+| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
+| Walk | Its photos sorted by result, filling up while photos are still being read. "Add more photos" and "Send to OSM" |
+| Choose the place | Shown only when the app is not sure |
+| Review the facts | Photo, numbered facts, and a decision for each change |
+
+A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. Photos added before are skipped.
+
+Changes start as accepted when the sign is clear. When the reading is uncertain, the mapper has to tap.
 
 ## Which place, and what happened to it
 
@@ -79,8 +92,6 @@ Storage, backups, the job queue and the opening-hours checks still fit.
 
 ## Open questions
 
-- Is the inbox sorted by result, or in walking order?
-- Are the five answers about a place enough?
-- Do changes start as accepted, or does each need a tap?
+- Is one upload always one walk, or are photos from different days split automatically?
 - Which extras are worth offering first?
 - Do original phone photos keep their location when they reach the app?
