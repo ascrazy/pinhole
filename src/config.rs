@@ -1,0 +1,73 @@
+//! Settings from a TOML file. Secrets come from the environment, never from here.
+
+use std::{
+    fs, io,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+};
+
+use anyhow::Context;
+use serde::Deserialize;
+
+pub const DEFAULT_FILE: &str = "osm-companion.toml";
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Holds the database. Created if missing.
+    pub data_dir: PathBuf,
+    pub bind: SocketAddr,
+    /// Host names clients may use, besides localhost. Without port.
+    pub allowed_hosts: Vec<String>,
+    /// Web origins that may call the API, for example `https://example.org`.
+    pub allowed_origins: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            data_dir: "data".into(),
+            bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700),
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Reads the given file. Without one, reads the default file if it exists.
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
+        let file = path.unwrap_or(Path::new(DEFAULT_FILE));
+        let text = match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) if path.is_none() && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", file.display()));
+            }
+        };
+        toml::from_str(&text).with_context(|| format!("invalid settings in {}", file.display()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_example_file_matches_the_defaults() {
+        let example: Config =
+            toml::from_str(include_str!("../osm-companion.example.toml")).unwrap();
+        let defaults = Config::default();
+        assert_eq!(example.data_dir, defaults.data_dir);
+        assert_eq!(example.bind, defaults.bind);
+        assert!(defaults.bind.ip().is_loopback());
+    }
+
+    #[test]
+    fn a_misspelled_setting_is_an_error() {
+        assert!(toml::from_str::<Config>("bnd = '127.0.0.1:1'").is_err());
+    }
+}

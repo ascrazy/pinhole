@@ -1,0 +1,14 @@
+# Copy to osm-companion.toml. Every setting is optional; these are the defaults.
+
+# Holds the database, with all photos. Relative to where the service starts.
+data_dir = "data"
+
+# The service has no login. Keep it on this machine, or bind to a private network
+# address such as Tailscale's. Never expose it to the internet.
+bind = "127.0.0.1:8700"
+
+# Host names clients may use, besides localhost. Without port.
+# allowed_hosts = ["my-server.example.ts.net"]
+
+# Web pages that may call the API. The mobile app does not need this.
+# allowed_origins = ["https://example.org"]

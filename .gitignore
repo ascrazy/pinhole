@@ -4,6 +4,9 @@ node_modules/
 mise.local.toml
 mise.local.lock
 
+/data/
+/osm-companion.toml
+
 # Private inputs and results. Keep them outside the repository; this is a safety net.
 places.toml
 *.heic

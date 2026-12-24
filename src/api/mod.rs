@@ -1,0 +1,167 @@
+//! HTTP routes and JSON. No SQL here.
+
+mod error;
+mod tickets;
+
+use std::{sync::Arc, time::Instant};
+
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::Serialize;
+
+use crate::{
+    config::Config,
+    store::{
+        Store, backup,
+        tickets::{QueueStatus, queue_status},
+    },
+};
+use error::Problem;
+
+pub struct Context {
+    pub store: Store,
+    allowed_hosts: Vec<String>,
+    allowed_origins: Vec<String>,
+}
+
+impl Context {
+    pub fn new(store: Store, config: &Config) -> Self {
+        let local = ["localhost", "127.0.0.1", "[::1]"].map(str::to_owned);
+        let lower = |names: &[String]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
+        Self {
+            store,
+            allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
+            allowed_origins: lower(&config.allowed_origins),
+        }
+    }
+}
+
+pub type Shared = Arc<Context>;
+
+pub fn router(context: Shared) -> Router {
+    Router::new()
+        .route("/healthz", get(health))
+        .nest("/api/v1", tickets::routes())
+        .fallback(|| async { Problem::not_found("no such endpoint") })
+        .method_not_allowed_fallback(|| async {
+            Problem::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method_not_allowed",
+                "this endpoint does not support that method",
+            )
+        })
+        .layer(middleware::from_fn_with_state(context.clone(), guard))
+        .layer(middleware::from_fn(log))
+        .with_state(context)
+}
+
+/// There is no login, so requests from web pages are the main risk on a private network.
+/// Checking `Host` stops DNS rebinding, and checking `Origin` stops cross-site requests.
+async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let text = |name| {
+        headers
+            .get(name)
+            .map(|value: &header::HeaderValue| value.to_str().unwrap_or_default().to_lowercase())
+    };
+    let host = text(header::HOST).unwrap_or_default();
+    if !context
+        .allowed_hosts
+        .iter()
+        .any(|h| h == without_port(&host))
+    {
+        return Problem::new(
+            StatusCode::FORBIDDEN,
+            "host_not_allowed",
+            "add this host name to allowed_hosts to use it",
+        )
+        .into_response();
+    }
+    if let Some(origin) = text(header::ORIGIN)
+        && !context.allowed_origins.contains(&origin)
+    {
+        return Problem::new(
+            StatusCode::FORBIDDEN,
+            "origin_not_allowed",
+            "web pages from this origin may not use the API",
+        )
+        .into_response();
+    }
+    next.run(request).await
+}
+
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+
+async fn log(request: Request, next: Next) -> Response {
+    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+    let started = Instant::now();
+    let response = next.run(request).await;
+    tracing::info!(
+        %method,
+        path,
+        status = response.status().as_u16(),
+        ms = started.elapsed().as_millis(),
+        "request"
+    );
+    response
+}
+
+#[derive(Serialize)]
+struct Health {
+    status: &'static str,
+    version: &'static str,
+    jobs: QueueStatus,
+    oldest_due_at: Option<String>,
+    last_backup_at: Option<String>,
+    free_disk_bytes: Option<u64>,
+}
+
+async fn health(State(context): State<Shared>) -> Result<Json<Health>, Problem> {
+    let mut tx = context.store.read().await?;
+    let jobs = queue_status(&mut tx).await?;
+    let disk = rustix::fs::statvfs(context.store.dir()).ok();
+    Ok(Json(Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        oldest_due_at: jobs.oldest_due_at.map(rfc3339),
+        jobs,
+        last_backup_at: backup::last_backup(context.store.dir()).map(rfc3339),
+        free_disk_bytes: disk.map(|disk| disk.f_bavail * disk.f_frsize),
+    }))
+}
+
+/// Formats Unix milliseconds for the API.
+fn rfc3339(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ports_are_ignored_in_host_names() {
+        assert_eq!(without_port("localhost:8700"), "localhost");
+        assert_eq!(without_port("localhost"), "localhost");
+        assert_eq!(without_port("[::1]:8700"), "[::1]");
+        assert_eq!(without_port("[::1]"), "[::1]");
+    }
+
+    #[test]
+    fn times_are_utc() {
+        assert_eq!(rfc3339(1_798_131_600_000), "2026-12-24T17:00:00.000Z");
+    }
+}

@@ -60,7 +60,7 @@ mobile client ──HTTP──> api ──> app (commands, queries) ──> stor
 
 Use modules in one crate, not a workspace. The three traits exist for test fakes and because the search provider and vision model must be replaceable; nothing else needs an abstraction.
 
-**Stack:** Axum, Tokio, SQLx (SQLite, embedded migrations, checked queries), Reqwest with rustls, `anthropic` (feature `schemars`; needs Rust 1.94.1+), `image`, `kamadak-exif`, `opening-hours` 2.x, `phonenumber`, `url`, `uuid` v7, `tracing`.
+**Stack:** Axum, Tokio, SQLx (SQLite, embedded migrations; queries are checked by tests on real databases, not at compile time, which would need a prepared database for every build), Reqwest with rustls, `anthropic` (feature `schemars`; needs Rust 1.94.1+), `image`, `kamadak-exif`, `opening-hours` 2.x, `phonenumber`, `url`, `uuid` v7, `tracing`.
 
 **SQLite settings:**
 
@@ -804,6 +804,8 @@ Small throwaway experiments, before the schema is fixed. Instructions and result
 ### 1. Import and storage
 
 Service skeleton, migrations, photo import, tickets, location, inbox and history, close and reopen, backup and `check`. Backup comes first because real photos arrive now.
+
+**Status, 2026-12-24:** everything except photo upload over HTTP (decoding, EXIF, thumbnails, `/photos` endpoints), which waits for the Milestone 0 photos. The storage half of import is done and tested. Listing 1,000 tickets with 1 MB photos took 10 ms on the development machine.
 
 - [ ] A photo with GPS becomes a `matching` ticket; one without becomes `needs_location`.
 - [ ] Uploading the same file twice gives one ticket.
