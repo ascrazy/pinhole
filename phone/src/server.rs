@@ -12,13 +12,16 @@ pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
     None => "http://127.0.0.1:8700",
 };
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Worth trying again later: no connection, or the server has a problem.
+    #[error("{0}")]
     Unavailable(String),
     /// The server will never accept this photo.
+    #[error("{0}")]
     BadPhoto(String),
     /// Anything else the server refused.
+    #[error("{0}")]
     Refused(String),
 }
 
@@ -77,6 +80,18 @@ impl Server {
     pub fn thumbnail(&self, photo_id: &str) -> Result<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/thumbnail", self.address);
         bytes(self.agent.get(url).call())
+    }
+
+    /// A copy that fills the screen, also when zoomed in.
+    pub fn large(&self, photo_id: &str) -> Result<Vec<u8>> {
+        let url = format!("{}/photos/{photo_id}/large", self.address);
+        bytes(self.agent.get(url).call())
+    }
+
+    /// Reads the photos of a ticket again after a failure.
+    pub fn retry(&self, ticket_id: &str) -> Result<()> {
+        let url = format!("{}/tickets/{ticket_id}/retry", self.address);
+        bytes(self.agent.post(url).send_empty()).map(drop)
     }
 }
 

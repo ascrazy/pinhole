@@ -34,8 +34,12 @@ pub enum Command {
     },
     /// The walk on the screen, if any.
     Show(Option<String>),
-    /// The app is visible again.
-    Refresh,
+    /// Fetch a large copy of a photo, by its hash and ID.
+    Enlarge { sha256: String, photo_id: String },
+    /// Read the photos of a ticket again after a failure.
+    Retry(String),
+    /// Whether the app is on the screen.
+    Visible(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +75,8 @@ pub enum News {
     },
     /// By the photo's hash.
     Thumbnail(String, Vec<u8>),
+    /// By the photo's hash, too.
+    Large(String, Vec<u8>),
     /// Why the server cannot be reached, or None once it can.
     Offline(Option<String>),
     /// Something the mapper should know.
@@ -89,6 +95,11 @@ pub struct Worker {
     created: HashSet<String>,
     shown: Option<String>,
     refresh: bool,
+    visible: bool,
+    /// When to ask again while the server is still reading photos.
+    ask_again: Option<Instant>,
+    /// The large photo to fetch, as hash and photo ID.
+    enlarge: Option<(String, String)>,
     /// Thumbnails to fetch from the server, as hash and photo ID.
     wanted: VecDeque<(String, String)>,
     /// Hashes of thumbnails that were asked for, here or on the server.
@@ -101,6 +112,7 @@ pub struct Worker {
 
 const FIRST_PAUSE: Duration = Duration::from_secs(3);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+const WHILE_READING: Duration = Duration::from_secs(2);
 
 impl Worker {
     pub fn new(address: &str, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
@@ -114,6 +126,9 @@ impl Worker {
             created: HashSet::new(),
             shown: None,
             refresh: true,
+            visible: true,
+            ask_again: None,
+            enlarge: None,
             wanted: VecDeque::new(),
             asked: HashSet::new(),
             duplicates: 0,
@@ -147,6 +162,15 @@ impl Worker {
                         Err(TryRecvError::Disconnected) => return,
                     },
                 }
+            } else if let Some(at) = self.ask_again {
+                match commands.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.refresh = true;
+                        None
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
             } else {
                 match commands.recv() {
                     Ok(command) => Some(command),
@@ -161,7 +185,10 @@ impl Worker {
     }
 
     fn has_work(&self) -> bool {
-        self.refresh || !self.wanted.is_empty() || !self.waiting.is_empty()
+        self.refresh
+            || self.enlarge.is_some()
+            || !self.wanted.is_empty()
+            || !self.waiting.is_empty()
     }
 
     fn obey(&mut self, command: Command) {
@@ -192,7 +219,18 @@ impl Worker {
                 }
                 self.shown = walk;
             }
-            Command::Refresh => self.refresh = true,
+            Command::Enlarge { sha256, photo_id } => self.enlarge = Some((sha256, photo_id)),
+            Command::Retry(ticket_id) => {
+                if let Err(error) = self.server.retry(&ticket_id) {
+                    self.notice(error.to_string());
+                }
+                self.refresh = true;
+            }
+            Command::Visible(visible) => {
+                self.visible = visible;
+                self.refresh |= visible;
+                self.ask_again = None;
+            }
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
@@ -243,7 +281,9 @@ impl Worker {
     }
 
     fn step(&mut self) {
-        let done = if self.refresh {
+        let done = if let Some((sha256, photo_id)) = self.enlarge.clone() {
+            self.fetch_large(sha256, &photo_id)
+        } else if self.refresh {
             self.ask_server()
         } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
             self.fetch_thumbnail(&sha256, &photo_id)
@@ -289,6 +329,8 @@ impl Worker {
             }
         }
         self.refresh = false;
+        let reading = walks.walks.iter().any(|walk| walk.unread_count > 0);
+        self.ask_again = (reading && self.visible).then(|| Instant::now() + WHILE_READING);
         self.local.retain(|photo| !uploaded(photo));
         self.remember("walks", &walks);
         for detail in &details {
@@ -347,6 +389,27 @@ impl Worker {
         self.wanted.pop_front();
         if let Some(bytes) = bytes {
             (self.tell)(News::Thumbnail(sha256.to_owned(), bytes));
+        }
+        Ok(())
+    }
+
+    fn fetch_large(&mut self, sha256: String, photo_id: &str) -> Result<(), Error> {
+        let path = self.cache.join(format!("large-{sha256}.jpg"));
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => match self.server.large(photo_id) {
+                Ok(bytes) => {
+                    cache::write(&path, &bytes);
+                    bytes
+                }
+                Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+                // The thumbnail stays on the screen instead.
+                Err(_) => Vec::new(),
+            },
+        };
+        self.enlarge = None;
+        if !bytes.is_empty() {
+            (self.tell)(News::Large(sha256, bytes));
         }
         Ok(())
     }

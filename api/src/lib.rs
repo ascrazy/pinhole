@@ -66,7 +66,7 @@ pub struct PutWalk {
     pub title: Option<String>,
 }
 
-/// `GET /walks`, newest first.
+/// `GET /walks`, newest first. Walks without photos are left out.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Walks {
     pub walks: Vec<Walk>,
@@ -80,6 +80,8 @@ pub struct Walk {
     /// When the first photo was taken, if any photo says so.
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
+    /// How many tickets still wait for their photos to be read.
+    pub unread_count: u32,
     /// The first few photos, in the order they were taken.
     pub covers: Vec<Cover>,
 }

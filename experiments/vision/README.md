@@ -28,3 +28,15 @@ mise exec -- python3 experiments/vision/compare.py --report
 - Prices are Cloudflare's list prices on this date plus its 5% credit fee. All rounds together cost about $0.40.
 
 15 photos are too few to rank models that are this close.
+
+## Image size, 2026-12-24
+
+The same signs from the original 12-megapixel photos, read twice by Muse Ember at each size. The app sends 3000 pixels.
+
+| Long edge | Hours | Own phone | Wrong contacts | Input tokens |
+| --- | --- | --- | --- | --- |
+| 2000 | 28/30 | 3/4 | 1 | 4938 |
+| 3000 | 28/30 | 4/4 | 0 | 5065 |
+| 4000 | 29/30 | 4/4 | 0 | 5065 |
+
+Beyond 3000 pixels the token count stays the same, so the model shrinks the image itself. All misses are the distant Żabka door, always marked as unsure.

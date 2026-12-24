@@ -51,6 +51,7 @@ fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
         created_at: rfc3339(walk.created_at),
         first_captured_local: walk.first_captured_local,
         photo_count: walk.photo_count,
+        unread_count: walk.unread_count,
         covers: serde_json::from_str(&walk.covers).map_err(|error| Problem::internal(&error))?,
     })
 }

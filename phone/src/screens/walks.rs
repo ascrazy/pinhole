@@ -1,0 +1,111 @@
+//! Home: all walks.
+
+use osm_companion_api::{Cover, Walk};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+
+use super::{COVERS, HEADING, NAME, button, first_time, messages, pill, soft, thumbnail};
+use crate::{
+    app::{State, Ui, pick},
+    cells::cells,
+    labels::{walk_details, walk_name},
+    worker::WALKS_WITH_COVERS,
+};
+
+pub fn screen(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    let mut list = col().w_full().gap(10.0).px(16.0).pb(16.0);
+    let mut shown = 0;
+    // Walks that only exist on this phone so far come first.
+    let mut new: Vec<_> = s
+        .local
+        .iter()
+        .map(|photo| &photo.walk_id)
+        .chain(s.picked.keys())
+        .collect();
+    new.sort_unstable();
+    new.dedup();
+    new.retain(|id| !s.walks.iter().any(|walk| walk.id == **id));
+    for id in new.into_iter().rev() {
+        list = list.child(card(s, ui, id, None, true));
+        shown += 1;
+    }
+    for walk in &s.walks {
+        list = list.child(card(s, ui, &walk.id, Some(walk), shown < WALKS_WITH_COVERS));
+        shown += 1;
+    }
+    if shown == 0 {
+        list = list.child(soft(t, "Add the photos from a walk to start."));
+    }
+    col()
+        .w_full()
+        .h_full()
+        .gap(12.0)
+        .child(
+            col()
+                .w_full()
+                .px(16.0)
+                .pt(16.0)
+                .child(text("Walks").font(HEADING).color(t.text)),
+        )
+        .child(messages(s, ui, "walks"))
+        .child(
+            col()
+                .key("walks-list")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list),
+        )
+        .child(col().w_full().px(16.0).pb(16.0).child(
+            button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
+        ))
+}
+
+fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) -> El {
+    let t = &ui.theme;
+    let no_covers: &[Cover] = &[];
+    let photos = cells(walk.map_or(no_covers, |walk| &walk.covers), s.local(id));
+    let captured = first_time(&photos);
+    let name = walk_name(walk.and_then(|walk| walk.title.as_deref()), captured);
+    let mut heading = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            text(name.clone())
+                .font(NAME)
+                .color(t.text)
+                .shrink()
+                .truncate(),
+        );
+    let unread = walk.map_or(0, |walk| walk.unread_count);
+    match (s.left_to_upload(id), unread) {
+        (0, 0) => {}
+        (0, _) => heading = heading.child(pill(t, format!("{unread} to read"))),
+        (left, _) => heading = heading.child(pill(t, format!("{left} to upload"))),
+    }
+    let on_server = walk.map_or(0, |walk| walk.photo_count as usize);
+    let total = on_server + s.local(id).count() + s.picked.get(id).copied().unwrap_or(0);
+    let mut card = col()
+        .key(format!("walk-{id}"))
+        .label(name)
+        .w_full()
+        .padding(14.0)
+        .gap(4.0)
+        .radius(16.0)
+        .fill(t.card)
+        .press_scale(0.99)
+        .child(heading)
+        .child(soft(t, walk_details(captured, total)));
+    if with_covers {
+        let mut strip = row().w_full().pt(6.0).gap(6.0).equal_columns(COVERS);
+        for cell in photos.iter().take(COVERS) {
+            strip = strip.child(thumbnail(s, t, "cover", cell, 8.0));
+        }
+        card = card.child(strip);
+    }
+    let id = id.to_owned();
+    card.on_press(move |s: &mut State, tx: &mut Tx| s.open_walk(id.clone(), tx))
+}

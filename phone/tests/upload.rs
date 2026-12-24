@@ -94,6 +94,16 @@ fn walk_with(n: usize) -> impl Fn(&News) -> bool {
     move |news| matches!(news, News::Server { details, .. } if details.iter().any(|d| d.tickets.len() == n))
 }
 
+/// Asks for the walk on the screen again.
+fn phone_with_walk(phone: &Phone) -> osm_companion_api::WalkDetail {
+    phone.commands.send(Command::Visible(true)).unwrap();
+    let mut news = phone.until("walk", walk_with(3));
+    match news.pop() {
+        Some(News::Server { mut details, .. }) => details.remove(0),
+        _ => unreachable!(),
+    }
+}
+
 /// How many photos are on the way, uploaded or not, whenever the phone says so.
 fn on_the_way(news: &[News]) -> Vec<usize> {
     let count = |news: &News| match news {
@@ -202,6 +212,28 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
     let other = Phone::start(address, &folder.path().join("other"));
     other.commands.send(Command::Show(Some(walk_id))).unwrap();
     assert_eq!(thumbnails(&other), made);
+
+    // A large copy comes from the server, and the next time from the phone.
+    let photo = {
+        let news = phone_with_walk(&other);
+        news.tickets[0].photos[0].clone()
+    };
+    let enlarge = || Command::Enlarge {
+        sha256: photo.sha256.clone(),
+        photo_id: photo.id.clone(),
+    };
+    for _ in 0..2 {
+        other.commands.send(enlarge()).unwrap();
+        let mut news = other.until("large photo", |n| matches!(n, News::Large(..)));
+        let Some(News::Large(hash, bytes)) = news.pop() else {
+            unreachable!()
+        };
+        assert_eq!(hash, photo.sha256);
+        assert!(image::load_from_memory(&bytes).is_ok());
+    }
+    // Nothing has failed, so there is nothing to try again.
+    other.commands.send(Command::Retry("nope".into())).unwrap();
+    other.until("notice", |n| matches!(n, News::Notice(_)));
 }
 
 #[test]

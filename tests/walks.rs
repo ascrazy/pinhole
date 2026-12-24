@@ -228,17 +228,27 @@ async fn repeating_a_request_after_a_lost_answer_changes_nothing() {
 #[tokio::test]
 async fn walks_are_newest_first_and_show_a_few_covers() {
     let api = Api::new().await;
-    for id in [WALK, LATER] {
+    const EMPTY: &str = "0193f0c2-0000-7000-8000-000000000003";
+    for id in [WALK, LATER, EMPTY] {
         api.call("PUT", &format!("/walks/{id}"), "{}").await;
     }
-    // The sign was taken before today, so its walk belongs below the one without photos.
+    // The sign was taken before today, so its walk belongs below the one without a time.
     api.add(LATER, SIGN).await;
+    api.add(WALK, png(100)).await;
     let order = async || -> Vec<(String, u32, usize)> {
         let home: Walks = api.call("GET", "/walks", "").await.json();
-        let row = |w: osm_companion_api::Walk| (w.id, w.photo_count, w.covers.len());
+        let row = |w: osm_companion_api::Walk| {
+            assert_eq!(w.unread_count, w.photo_count);
+            (w.id, w.photo_count, w.covers.len())
+        };
         home.walks.into_iter().map(row).collect()
     };
-    assert_eq!(order().await, [(WALK.into(), 0, 0), (LATER.into(), 1, 1)]);
+    let expected = [(WALK.into(), 1, 1), (LATER.into(), 1, 1)];
+    assert_eq!(
+        order().await,
+        expected,
+        "and a walk without photos is left out"
+    );
     for shade in 0..8 {
         api.add(LATER, png(shade)).await;
     }
@@ -336,14 +346,6 @@ async fn errors_have_stable_codes() {
         assert_eq!(reply.problem(), (status, code.into()), "{method} {path}");
     }
     assert!(api.walk(WALK).await.tickets.is_empty());
-    assert_eq!(
-        api.call("GET", "/walks", "")
-            .await
-            .json::<Walks>()
-            .walks
-            .len(),
-        1
-    );
 }
 
 #[tokio::test]

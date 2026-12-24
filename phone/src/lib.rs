@@ -3,10 +3,13 @@
 pub mod app;
 pub mod cache;
 pub mod cells;
+pub mod facts;
 pub mod labels;
 pub mod outbox;
+pub mod screens;
 pub mod server;
 pub mod thumbnails;
+pub mod viewer;
 pub mod worker;
 
 #[allow(unsafe_code)]

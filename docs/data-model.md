@@ -1,6 +1,6 @@
 # Data model
 
-For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). `migrations/0001_initial.sql` has the whole schema. The code uses walks, photos, tickets and jobs so far; readings, places and edits come with their features.
+For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). `migrations/0001_initial.sql` has the whole schema. The code uses walks, photos, tickets, jobs, readings and facts so far; places and edits come with their features.
 
 ```text
 walk ─┬─ ticket ─┬─ photos ── readings ── facts

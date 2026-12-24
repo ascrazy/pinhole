@@ -9,6 +9,7 @@ pub struct Walk {
     pub created_at: i64,
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
+    pub unread_count: u32,
     /// A JSON list.
     pub covers: String,
 }
@@ -53,6 +54,9 @@ fn select(filter: &str) -> String {
          SELECT w.id, w.title, w.created_at,
                 min(s.captured_local) AS first_captured_local,
                 count(DISTINCT s.id) AS photo_count,
+                (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+                 WHERE t.walk_id = w.id AND j.kind = 'read_photos'
+                   AND j.status IN ('queued', 'running')) AS unread_count,
                 json_group_array(json_object('id', s.id, 'sha256', s.sha256,
                                              'captured_local', s.captured_local) ORDER BY s.place)
                     FILTER (WHERE s.place <= {COVERS}) AS covers
@@ -63,11 +67,14 @@ fn select(filter: &str) -> String {
     )
 }
 
-/// All walks, newest first.
+/// Walks with photos, newest first. If all photos of a new walk were in another one already, it
+/// stays empty and is not worth showing.
 pub async fn list(db: &mut SqliteConnection) -> sqlx::Result<Vec<Walk>> {
-    sqlx::query_as(sqlx::AssertSqlSafe(select("")))
-        .fetch_all(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(select(
+        "WHERE EXISTS (SELECT 1 FROM tickets WHERE walk_id = w.id)",
+    )))
+    .fetch_all(db)
+    .await
 }
 
 pub async fn get(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<Walk>> {
