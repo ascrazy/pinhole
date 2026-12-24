@@ -81,7 +81,7 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
          LEFT JOIN ticket_photos tp ON tp.ticket_id = t.id
          LEFT JOIN photos p ON p.id = tp.photo_id
          WHERE t.walk_id = ?1 GROUP BY t.id
-         ORDER BY min(p.captured_local) IS NULL, min(p.captured_local), min(p.id), t.id"
+         ORDER BY min(p.captured_local) IS NULL, min(p.captured_local), min(p.sha256), t.id"
     );
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(walk_id)

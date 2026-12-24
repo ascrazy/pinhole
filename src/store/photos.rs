@@ -30,6 +30,7 @@ pub struct NewPhoto {
 pub struct Photo {
     pub ticket_id: String,
     pub id: String,
+    pub sha256: String,
     pub width: u32,
     pub height: u32,
     pub captured_local: Option<String>,
@@ -105,7 +106,7 @@ pub async fn find_by_hash(
 /// The photos of every ticket in a walk.
 pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Photo>> {
     sqlx::query_as(
-        "SELECT tp.ticket_id, p.id, p.width, p.height, p.captured_local, p.captured_offset
+        "SELECT tp.ticket_id, p.id, p.sha256, p.width, p.height, p.captured_local, p.captured_offset
          FROM tickets t
          JOIN ticket_photos tp ON tp.ticket_id = t.id
          JOIN photos p ON p.id = tp.photo_id

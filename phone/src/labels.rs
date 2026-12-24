@@ -24,8 +24,8 @@ pub fn walk_name(title: Option<&str>, first_captured_local: Option<&str>) -> Str
 }
 
 /// "24 Dec, 15 photos".
-pub fn walk_details(first_captured_local: Option<&str>, photos: u32) -> String {
-    let count = count(photos as usize, "photo");
+pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String {
+    let count = count(photos, "photo");
     match taken(first_captured_local) {
         Some(time) => format!("{}, {count}", time.format("%-d %b")),
         None => count,

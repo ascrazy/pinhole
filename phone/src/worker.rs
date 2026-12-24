@@ -2,10 +2,13 @@
 //! walks and thumbnails. It does one small step at a time, so new commands never wait long.
 
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeSet, HashSet, VecDeque},
     fs,
     path::PathBuf,
-    sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -14,8 +17,10 @@ use rune::FileHandle;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    cache,
     outbox::{Outbox, Waiting},
     server::{Error, Server},
+    thumbnails,
 };
 
 /// How many of the newest walks show a strip of photos on the home screen.
@@ -33,31 +38,61 @@ pub enum Command {
     Refresh,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Sending,
+    Uploaded,
+}
+
+/// A photo picked on this phone that the last answer from the server did not include yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPhoto {
+    pub walk_id: String,
+    pub sha256: String,
+    pub captured_local: Option<String>,
+    pub status: Status,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum News {
-    Walks(Vec<Walk>),
-    Walk(WalkDetail),
+    /// What the server has, and what it does not have yet, at the same moment.
+    Server {
+        walks: Vec<Walk>,
+        details: Vec<WalkDetail>,
+        local: Vec<LocalPhoto>,
+    },
+    /// A walk as it was the last time.
+    Remembered(WalkDetail),
+    Local {
+        photos: Vec<LocalPhoto>,
+        /// The walk whose picked photos are now all in the list.
+        added_to: Option<String>,
+    },
+    /// By the photo's hash.
     Thumbnail(String, Vec<u8>),
-    /// How many photos of each walk wait to be uploaded.
-    Waiting(BTreeMap<String, usize>),
     /// Why the server cannot be reached, or None once it can.
     Offline(Option<String>),
     /// Something the mapper should know.
     Notice(String),
 }
 
+pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
+
 pub struct Worker {
     server: Server,
     outbox: Outbox,
     cache: PathBuf,
-    tell: Box<dyn Fn(News) + Send>,
+    tell: Tell,
     waiting: VecDeque<Waiting>,
+    local: Vec<LocalPhoto>,
     created: HashSet<String>,
     shown: Option<String>,
-    list_is_old: bool,
-    walk_is_old: bool,
-    thumbnails: VecDeque<String>,
-    told_thumbnails: HashSet<String>,
+    refresh: bool,
+    /// Thumbnails to fetch from the server, as hash and photo ID.
+    wanted: VecDeque<(String, String)>,
+    /// Hashes of thumbnails that were asked for, here or on the server.
+    asked: HashSet<String>,
     duplicates: usize,
     offline: bool,
     pause: Duration,
@@ -68,24 +103,19 @@ const FIRST_PAUSE: Duration = Duration::from_secs(3);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 impl Worker {
-    pub fn new(
-        address: &str,
-        files: PathBuf,
-        cache: PathBuf,
-        tell: Box<dyn Fn(News) + Send>,
-    ) -> Self {
+    pub fn new(address: &str, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
         Self {
             server: Server::new(address),
             outbox: Outbox::new(files.join("outbox")),
             cache,
             tell,
             waiting: VecDeque::new(),
+            local: Vec::new(),
             created: HashSet::new(),
             shown: None,
-            list_is_old: true,
-            walk_is_old: false,
-            thumbnails: VecDeque::new(),
-            told_thumbnails: HashSet::new(),
+            refresh: true,
+            wanted: VecDeque::new(),
+            asked: HashSet::new(),
             duplicates: 0,
             offline: false,
             pause: FIRST_PAUSE,
@@ -95,11 +125,11 @@ impl Worker {
 
     /// Runs until the app drops its end of the channel.
     pub fn run(mut self, commands: &Receiver<Command>) {
+        self.look_in_outbox(None);
         // Show what we knew last time while the server is asked.
-        if let Some(walks) = self.recall::<Walks>("walks") {
-            self.show_walks(walks);
+        if let Some(Walks { walks }) = self.recall("walks") {
+            self.show(walks, Vec::new());
         }
-        self.look_in_outbox();
         loop {
             let command = if self.has_work() {
                 match self
@@ -131,10 +161,7 @@ impl Worker {
     }
 
     fn has_work(&self) -> bool {
-        self.list_is_old
-            || self.walk_is_old
-            || !self.thumbnails.is_empty()
-            || !self.waiting.is_empty()
+        self.refresh || !self.wanted.is_empty() || !self.waiting.is_empty()
     }
 
     fn obey(&mut self, command: Command) {
@@ -148,55 +175,78 @@ impl Worker {
                     failed += usize::from(saved.is_err());
                 }
                 if failed > 0 {
-                    (self.tell)(News::Notice(format!(
+                    self.notice(format!(
                         "{failed} of {} photos could not be read from the phone",
                         photos.len()
-                    )));
+                    ));
                 }
-                self.look_in_outbox();
+                self.look_in_outbox(Some(walk_id));
             }
             Command::Show(walk) => {
-                if let Some(detail) = walk
-                    .as_ref()
-                    .and_then(|id| self.recall::<WalkDetail>(&format!("walk-{id}")))
-                {
-                    self.show_walk(detail);
+                if let Some(id) = &walk {
+                    if let Some(detail) = self.recall::<WalkDetail>(&format!("walk-{id}")) {
+                        self.want_thumbnails(std::slice::from_ref(&detail));
+                        (self.tell)(News::Remembered(detail));
+                    }
+                    self.refresh = true;
                 }
-                self.walk_is_old = walk.is_some();
                 self.shown = walk;
             }
-            Command::Refresh => {
-                self.list_is_old = true;
-                self.walk_is_old = self.shown.is_some();
-            }
+            Command::Refresh => self.refresh = true,
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
     }
 
-    fn look_in_outbox(&mut self) {
-        match self.outbox.waiting() {
-            Ok(waiting) => self.waiting = waiting.into(),
-            Err(error) => (self.tell)(News::Notice(format!("cannot read waiting photos: {error}"))),
-        }
-        self.tell_waiting();
+    fn notice(&self, text: String) {
+        (self.tell)(News::Notice(text));
     }
 
-    fn tell_waiting(&self) {
-        let mut count = BTreeMap::new();
-        for photo in &self.waiting {
-            *count.entry(photo.walk_id.clone()).or_default() += 1;
+    /// Finds photos that are not in the queue yet: new ones, or those from before a restart.
+    fn look_in_outbox(&mut self, added_to: Option<String>) {
+        let waiting = match self.outbox.waiting() {
+            Ok(waiting) => waiting,
+            Err(error) => {
+                self.notice(format!("cannot read waiting photos: {error}"));
+                return;
+            }
+        };
+        let same = |a: &LocalPhoto, b: &Waiting| a.walk_id == b.walk_id && a.sha256 == b.sha256;
+        for photo in &waiting {
+            // A photo picked again after its upload starts over; the server will recognise it.
+            self.local
+                .retain(|known| !(known.status == Status::Uploaded && same(known, photo)));
+            if !self.local.iter().any(|known| same(known, photo)) {
+                self.local.push(LocalPhoto {
+                    walk_id: photo.walk_id.clone(),
+                    sha256: photo.sha256.clone(),
+                    captured_local: photo.captured_local.clone(),
+                    status: Status::Waiting,
+                });
+            }
         }
-        (self.tell)(News::Waiting(count));
+        let new: Vec<_> = waiting
+            .iter()
+            .filter(|photo| self.asked.insert(photo.sha256.clone()))
+            .cloned()
+            .collect();
+        self.waiting = waiting.into();
+        self.tell_local(added_to);
+        thumbnails::make(new, &self.cache, &self.tell);
+    }
+
+    fn tell_local(&self, added_to: Option<String>) {
+        (self.tell)(News::Local {
+            photos: self.local.clone(),
+            added_to,
+        });
     }
 
     fn step(&mut self) {
-        let done = if self.list_is_old {
-            self.fetch_walks()
-        } else if self.walk_is_old {
-            self.fetch_walk()
-        } else if let Some(id) = self.thumbnails.front().cloned() {
-            self.fetch_thumbnail(id)
+        let done = if self.refresh {
+            self.ask_server()
+        } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
+            self.fetch_thumbnail(&sha256, &photo_id)
         } else {
             self.upload()
         };
@@ -218,124 +268,150 @@ impl Worker {
         }
     }
 
-    fn fetch_walks(&mut self) -> Result<(), Error> {
+    fn ask_server(&mut self) -> Result<(), Error> {
+        // Everything uploaded by now is part of the answers.
+        let uploaded = |photo: &LocalPhoto| photo.status == Status::Uploaded;
+        let mut ids: BTreeSet<_> = self
+            .local
+            .iter()
+            .filter(|photo| uploaded(photo))
+            .map(|photo| photo.walk_id.clone())
+            .collect();
+        ids.extend(self.shown.clone());
         let walks = self.server.walks()?;
-        self.list_is_old = false;
+        let mut details = Vec::new();
+        for id in &ids {
+            match self.server.walk(id) {
+                Ok(detail) => details.push(detail),
+                // A new walk is created with its first upload.
+                Err(Error::Refused(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.refresh = false;
+        self.local.retain(|photo| !uploaded(photo));
         self.remember("walks", &walks);
-        self.show_walks(walks);
+        for detail in &details {
+            self.remember(&format!("walk-{}", detail.walk.id), detail);
+        }
+        self.show(walks.walks, details);
         Ok(())
     }
 
-    fn show_walks(&mut self, walks: Walks) {
+    fn show(&mut self, walks: Vec<Walk>, details: Vec<WalkDetail>) {
         for walk in walks
-            .walks
             .iter()
-            .filter(|w| w.photo_count > 0)
+            .filter(|walk| walk.photo_count > 0)
             .take(WALKS_WITH_COVERS)
         {
-            for id in &walk.cover_photo_ids {
-                self.want_thumbnail(id);
+            for cover in &walk.covers {
+                self.want_thumbnail(&cover.sha256, &cover.id);
             }
         }
-        (self.tell)(News::Walks(walks.walks));
+        self.want_thumbnails(&details);
+        (self.tell)(News::Server {
+            walks,
+            details,
+            local: self.local.clone(),
+        });
     }
 
-    fn fetch_walk(&mut self) -> Result<(), Error> {
-        let Some(id) = self.shown.clone() else {
-            self.walk_is_old = false;
-            return Ok(());
-        };
-        match self.server.walk(&id) {
-            Ok(detail) => {
-                self.remember(&format!("walk-{id}"), &detail);
-                self.show_walk(detail);
-            }
-            // A new walk is created with its first upload.
-            Err(Error::Refused(_)) if self.waiting.iter().any(|photo| photo.walk_id == id) => {}
-            Err(error) => return Err(error),
+    fn want_thumbnails(&mut self, details: &[WalkDetail]) {
+        let tickets = details.iter().flat_map(|detail| &detail.tickets);
+        for photo in tickets.flat_map(|ticket| &ticket.photos) {
+            self.want_thumbnail(&photo.sha256, &photo.id);
         }
-        self.walk_is_old = false;
-        Ok(())
     }
 
-    fn show_walk(&mut self, detail: WalkDetail) {
-        for photo in detail.tickets.iter().flat_map(|ticket| &ticket.photos) {
-            self.want_thumbnail(&photo.id);
+    fn want_thumbnail(&mut self, sha256: &str, photo_id: &str) {
+        if self.asked.insert(sha256.to_owned()) {
+            self.wanted
+                .push_back((sha256.to_owned(), photo_id.to_owned()));
         }
-        (self.tell)(News::Walk(detail));
     }
 
-    fn want_thumbnail(&mut self, id: &str) {
-        if self.told_thumbnails.contains(id) || self.thumbnails.iter().any(|t| t == id) {
-            return;
-        }
-        self.thumbnails.push_back(id.to_owned());
-    }
-
-    fn fetch_thumbnail(&mut self, id: String) -> Result<(), Error> {
-        let path = self.cache.join(format!("thumbnail-{id}.jpg"));
+    fn fetch_thumbnail(&mut self, sha256: &str, photo_id: &str) -> Result<(), Error> {
+        let path = thumbnails::path(&self.cache, sha256);
         let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => match self.server.thumbnail(&id) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => match self.server.thumbnail(photo_id) {
                 Ok(bytes) => {
-                    self.write_cache(&path, &bytes);
-                    bytes
+                    cache::write(&path, &bytes);
+                    Some(bytes)
                 }
                 Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
-                // The photo is gone. The next refresh will say so.
-                Err(_) => Vec::new(),
+                // The photo is gone. The next answer will say so.
+                Err(_) => None,
             },
         };
-        self.thumbnails.retain(|wanted| *wanted != id);
-        self.told_thumbnails.insert(id.clone());
-        if !bytes.is_empty() {
-            (self.tell)(News::Thumbnail(id, bytes));
+        self.wanted.pop_front();
+        if let Some(bytes) = bytes {
+            (self.tell)(News::Thumbnail(sha256.to_owned(), bytes));
         }
         Ok(())
+    }
+
+    fn set_status(&mut self, photo: &Waiting, status: Status) {
+        for known in &mut self.local {
+            if known.walk_id == photo.walk_id && known.sha256 == photo.sha256 {
+                known.status = status;
+            }
+        }
+        self.tell_local(None);
     }
 
     fn upload(&mut self) -> Result<(), Error> {
         let Some(photo) = self.waiting.front().cloned() else {
             return Ok(());
         };
+        self.set_status(&photo, Status::Sending);
+        match self.send(&photo) {
+            Ok(photo_id) => {
+                self.set_status(&photo, Status::Uploaded);
+                // Usually made from the original already.
+                if !thumbnails::path(&self.cache, &photo.sha256).exists() {
+                    self.wanted.push_back((photo.sha256.clone(), photo_id));
+                }
+            }
+            Err(Error::BadPhoto(why)) => {
+                self.notice(format!("A photo was not accepted: {why}"));
+                self.local.retain(|known| known.sha256 != photo.sha256);
+                self.tell_local(None);
+            }
+            Err(error) => {
+                self.set_status(&photo, Status::Waiting);
+                return Err(error);
+            }
+        }
+        // Only now is the photo safe on the server, or useless.
+        if let Err(error) = self.outbox.remove(&photo) {
+            self.notice(format!("cannot remove an uploaded photo: {error}"));
+        }
+        self.waiting.pop_front();
+        if self.waiting.is_empty() {
+            self.refresh = true;
+            if self.duplicates > 0 {
+                let photos = crate::labels::count(self.duplicates, "photo");
+                self.notice(format!("Skipped {photos} added before"));
+                self.duplicates = 0;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the photo's ID on the server.
+    fn send(&mut self, photo: &Waiting) -> Result<String, Error> {
         let bytes = match fs::read(&photo.path) {
             Ok(bytes) => bytes,
-            Err(error) => {
-                (self.tell)(News::Notice(format!(
-                    "a waiting photo is unreadable: {error}"
-                )));
-                self.waiting.pop_front();
-                self.tell_waiting();
-                return Ok(());
-            }
+            Err(error) => return Err(Error::BadPhoto(error.to_string())),
         };
         if !self.created.contains(&photo.walk_id) {
             self.server.create_walk(&photo.walk_id)?;
             self.created.insert(photo.walk_id.clone());
         }
-        match self.server.add_photo(&photo.walk_id, &bytes) {
-            Ok(added) => self.duplicates += usize::from(added.duplicate),
-            Err(Error::BadPhoto(why)) => {
-                (self.tell)(News::Notice(format!("A photo was not accepted: {why}")));
-            }
-            Err(error) => return Err(error),
-        }
-        // Only now is the photo safe on the server, or useless.
-        if let Err(error) = self.outbox.remove(&photo) {
-            (self.tell)(News::Notice(format!(
-                "cannot remove an uploaded photo: {error}"
-            )));
-        }
-        self.waiting.pop_front();
-        self.tell_waiting();
-        self.list_is_old = true;
-        self.walk_is_old = self.shown.as_ref() == Some(&photo.walk_id);
-        if self.waiting.is_empty() && self.duplicates > 0 {
-            let photos = crate::labels::count(self.duplicates, "photo");
-            (self.tell)(News::Notice(format!("Skipped {photos} added before")));
-            self.duplicates = 0;
-        }
-        Ok(())
+        let added = self.server.add_photo(&photo.walk_id, &bytes)?;
+        self.duplicates += usize::from(added.duplicate);
+        Ok(added.photo_id)
     }
 
     fn recall<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
@@ -345,16 +421,7 @@ impl Worker {
 
     fn remember<T: Serialize>(&self, name: &str, value: &T) {
         if let Ok(bytes) = serde_json::to_vec(value) {
-            self.write_cache(&self.cache.join(format!("{name}.json")), &bytes);
-        }
-    }
-
-    /// Best effort: without a cache, the app only starts more slowly.
-    fn write_cache(&self, path: &std::path::Path, bytes: &[u8]) {
-        let _ = fs::create_dir_all(&self.cache);
-        let partial = path.with_extension("partial");
-        if fs::write(&partial, bytes).is_ok() {
-            let _ = fs::rename(partial, path);
+            cache::write(&self.cache.join(format!("{name}.json")), &bytes);
         }
     }
 }

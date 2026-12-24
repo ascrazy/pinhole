@@ -48,8 +48,7 @@ fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
         created_at: rfc3339(walk.created_at),
         first_captured_local: walk.first_captured_local,
         photo_count: walk.photo_count,
-        cover_photo_ids: serde_json::from_str(&walk.cover_photo_ids)
-            .map_err(|error| Problem::internal(&error))?,
+        covers: serde_json::from_str(&walk.covers).map_err(|error| Problem::internal(&error))?,
     })
 }
 
@@ -86,6 +85,7 @@ async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Pr
             .or_default()
             .push(json::Photo {
                 id: photo.id,
+                sha256: photo.sha256,
                 width: photo.width,
                 height: photo.height,
                 captured_local: photo.captured_local,

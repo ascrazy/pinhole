@@ -14,7 +14,7 @@ use std::{
 
 use companion::{
     outbox::new_id,
-    worker::{Command, News, Worker},
+    worker::{Command, News, Status, Worker},
 };
 use osm_companion::{
     api::{self, Context},
@@ -63,7 +63,7 @@ impl Phone {
     fn start(address: SocketAddr, storage: &Path) -> Self {
         let (commands, receiver) = channel();
         let (tell, news) = channel();
-        let tell = Box::new(move |item| drop(tell.send(item)));
+        let tell = Arc::new(move |item| drop(tell.send(item)));
         let (files, cache) = (storage.join("files"), storage.join("cache"));
         let worker = Worker::new(&format!("http://{address}"), files, cache, tell);
         std::thread::spawn(move || worker.run(&receiver));
@@ -91,15 +91,20 @@ impl Phone {
 }
 
 fn walk_with(n: usize) -> impl Fn(&News) -> bool {
-    move |news| matches!(news, News::Walk(walk) if walk.tickets.len() == n)
+    move |news| matches!(news, News::Server { details, .. } if details.iter().any(|d| d.tickets.len() == n))
 }
 
-fn none_waiting(news: &News) -> bool {
-    matches!(news, News::Waiting(waiting) if waiting.is_empty())
+/// How many photos are on the way, uploaded or not, whenever the phone says so.
+fn on_the_way(news: &[News]) -> Vec<usize> {
+    let count = |news: &News| match news {
+        News::Local { photos, .. } => Some(photos.len()),
+        _ => None,
+    };
+    news.iter().filter_map(count).collect()
 }
 
 #[test]
-fn picked_photos_reach_the_server_and_come_back_as_thumbnails() {
+fn picked_photos_reach_the_server_and_keep_their_place() {
     let folder = TempDir::new().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -117,13 +122,17 @@ fn picked_photos_reach_the_server_and_come_back_as_thumbnails() {
         .commands
         .send(Command::Show(Some(walk_id.clone())))
         .unwrap();
-    let mut news = phone.until("full walk", walk_with(3));
-    news.extend(phone.until("last thumbnail", |news| matches!(news, News::Thumbnail(..))));
-    assert!(
-        news.iter()
-            .any(|n| matches!(n, News::Waiting(w) if w.get(&walk_id) == Some(&3)))
-    );
-    assert!(news.iter().any(none_waiting));
+    let news = phone.until("full walk", walk_with(3));
+    assert!(matches!(&news[news.len() - 1], News::Server { local, .. } if local.is_empty()));
+    let added = news
+        .iter()
+        .position(|n| matches!(n, News::Local { added_to: Some(id), .. } if *id == walk_id))
+        .unwrap();
+    // From then on, all three are there until the server has them.
+    let counts = on_the_way(&news[added..]);
+    assert!(counts.iter().all(|n| *n == 3), "{counts:?}");
+    let sending = |n: &&News| matches!(n, News::Local { photos, .. } if photos.iter().any(|p| p.status == Status::Sending));
+    assert!(news.iter().filter(sending).count() >= 3);
     assert!(
         news.iter()
             .all(|n| !matches!(n, News::Offline(Some(_)) | News::Notice(_)))
@@ -141,7 +150,7 @@ fn picked_photos_reach_the_server_and_come_back_as_thumbnails() {
         })
         .unwrap();
     let news = phone.until("fourth photo", walk_with(4));
-    let notices: Vec<_> = news
+    let mut notices: Vec<_> = news
         .iter()
         .filter_map(|n| {
             if let News::Notice(text) = n {
@@ -151,8 +160,48 @@ fn picked_photos_reach_the_server_and_come_back_as_thumbnails() {
             }
         })
         .collect();
+    notices.sort_unstable();
     assert_eq!(notices.len(), 2, "{notices:?}");
     assert!(notices[0].contains("not accepted") && notices[1].contains("1 photo added before"));
+}
+
+#[test]
+fn thumbnails_come_from_the_phone_or_from_the_server() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = serve(listener, &folder.path().join("server"));
+    let walk_id = new_id();
+    let thumbnails = |phone: &Phone| {
+        let mut hashes = Vec::new();
+        while hashes.len() < 3 {
+            let mut news = phone.until("thumbnail", |n| matches!(n, News::Thumbnail(..)));
+            if let Some(News::Thumbnail(hash, bytes)) = news.pop() {
+                assert!(image::load_from_memory(&bytes).is_ok());
+                hashes.push(hash);
+            }
+        }
+        hashes.sort();
+        hashes
+    };
+    let phone = Phone::start(address, &folder.path().join("phone"));
+    phone
+        .commands
+        .send(Command::Add {
+            walk_id: walk_id.clone(),
+            photos: photos(0..3),
+        })
+        .unwrap();
+    let made = thumbnails(&phone);
+    phone
+        .commands
+        .send(Command::Show(Some(walk_id.clone())))
+        .unwrap();
+    phone.until("full walk", walk_with(3));
+    // Another phone, or this one after a new install, knows the same photos by the same hash.
+    let other = Phone::start(address, &folder.path().join("other"));
+    other.commands.send(Command::Show(Some(walk_id))).unwrap();
+    assert_eq!(thumbnails(&other), made);
 }
 
 #[test]
@@ -181,13 +230,15 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
         &folder.path().join("server"),
     );
     let phone = Phone::start(address, &storage);
-    phone.until("empty outbox", none_waiting);
     phone.commands.send(Command::Show(Some(walk_id))).unwrap();
-    phone.until("walk", walk_with(2));
+    let news = phone.until("walk", walk_with(2));
+    assert_eq!(on_the_way(&news)[0], 2, "they are shown at once");
     drop(phone);
 
     // The next start shows the last known walks at once.
     let phone = Phone::start(address, &storage);
-    let first = phone.until("walks", |news| matches!(news, News::Walks(_)));
-    assert!(matches!(&first[0], News::Walks(walks) if walks[0].photo_count == 2));
+    let news = phone.until("walks", |news| matches!(news, News::Server { .. }));
+    assert!(
+        matches!(&news[news.len() - 1], News::Server { walks, .. } if walks[0].photo_count == 2)
+    );
 }

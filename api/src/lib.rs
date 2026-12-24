@@ -44,7 +44,14 @@ pub struct Walk {
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
     /// The first few photos, in the order they were taken.
-    pub cover_photo_ids: Vec<String>,
+    pub covers: Vec<Cover>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cover {
+    pub id: String,
+    pub sha256: String,
+    pub captured_local: Option<String>,
 }
 
 /// `GET /walks/{id}`.
@@ -74,6 +81,8 @@ pub struct Location {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Photo {
     pub id: String,
+    /// Hash of the original file, by which the phone recognises its own photos.
+    pub sha256: String,
     pub width: u32,
     pub height: u32,
     pub captured_local: Option<String>,

@@ -10,7 +10,7 @@ pub struct Walk {
     pub first_captured_local: Option<String>,
     pub photo_count: u32,
     /// A JSON list.
-    pub cover_photo_ids: String,
+    pub covers: String,
 }
 
 const COVERS: &str = "6";
@@ -44,17 +44,18 @@ pub async fn exists(db: &mut SqliteConnection, id: &str) -> sqlx::Result<bool> {
 fn select(filter: &str) -> String {
     format!(
         "WITH shown AS (
-             SELECT t.walk_id, p.id, p.captured_local,
+             SELECT t.walk_id, p.id, p.sha256, p.captured_local,
                     row_number() OVER (PARTITION BY t.walk_id
-                        ORDER BY p.captured_local IS NULL, p.captured_local, p.id) AS place
+                        ORDER BY p.captured_local IS NULL, p.captured_local, p.sha256) AS place
              FROM tickets t
              JOIN ticket_photos tp ON tp.ticket_id = t.id
              JOIN photos p ON p.id = tp.photo_id)
          SELECT w.id, w.title, w.created_at,
                 min(s.captured_local) AS first_captured_local,
                 count(DISTINCT s.id) AS photo_count,
-                json_group_array(s.id ORDER BY s.place) FILTER (WHERE s.place <= {COVERS})
-                    AS cover_photo_ids
+                json_group_array(json_object('id', s.id, 'sha256', s.sha256,
+                                             'captured_local', s.captured_local) ORDER BY s.place)
+                    FILTER (WHERE s.place <= {COVERS}) AS covers
          FROM walks w LEFT JOIN shown s ON s.walk_id = w.id
          {filter}
          GROUP BY w.id

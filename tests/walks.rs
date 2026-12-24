@@ -147,7 +147,11 @@ async fn a_photo_added_to_a_walk_appears_in_it() {
 
     let home: Walks = api.call("GET", "/walks", "").await.json();
     assert_eq!(home.walks, [detail.walk]);
-    assert_eq!(home.walks[0].cover_photo_ids, [added.photo_id.as_str()]);
+    let cover = &home.walks[0].covers[0];
+    assert_eq!(
+        (&cover.id, &cover.sha256),
+        (&added.photo_id, &ticket.photos[0].sha256)
+    );
 
     // The photo now waits to be read.
     let mut tx = api.context.store.read().await.unwrap();
@@ -231,7 +235,7 @@ async fn walks_are_newest_first_and_show_a_few_covers() {
     api.add(LATER, SIGN).await;
     let order = async || -> Vec<(String, u32, usize)> {
         let home: Walks = api.call("GET", "/walks", "").await.json();
-        let row = |w: osm_companion_api::Walk| (w.id, w.photo_count, w.cover_photo_ids.len());
+        let row = |w: osm_companion_api::Walk| (w.id, w.photo_count, w.covers.len());
         home.walks.into_iter().map(row).collect()
     };
     assert_eq!(order().await, [(WALK.into(), 0, 0), (LATER.into(), 1, 1)]);
