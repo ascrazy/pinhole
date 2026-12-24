@@ -80,6 +80,8 @@ Two of the 15 show no opening hours. At least two include holiday hours.
 
 ## What this changes in the backend plan
 
+The [data model draft](data-model.md) works these out.
+
 - Read the photo before choosing the place, not after.
 - Store facts with their kind, owner and position in the photo, instead of a fixed list of fields.
 - Allow edits that remove tags, add a place, or mark one as closed.

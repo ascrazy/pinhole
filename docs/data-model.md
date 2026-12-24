@@ -1,0 +1,190 @@
+# Data model
+
+Draft 1, 2026-12-24, for the [product flow](flow.md). Once agreed, it replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). The code and `migrations/0001_initial.sql` still have the old model.
+
+```text
+walk ─┬─ ticket ─┬─ photos ── readings ── facts
+      │          ├─ search ── candidates
+      │          ├─ place answer: which place, and what happened to it
+      │          └─ edit ── changes ── approval (frozen by "Done")
+      └─ sent to OSM together
+```
+
+A **ticket** is one business seen on one walk. Every new photo starts its own ticket. Two photos of one business can share a ticket, and one photo can belong to two tickets if it shows two businesses.
+
+## What changes
+
+| Now | New | Why |
+| --- | --- | --- |
+| No walks | `walks`, and every ticket belongs to one | Home screen, sending together |
+| `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
+| One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
+| A place is only chosen | Place answer: `same`, `renamed`, `taken_over`, `new` or `gone` | Decides which old details stay |
+| `proposals` always change an existing object | `edits`, which can also add a place | New places |
+| Changes can only set a tag | Changes can `set` or `remove` | Another business took over, or a place closed |
+| Name-mismatch check blocks approval | Removed; the place answer covers it | One question instead of two |
+| Five steps of waiting in the ticket state | One `working` state | The screens only show "still reading" |
+
+Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
+
+## Ticket states
+
+| State | Shown as | Next |
+| --- | --- | --- |
+| `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
+| `needs_choice` | Needs your choice | The mapper answers the place question, or sets a missing location |
+| `needs_review` | Changes, or Still correct | The mapper presses Done |
+| `ready` | Done | Sent with the walk, or reopened |
+| `sent` | Sent | – |
+| `skipped` | Skipped | Can be reopened |
+
+*Still correct* is not a state. It means that the edit contains nothing but check dates and optional extras. A photo without a location is still read, and then waits in `needs_choice`.
+
+Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
+
+## Draft schema
+
+```sql
+CREATE TABLE walks (
+  id          TEXT PRIMARY KEY,    -- made on the phone, so a walk can start offline
+  title       TEXT,                -- NULL: named by day and time
+  created_at  INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE tickets (
+  id                   TEXT PRIMARY KEY,
+  walk_id              TEXT NOT NULL REFERENCES walks(id),
+  state                TEXT NOT NULL CHECK (state IN ('working','needs_choice','needs_review',
+                         'ready','sent','skipped')),
+  generation           INTEGER NOT NULL DEFAULT 1,
+  revision             INTEGER NOT NULL DEFAULT 1,
+  lat                  REAL CHECK (lat BETWEEN -90 AND 90),      -- where the photo was taken
+  lon                  REAL CHECK (lon BETWEEN -180 AND 180),
+  location_source      TEXT CHECK (location_source IN ('exif','user')),
+  place_answer         TEXT CHECK (place_answer IN ('same','renamed','taken_over','new','gone')),
+  place_answered_by    TEXT CHECK (place_answered_by IN ('app','user')),
+  target_type          TEXT CHECK (target_type IN ('node','way','relation')),
+  target_id            INTEGER CHECK (target_id > 0),
+  new_lat              REAL CHECK (new_lat BETWEEN -90 AND 90),  -- where a new place goes
+  new_lon              REAL CHECK (new_lon BETWEEN -180 AND 180),
+  current_search_id    TEXT,
+  current_snapshot_id  TEXT,
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL,
+  FOREIGN KEY (id, current_search_id)   REFERENCES searches(ticket_id, id),
+  FOREIGN KEY (id, current_snapshot_id) REFERENCES osm_snapshots(ticket_id, id),
+  CHECK ((lat IS NULL) = (lon IS NULL)),
+  CHECK ((lat IS NULL) = (location_source IS NULL)),
+  CHECK ((target_type IS NULL) = (target_id IS NULL)),
+  CHECK ((new_lat IS NULL) = (new_lon IS NULL)),
+  CHECK ((place_answer IS NULL) = (place_answered_by IS NULL)),
+  -- The app may only settle the ordinary case by itself.
+  CHECK (place_answered_by IS NOT 'app' OR place_answer = 'same'),
+  -- A new place has a position and no object; every other answer has an object.
+  CHECK (place_answer IS NULL OR (place_answer = 'new') = (target_id IS NULL)),
+  CHECK ((place_answer IS 'new') = (new_lat IS NOT NULL)),
+  CHECK (state NOT IN ('needs_review','ready','sent') OR place_answer IS NOT NULL)
+) STRICT;
+CREATE INDEX tickets_walk ON tickets(walk_id, created_at, id);
+
+CREATE TABLE readings (            -- one AI attempt at one photo
+  id                   TEXT PRIMARY KEY,
+  photo_id             TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  status               TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','interrupted')),
+  model                TEXT NOT NULL,
+  prompt_version       INTEGER NOT NULL,
+  schema_version       INTEGER NOT NULL,
+  sent_sha256          TEXT NOT NULL,      -- the resized image that was sent
+  sent_width           INTEGER NOT NULL,
+  sent_height          INTEGER NOT NULL,
+  raw_response_json    TEXT CHECK (raw_response_json IS NULL OR json_valid(raw_response_json)),
+  provider_request_id  TEXT,
+  input_tokens         INTEGER,
+  output_tokens        INTEGER,
+  error_code           TEXT,
+  started_at           INTEGER NOT NULL,
+  finished_at          INTEGER
+) STRICT;
+CREATE INDEX readings_photo ON readings(photo_id, started_at);
+CREATE INDEX readings_started ON readings(started_at);
+
+CREATE TABLE facts (               -- what a reading found; never edited
+  id          TEXT PRIMARY KEY,
+  reading_id  TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (length(kind) > 0),   -- name, hours, phone, wifi, ...
+  value_json  TEXT NOT NULL CHECK (json_valid(value_json)),
+  quote       TEXT,                -- exactly as written on the sign
+  owner       TEXT NOT NULL CHECK (owner IN ('business','someone_else','unsure')),
+  certainty   TEXT NOT NULL CHECK (certainty IN ('clear','unsure')),
+  temporary   INTEGER NOT NULL DEFAULT 0 CHECK (temporary IN (0,1)),
+  x REAL, y REAL, w REAL, h REAL,  -- place in the photo, from 0 to 1; NULL if unknown
+  CHECK ((x IS NULL) = (y IS NULL) AND (x IS NULL) = (w IS NULL) AND (x IS NULL) = (h IS NULL)),
+  CHECK (x IS NULL OR (x >= 0 AND y >= 0 AND w > 0 AND h > 0 AND x + w <= 1.001 AND y + h <= 1.001))
+) STRICT;
+CREATE INDEX facts_reading ON facts(reading_id);
+
+CREATE TABLE edits (               -- what would be sent for one ticket
+  id             TEXT PRIMARY KEY,
+  ticket_id      TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  snapshot_id    TEXT,             -- NULL: adds a new place
+  rules_version  INTEGER NOT NULL,
+  status         TEXT NOT NULL CHECK (status IN ('open','approved','superseded')),
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL,
+  UNIQUE (ticket_id, id),
+  FOREIGN KEY (ticket_id, snapshot_id) REFERENCES osm_snapshots(ticket_id, id)
+) STRICT;
+CREATE UNIQUE INDEX one_current_edit ON edits(ticket_id) WHERE status IN ('open','approved');
+
+CREATE TABLE changes (
+  id               TEXT PRIMARY KEY,
+  edit_id          TEXT NOT NULL REFERENCES edits(id) ON DELETE CASCADE,
+  tag_key          TEXT NOT NULL CHECK (length(tag_key) BETWEEN 1 AND 255),
+  action           TEXT NOT NULL CHECK (action IN ('set','remove')),
+  source           TEXT NOT NULL CHECK (source IN ('fact','place_answer','check_date','user')),
+  fact_id          TEXT REFERENCES facts(id) ON DELETE SET NULL,
+  optional         INTEGER NOT NULL DEFAULT 0 CHECK (optional IN (0,1)),   -- an extra
+  old_value        TEXT,           -- NULL: the tag is absent
+  suggested_value  TEXT,
+  final_value      TEXT CHECK (length(final_value) BETWEEN 1 AND 255),
+  issues_json      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(issues_json)),
+  decision         TEXT NOT NULL CHECK (decision IN ('pending','accepted','rejected')),
+  decided_by       TEXT CHECK (decided_by IN ('app','user')),
+  UNIQUE (edit_id, tag_key),
+  CHECK ((decision = 'pending') = (decided_by IS NULL)),
+  CHECK (action = 'set' OR (old_value IS NOT NULL AND final_value IS NULL)),
+  CHECK (action = 'remove' OR decision <> 'accepted'
+         OR (final_value IS NOT NULL AND final_value IS NOT old_value)),
+  -- An extra is only added by the mapper.
+  CHECK (optional = 0 OR decision <> 'accepted' OR decided_by = 'user')
+) STRICT;
+```
+
+`candidates` also gets `reasons_json`, such as `["same_hours","same_type"]`, which the "choose the place" screen shows. `searches` gets `suggested_answer`.
+
+## Rules
+
+- **Decisions:** a change from a clear fact starts as `accepted` by the app. One from an unsure fact starts as `pending`, and an extra as `rejected`. "Done" is refused while anything is pending, and freezes the edit as an approval.
+- **Facts become changes only if** the owner is `business`, the fact is not temporary, and Rust has a rule for its kind. Everything else is shown as "not used".
+- **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
+- **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
+- **Another business took over:** contact details, hours, brand and check dates of the old one become `remove` changes, unless the photo gives a new value. Address and position stay.
+- **Closed or gone:** `shop=x` becomes `disused:shop=x`, as one `remove` and one `set`.
+- **Changing the place answer** builds a new edit from the same facts.
+
+## Phone and offline use
+
+These support the app's own small sync, as discussed before the flow:
+
+- `sync_feed`: one row per walk and ticket, with an ever-increasing number and a "deleted" mark. The phone asks for everything after the last number it saw.
+- `sync_source`: a database ID that changes when a backup is restored, which tells the phone to reload everything.
+- `handled_commands`: IDs of commands already carried out, so the phone can safely repeat one after a lost connection.
+
+## Sending
+
+Added when sending is built: `changesets`, several per walk if some photos are finished later, and one row per edit sent with its result. The conflict rules in section 10 of the backend plan still apply.
+
+## Open questions
+
+- Can the app's model reliably say where on the photo a fact is? If not, `x`, `y`, `w` and `h` stay empty and the screen shows quotes without numbers. The AI test should answer this.
+- Is the photo's capture day available after upload? The phone test should answer this.
