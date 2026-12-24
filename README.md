@@ -28,3 +28,9 @@ CLOUDFLARE_AI_GATEWAY_TOKEN = { value = "...", redact = true }
 ```
 
 The token needs only the *Individual AI Gateway Run* permission. Don't name it `CLOUDFLARE_API_TOKEN`: the Cloudflare CLI would use it instead of its own login.
+
+## Secret scanning
+
+After `mise install`, run `mise exec -- lefthook install` once per clone. With mise active, Lefthook runs Gitleaks on staged changes before committing and on outgoing commits before pushing. New branches scan their full history.
+
+If blocked, run `mise exec -- gitleaks git --redact --verbose --staged` to locate staged findings (omit `--staged` for history). Move secrets to the ignored local file, then restage or rewrite the affected commits. Revoke and replace any leaked token immediately. Removing it from Git alone is insufficient.

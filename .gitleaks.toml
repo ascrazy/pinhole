@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cloudflare-prefixed-token"
+description = "Cloudflare API key, API token or OAuth token"
+regex = '''\bcf(?:k|ut|at|oat)_[A-Za-z0-9_-]{40,}'''
+
+[[rules]]
+id = "cloudflare-ai-gateway-token"
+description = "Cloudflare AI Gateway token assignment, including mise inline tables"
+regex = '''(?i)\bCLOUDFLARE_AI_GATEWAY_TOKEN["']?\s*[:=]\s*(?:\{\s*value\s*=\s*)?["']?([^\s"'{},]+)'''
+secretGroup = 1
+
+# Only the literal placeholder used in the README is safe for this setting.
+[[rules.allowlists]]
+regexes = ['''^\.\.\.$''']

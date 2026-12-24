@@ -1,0 +1,10 @@
+pre-commit:
+  commands:
+    gitleaks:
+      run: sh scripts/scan-secrets.sh staged
+
+pre-push:
+  commands:
+    gitleaks:
+      use_stdin: true
+      run: sh scripts/scan-secrets.sh push
