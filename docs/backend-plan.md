@@ -1,5 +1,7 @@
 # Backend plan
 
+> **Paused, 2026-12-24.** The [product flow](flow.md) is being designed first and changes parts of this plan. See "What this changes in the backend plan" there before building anything further from here.
+
 Implementation plan for the first backend described in the [product brief](product.md). It reviews and refines the [backend model draft](backend-model.md); where the two differ, this plan wins. External facts were checked on 2026-12-24.
 
 **Fixed scope:** one user, no accounts or auth, one Rust service, one SQLite file including photos, existing OSM objects only, and no OSM writes. The first backend ends at an immutable, approved edit.
