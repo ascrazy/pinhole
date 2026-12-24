@@ -1,0 +1,10 @@
+# Android tools for the phone app. Rust comes from the repository's mise.toml.
+[tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+kotlin = "2.5.0"
+android-sdk = "24.0"
+# Rune's packaging tool. Keep the revision the same as in Cargo.toml.
+"cargo:https://github.com/anomalyco/rune" = { version = "rev:fe9b5cfd5409a32d66958d3ecad4645197ae2c75", crate = "rune-cli", locked = true }
+
+[settings]
+lockfile = false

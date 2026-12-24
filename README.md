@@ -1,6 +1,16 @@
 # OSM Companion
 
-Take photos of business signs, then review proposed OpenStreetMap edits beside the evidence. See the [product brief](docs/product.md), [backend plan](docs/backend-plan.md) and current work in [milestone 0](docs/milestone-0.md).
+Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md).
+
+| Folder | Contents |
+| --- | --- |
+| `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
+| `api/` | JSON types shared by the backend and the app |
+| `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
+| `deploy/` | systemd service for the backend |
+| `experiments/` | Throwaway tests, with their results |
+
+So far, the app can collect photos into walks. It does not read them yet.
 
 ## Setup
 
@@ -16,18 +26,44 @@ Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Witho
 
 To change a version, edit `mise.toml`, run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
 
-## Run
+## Develop
 
 ```sh
-cargo run -- serve                    # http://127.0.0.1:8700/healthz
-cargo run -- backup ~/backups --keep 2  # safe while the service runs
-cargo run -- check                    # or: check <backup file>
-cargo test
+cargo run -- serve                      # http://127.0.0.1:8700/healthz
+cargo test --workspace
+cd phone && cargo run                   # the app in a desktop window; it cannot pick photos there
+cd phone && cargo test                  # includes the app against a real backend
 ```
 
-Settings are optional; see [osm-companion.example.toml](osm-companion.example.toml). The service has no login, so keep it on this machine or a private network.
+## Run it for real
 
-To restore a backup, stop the service, move `osm-companion.db` and its `-wal` and `-shm` files out of the data folder, copy the backup in as `osm-companion.db`, run `check`, and start again.
+The backend has no login. Instead it only accepts devices listed in `allowed_clients`, by their Tailscale address.
+
+1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` as a full path, `bind` and `allowed_hosts` to this computer's Tailscale address, and `allowed_clients` to the phone's.
+2. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
+3. Put the backend's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "http://100.64.0.1:8700"`.
+4. Build the app and copy the APK to the phone:
+
+```sh
+cd phone && mise trust && mise install
+mise exec -- bash -c '$ANDROID_HOME/cmdline-tools/*/bin/android sdk install \
+  platforms/android-36 build-tools/36.1.0 ndk/29.0.14206865 platform-tools'
+mise exec -- rustup target add aarch64-linux-android
+mise exec -- bash -c 'ANDROID_NDK_LATEST_HOME=$ANDROID_HOME/ndk/29.0.14206865 \
+  rune android build --abi arm64-v8a --release'
+```
+
+Installing the Android SDK means accepting Google's licence. The build prints harmless warnings about Kotlin metadata.
+
+### Backup
+
+```sh
+backend=~/.local/share/osm-companion/osm-companion
+$backend --config ~/.config/osm-companion/config.toml backup ~/backups --keep 2   # safe while it runs
+$backend --config ~/.config/osm-companion/config.toml check                       # or: check <backup file>
+```
+
+To restore, stop the service, move `osm-companion.db` and its `-wal` and `-shm` files out of the data folder, copy the backup in as `osm-companion.db`, run `check`, and start again.
 
 ## Secrets
 

@@ -1,6 +1,6 @@
 # Data model
 
-Draft 1, 2026-12-24, for the [product flow](flow.md). Once agreed, it replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). The code and `migrations/0001_initial.sql` still have the old model.
+For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). `migrations/0001_initial.sql` has the whole schema. The code uses walks, photos, tickets and jobs so far; readings, places and edits come with their features.
 
 ```text
 walk ─┬─ ticket ─┬─ photos ── readings ── facts
@@ -42,7 +42,9 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 
 Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
 
-## Draft schema
+## Schema
+
+The new and changed tables, as designed. The migration is what counts.
 
 ```sql
 CREATE TABLE walks (
@@ -174,7 +176,9 @@ CREATE TABLE changes (
 
 ## Phone and offline use
 
-These support the app's own small sync, as discussed before the flow:
+The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
+
+Reviewing offline will need more. These come with it, as new tables:
 
 - `sync_feed`: one row per walk and ticket, with an ever-increasing number and a "deleted" mark. The phone asks for everything after the last number it saw.
 - `sync_source`: a database ID that changes when a backup is restored, which tells the phone to reload everything.

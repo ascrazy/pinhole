@@ -1,6 +1,6 @@
 # Backend plan
 
-> **Paused, 2026-12-24.** The [product flow](flow.md) is being designed first and changes parts of this plan. See "What this changes in the backend plan" there before building anything further from here.
+> **Partly replaced, 2026-12-24.** The [product flow](flow.md) and [data model](data-model.md) win over this plan. Still useful here: durable jobs (§6), Overpass and OSM (§7), the Cloudflare setup (§8), opening-hours rules (§9), publishing (§10) and operations (§11).
 
 Implementation plan for the first backend described in the [product brief](product.md). It reviews and refines the [backend model draft](backend-model.md); where the two differ, this plan wins. External facts were checked on 2026-12-24.
 

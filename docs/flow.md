@@ -1,6 +1,8 @@
 # Product flow
 
-Draft 1, 2026-12-24. It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier and is paused until this flow and its sketches are agreed.
+It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
+
+**Built so far:** adding photos, and the list of walks.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 

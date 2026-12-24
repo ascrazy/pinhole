@@ -1,0 +1,17 @@
+# systemd user service. See "Run it for real" in README.md.
+[Unit]
+Description=OSM Companion backend
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/share/osm-companion/osm-companion --config %h/.config/osm-companion/config.toml serve
+# At boot, Tailscale's address may not exist yet.
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/osm-companion
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
