@@ -7,8 +7,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, Places, Problem, PutWalk,
-    SetLocation, SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, GENERATION, GENERATION_HEADER,
+    Places, Problem, PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{
@@ -103,6 +103,8 @@ impl Server {
                             .headers_mut()
                             .insert("authorization", bearer.clone());
                     }
+                    let headers = request.headers_mut();
+                    headers.insert(GENERATION_HEADER, HeaderValue::from(GENERATION));
                     if let Some(version) = VERSION {
                         let version = HeaderValue::from_static(version);
                         request.headers_mut().insert("x-app-version", version);
