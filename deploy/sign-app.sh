@@ -12,6 +12,7 @@ if [ ! -f "$key" ]; then
 fi
 signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
 # The password is no secret: it is the one that Android's tools use for development.
+# Without v4, which only adb uses, and which would leave another file.
 "$signer" sign --ks "$key" --ks-pass pass:android --ks-key-alias androiddebugkey \
-    --out "$signed.new" "$unsigned"
+    --v4-signing-enabled false --out "$signed.new" "$unsigned"
 mv "$signed.new" "$signed"

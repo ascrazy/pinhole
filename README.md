@@ -37,7 +37,7 @@ cd phone && cargo run                   # the app in a desktop window; it cannot
 cd phone && cargo test                  # includes the app against a real backend
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app, so a mistake that only shows there comes up when it is deployed. **Every push to `main` goes to production**; see [Releases](#releases).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
 
 ### Without signing in
 
@@ -118,7 +118,7 @@ Put an organization token as `FLY_API_TOKEN` in `mise.local.toml`. Then, once pe
 flyctl apps create <app> --org personal
 ```
 
-`mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) can do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+`mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
 
@@ -130,17 +130,25 @@ Once a place is on the map, the original of its photo is replaced by a copy of a
 
 ### Releases
 
-1. A push to `main` starts the checks. If they pass, GitHub publishes a release, such as `v0.1.60`.
-2. A computer that has the keys looks for a new release every minute, builds it and deploys it to Fly.io. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer.
+1. A push to `main` starts the checks. Next to them, GitHub builds the backend and the phone app. If all of that works, it makes a release such as `v0.1.60`, as a draft.
+2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it to Fly.io.
 
-If several releases came in the meantime, for example while the computer was off, it only deploys the newest. If a migration is new, it copies the disk on Fly.io first. After three failed tries it shows a notification and waits for the next release. The repository's page on GitHub lists each try under *Deployments*.
+So a release holds exactly what was deployed. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
-To set up such a computer, it needs what `deploy/fly/deploy.sh` needs, `gh` logged in, and access to the repository over SSH without a passphrase. Create a deploy token on the app's page on Fly.io, under *Tokens*. Put it in `~/.config/osm-companion/deploy.env`, readable only by you (`chmod 600`), and run `deploy/auto/install.sh`:
+If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. After three failed tries it shows a notification and waits for the next release. The repository's page on GitHub lists each try under *Deployments*.
+
+On GitHub, set the variable `OSM_COMPANION_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev`. The computer needs:
+
+- [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
+- The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).
+- `~/.config/osm-companion/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*:
 
 ```sh
 FLY_APP=<app>
 FLY_API_TOKEN="FlyV1 ..."
 ```
+
+Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh` or `deploy/fly/upload.sh`**, because a release cannot change what runs on that computer.
 
 ```sh
 journalctl --user -u pinhole-deploy -f                     # what it does
