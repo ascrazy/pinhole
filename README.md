@@ -65,7 +65,7 @@ sudo tailscale serve --service=svc:osm-companion --https=443 http://127.0.0.1:87
 
 ### The phone app
 
-Put the service's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "https://osm-companion.example.ts.net"`. Then install the tools, once:
+Install the tools, once:
 
 ```sh
 cd phone && mise trust && mise install
@@ -81,7 +81,9 @@ keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepas
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=OSM-Companion
 ```
 
-`cd phone && mise exec -- ../deploy/publish-app.sh` builds the app and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
+`cd phone && OSM_COMPANION_SERVER=https://osm-companion.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
+
+Only this script and the one for Fly.io can build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `OSM_COMPANION_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 
 ### Accounts
 
@@ -116,13 +118,16 @@ Instead of the computer at home. The service then has a public address, so only 
 
 To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 
-Put an organization token as `FLY_API_TOKEN` in `mise.local.toml`. Then, once per app:
+Once per app:
 
 ```sh
+flyctl auth login
 flyctl apps create <app> --org personal
 ```
 
-`mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) can do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put it in `~/.config/osm-companion/deploy.env`, as described under [releases](#releases). It is only good for that app. Don't put it in `mise.local.toml`: every command in this folder would then have it, and not only releases.
+
+With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) can do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`). `PINHOLE_CONTACT` [belongs there](#whom-openstreetmap-can-contact) as well.
 

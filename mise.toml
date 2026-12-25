@@ -3,7 +3,7 @@ lefthook = "2.3.3"
 trufflehog = "3.101.0"
 rust = { version = "1.101.0", profile = "default" }
 node = "26.15.1" # needed by the Cloudflare CLI and experiments/m0/compare_hours.js
-flyctl = "0.5.41" # Fly.io CLI. It finds FLY_API_TOKEN in mise.local.toml.
+flyctl = "0.5.41" # Fly.io CLI. deploy/fly/deploy.sh needs FLY_API_TOKEN.
 crane = "0.22.1" # Uploads container images, without Docker.
 "npm:cf" = "1.4.0" # Cloudflare CLI. Plain "cf" is Cloud Foundry in mise's registry.
 
