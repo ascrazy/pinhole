@@ -53,14 +53,17 @@ The main button stays in the same place through all steps. It is blue only where
 
 ## Done means sent
 
-"Done" sends the place right away, in the background, while the next photo opens. There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
+"Done" opens the next photo at once. A bar at the bottom counts down five seconds, and a tap on it takes "Done" back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away, because Android may stop the app at any time.
 
-Sent places stay in the walk with a link to openstreetmap.org. The mapper only hears of sending if it did not work:
+There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 
-- **Not sent yet:** no account, no connection, or OSM refused it. The section says why, and the app keeps trying. Until it is sent, the answer can still be changed.
+**What is done is locked.** Until the place is on the map, nothing can be done with its photo. Otherwise, a change could overtake the upload, and the app would have to publish a second version. Once it is on the map, the photo has a link to the place on openstreetmap.org. Reverting an edit in the app may come later.
+
+The mapper only hears of sending if it did not work:
+
+- **Not sent yet:** no account, no connection, or trouble at OSM. The section says why, and the app keeps trying.
 - **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.
-
-What is sent cannot be taken back in the app.
+- **Not accepted:** OSM refuses this one place. Its photo is back among those to check as well, since it would wait forever.
 
 ## Which place
 

@@ -141,7 +141,7 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
     })
 }
 
-/// Deletes a ticket and any photo that only it used.
+/// Deletes a ticket and any photo that only it used, unless the mapper is done with it.
 pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> Result<()> {
     let mut tx = store.write().await?;
     let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
@@ -151,7 +151,7 @@ pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> R
             current: ticket.revision,
         });
     }
-    if sending::has_left(&mut tx, id).await? {
+    if matches!(ticket.state, TicketState::Ready | TicketState::Sent) {
         return Err(Error::AlreadySent);
     }
     let photo_ids = photos::ids_of_ticket(&mut tx, id).await?;

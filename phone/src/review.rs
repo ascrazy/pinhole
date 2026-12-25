@@ -892,7 +892,7 @@ pub mod tests {
             suggestion: None,
             place: None,
             changes: vec![],
-            changeset_url: None,
+            map_url: None,
         }
     }
 

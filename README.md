@@ -70,7 +70,7 @@ keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepas
 
 ### Sending to OpenStreetMap
 
-Off until you connect an account. Until then, places that are done wait. **Once it is connected, all of them are sent**, and after that each one as soon as you tap "Done". What is sent cannot be taken back in the app.
+Off until you connect an account. Until then, places that are done wait. **Once it is connected, all of them are sent**, and after that each one five seconds after you tap "Done". What is done cannot be changed in the app any more.
 
 1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application. Redirect URI: `urn:ietf:wg:oauth:2.0:oob`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
 2. Set `osm_url = "https://www.openstreetmap.org"` in the settings file, and run `deploy/install.sh`.

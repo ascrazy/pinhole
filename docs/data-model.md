@@ -33,7 +33,7 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 | `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question, or sets a missing location |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Done |
-| `ready` | Sending, or Not sent yet | The app sends it, or the mapper reopens it |
+| `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
@@ -204,8 +204,8 @@ The backend sends every `ready` ticket by itself, one after the other, each in a
 - If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused if the walk has added it before.
 - OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then downloaded to see whether it has contents. The ticket is not sent again until that is known.
 - If someone changes an object between reading and uploading, it is read again, up to three times.
-- If the service or the account does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses one place, the others still go out.
-- A ticket can be reopened or deleted only while nothing of it was uploaded and no upload is uncertain.
+- If the service or the account does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses one place, its ticket goes back to `needs_review`, and the others still go out.
+- A ticket that is `ready` or `sent` can be neither reopened nor deleted, so nothing changes while it is on its way.
 
 ## Open questions
 

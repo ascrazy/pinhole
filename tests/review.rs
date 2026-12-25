@@ -384,19 +384,14 @@ async fn the_mapper_decides_and_the_result_is_frozen() {
         ]
     );
 
-    // Taking it back keeps the decisions.
-    let ticket = service.act(&id, "reopen", json!({})).await;
-    assert_eq!(ticket.state, TicketState::NeedsReview);
-    let hours = ticket
-        .changes
-        .iter()
-        .find(|c| c.key == "opening_hours")
-        .unwrap();
-    assert_eq!(hours.value.as_deref(), Some("Mo-Fr 10:00-18:00"));
-    let ticket = service.act(&id, "skip", json!({})).await;
-    assert_eq!(ticket.outcome(), Outcome::Skipped);
-    service.act(&id, "reopen", json!({})).await;
-    service.act(&id, "done", json!({})).await;
+    // From here on, it is on its way to the map.
+    for (method, path) in [("POST", "/reopen"), ("POST", "/skip"), ("DELETE", "")] {
+        let revision = service.ticket(&id).await.revision;
+        let body = json!({ "expected_revision": revision });
+        let path = format!("/tickets/{id}{path}?expected_revision={revision}");
+        let (status, _) = service.call(method, &path, &body).await;
+        assert_eq!(status, 409, "{method} {path}");
+    }
 }
 
 #[tokio::test]

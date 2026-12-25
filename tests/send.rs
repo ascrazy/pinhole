@@ -51,6 +51,8 @@ enum Trouble {
     Overtaken,
     /// The account was disconnected.
     Refused,
+    /// Something is wrong with the upload itself.
+    Rejected,
     /// Neither the answer nor anything afterwards works.
     Offline,
 }
@@ -93,6 +95,7 @@ async fn upload(State(fake): State<Fake>, Path(id): Path<usize>, body: String) -
     match trouble {
         Trouble::RequestLost => return StatusCode::BAD_GATEWAY.into_response(),
         Trouble::Refused => return StatusCode::UNAUTHORIZED.into_response(),
+        Trouble::Rejected => return StatusCode::BAD_REQUEST.into_response(),
         Trouble::Overtaken => {
             for object in world.objects.values_mut() {
                 object["version"] = json!(object["version"].as_i64().unwrap() + 1);
@@ -326,6 +329,12 @@ impl Service {
 
     /// The mapper accepts what is open, and is done.
     async fn finish(&self, id: &str) -> app::Result<()> {
+        self.decide_all(id).await;
+        let revision = self.ticket(id).await.revision;
+        review::done(&self.store, id, revision, 4).await
+    }
+
+    async fn decide_all(&self, id: &str) {
         let mut tx = self.store.read().await.unwrap();
         let changes = osm_companion::store::edits::changes_of_ticket(&mut tx, id)
             .await
@@ -340,8 +349,6 @@ impl Service {
                     .unwrap();
             }
         }
-        let revision = self.ticket(id).await.revision;
-        review::done(&self.store, id, revision, 4).await
     }
 
     async fn reopen(&self, id: &str) -> app::Result<()> {
@@ -490,7 +497,7 @@ async fn an_upload_that_never_arrived_is_sent_by_the_next_attempt() {
 }
 
 #[tokio::test]
-async fn while_it_is_uncertain_it_is_neither_sent_again_nor_taken_back() {
+async fn while_it_is_uncertain_nothing_is_sent_again() {
     let service = Service::new(&[shop(1, "Tea")]).await;
     let id = service.done(1, "Coffee", New, None).await;
     service.trouble(Trouble::Offline);
@@ -501,14 +508,6 @@ async fn while_it_is_uncertain_it_is_neither_sent_again_nor_taken_back() {
         ));
     }
     assert_eq!(service.uploads(), 1);
-    assert!(matches!(
-        service.reopen(&id).await,
-        Err(app::Error::AlreadySent)
-    ));
-    assert!(matches!(
-        service.delete(&id).await,
-        Err(app::Error::AlreadySent)
-    ));
     // Back online, it turns out that the upload had arrived.
     service.trouble(Trouble::None);
     assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
@@ -611,7 +610,7 @@ async fn a_new_place_is_not_added_again_by_the_next_photo() {
 }
 
 #[tokio::test]
-async fn only_what_never_left_can_be_taken_back_or_deleted() {
+async fn what_is_done_cannot_be_changed_or_deleted() {
     let service = Service::new(&[shop(1, "Tea")]).await;
     let id = service.done(1, "Tea", Same, Some("node/1")).await;
     service.trouble(Trouble::Refused);
@@ -619,21 +618,39 @@ async fn only_what_never_left_can_be_taken_back_or_deleted() {
         panic!("it was sent")
     };
     assert_eq!((error.code, service.uploads()), ("not_allowed", 1));
-    service.reopen(&id).await.unwrap();
-    assert_eq!(
-        service.send(&id).await.unwrap(),
-        Outcome::Nothing,
-        "the mapper took it back"
-    );
-    service.delete(&id).await.unwrap();
-    assert_eq!(service.count("photos").await, 0);
+    // Neither while it waits nor afterwards.
+    for state in [TicketState::Ready, TicketState::Sent] {
+        assert_eq!(service.ticket(&id).await.state, state);
+        for result in [service.reopen(&id).await, service.delete(&id).await] {
+            assert!(matches!(result, Err(app::Error::AlreadySent)));
+        }
+        service.send(&id).await.unwrap();
+    }
+}
 
-    let id = service.done(1, "Tea", Same, Some("node/1")).await;
-    service.send(&id).await.unwrap();
-    assert!(matches!(
-        service.delete(&id).await,
-        Err(app::Error::AlreadySent)
-    ));
+#[tokio::test]
+async fn what_is_not_accepted_comes_back_and_the_rest_is_sent() {
+    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira")]).await;
+    let bad = service.done(1, "Tea", Same, Some("node/1")).await;
+    let good = service.done(2, "Lira", Same, Some("node/2")).await;
+    service.trouble(Trouble::Rejected);
+    service.connect();
+    let courier = service.courier(&Arc::default());
+    service.wait_for(&good, TicketState::Sent, None).await;
+    service
+        .wait_for(&bad, TicketState::NeedsReview, Some("rejected"))
+        .await;
+    // Nothing is left to decide, so the mapper can try again or give up.
+    service.finish(&bad).await.unwrap();
+    assert_eq!(service.ticket(&bad).await.send_problem, None);
+    courier.abort();
+    let again = service.done(3, "Tea", Same, Some("node/1")).await;
+    service.trouble(Trouble::Rejected);
+    assert!(service.send(&again).await.is_err());
+    let mut tx = service.store.write().await.unwrap();
+    review::refused(&mut tx, &again, 6).await.unwrap();
+    tx.commit().await.unwrap();
+    service.delete(&again).await.unwrap();
 }
 
 #[tokio::test]
@@ -691,7 +708,7 @@ async fn done_on_the_phone_sends_a_place() {
         let body = call("GET", format!("/walks/{WALK}"), Value::Null).await;
         serde_json::from_slice(&body).unwrap()
     };
-    let id = service.done(1, "Tea", Same, Some("node/1")).await;
+    let waiting = service.done(1, "Tea", Same, Some("node/1")).await;
     let detail = walk().await;
     assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 0));
     let problem = detail.tickets[0].problem.as_deref();
@@ -704,16 +721,18 @@ async fn done_on_the_phone_sends_a_place() {
     let detail = walk().await;
     assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 1));
     assert_eq!(detail.tickets[0].problem, None);
-    service.reopen(&id).await.unwrap();
-    // So far, it has nothing to do.
     let courier = service.courier(&context.send);
-    sleep(Duration::from_millis(50)).await;
+    service.wait_for(&waiting, TicketState::Sent, None).await;
+    let id = service.open(2, "Tea", Same, Some("node/1")).await;
+    service.decide_all(&id).await;
     let revision = json!({ "expected_revision": service.ticket(&id).await.revision });
     call("POST", format!("/tickets/{id}/done"), revision).await;
     service.wait_for(&id, TicketState::Sent, None).await;
     let detail = walk().await;
-    assert_eq!((detail.walk.ready_count, detail.walk.sent_count), (0, 1));
-    let page = format!("{}/changeset/1", service.site);
-    assert_eq!(detail.tickets[0].changeset_url, Some(page));
+    assert_eq!((detail.walk.ready_count, detail.walk.sent_count), (0, 2));
+    let page = format!("{}/node/1", service.site);
+    for ticket in &detail.tickets {
+        assert_eq!(ticket.map_url.as_ref(), Some(&page));
+    }
     courier.abort();
 }

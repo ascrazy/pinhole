@@ -1,10 +1,10 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use osm_companion_api::{Location, ObjectId};
+use osm_companion_api::{Location, ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
-use super::from_json;
+use super::{Text, from_json};
 use crate::osm::Uploaded;
 
 /// What the mapper approved for one ticket. It never changes afterwards.
@@ -47,10 +47,10 @@ fn approved((approval_id, ticket_id, walk_id, payload): Row) -> sqlx::Result<App
     })
 }
 
-/// Everything that is done but not sent, as tickets with their approvals, oldest first.
-pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, String)>> {
-    sqlx::query_as(
-        "SELECT t.id, a.id
+/// Every ticket that is done but not sent, oldest first.
+pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT t.id
          FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
          WHERE t.state = 'ready' ORDER BY a.approved_at, a.id",
     )
@@ -58,7 +58,7 @@ pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Str
     .await
 }
 
-/// What to send for a ticket. None if it is sent, or if the mapper took it back.
+/// What to send for a ticket, if it is done and not sent yet.
 pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Option<Approved>> {
     let row: Option<Row> = sqlx::query_as(
         "SELECT a.id, t.id, t.walk_id, a.payload_json
@@ -164,37 +164,25 @@ pub async fn unfinished(
     .await
 }
 
-/// OpenStreetMap's changesets with what was sent, by ticket.
-pub async fn changesets_of_walk(
+/// The objects on the map that were sent, by ticket.
+pub async fn objects_of_walk(
     db: &mut SqliteConnection,
     walk_id: &str,
-) -> sqlx::Result<Vec<(String, i64)>> {
-    sqlx::query_as(
-        "SELECT t.id, c.osm_id FROM tickets t
+) -> sqlx::Result<Vec<(String, ObjectId)>> {
+    let rows: Vec<(String, Text<ObjectType>, i64)> = sqlx::query_as(
+        "SELECT t.id, r.osm_type, r.osm_id FROM tickets t
          JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
-         JOIN results r ON r.approval_id = a.id JOIN changesets c ON c.id = r.changeset_id
-         WHERE t.walk_id = ?1 AND c.osm_id IS NOT NULL",
+         JOIN results r ON r.approval_id = a.id
+         WHERE t.walk_id = ?1 AND r.osm_id IS NOT NULL",
     )
     .bind(walk_id)
     .fetch_all(db)
-    .await
+    .await?;
+    let object = |(ticket_id, Text(kind), id)| (ticket_id, ObjectId { kind, id });
+    Ok(rows.into_iter().map(object).collect())
 }
 
-/// Whether something of a ticket is on the map, or may be soon.
-pub async fn has_left(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM approvals a JOIN results r ON r.approval_id = a.id
-                        WHERE a.ticket_id = ?1)
-             OR EXISTS (SELECT 1 FROM approvals a JOIN sends s ON s.approval_id = a.id
-                        JOIN changesets c ON c.id = s.changeset_id
-                        WHERE a.ticket_id = ?1 AND c.status IN ('open', 'uploading'))",
-    )
-    .bind(ticket_id)
-    .fetch_one(db)
-    .await
-}
-
-/// Deletes what the mapper approved for a ticket that never left.
+/// Deletes what the mapper approved before for a ticket that came back.
 pub async fn forget(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<()> {
     for sql in [
         "DELETE FROM sends

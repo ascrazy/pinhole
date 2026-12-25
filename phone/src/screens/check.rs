@@ -1,7 +1,7 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Outcome, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, Ticket, TicketState};
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, TextStyle, Transition, Tx, Vec2, col, el,
     row, text, tok::Theme,
@@ -30,6 +30,10 @@ const TAB: f32 = 108.0;
 /// Height of the main button, and the room below it.
 const MAIN: f32 = 52.0;
 const BELOW: f32 = 8.0;
+/// Height of the smaller buttons.
+const HALF: f32 = 46.0;
+/// Room for all buttons of a step.
+pub const BUTTONS: f32 = BELOW + MAIN + 8.0 + HALF;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
@@ -534,7 +538,7 @@ fn half(t: &Theme, key: &str, words: &str) -> El {
         .label(words.to_owned())
         .grow(1.0)
         .flex_basis(0.0)
-        .h(46.0)
+        .h(HALF)
         .center()
         .radius(13.0)
         .fill(t.card)
@@ -702,21 +706,25 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     }
 }
 
-/// What can still be done with a photo that the mapper has finished.
+/// What can still be done with a photo that the mapper has finished. What is done is on its way to
+/// the map, so nothing can be done with it until it is there.
 fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
-    let words = match ticket.outcome() {
-        Outcome::Skipped => "Check it after all",
-        Outcome::NotSent => "Change my answer",
-        _ => {
-            let url = ticket.changeset_url.clone()?;
-            let look = quiet_button(t, "open-changeset", "Look at it on openstreetmap.org");
-            return Some(look.on_press(move |s: &mut State, tx: &mut Tx| {
-                if tx.open_url(&url).is_err() {
-                    s.notice = Some(format!("No browser could open {url}"));
-                }
-            }));
-        }
-    };
+    if let Some(url) = ticket.map_url.clone() {
+        let look = half(t, "open-map", "See it on OpenStreetMap").h(MAIN);
+        return Some(
+            row()
+                .w_full()
+                .child(look.on_press(move |s: &mut State, tx: &mut Tx| {
+                    if tx.open_url(&url).is_err() {
+                        s.notice = Some(format!("No browser could open {url}"));
+                    }
+                })),
+        );
+    }
+    if ticket.state != TicketState::Skipped {
+        return None;
+    }
+    let words = "Check it after all";
     let id = ticket.id.clone();
     let words = if s.is_saving(&id) { "Saving…" } else { words };
     let main = half(t, "reopen", words)

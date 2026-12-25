@@ -3,7 +3,9 @@
 use osm_companion_api::{Cover, Walk};
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
-use super::{COVERS, HEADING, NAME, button, first_time, messages, pill, soft, thumbnail};
+use super::{
+    COVERS, HEADING, NAME, button, countdown, first_time, messages, pill, soft, thumbnail,
+};
 use crate::{
     app::{State, Ui, pick},
     cells::cells,
@@ -60,8 +62,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
         ));
     el().w_full().h_full().child(page).child(
-        el().pin(Some(16.0), None, Some(16.0), Some(82.0))
-            .child(messages(s, ui, "walks", true)),
+        col()
+            .pin(Some(16.0), None, Some(16.0), Some(82.0))
+            .gap(8.0)
+            .child(messages(s, ui, "walks", true))
+            .children(countdown(s, ui, "walks")),
     )
 }
 

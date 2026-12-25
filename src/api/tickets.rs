@@ -109,8 +109,8 @@ pub async fn of_walk(
     let mut suggestions: HashMap<_, _> = suggestions.into_iter().collect();
     let snapshots = places::snapshots_of_walk(tx, walk_id).await?;
     let mut snapshots: HashMap<_, _> = snapshots.into_iter().collect();
-    let changesets = sending::changesets_of_walk(tx, walk_id).await?;
-    let changesets: HashMap<_, _> = changesets.into_iter().collect();
+    let sent = sending::objects_of_walk(tx, walk_id).await?;
+    let sent: HashMap<_, _> = sent.into_iter().collect();
     let is_connected = context.is_connected();
     for change in changes.values_mut().flatten() {
         if change.key == "opening_hours" {
@@ -142,9 +142,9 @@ pub async fn of_walk(
                     .map(|code| explain(&code).to_owned()),
                 _ => None,
             },
-            changeset_url: changesets
+            map_url: sent
                 .get(&ticket.id)
-                .and_then(|id| context.changeset_page(*id)),
+                .and_then(|object| context.page(*object)),
             facts: facts.remove(&ticket.id).unwrap_or_default(),
             suggestion: suggestions.remove(&ticket.id),
             place: ticket.place.map(|place| json::TicketPlace {
@@ -195,7 +195,7 @@ fn why_not_sent(code: &str) -> &'static str {
         "limit" => "OpenStreetMap wants a break. The app goes on later.",
         "unavailable" => "OpenStreetMap did not answer. The app keeps trying.",
         "uncertain" => "The connection was lost. The app is finding out whether it arrived.",
-        _ => "OpenStreetMap did not accept it; see the service log.",
+        _ => "OpenStreetMap did not accept this.",
     }
 }
 

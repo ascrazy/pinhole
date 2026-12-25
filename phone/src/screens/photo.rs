@@ -6,7 +6,7 @@ use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{BODY, NAME, SMALL, back, button, check, messages, quiet_button, soft};
+use super::{BODY, NAME, SMALL, back, button, check, countdown, messages, quiet_button, soft};
 use crate::{
     app::{Look, State, Ui},
     facts::{self, Row, Value},
@@ -40,8 +40,15 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let messages = el()
         .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
         .child(messages(s, ui, "photo", true));
+    // Above all buttons, in reach of the thumb that tapped "Done".
+    let countdown = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
+    let countdown = countdown.map(|bar| {
+        el().pin(Some(24.0), None, Some(24.0), Some(check::BUTTONS + 8.0))
+            .child(bar)
+    });
     page.child(content(s, ui, walk_id, ticket, 0))
         .child(messages)
+        .children(countdown)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
 }
 

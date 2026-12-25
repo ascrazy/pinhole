@@ -94,9 +94,9 @@ impl Object {
     }
 }
 
-/// The page about a changeset, for people.
-pub fn changeset_page(site: &str, id: i64) -> String {
-    format!("{}/changeset/{id}", site.trim_end_matches('/'))
+/// The page that shows an object on the map.
+pub fn page(site: &str, object: ObjectId) -> String {
+    format!("{}/{object}", site.trim_end_matches('/'))
 }
 
 /// Where the API of a site is.

@@ -21,12 +21,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use osm_companion_api::ObjectId;
 use serde::Serialize;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::{
     config::Config,
-    osm::{Osm, changeset_page},
+    osm::{self, Osm},
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
@@ -77,8 +78,8 @@ impl Context {
         Osm::is_connected(self.osm_url.as_deref(), self.store.dir())
     }
 
-    fn changeset_page(&self, id: i64) -> Option<String> {
-        Some(changeset_page(self.osm_url.as_deref()?, id))
+    fn page(&self, object: ObjectId) -> Option<String> {
+        Some(osm::page(self.osm_url.as_deref()?, object))
     }
 }
 

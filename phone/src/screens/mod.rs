@@ -11,10 +11,12 @@ use rune::{
     Autocapitalize, BackGestureEvent, Color, El, EnterKeyHint, Icon, SurfaceFit, TextEdit,
     TextStyle, Transition, Tx, Vec2, col, el, icon, row, text, text_input, tok::Theme,
 };
+use rune_kit::Spinner;
 
 use crate::{
     app::{Menu, State, Ui},
     cells::Cell,
+    review::title,
 };
 
 const HEADING: TextStyle = TextStyle::new(28.0, 700.0);
@@ -261,6 +263,69 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         );
     }
     list
+}
+
+/// Slides in from below, and leaves the same way.
+fn rising() -> Transition {
+    Transition::offset(0.0, 60.0).combined(Transition::opacity())
+}
+
+/// What the mapper was done with last, and the seconds until it is sent. Tapping it takes "Done"
+/// back. When the time is over, it stays a little longer without a use.
+fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
+    let t = &ui.theme;
+    let held = s.held.last()?;
+    let name = title(&held.before);
+    let is_over = held.left == 0;
+    let seconds = el().size(26.0, 26.0).center();
+    let seconds = if is_over {
+        seconds.child(Spinner::new().size(20.0).color(t.bg).build(&ui.kit))
+    } else {
+        let number = text(held.left.to_string()).font(SMALL).color(t.bg);
+        seconds
+            .radius(13.0)
+            .border(2.0, t.bg.alpha(0.55))
+            .child(number)
+    };
+    let undo = el()
+        .h(34.0)
+        .px(14.0)
+        .center()
+        .radius(10.0)
+        .fill(t.bg.alpha(0.18))
+        .child(text("Undo").font(NAME).color(t.bg));
+    Some(
+        floating(
+            row()
+                .key(format!("{page}-undo-{}", held.before.id))
+                .label(if is_over {
+                    format!("Sending {name}")
+                } else {
+                    format!("Undo: {name} is sent in {} seconds", held.left)
+                })
+                .w_full()
+                .h(54.0)
+                .pl(14.0)
+                .pr(10.0)
+                .gap(12.0)
+                .items_center()
+                .radius(16.0)
+                .fill(t.text),
+        )
+        .transition(rising())
+        .press_scale(0.98)
+        .child(seconds)
+        .child(
+            text(format!("Sending {name}"))
+                .font(BODY)
+                .color(t.bg)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .children((!is_over).then_some(undo))
+        .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx)),
+    )
 }
 
 fn thumbnail(s: &State, t: &Theme, page: &str, cell: &Cell, radius: f32) -> El {

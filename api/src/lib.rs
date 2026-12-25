@@ -172,9 +172,9 @@ pub struct Ticket {
     /// What would change in OpenStreetMap, in the order to show it.
     #[serde(default)]
     pub changes: Vec<Change>,
-    /// The page on which everyone can see what was sent.
+    /// The page that shows the place on the map, once it was sent.
     #[serde(default)]
-    pub changeset_url: Option<String>,
+    pub map_url: Option<String>,
 }
 
 /// How the app sorts a ticket for the mapper.
@@ -362,7 +362,8 @@ pub struct SetLocation {
     pub location: Location,
 }
 
-/// `POST /tickets/{id}/done`, `/reopen` and `/skip`. What is done is sent to OpenStreetMap right away.
+/// `POST /tickets/{id}/done`, `/skip` and `/reopen`. What is done is sent to OpenStreetMap right away,
+/// and cannot be changed any more. Only what was skipped can be reopened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AtRevision {

@@ -49,6 +49,23 @@ pub enum Menu {
     Photo,
 }
 
+/// How long the mapper can take "Done" back, in seconds. Until then, only this phone knows of it.
+const TIME_TO_UNDO: f64 = 5.0;
+/// How long the bar stays afterwards. A tap that comes a little late must not hit what is below it.
+const TOO_LATE: f64 = 1.0;
+
+/// A photo that the mapper is done with a moment ago. The server hears of it when no time is left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    walk_id: String,
+    /// The ticket as it was.
+    pub before: Ticket,
+    /// Since when. Only [`State::poll`] knows the time.
+    since: Option<f64>,
+    /// How many seconds are left to take it back, rounded up.
+    pub left: u32,
+}
+
 /// How long a step has to be on the screen before it can be answered, in seconds.
 const MOMENT: f64 = 0.25;
 
@@ -112,6 +129,8 @@ pub struct State {
     order: Vec<String>,
     /// How many decisions about a ticket are on their way to the server.
     unsaved: HashMap<String, usize>,
+    /// What the mapper was done with in the last few seconds, oldest first.
+    pub held: Vec<Held>,
     /// Tickets that the mapper removed.
     removed: HashSet<String>,
     /// Tickets as they were when the mapper finished them, while their page slides away.
@@ -163,6 +182,7 @@ impl State {
             watched: None,
             tab: Tab::default(),
             menu: None,
+            held: Vec::new(),
             removed: HashSet::new(),
             leaving: HashMap::new(),
             order: Vec::new(),
@@ -401,7 +421,85 @@ impl State {
             }
             left > 0.0
         });
-        changed || self.batches.len() < before
+        let counted = self.count_down(now, tx);
+        changed || counted || self.batches.len() < before
+    }
+
+    /// Tells the server what the mapper did not take back in time. True if a second has passed.
+    fn count_down(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let (mut changed, mut over) = (false, Vec::new());
+        self.held.retain_mut(|held| {
+            let left = *held.since.get_or_insert(now) + TIME_TO_UNDO - now;
+            let seconds = left.ceil().max(0.0) as u32;
+            changed |= seconds != held.left;
+            if seconds == 0 && held.left > 0 {
+                over.push(held.before.id.clone());
+            }
+            held.left = seconds;
+            // Until the number changes, or the bar leaves.
+            let next = if seconds > 0 {
+                left - f64::from(seconds - 1)
+            } else {
+                left + TOO_LATE
+            };
+            changed |= next <= 0.0;
+            if next > 0.0 {
+                tx.wake_after(Duration::from_secs_f64(next));
+            }
+            next > 0.0
+        });
+        for id in over {
+            self.act(&id, Act::Done);
+        }
+        changed
+    }
+
+    /// Tells the server at once, because nobody can take it back while the app is not on the
+    /// screen, and Android may stop the app at any time.
+    fn release(&mut self) {
+        for held in std::mem::take(&mut self.held) {
+            if held.left > 0 {
+                self.act(&held.before.id, Act::Done);
+            }
+        }
+    }
+
+    /// Whether the server does not know yet that the mapper is done with this ticket.
+    fn is_held(&self, ticket_id: &str) -> bool {
+        let mut held = self.held.iter();
+        held.any(|held| held.before.id == ticket_id && held.left > 0)
+    }
+
+    /// Takes back the last "Done", and returns to its photo.
+    pub fn undo(&mut self, tx: &mut Tx) {
+        // The second half of a double tap on "Done" does not count.
+        let can_undo = |held: &Held| {
+            held.left > 0 && held.since.is_some_and(|since| tx.clock() - since >= MOMENT)
+        };
+        let Some(held) = self.held.pop_if(|held| can_undo(held)) else {
+            return;
+        };
+        let (walk_id, ticket_id) = (held.walk_id, held.before.id.clone());
+        if let Some(ticket) = self.any_ticket_mut(&ticket_id) {
+            *ticket = held.before;
+        }
+        self.tab = Tab::ToDo;
+        let page = Page::Photo {
+            walk_id: walk_id.clone(),
+            ticket_id: ticket_id.clone(),
+        };
+        let below = self.pages.entries().iter().rev().nth(1);
+        match self.pages.top() {
+            open if *open == page => {}
+            // It is still sliding away.
+            Page::Photo { .. } if below == Some(&page) => self.back(tx),
+            Page::Photo { walk_id: open, .. } if *open == walk_id => {
+                self.show_photo(walk_id, ticket_id, tx);
+            }
+            Page::Walk(open) if *open == walk_id => self.open_photo(ticket_id, tx),
+            // From elsewhere, it is enough that it is among those to do again.
+            _ => {}
+        }
     }
 
     /// Once the next photo has slid over the last one, the way back leads to the walk again.
@@ -581,7 +679,7 @@ impl State {
     pub fn finish(&mut self, ticket_id: &str, act: Act, tx: &mut Tx) {
         self.menu = None;
         let state = match act {
-            // It is sent right away, so this is over soon.
+            // It is sent in a moment, unless the mapper takes it back.
             Act::Done => TicketState::Ready,
             Act::Skip | Act::Remove => TicketState::Skipped,
             _ => return,
@@ -590,7 +688,10 @@ impl State {
             return;
         }
         let is_removed = act == Act::Remove;
-        self.act(ticket_id, act);
+        let is_done = act == Act::Done;
+        if !is_done {
+            self.act(ticket_id, act);
+        }
         let Some(ticket) = self.any_ticket_mut(ticket_id) else {
             return;
         };
@@ -604,6 +705,16 @@ impl State {
             self.removed.insert(ticket_id.to_owned());
         }
         let was_open = to_check(&before);
+        if let Page::Photo { walk_id, .. } = self.pages.top()
+            && is_done
+        {
+            self.held.push(Held {
+                walk_id: walk_id.clone(),
+                before: before.clone(),
+                since: None,
+                left: TIME_TO_UNDO as u32,
+            });
+        }
         self.leaving.insert(ticket_id.to_owned(), before);
         if was_open {
             self.next_photo(tx);
@@ -612,7 +723,7 @@ impl State {
         }
     }
 
-    /// Checks a finished photo again. It is then in the list of those to do.
+    /// Checks a skipped photo after all. It is then in the list of those to do.
     pub fn reopen(&mut self, ticket_id: &str) {
         self.tab = Tab::ToDo;
         self.act(ticket_id, Act::Reopen);
@@ -988,8 +1099,15 @@ impl State {
                     if self.draft(&id).sent.is_some() {
                         self.draft = Draft::default();
                     }
+                    let is_held = |held: &&mut Held| held.before.id == id && held.left > 0;
+                    let held = self.held.iter_mut().find(is_held);
+                    let state = held.map(|held| {
+                        held.before = ticket.clone();
+                        TicketState::Ready
+                    });
                     if let Some(known) = self.any_ticket_mut(&id) {
                         *known = ticket;
+                        known.state = state.unwrap_or(known.state);
                     }
                 }
             }
@@ -1022,7 +1140,7 @@ impl State {
             .retain(|ticket| !self.removed.contains(&ticket.id));
         // What the mapper decided a moment ago is newer than this answer.
         for ticket in &mut detail.tickets {
-            if self.is_saving(&ticket.id)
+            if (self.is_held(&ticket.id) || self.is_saving(&ticket.id))
                 && let Some(known) = self.ticket(&id, &ticket.id)
             {
                 *ticket = known.clone();
@@ -1156,7 +1274,12 @@ pub fn start() {
     let app = App::new(spec);
     let handle = app.handle();
     app.init(move || State::new(handle))
-        .on_visibility(|s: &mut State, visible, _| s.send(Command::Visible(visible)))
+        .on_visibility(|s: &mut State, visible, _| {
+            if !visible {
+                s.release();
+            }
+            s.send(Command::Visible(visible));
+        })
         .run();
 }
 
@@ -1231,7 +1354,7 @@ mod tests {
             suggestion: None,
             place: None,
             changes: vec![],
-            changeset_url: None,
+            map_url: None,
         };
         WalkDetail {
             walk: walk(id, photos),
@@ -1270,6 +1393,16 @@ mod tests {
         // People look before they tap.
         for _ in 0..20 {
             rt.frame(1.0 / 60.0);
+        }
+    }
+
+    /// Lets time pass as on the phone.
+    fn pass(rt: &mut Runtime<State>, seconds: f64) {
+        for _ in 0..(seconds * 60.0) as usize {
+            rt.frame(1.0 / 60.0);
+            rt.update(|s, tx| {
+                s.poll(tx.clock(), tx);
+            });
         }
     }
 
@@ -2077,7 +2210,7 @@ mod tests {
         }
         walk.tickets[0].problem = Some("No account.".into());
         walk.tickets[2].state = TicketState::Sent;
-        walk.tickets[2].changeset_url = Some("https://example.org/changeset/1".into());
+        walk.tickets[2].map_url = Some("https://example.org/changeset/1".into());
         tell(&mut rt, server(walk));
         tap(&mut rt, "walk-a");
         settle(&mut rt);
@@ -2087,7 +2220,7 @@ mod tests {
         assert!(rt.find("group-Not sent yet").is_some() && rt.find("group-Sent").is_some());
 
         reach(&mut rt, "ticket-t2");
-        assert!(rt.find("open-changeset").is_some());
+        assert!(rt.find("open-map").is_some());
         assert!(rt.find("photo-menu").is_none(), "it cannot be taken back");
         tap(&mut rt, "photo-back");
         settle(&mut rt);
@@ -2101,17 +2234,107 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         reach(&mut rt, "ticket-t0");
-        assert!(rt.find("reopen").is_some());
-        tap(&mut rt, "photo-menu");
+        for key in ["reopen", "photo-menu", "open-map"] {
+            assert!(rt.find(key).is_none(), "it waits, and nobody can change it");
+        }
+        tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert!(rt.find("skip").is_none());
-        tap(&mut rt, "remove");
+        let mut later = checkable();
+        for ticket in &mut later.tickets {
+            ticket.state = TicketState::Sent;
+        }
+        tell(&mut rt, server(later));
         settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
         assert!(
             rt.find("ticket-t1").is_some() && rt.find("group-Sent").is_none(),
             "with one kind of result, the tab says it already"
         );
+    }
+
+    /// The last photo of the walk, with all of it recorded.
+    fn open_last(rt: &mut Runtime<State>) {
+        reach(rt, "ticket-t2");
+        assert!(rt.find("done").is_some());
+    }
+
+    fn state(rt: &Runtime<State>, id: &str) -> TicketState {
+        rt.state.any_ticket(id).unwrap().state
+    }
+
+    #[test]
+    fn the_server_hears_of_done_after_five_seconds() {
+        let mut rt = open_checkable();
+        open_last(&mut rt);
+        tap(&mut rt, "done");
+        pass(&mut rt, 0.1);
+        assert!(
+            !matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t2")
+        );
+        assert!(rt.find("photo-undo-t2").is_some());
+        assert_eq!(rt.state.held[0].left, 5);
+        pass(&mut rt, 2.0);
+        assert_eq!(rt.state.held[0].left, 3);
+        // An older answer of the server does not take it back.
+        tell(&mut rt, server(checkable()));
+        assert_eq!(state(&rt, "t2"), TicketState::Ready);
+        pass(&mut rt, 2.7);
+        assert_eq!((rt.state.held[0].left, sent(&rt)), (1, vec![]));
+        pass(&mut rt, 0.4);
+        assert_eq!(sent(&rt), [Act::Done]);
+        // A tap that comes a little late does nothing, and hits nothing else.
+        let page = rt.state.pages.top().clone();
+        tap(&mut rt, "photo-undo-t2");
+        assert_eq!((rt.state.pages.top(), sent(&rt)), (&page, vec![]));
+        assert_eq!(state(&rt, "t2"), TicketState::Ready);
+        pass(&mut rt, 1.0);
+        assert!(rt.state.held.is_empty());
+        settle(&mut rt);
+        assert!(rt.find("photo-undo-t2").is_none());
+    }
+
+    #[test]
+    fn done_can_be_taken_back_in_time() {
+        let mut rt = open_checkable();
+        open_last(&mut rt);
+        let on = |rt: &Runtime<State>, id: &str| matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == id);
+        // Right away, while the page still slides, and later.
+        for wait in [0.3, 2.0] {
+            tap(&mut rt, "done");
+            pass(&mut rt, 0.05);
+            rt.update(|s, tx| s.undo(tx));
+            assert!(!on(&rt, "t2"), "the second half of a double tap");
+            pass(&mut rt, wait);
+            tap(&mut rt, "photo-undo-t2");
+            pass(&mut rt, 1.0);
+            assert!(on(&rt, "t2") && rt.find("done").is_some());
+            assert_eq!(state(&rt, "t2"), TicketState::NeedsReview);
+            assert_eq!(rt.state.pages.depth(), 3);
+        }
+        pass(&mut rt, 6.0);
+        assert_eq!(sent(&rt), []);
+
+        // Of several, the last one comes back first.
+        tap(&mut rt, "done");
+        pass(&mut rt, 0.5);
+        rt.update(|s, tx| {
+            for keys in ["name", "phone", "website"] {
+                s.decide("t0", &[keys.into()], Decision::Rejected, None);
+            }
+            let walk_id = "a".into();
+            s.show_photo(walk_id, "t0".into(), tx);
+        });
+        pass(&mut rt, 1.0);
+        tap(&mut rt, "done");
+        pass(&mut rt, 0.5);
+        tap(&mut rt, "photo-undo-t0");
+        pass(&mut rt, 0.5);
+        assert!(on(&rt, "t0") && rt.find("photo-undo-t2").is_some());
+        let done = |rt: &Runtime<State>| sent(rt).iter().filter(|act| **act == Act::Done).count();
+        assert_eq!(done(&rt), 0);
+        // Leaving the app sends the rest.
+        rt.update(|s, _| s.release());
+        assert_eq!(done(&rt), 1);
+        assert_eq!(state(&rt, "t0"), TicketState::NeedsReview);
     }
 
     #[test]

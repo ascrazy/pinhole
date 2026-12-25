@@ -466,6 +466,14 @@ pub async fn check_again(
     .await
 }
 
+/// OpenStreetMap does not accept what the mapper approved. All decisions are kept.
+pub async fn refused(tx: &mut Tx, ticket_id: &str, now: i64) -> sqlx::Result<()> {
+    edits::withdraw(tx, ticket_id, now).await?;
+    tickets::set_send_problem(tx, ticket_id, Some("rejected")).await?;
+    tickets::set_state(tx, ticket_id, TicketState::NeedsReview, now).await?;
+    tickets::add_event(tx, ticket_id, Actor::Worker, "refused", &json!({}), now).await
+}
+
 /// The mapper skips a photo.
 pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
     let mut tx = store.write().await?;
@@ -481,16 +489,14 @@ pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     Ok(())
 }
 
-/// Takes back "done", as long as nothing was sent, or "skip".
+/// Takes back "skip". What is done is on its way to the map, so it stays as it is.
 pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
     let mut tx = store.write().await?;
     let ticket = at_revision(&mut tx, id, expected_revision).await?;
-    in_state(&ticket, &[TicketState::Ready, TicketState::Skipped])?;
-    if sending::has_left(&mut tx, id).await? {
+    if matches!(ticket.state, TicketState::Ready | TicketState::Sent) {
         return Err(Error::AlreadySent);
     }
-    tickets::set_send_problem(&mut tx, id, None).await?;
-    edits::withdraw(&mut tx, id, now).await?;
+    in_state(&ticket, &[TicketState::Skipped])?;
     let state = if ticket.place.is_some() {
         TicketState::NeedsReview
     } else {

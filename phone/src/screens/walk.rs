@@ -3,14 +3,13 @@
 
 use osm_companion_api::{Outcome, Ticket, TicketState};
 use rune::{
-    Align, Color, El, Icon, ScrollSpec, TextStyle, Transition, Tx, Vec2, col, el, icon, row, text,
-    tok::Theme,
+    Align, Color, El, Icon, ScrollSpec, TextStyle, Tx, Vec2, col, el, icon, row, text, tok::Theme,
 };
 use rune_kit::Spinner;
 
 use super::{
-    BODY, HEADING, NAME, SMALL, back, dots, first_time, floating, menu, menu_item, messages,
-    orange, red, soft, thumbnail,
+    BODY, HEADING, NAME, SMALL, back, countdown, dots, first_time, floating, menu, menu_item,
+    messages, orange, red, rising, soft, thumbnail,
 };
 use crate::{
     app::{Menu, State, Ui, pick, preview_key},
@@ -135,6 +134,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .pin(Some(12.0), None, Some(12.0), Some(14.0))
                 .gap(8.0)
                 .child(messages(s, ui, "walk", !says_offline))
+                .children(countdown(s, ui, "walk"))
                 .children(panel),
         )
         .children(more(s, ui, id))
@@ -326,11 +326,6 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
 
 fn green() -> Color {
     Color::srgb_u8(0x2b, 0x8a, 0x3e)
-}
-
-/// Slides in from below, and leaves the same way.
-fn rising() -> Transition {
-    Transition::offset(0.0, 60.0).combined(Transition::opacity())
 }
 
 /// How far the photos on their way have come.

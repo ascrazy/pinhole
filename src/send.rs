@@ -5,7 +5,7 @@
 //! else is sent for that ticket, so nothing is sent twice.
 
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
     time::Duration,
 };
@@ -20,7 +20,7 @@ use crate::{
     remote::{RemoteError, Retry},
     review,
     store::{
-        Store, Tx,
+        Store,
         sending::{self, Approved, ApprovedChange, Unfinished},
         tickets::{self, Actor},
     },
@@ -92,7 +92,7 @@ pub enum Outcome {
     Sent,
     /// The mapper has to look at it again, because the map changed.
     CheckAgain,
-    /// There is nothing to send, for example because the mapper took it back.
+    /// There is nothing to send.
     Nothing,
 }
 
@@ -109,8 +109,6 @@ pub struct Courier {
 impl Courier {
     /// Runs until it is dropped. Dropping it in the middle is safe.
     pub async fn run(self) {
-        // Approvals that OpenStreetMap does not accept. They are tried again after a restart.
-        let mut refused = HashSet::new();
         let mut pause = self.pause;
         loop {
             // The account can be connected at any time, by another process.
@@ -125,7 +123,7 @@ impl Courier {
                     return;
                 }
             };
-            let wait = match self.send_all(&osm, &mut refused).await {
+            let wait = match self.send_all(&osm).await {
                 Ok(()) => {
                     pause = self.pause;
                     LONGEST_PAUSE
@@ -144,16 +142,13 @@ impl Courier {
     }
 
     /// Stops at the first problem that the other places would have as well.
-    async fn send_all(&self, osm: &Osm, refused: &mut HashSet<String>) -> Result<(), SendError> {
+    async fn send_all(&self, osm: &Osm) -> Result<(), SendError> {
         let waiting = {
             let mut tx = self.store.read().await?;
             sending::waiting(&mut tx).await?
         };
-        let mut left = waiting
-            .into_iter()
-            .filter(|(_, approval_id)| !refused.contains(approval_id))
-            .collect::<VecDeque<_>>();
-        while let Some((ticket_id, approval_id)) = left.pop_front() {
+        let mut left = VecDeque::from(waiting);
+        while let Some(ticket_id) = left.pop_front() {
             let Err(error) = send(&self.store, osm, &ticket_id).await else {
                 continue;
             };
@@ -164,17 +159,18 @@ impl Courier {
                 "a place was not sent"
             );
             let mut tx = self.store.write().await?;
-            tickets::set_send_problem(&mut tx, &ticket_id, Some(error.code())).await?;
             if error.is_final() {
+                // It would wait forever, and nothing of it is on the map.
+                review::refused(&mut tx, &ticket_id, now()).await?;
                 tx.commit().await?;
-                refused.insert(approval_id);
                 continue;
             }
+            tickets::set_send_problem(&mut tx, &ticket_id, Some(error.code())).await?;
             let code = match error {
                 SendError::Uncertain(_) => "unavailable",
                 _ => error.code(),
             };
-            for (ticket_id, _) in &left {
+            for ticket_id in &left {
                 tickets::set_send_problem(&mut tx, ticket_id, Some(code)).await?;
             }
             tx.commit().await?;
@@ -289,30 +285,24 @@ impl Sender<'_> {
         let object = match payload.object {
             None => {
                 let Some(place) = payload.location else {
-                    return Ok(Some(self.back(approved, None).await?));
+                    return Ok(Some(self.back(None).await?));
                 };
                 Object::new_node(-1, (place.lat, place.lon), new_tags(approved))
             }
             Some(name) => {
                 let Some(mut object) = self.osm.read(name).await? else {
-                    return Ok(Some(self.back(approved, None).await?));
+                    return Ok(Some(self.back(None).await?));
                 };
                 let mut tags = object.tags.clone();
                 match apply(&mut tags, &payload.changes) {
                     Ok(true) => object.tags = tags,
                     Ok(false) => return Ok(Some(self.already_there(approved, &object).await?)),
-                    Err(()) => return Ok(Some(self.back(approved, Some(&object)).await?)),
+                    Err(()) => return Ok(Some(self.back(Some(&object)).await?)),
                 }
                 object
             }
         };
         self.upload(approved, object).await
-    }
-
-    /// Whether the mapper still wants to send this.
-    async fn is_wanted(&self, tx: &mut Tx, approved: &Approved) -> sqlx::Result<bool> {
-        let ready = sending::ready(tx, self.ticket_id).await?;
-        Ok(ready.is_some_and(|ready| ready.approval_id == approved.approval_id))
     }
 
     /// Finds out what became of an upload. Returns whether it has arrived.
@@ -346,7 +336,7 @@ impl Sender<'_> {
             object: object.name(),
             version: object.version,
         });
-        self.arrived(approved, &changeset.id, found).await?;
+        self.arrived(approved, Some(&changeset.id), found).await?;
         Ok(true)
     }
 
@@ -357,56 +347,37 @@ impl Sender<'_> {
     }
 
     /// Records that it is on the map. Without a changeset, it was there already.
-    async fn record(
+    async fn arrived(
         &self,
-        tx: &mut Tx,
         approved: &Approved,
         changeset_id: Option<&str>,
         object: Option<Uploaded>,
     ) -> sqlx::Result<()> {
-        let (id, time) = (self.ticket_id, now());
-        sending::add_result(tx, &approved.approval_id, changeset_id, object, time).await?;
+        let (mut tx, time) = (self.store.write().await?, now());
+        sending::add_result(&mut tx, &approved.approval_id, changeset_id, object, time).await?;
         if let Some(id) = changeset_id {
-            sending::end_changeset(tx, id, None, time).await?;
+            sending::end_changeset(&mut tx, id, None, time).await?;
         }
-        tickets::set_send_problem(tx, id, None).await?;
-        tickets::set_state(tx, id, TicketState::Sent, time).await?;
-        tickets::add_event(tx, id, Actor::Worker, "sent", &json!({}), time).await
-    }
-
-    async fn arrived(
-        &self,
-        approved: &Approved,
-        changeset_id: &str,
-        object: Option<Uploaded>,
-    ) -> sqlx::Result<()> {
-        let mut tx = self.store.write().await?;
-        self.record(&mut tx, approved, Some(changeset_id), object)
-            .await?;
+        let id = self.ticket_id;
+        tickets::set_send_problem(&mut tx, id, None).await?;
+        tickets::set_state(&mut tx, id, TicketState::Sent, time).await?;
+        tickets::add_event(&mut tx, id, Actor::Worker, "sent", &json!({}), time).await?;
         tx.commit().await
     }
 
     async fn already_there(&self, approved: &Approved, object: &Object) -> sqlx::Result<Outcome> {
-        let mut tx = self.store.write().await?;
-        if !self.is_wanted(&mut tx, approved).await? {
-            return Ok(Outcome::Nothing);
-        }
         let object = Uploaded {
             old_id: object.id,
             object: object.name(),
             version: object.version,
         };
-        self.record(&mut tx, approved, None, Some(object)).await?;
-        tx.commit().await?;
+        self.arrived(approved, None, Some(object)).await?;
         Ok(Outcome::Sent)
     }
 
     /// Lets the mapper check a ticket again, against the object as it is now.
-    async fn back(&self, approved: &Approved, object: Option<&Object>) -> sqlx::Result<Outcome> {
+    async fn back(&self, object: Option<&Object>) -> sqlx::Result<Outcome> {
         let mut tx = self.store.write().await?;
-        if !self.is_wanted(&mut tx, approved).await? {
-            return Ok(Outcome::Nothing);
-        }
         review::check_again(&mut tx, self.ticket_id, object, now()).await?;
         tx.commit().await?;
         Ok(Outcome::CheckAgain)
@@ -421,10 +392,6 @@ impl Sender<'_> {
         let id = new_id();
         let comment = comment(approved, &object.tags);
         let mut tx = self.store.write().await?;
-        // From here on, it cannot be taken back.
-        if !self.is_wanted(&mut tx, approved).await? {
-            return Ok(Some(Outcome::Nothing));
-        }
         sending::add_changeset(&mut tx, &id, approved, &comment, now()).await?;
         tx.commit().await?;
         let tags = BTreeMap::from([
@@ -458,7 +425,7 @@ impl Sender<'_> {
                 let done = uploaded
                     .into_iter()
                     .find(|done| done.old_id == object.id && done.object.kind == object.kind);
-                self.arrived(approved, &id, done).await?;
+                self.arrived(approved, Some(&id), done).await?;
                 tracing::info!(changeset = osm_id, "sent a place");
                 if let Err(error) = self.osm.close(osm_id).await {
                     // It closes itself after an hour.
