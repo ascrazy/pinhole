@@ -24,7 +24,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
-| Map | Fills the screen. To pick a place that the app did not suggest, or to say where a photo without a location was taken |
+| Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |
 
 A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
 
@@ -69,7 +69,12 @@ The mapper only hears of sending if it did not work:
 
 There is one question about the place: which one on the map is it, or is it not on the map yet? The app asks it unless the match is clear: the decision model gives it at least 90%, and the names agree as well. The second rule matters because the model called a renamed butcher "the same place" with 95%.
 
-The app lists the few places that are likely. Every other one is chosen on the map, which starts close to the photo. A tap on a pin opens a card with the place's type, address, hours and contact details, and says whether the hours fit the sign. "Use this place" is the answer.
+The app lists the few places that are likely. Every other one is chosen on the map, which starts close to the photo. A tap on a pin opens a card with the place's type, address, hours and contact details, and says whether the hours fit the sign. The card has two answers:
+
+- **Use this place:** the photo shows this place. Its pin stays, and what the photo shows is changed. This is also for a business with another name.
+- **Replace this place:** another business is there now. The old pin is deleted, and a new one takes its position, with nothing but what the photo shows. Both happen in one upload, so there is never a gap or a pair. Only single pins can be replaced. A building that also is a shop has no such button, because the building would disappear as well.
+
+**One map for old and new places.** "It's not on the map yet" puts a mark in the middle, and "Put it here" sets the new place. The other places stay visible and can still be tapped, which ends placing a new one. So the mapper can look around, start, and change their mind without leaving the map.
 
 The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more steps come up:
 
@@ -78,7 +83,7 @@ The app does not ask what happened to a place. A photo shows what is there now, 
 
 If the mapper keeps the map's name, both go away again. The old name is not stored as `old_name`.
 
-A new place also gets a position, set on the map, and a type.
+A new place also gets a position and a type. Its position can be changed on the same map.
 
 A name alone often does not find the place, so the app also uses what OSM has nearby. One test photo shows a butcher missing from OSM by name, but a butcher in the same area has exactly the same hours and the same name in French.
 

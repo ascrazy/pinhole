@@ -261,6 +261,17 @@ pub struct TicketPlace {
     pub tags: Tags,
     /// What the sign says it is, such as `shop=massage`.
     pub kind: Option<String>,
+    /// For a new place: the old one that it takes the place of.
+    #[serde(default)]
+    pub replaces: Option<Replaced>,
+}
+
+/// A place that is deleted from the map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Replaced {
+    pub object: ObjectId,
+    /// Its tags when the mapper chose it.
+    pub tags: Tags,
 }
 
 /// One tag that would change.
@@ -334,7 +345,10 @@ pub struct AnswerPlace {
     /// For `same`: which place it is.
     #[serde(default)]
     pub object: Option<ObjectId>,
-    /// For `new`: where it is.
+    /// For `new`: which place it replaces. That one is deleted, and nothing of it is kept.
+    #[serde(default)]
+    pub replaces: Option<ObjectId>,
+    /// For `new`: where it is. If it replaces another one, that one's position is the default.
     #[serde(default)]
     pub location: Option<Location>,
     /// What the business is, if the mapper says so. Without it, the suggested kind counts.

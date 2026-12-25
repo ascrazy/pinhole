@@ -1,7 +1,7 @@
 //! What the screens say about a ticket: its result, and the steps in which the mapper checks it.
 
 use osm_companion_api::{
-    Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Ticket,
+    Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, kinds,
 };
 
@@ -187,8 +187,11 @@ pub fn reason(ticket: &Ticket) -> String {
             expect(ticket)
         }
         Outcome::Sent if ticket.state == TicketState::Ready => "Sending…".into(),
-        Outcome::NotSent | Outcome::Sent => match ticket.place.as_ref().map(|place| place.answer) {
-            Some(PlaceAnswer::New) => "New place".into(),
+        Outcome::NotSent | Outcome::Sent => match ticket.place.as_ref() {
+            Some(place) if place.replaces.is_some() => {
+                new_place(place.replaces.as_ref().map(|old| &old.tags))
+            }
+            Some(place) if place.answer == PlaceAnswer::New => "New place".into(),
             _ if ticket.changes.iter().any(accepted_news) => "Changed".into(),
             _ => "Still correct".into(),
         },
@@ -273,8 +276,6 @@ pub fn key_title(key: &str) -> String {
 pub enum Ask {
     /// Which place it is.
     Place,
-    /// Where a new place goes.
-    Position,
     /// What kind of business it is.
     Kind,
     /// Whether the sign is right.
@@ -696,8 +697,8 @@ pub fn compare_hours(old: Option<&[HoursRule]>, new: &[HoursRule]) -> Vec<HoursR
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Draft {
     pub ticket_id: String,
-    /// The place is not on the map. Its position comes next.
-    pub new: bool,
+    /// The mapper puts a new place on the map.
+    pub placing: Option<Placing>,
     /// The place that was tapped on the map.
     pub object: Option<ObjectId>,
     /// Whether the list of all kinds of businesses is open.
@@ -705,16 +706,36 @@ pub struct Draft {
     pub sent: Option<Sent>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Placing {
+    /// The old place that the new one replaces, if the mapper only moves it.
+    pub replaces: Option<ObjectId>,
+}
+
 /// An answer about the place that is on its way to the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sent {
-    /// Another place, with its name. Everything is compared again.
-    Place(String),
+    /// Another place, with its name and how it was chosen. Everything is compared again.
+    Place(String, &'static str),
     /// The place stays the same.
     Detail,
 }
 
 pub const NEW_PLACE: &str = "Not on the map yet";
+
+/// The new place in the words of the first step.
+pub fn new_place(replaced: Option<&Tags>) -> String {
+    match replaced {
+        Some(tags) => format!("Replaces {}", old_name(tags)),
+        None => NEW_PLACE.into(),
+    }
+}
+
+fn old_name(tags: &Tags) -> String {
+    let name = tags.get("name").cloned();
+    name.or_else(|| kinds::place_label(tags))
+        .unwrap_or_else(|| "a place without a name".into())
+}
 
 /// Every step of a ticket, in order. Facts for which the sign and the map agree come first, as
 /// nobody has to decide about them.
@@ -723,18 +744,14 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
         value: value.into(),
         ..Step::new("place", "Place", Ask::Place, Progress::Recorded(how))
     };
-    let position = |progress| Step {
-        value: "On the map".into(),
-        ..Step::new("position", "Position", Ask::Position, progress)
-    };
     let is_new = |place: &osm_companion_api::TicketPlace| place.answer == PlaceAnswer::New;
     let was_new = ticket.place.as_ref().is_some_and(is_new);
     let mut steps = match (&draft.sent, &ticket.place) {
-        (Some(Sent::Place(name)), _) => {
-            vec![known(name, if draft.new { "new" } else { "chosen" })]
+        (Some(Sent::Place(name, how)), _) => vec![known(name, how)],
+        (_, Some(place)) if was_new => {
+            let replaced = place.replaces.as_ref().map(|old| &old.tags);
+            vec![known(&new_place(replaced), "new")]
         }
-        _ if draft.new => vec![known(NEW_PLACE, "new")],
-        (_, Some(_)) if was_new => vec![known(NEW_PLACE, "new")],
         (_, Some(place)) => {
             let name = place.tags.get("name").map_or("No name", String::as_str);
             vec![known(name, if place.by_app { "same" } else { "chosen" })]
@@ -742,15 +759,20 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
         (_, None) => vec![Step::new("place", "Place", Ask::Place, Progress::Open)],
     };
     // Another answer about the place is on its way.
-    let moves = matches!(draft.sent, Some(Sent::Place(_)));
-    if draft.new || was_new && !moves {
-        steps.push(position(if draft.new && !moves {
-            Progress::Open
-        } else {
-            Progress::Recorded("set")
-        }));
+    let moves = matches!(draft.sent, Some(Sent::Place(..)));
+    if was_new && !moves {
+        // It is set on the map, not here.
+        steps.push(Step {
+            value: "On the map".into(),
+            ..Step::new(
+                "position",
+                "Position",
+                Ask::Place,
+                Progress::Recorded("set"),
+            )
+        });
     }
-    if (draft.new || moves) && ticket.place.is_some() {
+    if moves && ticket.place.is_some() {
         let unanswered = Ticket {
             place: None,
             changes: Vec::new(),
@@ -808,7 +830,7 @@ pub mod tests {
     use std::collections::BTreeMap;
 
     use osm_companion_api::{
-        Day, Fact, Interval, Location, Owner, ReadingState, Suggestion, TicketPlace,
+        Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
     };
 
     use super::*;
@@ -907,6 +929,7 @@ pub mod tests {
                 location: None,
                 tags: tags.into_iter().filter(|_| is_listed).collect(),
                 kind: None,
+                replaces: None,
             }),
             changes,
             ..ticket(id, TicketState::NeedsReview)
@@ -1205,17 +1228,12 @@ pub mod tests {
         assert_eq!(all[0].progress, Open);
         assert_eq!(short(&all)[1..], waiting);
 
-        draft.new = true;
+        draft.sent = Some(Sent::Place(NEW_PLACE.into(), "new"));
         let all = steps(&ticket, &draft);
+        assert_eq!(all[0].progress, Recorded("new"));
         assert_eq!(
-            short(&all)[..2],
-            [("place", Recorded("new")), ("position", Open)]
-        );
-        assert_eq!(short(&all)[2..], waiting);
-        draft.sent = Some(Sent::Place(NEW_PLACE.into()));
-        assert_eq!(
-            steps(&ticket, &draft)[1].progress,
-            Recorded("set"),
+            short(&all)[1..],
+            waiting,
             "nothing is open while it is on its way"
         );
 
@@ -1230,9 +1248,18 @@ pub mod tests {
                 ("type", Open)
             ]
         );
+        let mut other = new.clone();
+        other.place.as_mut().unwrap().replaces = Some(Replaced {
+            object: "node/7".parse().unwrap(),
+            tags: Tags::from([("name".into(), "Clinic".into())]),
+        });
+        let all = steps(&other, &Draft::default());
+        assert_eq!(all[0].value, "Replaces Clinic");
+        other.state = TicketState::Sent;
+        assert_eq!(reason(&other), "Replaces Clinic");
         // Changing one's mind starts with the place again.
         let other = Draft {
-            sent: Some(Sent::Place("Tea".into())),
+            sent: Some(Sent::Place("Tea".into(), "chosen")),
             ..Draft::default()
         };
         let all = steps(&new, &other);

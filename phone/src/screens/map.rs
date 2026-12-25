@@ -1,7 +1,7 @@
-//! The map. On its own page, it fills the screen, to pick a place or to say where a photo was taken.
-//! As a step, it sets the position of a new place.
+//! The map. It fills the screen, to pick a place, to put a new one there, or to say where a photo was
+//! taken.
 
-use osm_companion_api::{Location, Place, Ticket, kinds};
+use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use rune::{
     Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
     Transition, Tx, Vec2, col, el, icon, row, text, tok::Theme,
@@ -14,7 +14,6 @@ use crate::{
     review::{place_name, plain},
 };
 
-pub const ENTRANCE: &str = "Move the map until the entrance is under the mark.";
 /// Size of a pin, and of the one that is marked.
 const PIN: f32 = 30.0;
 const MARKED: f32 = 42.0;
@@ -25,6 +24,9 @@ const DOT: f32 = 14.0;
 const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
+/// Heights of the card's buttons.
+const USE: f32 = 46.0;
+const REPLACE: f32 = 56.0;
 /// Between the edge of the screen and what floats on the map.
 const EDGE: f32 = 12.0;
 
@@ -51,22 +53,65 @@ pub fn room(place: &Place) -> [f32; 4] {
     let hint = usize::from(place.same_hours.is_some());
     let lines = name + (2 + hours + hint + contact) as f32;
     let rules = usize::from(hours > 0) + usize::from(contact > 0);
-    let card = 28.0 + 12.0 + 46.0 + lines * LINE + rules as f32 * 12.0;
+    let replace = if can_replace(place) {
+        REPLACE + 8.0
+    } else {
+        0.0
+    };
+    let card = 28.0 + 12.0 + USE + replace + lines * LINE + rules as f32 * 12.0;
     [48.0, TOP + card + MARKED / 2.0 + 12.0, 48.0, 90.0]
+}
+
+/// Only a point can be deleted, and not a building that also is a shop.
+fn can_replace(place: &Place) -> bool {
+    place.object.kind == ObjectType::Node
 }
 
 pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let t = &ui.theme;
+    let draft = s.draft(ticket_id);
     let ticket = s.any_ticket(ticket_id);
     let sign = ticket.and_then(|ticket| facts::name(&ticket.facts));
     let hint = match (what, sign) {
-        (Point::Existing, Some(name)) => format!("Which place is {name}?"),
-        (Point::Existing, None) => "Which place is it?".into(),
         (Point::Photo, _) => "Where did you stand?".into(),
-        (Point::NewPlace, _) => ENTRANCE.into(),
+        (Point::Place, Some(name)) if draft.placing.is_some() => {
+            format!("Where is the door of {name}?")
+        }
+        (Point::Place, None) if draft.placing.is_some() => "Where is its door?".into(),
+        (Point::Place, Some(name)) => format!("Which place is {name}?"),
+        (Point::Place, None) => "Which place is it?".into(),
     };
-    let mut page = el()
-        .w_full()
+    let id = ticket_id.to_owned();
+    let buttons = match what {
+        Point::Photo => Some(
+            row().child(
+                floating(button(t, "use-position", "I was here"))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.use_position(&id, tx)),
+            ),
+        ),
+        Point::Place if draft.placing.is_some() => {
+            let cancel = floating(plain_button(t, "stop-placing", "Cancel").px(22.0));
+            let put = floating(
+                button(t, "put-here", "Put it here")
+                    .grow(1.0)
+                    .flex_basis(0.0),
+            );
+            Some(
+                row()
+                    .child(cancel.on_press(|s: &mut State| s.stop_placing()))
+                    .child(put.on_press(move |s: &mut State, tx: &mut Tx| s.put_here(&id, tx))),
+            )
+        }
+        // The card has buttons of its own.
+        Point::Place if draft.object.is_some() => None,
+        Point::Place => Some(
+            row().justify_center().child(
+                floating(plain_button(t, "start-placing", "It's not on the map yet").px(24.0))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&id, tx)),
+            ),
+        ),
+    };
+    el().w_full()
         .h_full()
         .child(map(s, ui, ticket_id, what))
         // The clock and the battery stay readable.
@@ -75,16 +120,24 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
                 .h(ui.top)
                 .fill(t.bg.alpha(0.8)),
         )
-        .child(top(ui, hint));
-    if what == Point::Photo {
-        page = page.child(
-            col().pin(Some(EDGE), None, Some(EDGE), Some(28.0)).child(
-                floating(button(t, "use-position", "I was here"))
-                    .on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx)),
-            ),
-        );
-    }
-    page
+        .child(top(ui, hint))
+        .children(buttons.map(|buttons| {
+            buttons
+                .gap(8.0)
+                .pin(Some(EDGE), None, Some(EDGE), Some(28.0))
+        }))
+}
+
+/// Less prominent than the main button, and just as high.
+fn plain_button(t: &Theme, key: &str, words: &str) -> El {
+    el().key(key.to_owned())
+        .label(words.to_owned())
+        .h(52.0)
+        .center()
+        .radius(14.0)
+        .fill(t.card)
+        .press_scale(0.98)
+        .child(text(words.to_owned()).font(BODY).color(t.text))
 }
 
 /// The way back, and what to do here.
@@ -122,7 +175,7 @@ fn top(ui: &Ui, hint: String) -> El {
 }
 
 /// The map itself, as large as there is room.
-pub fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
+fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let size = s.map_size;
     let id = ticket_id.to_owned();
     let mut map = el()
@@ -162,11 +215,12 @@ pub fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
         map = map.child(photo_point(at));
     }
-    map = map.children(places(s, ticket, ticket_id, what));
-    if what != Point::Existing {
+    let has_mark = what == Point::Photo || s.draft(ticket_id).placing.is_some();
+    map = map.children(places(s, ticket, ticket_id, what, has_mark));
+    if has_mark {
         map = map.child(mark(size));
     } else if let Some(place) = marked(s, ticket_id) {
-        map = map.children(card(s, ui, ticket, place));
+        map = map.children(card(s, ui, ticket_id, ticket, place));
     }
     map.child(
         // Asked for by everyone who shows this map.
@@ -198,8 +252,14 @@ fn marked<'a>(s: &'a State, ticket_id: &str) -> Option<&'a Place> {
 }
 
 /// Pins for all places, and names for as many as there is room for.
-fn places(s: &State, ticket: Option<&Ticket>, ticket_id: &str, what: Point) -> Vec<El> {
-    let picks = what == Point::Existing;
+fn places(
+    s: &State,
+    ticket: Option<&Ticket>,
+    ticket_id: &str,
+    what: Point,
+    has_mark: bool,
+) -> Vec<El> {
+    let picks = what == Point::Place;
     let suggested = ticket.and_then(|ticket| ticket.suggestion.as_ref());
     let is_likely = |place: &Place| {
         let mut all = suggested.into_iter().flat_map(|all| &all.places);
@@ -207,7 +267,10 @@ fn places(s: &State, ticket: Option<&Ticket>, ticket_id: &str, what: Point) -> V
             known.object == place.object && known.chance.is_some_and(|chance| chance >= 0.05)
         })
     };
-    let known = || ticket?.place.as_ref()?.object;
+    let known = || {
+        let place = ticket?.place.as_ref()?;
+        place.object.or(Some(place.replaces.as_ref()?.object))
+    };
     let chosen = s.draft(ticket_id).object.or_else(known);
     let near = s.near.get(ticket_id).into_iter().flatten();
     let mut shown: Vec<_> = near
@@ -220,7 +283,7 @@ fn places(s: &State, ticket: Option<&Ticket>, ticket_id: &str, what: Point) -> V
     // The closest ones come first already.
     shown.sort_by_key(|(_, _, is_chosen, is_likely)| (!is_chosen, !is_likely));
 
-    // While a position is set, the other places only help to find it.
+    // When it is about the photo, the places only help to find the way.
     let has_icons = picks && s.map.zoom >= ICONS;
     let half = if has_icons { PIN / 2.0 } else { DOT / 2.0 };
     // What a name must not cover, as left, top, right and bottom.
@@ -228,7 +291,7 @@ fn places(s: &State, ticket: Option<&Ticket>, ticket_id: &str, what: Point) -> V
         .iter()
         .map(|(_, (x, y), ..)| [x - half, y - half, x + half, y + half])
         .collect();
-    if !picks {
+    if has_mark {
         let (x, y) = (s.map_size.0 / 2.0, s.map_size.1 / 2.0);
         taken.push([x - 17.0, y - 52.0, x + 17.0, y]);
     }
@@ -365,8 +428,29 @@ fn mark(size: (f32, f32)) -> El {
         .child(el().size(3.5, 18.0).fill(red))
 }
 
-/// More about the marked place, with the button to use it.
-fn card(s: &State, ui: &Ui, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
+/// Says what it does, because the old place is gone for everyone.
+fn replace_button(t: &Theme) -> El {
+    let words = "Replace this place";
+    col()
+        .key("replace-place")
+        .label(words)
+        .w_full()
+        .h(REPLACE)
+        .center()
+        .gap(1.0)
+        .radius(14.0)
+        .fill(t.control_track)
+        .press_scale(0.98)
+        .child(text(words).font(BODY).color(t.text))
+        .child(
+            text("Deletes this pin and adds a new one")
+                .font(SMALL)
+                .color(t.text_secondary),
+        )
+}
+
+/// More about the marked place, with the buttons to use or replace it.
+fn card(s: &State, ui: &Ui, ticket_id: &str, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
     let t = &ui.theme;
     let size = s.map_size;
     let Some((x, y)) = visible(s, place.location, MARKED) else {
@@ -433,6 +517,8 @@ fn card(s: &State, ui: &Ui, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
         }
     }
     let known = ticket.and_then(|ticket| ticket.place.as_ref()?.object);
+    let id = ticket_id.to_owned();
+    let (object, old) = (place.object, id.clone());
     let words = if known == Some(place.object) {
         "Keep this place"
     } else {
@@ -451,9 +537,18 @@ fn card(s: &State, ui: &Ui, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
     )
     .child(lines)
     .child(
-        button(t, "use-position", words)
-            .h(46.0)
-            .on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx)),
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                button(t, "use-place", words)
+                    .h(USE)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
+            )
+            .children(can_replace(place).then(|| {
+                replace_button(t)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.replace_place(&old, object, tx))
+            })),
     )
     // A tap on the card is not a tap on the map.
     .on_press(|_: &mut State| {});

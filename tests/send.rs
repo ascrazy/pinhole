@@ -53,6 +53,8 @@ enum Trouble {
     Refused,
     /// Something is wrong with the upload itself.
     Rejected,
+    /// What should be deleted is a corner of a building.
+    InUse,
     /// Neither the answer nor anything afterwards works.
     Offline,
 }
@@ -113,6 +115,20 @@ async fn upload(State(fake): State<Fake>, Path(id): Path<usize>, body: String) -
             assert_eq!(node.attribute("changeset"), Some(id.to_string().as_str()));
             let kind = node.tag_name().name();
             let number: i64 = node.attribute("id").unwrap().parse().unwrap();
+            if block.has_tag_name("delete") {
+                let gone = objects.remove(&format!("{kind}/{number}")).unwrap();
+                let version = gone["version"].to_string();
+                if node.attribute("version") != Some(version.as_str()) {
+                    return (StatusCode::CONFLICT, "Version mismatch").into_response();
+                }
+                if trouble == Trouble::InUse {
+                    let text =
+                        format!("Precondition failed: Node {number} is still used by ways 7.");
+                    return (StatusCode::PRECONDITION_FAILED, text).into_response();
+                }
+                results += &format!("<{kind} old_id=\"{number}\"/>");
+                continue;
+            }
             let tags: BTreeMap<_, _> = node
                 .children()
                 .filter(|child| child.has_tag_name("tag"))
@@ -160,10 +176,10 @@ async fn upload(State(fake): State<Fake>, Path(id): Path<usize>, body: String) -
         .root_element()
         .children()
     {
-        let (old, new) = (
-            result.attribute("old_id").unwrap(),
-            result.attribute("new_id").unwrap(),
-        );
+        let old = result.attribute("old_id").unwrap();
+        let Some(new) = result.attribute("new_id") else {
+            continue;
+        };
         let version: i64 = result.attribute("new_version").unwrap().parse().unwrap();
         stored = stored.replace(
             &format!("id=\"{old}\" version=\"{}\"", version - 1),
@@ -252,7 +268,8 @@ impl Service {
         id
     }
 
-    /// Photo `n` shows this business at 10:00 to 17:00. The mapper says which place it is.
+    /// Photo `n` shows this business at 10:00 to 17:00. The mapper says which place it is, or which
+    /// one it replaces.
     async fn open(
         &self,
         n: usize,
@@ -314,10 +331,13 @@ impl Service {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        let object = object.map(|object| object.parse().unwrap());
+        let is_new = answer == New;
         let answer = Answer {
             answer,
-            object: object.map(|object| object.parse().unwrap()),
-            location: Some((52.5, 21.5)),
+            object: object.filter(|_| !is_new),
+            replaces: object.filter(|_| is_new),
+            location: object.is_none().then_some((52.5, 21.5)),
             kind: Some("shop=tea".into()),
         };
         let revision = self.ticket(&id).await.revision;
@@ -594,6 +614,120 @@ async fn what_the_map_says_already_needs_no_edit() {
         (changesets, service.uploads()),
         (1, 1),
         "no empty changeset"
+    );
+}
+
+/// The places that the walk's next photo can choose from.
+async fn known(service: &Service) -> Vec<(String, Option<String>)> {
+    let mut tx = service.store.read().await.unwrap();
+    let area = places::area(&mut tx, WALK, 0).await.unwrap().unwrap();
+    let mut known: Vec<_> = area
+        .places
+        .iter()
+        .map(|place| (place.object.to_string(), place.tags.get("name").cloned()))
+        .collect();
+    known.sort();
+    known
+}
+
+#[tokio::test]
+async fn a_replaced_place_is_deleted_and_nothing_of_it_is_kept() {
+    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira")]).await;
+    let id = service.done(1, "Coffee", New, Some("node/1")).await;
+    // Also if the answer gets lost.
+    service.trouble(Trouble::AnswerLost);
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    assert_eq!(service.uploads(), 1);
+    {
+        let world = service.fake.lock().unwrap();
+        assert!(!world.objects.contains_key("node/1"));
+        assert_eq!(world.objects.len(), 2);
+        assert!(world.comments[0].contains("Replace Tea with Coffee, as on its sign"));
+    }
+    let name = known(&service).await[0].0.clone();
+    let coffee = service.object(&name);
+    assert_eq!(
+        (&coffee["lat"], &coffee["lon"]),
+        (&json!(PLACE.0), &json!(PLACE.1)),
+        "it is where the old one was"
+    );
+    assert_eq!(coffee["tags"]["name"], "Coffee");
+    assert!(coffee["tags"].get("phone").is_none());
+    // The next photo sees the map as it is now.
+    let expected = [(name, "Coffee"), ("node/2".into(), "Lira")];
+    let expected = expected.map(|(object, name)| (object, Some(name.to_owned())));
+    assert_eq!(known(&service).await, expected);
+}
+
+#[tokio::test]
+async fn a_place_is_only_replaced_as_the_mapper_saw_it() {
+    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira"), shop(3, "Books")]).await;
+    let changed = service.done(1, "Coffee", New, Some("node/1")).await;
+    let gone = service.done(2, "Nails", New, Some("node/2")).await;
+    let corner = service.done(3, "Shoes", New, Some("node/3")).await;
+    {
+        let mut world = service.fake.lock().unwrap();
+        world.objects.get_mut("node/1").unwrap()["tags"]["name"] = json!("Tea House");
+        world.objects.remove("node/2");
+    }
+    for (id, why) in [
+        (&changed, "changed"),
+        (&gone, "changed"),
+        (&corner, "in_use"),
+    ] {
+        service.trouble(if why == "in_use" {
+            Trouble::InUse
+        } else {
+            Trouble::None
+        });
+        assert_eq!(service.send(id).await.unwrap(), Outcome::CheckAgain);
+        let ticket = service.ticket(id).await;
+        assert_eq!(ticket.send_problem.as_deref(), Some(why));
+        assert_eq!(
+            (ticket.state, ticket.place),
+            (TicketState::NeedsChoice, None)
+        );
+    }
+    assert_eq!(service.object("node/3")["tags"]["name"], "Books");
+    let names = known(&service)
+        .await
+        .into_iter()
+        .map(|(_, name)| name.unwrap());
+    assert_eq!(names.collect::<Vec<_>>(), ["Tea House", "Books"]);
+}
+
+#[tokio::test]
+async fn only_a_single_pin_can_be_replaced() {
+    let building = json!({ "type": "way", "id": 2, "version": 5, "nodes": [7, 8, 9, 7],
+        "tags": { "shop": "books", "name": "Lira", "building": "yes" } });
+    let service = Service::new(&[shop(1, "Tea"), building]).await;
+    let id = service.open(1, "Coffee", New, Some("node/1")).await;
+    let placed = service.ticket(&id).await.place.unwrap();
+    assert_eq!(placed.replaces, "node/1".parse().ok());
+    let mut answer = Answer {
+        answer: New,
+        object: None,
+        replaces: "way/2".parse().ok(),
+        location: None,
+        kind: None,
+    };
+    let try_it = async |answer: &Answer| {
+        let revision = service.ticket(&id).await.revision;
+        review::answer_place(&service.store, &id, revision, answer, 5).await
+    };
+    assert!(matches!(
+        try_it(&answer).await,
+        Err(app::Error::InvalidValue(_))
+    ));
+    // Without the old one, it needs a position of its own.
+    answer.replaces = None;
+    assert!(try_it(&answer).await.is_err());
+    answer.location = Some((52.1, 21.1));
+    try_it(&answer).await.unwrap();
+    let placed = service.ticket(&id).await.place.unwrap();
+    assert_eq!(
+        (placed.replaces, placed.new_location),
+        (None, answer.location)
     );
 }
 

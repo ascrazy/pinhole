@@ -40,6 +40,8 @@ pub struct Placed {
     pub by_app: bool,
     /// None for a new place.
     pub object: Option<ObjectId>,
+    /// The point on the map that a new place replaces.
+    pub replaces: Option<ObjectId>,
     /// Where a new place goes.
     pub new_location: Option<Point>,
     /// What a new business is.
@@ -57,6 +59,7 @@ impl FromRow<'_, SqliteRow> for Ticket {
         let object_type: Option<Text<ObjectType>> = row.try_get("target_type")?;
         let object_id: Option<i64> = row.try_get("target_id")?;
         let new_location = point("new_lat", "new_lon")?;
+        let replaces: Option<i64> = row.try_get("replaces_id")?;
         let kind = row.try_get("new_kind")?;
         let by: Option<String> = row.try_get("place_answered_by")?;
         Ok(Self {
@@ -72,6 +75,10 @@ impl FromRow<'_, SqliteRow> for Ticket {
                 object: object_type
                     .zip(object_id)
                     .map(|(Text(kind), id)| ObjectId { kind, id }),
+                replaces: replaces.map(|id| ObjectId {
+                    kind: ObjectType::Node,
+                    id,
+                }),
                 new_location,
                 kind,
             }),
@@ -84,7 +91,7 @@ impl FromRow<'_, SqliteRow> for Ticket {
 
 const COLUMNS: &str = "t.id, t.walk_id, t.state, t.generation, t.revision, t.lat, t.lon,
     t.place_answer, t.place_answered_by, t.target_type, t.target_id, t.new_lat, t.new_lon,
-    t.new_kind, t.current_search_id, t.current_snapshot_id, t.send_problem";
+    t.new_kind, t.replaces_id, t.current_search_id, t.current_snapshot_id, t.send_problem";
 
 /// A new ticket, waiting for its photo to be read.
 pub async fn insert(
@@ -216,7 +223,7 @@ pub async fn set_place(
     sqlx::query(
         "UPDATE tickets SET place_answer = ?2, place_answered_by = ?3, target_type = ?4,
              target_id = ?5, new_lat = ?6, new_lon = ?7, new_kind = ?8, current_snapshot_id = ?9,
-             state = 'needs_review', revision = revision + 1, updated_at = ?10
+             replaces_id = ?10, state = 'needs_review', revision = revision + 1, updated_at = ?11
          WHERE id = ?1",
     )
     .bind(id)
@@ -228,6 +235,7 @@ pub async fn set_place(
     .bind(place.new_location.map(|(_, lon)| lon))
     .bind(&place.kind)
     .bind(snapshot_id)
+    .bind(place.replaces.map(|object| object.id))
     .bind(now)
     .execute(db)
     .await?;
@@ -244,7 +252,7 @@ pub async fn set_location(
     sqlx::query(
         "UPDATE tickets SET lat = ?2, lon = ?3, location_source = 'user', place_answer = NULL,
              place_answered_by = NULL, target_type = NULL, target_id = NULL, new_lat = NULL,
-             new_lon = NULL, new_kind = NULL, current_snapshot_id = NULL,
+             new_lon = NULL, new_kind = NULL, replaces_id = NULL, current_snapshot_id = NULL,
              current_search_id = NULL, state = 'working', generation = generation + 1,
              revision = revision + 1, updated_at = ?4
          WHERE id = ?1",
@@ -263,7 +271,8 @@ pub async fn forget_place(db: &mut SqliteConnection, id: &str, now: i64) -> sqlx
     sqlx::query(
         "UPDATE tickets SET place_answer = NULL, place_answered_by = NULL, target_type = NULL,
              target_id = NULL, new_lat = NULL, new_lon = NULL, new_kind = NULL,
-             current_snapshot_id = NULL, state = 'needs_choice', revision = revision + 1,
+             replaces_id = NULL, current_snapshot_id = NULL, state = 'needs_choice',
+             revision = revision + 1,
              updated_at = ?2
          WHERE id = ?1",
     )

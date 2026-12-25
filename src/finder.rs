@@ -117,6 +117,7 @@ impl Work for Finder {
                 answer: PlaceAnswer::Same,
                 by_app: true,
                 object: Some(place.object),
+                replaces: None,
                 new_location: None,
                 kind: None,
             };

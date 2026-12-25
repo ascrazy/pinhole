@@ -1,11 +1,13 @@
 //! Places in OpenStreetMap: what is around a walk, what a photo may show, and what it shows.
 
-use osm_companion_api::{Location, ObjectId, ObjectType, Place, PlaceAnswer, Suggestion, Tags};
+use osm_companion_api::{
+    Location, ObjectId, ObjectType, Place, PlaceAnswer, Replaced, Suggestion, Tags,
+};
 use sqlx::{FromRow, SqliteConnection};
 
 use super::{Text, from_json, to_json};
 use crate::places::{
-    Element, Point,
+    Element, Point, distance,
     overpass::{Area, QUERY_VERSION},
 };
 
@@ -74,36 +76,81 @@ pub async fn set_area(
     Ok(())
 }
 
-/// Puts an object's current state into the walk's surroundings, if it is part of them.
-pub async fn update_area(
+/// Puts what has changed on the map into all stored surroundings, so that nobody has to wait for
+/// the next query.
+pub async fn update_areas(
+    db: &mut SqliteConnection,
+    gone: Option<ObjectId>,
+    now: Option<&Element>,
+) -> sqlx::Result<()> {
+    let areas: Vec<(String, String, u32, String)> =
+        sqlx::query_as("SELECT id, points_json, radius_m, places_json FROM osm_areas")
+            .fetch_all(&mut *db)
+            .await?;
+    for (id, points, radius, places) in areas {
+        let before: Vec<Element> = from_json(&places)?;
+        let mut places = before.clone();
+        places.retain(|place| Some(place.object) != gone);
+        if let Some(now) = now {
+            let points: Vec<Point> = from_json(&points)?;
+            let is_near = |point: &Point| distance(*point, (now.lat, now.lon)) < radius.into();
+            if let Some(known) = places.iter_mut().find(|place| place.object == now.object) {
+                known.clone_from(now);
+            } else if points.iter().any(is_near) {
+                places.push(now.clone());
+            }
+        }
+        if places == before {
+            continue;
+        }
+        sqlx::query("UPDATE osm_areas SET places_json = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(to_json(&places)?)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn replaced(
+    db: &mut SqliteConnection,
+    column: &str,
+    id: &str,
+) -> sqlx::Result<Vec<(String, Replaced)>> {
+    let sql = format!(
+        "SELECT t.id, s.osm_id, s.tags_json FROM tickets t
+         JOIN osm_snapshots s ON s.ticket_id = t.id AND s.osm_type = 'node'
+           AND s.osm_id = t.replaces_id
+         WHERE {column} = ?1 ORDER BY s.fetched_at, s.id"
+    );
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_all(db)
+        .await?;
+    let kind = ObjectType::Node;
+    let replaced = |(ticket_id, id, tags): (String, i64, String)| {
+        let object = ObjectId { kind, id };
+        let tags = from_json(&tags)?;
+        Ok((ticket_id, Replaced { object, tags }))
+    };
+    rows.into_iter().map(replaced).collect()
+}
+
+/// The places that are replaced by new ones, by ticket. The last one of a ticket counts.
+pub async fn replaced_of_walk(
     db: &mut SqliteConnection,
     walk_id: &str,
-    element: &Element,
-) -> sqlx::Result<()> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT id, places_json FROM osm_areas WHERE walk_id = ?1
-         ORDER BY fetched_at DESC, id DESC LIMIT 1",
-    )
-    .bind(walk_id)
-    .fetch_optional(&mut *db)
-    .await?;
-    let Some((id, places)) = row else {
-        return Ok(());
-    };
-    let mut places: Vec<Element> = from_json(&places)?;
-    let mut same = places
-        .iter_mut()
-        .filter(|place| place.object == element.object);
-    let Some(known) = same.next() else {
-        return Ok(());
-    };
-    known.clone_from(element);
-    sqlx::query("UPDATE osm_areas SET places_json = ?2 WHERE id = ?1")
-        .bind(id)
-        .bind(to_json(&places)?)
-        .execute(db)
-        .await?;
-    Ok(())
+) -> sqlx::Result<Vec<(String, Replaced)>> {
+    replaced(db, "t.walk_id", walk_id).await
+}
+
+/// The place that a ticket's new one replaces, as the mapper saw it.
+pub async fn replaced_of_ticket(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<Replaced>> {
+    let mut found = replaced(db, "t.id", ticket_id).await?;
+    Ok(found.pop().map(|(_, replaced)| replaced))
 }
 
 pub struct NewSearch<'a> {

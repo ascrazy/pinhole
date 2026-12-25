@@ -20,7 +20,7 @@ use crate::{
     remote::{RemoteError, Retry},
     review,
     store::{
-        Store,
+        Store, places,
         sending::{self, Approved, ApprovedChange, Unfinished},
         tickets::{self, Actor},
     },
@@ -229,7 +229,17 @@ fn comment(approved: &Approved, tags: &Tags) -> String {
             details.push(what);
         }
     }
+    let old = approved.payload.replaces.as_ref().map(|old| &old.tags);
+    let old_name = old.map(|tags| {
+        tags.get("name")
+            .cloned()
+            .or_else(|| kinds::place_label(tags))
+    });
     let words = match details.split_last() {
+        _ if old_name.is_some() => {
+            let old = old_name.flatten().unwrap_or_else(|| "a place".into());
+            format!("Replace {old} with {name}, as on its sign")
+        }
         _ if approved.payload.object.is_none() => format!("Add {name}, as on its sign"),
         None => format!("Confirm that {name} is still there"),
         Some((last, [])) => format!("Update the {last} of {name}, as on its sign"),
@@ -282,27 +292,38 @@ impl Sender<'_> {
     /// before, so that it has to be read again.
     async fn send(&self, approved: &Approved) -> Result<Option<Outcome>, SendError> {
         let payload = &approved.payload;
+        let mut old = None;
         let object = match payload.object {
             None => {
                 let Some(place) = payload.location else {
-                    return Ok(Some(self.back(None).await?));
+                    return Ok(Some(self.back(None, review::CHANGED).await?));
                 };
+                if let Some(replaces) = &payload.replaces {
+                    let found = self.osm.read(replaces.object).await?;
+                    // Someone else may have updated or replaced it already.
+                    if found.as_ref().map(|found| &found.tags) != Some(&replaces.tags) {
+                        return Ok(Some(self.back(found.as_ref(), review::CHANGED).await?));
+                    }
+                    old = found;
+                }
                 Object::new_node(-1, (place.lat, place.lon), new_tags(approved))
             }
             Some(name) => {
                 let Some(mut object) = self.osm.read(name).await? else {
-                    return Ok(Some(self.back(None).await?));
+                    return Ok(Some(self.back(None, review::CHANGED).await?));
                 };
                 let mut tags = object.tags.clone();
                 match apply(&mut tags, &payload.changes) {
                     Ok(true) => object.tags = tags,
                     Ok(false) => return Ok(Some(self.already_there(approved, &object).await?)),
-                    Err(()) => return Ok(Some(self.back(Some(&object)).await?)),
+                    Err(()) => {
+                        return Ok(Some(self.back(Some(&object), review::CHANGED).await?));
+                    }
                 }
                 object
             }
         };
-        self.upload(approved, object).await
+        self.upload(approved, object, old).await
     }
 
     /// Finds out what became of an upload. Returns whether it has arrived.
@@ -331,12 +352,8 @@ impl Sender<'_> {
                 Some(name) => object.name() == name,
                 None => object.version == 1 && object.tags == new_tags(approved),
             });
-        let found = found.map(|object| Uploaded {
-            old_id: object.id,
-            object: object.name(),
-            version: object.version,
-        });
-        self.arrived(approved, Some(&changeset.id), found).await?;
+        self.arrived(approved, Some(&changeset.id), found.cloned())
+            .await?;
         Ok(true)
     }
 
@@ -346,15 +363,26 @@ impl Sender<'_> {
         tx.commit().await
     }
 
-    /// Records that it is on the map. Without a changeset, it was there already.
+    /// Records that it is on the map, as `object`. Without a changeset, it was there already.
     async fn arrived(
         &self,
         approved: &Approved,
         changeset_id: Option<&str>,
-        object: Option<Uploaded>,
+        object: Option<Object>,
     ) -> sqlx::Result<()> {
         let (mut tx, time) = (self.store.write().await?, now());
-        sending::add_result(&mut tx, &approved.approval_id, changeset_id, object, time).await?;
+        let done = object.as_ref().map(|object| Uploaded {
+            old_id: object.id,
+            object: object.name(),
+            version: object.version,
+        });
+        sending::add_result(&mut tx, &approved.approval_id, changeset_id, done, time).await?;
+        // The next photo may show the same place.
+        let snapshot = places::snapshot_of_ticket(&mut tx, self.ticket_id).await?;
+        let position = snapshot.and_then(|snapshot| snapshot.location);
+        let element = object.map(|object| object.element(position.unwrap_or_default()));
+        let gone = approved.payload.replaces.as_ref().map(|old| old.object);
+        places::update_areas(&mut tx, gone, element.as_ref()).await?;
         if let Some(id) = changeset_id {
             sending::end_changeset(&mut tx, id, None, time).await?;
         }
@@ -366,28 +394,25 @@ impl Sender<'_> {
     }
 
     async fn already_there(&self, approved: &Approved, object: &Object) -> sqlx::Result<Outcome> {
-        let object = Uploaded {
-            old_id: object.id,
-            object: object.name(),
-            version: object.version,
-        };
-        self.arrived(approved, None, Some(object)).await?;
+        self.arrived(approved, None, Some(object.clone())).await?;
         Ok(Outcome::Sent)
     }
 
     /// Lets the mapper check a ticket again, against the object as it is now.
-    async fn back(&self, object: Option<&Object>) -> sqlx::Result<Outcome> {
+    async fn back(&self, object: Option<&Object>, why: &'static str) -> sqlx::Result<Outcome> {
         let mut tx = self.store.write().await?;
-        review::check_again(&mut tx, self.ticket_id, object, now()).await?;
+        review::check_again(&mut tx, self.ticket_id, object, why, now()).await?;
         tx.commit().await?;
         Ok(Outcome::CheckAgain)
     }
 
-    /// None if the object is newer than the one that was read. Then nothing was changed.
+    /// Uploads an object, and deletes the one that it replaces. None if one of them is newer than
+    /// what was read. Then nothing was changed.
     async fn upload(
         &self,
         approved: &Approved,
         object: Object,
+        old: Option<Object>,
     ) -> Result<Option<Outcome>, SendError> {
         let id = new_id();
         let comment = comment(approved, &object.tags);
@@ -417,14 +442,19 @@ impl Sender<'_> {
         let objects = [object];
         match self
             .osm
-            .upload(osm_id, change_document(&objects, osm_id))
+            .upload(osm_id, change_document(&objects, old.as_slice(), osm_id))
             .await
         {
             Ok(uploaded) => {
-                let [object] = &objects;
+                let [object] = objects;
                 let done = uploaded
                     .into_iter()
                     .find(|done| done.old_id == object.id && done.object.kind == object.kind);
+                let done = done.map(|done| Object {
+                    id: done.object.id,
+                    version: done.version,
+                    ..object
+                });
                 self.arrived(approved, Some(&id), done).await?;
                 tracing::info!(changeset = osm_id, "sent a place");
                 if let Err(error) = self.osm.close(osm_id).await {
@@ -438,6 +468,7 @@ impl Sender<'_> {
                 self.failed(&id, &error.detail).await?;
                 let _ = self.osm.close(osm_id).await;
                 match error.status {
+                    Some(412) if old.is_some() => Ok(Some(self.back(None, review::IN_USE).await?)),
                     Some(404 | 409 | 410 | 412) => Ok(None),
                     _ => Err(error.into()),
                 }
@@ -490,6 +521,7 @@ mod tests {
                     format: 1,
                     object: (!is_new).then(|| "node/1".parse().unwrap()),
                     version: None,
+                    replaces: None,
                     location: None,
                     changes,
                 },

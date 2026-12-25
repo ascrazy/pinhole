@@ -75,8 +75,8 @@ fn element(object: &Object, changeset: i64) -> String {
     out
 }
 
-/// New objects have a negative ID.
-pub fn change_document(objects: &[Object], changeset: i64) -> String {
+/// New objects have a negative ID. Everything is applied together, or nothing.
+pub fn change_document(objects: &[Object], deleted: &[Object], changeset: i64) -> String {
     let block = |name: &str, new: bool| {
         let elements: String = objects
             .iter()
@@ -89,10 +89,18 @@ pub fn change_document(objects: &[Object], changeset: i64) -> String {
             format!("<{name}>{elements}</{name}>")
         }
     };
+    let delete = deleted.iter().map(|object| {
+        let bare = Object {
+            tags: Tags::new(),
+            ..object.clone()
+        };
+        format!("<delete>{}</delete>", element(&bare, changeset))
+    });
     format!(
-        "<osmChange version=\"0.6\" generator=\"OSM Companion\">{}{}</osmChange>",
+        "<osmChange version=\"0.6\" generator=\"OSM Companion\">{}{}{}</osmChange>",
         block("create", true),
-        block("modify", false)
+        block("modify", false),
+        delete.collect::<String>()
     )
 }
 
@@ -116,7 +124,10 @@ pub fn uploaded(body: &[u8]) -> Result<Vec<Uploaded>, RemoteError> {
     let text = read(body)?;
     let document = parse(text)?;
     let results = document.root_element().children().filter(Node::is_element);
+    // What was deleted has no new number.
+    let is_left = |node: &Node| node.has_attribute("new_id") || !node.has_attribute("old_id");
     results
+        .filter(is_left)
         .map(|node| {
             Some(Uploaded {
                 old_id: number(node, "old_id")?,
@@ -189,7 +200,12 @@ mod tests {
             tags: Tags::new(),
             ..way.clone()
         };
-        let document = change_document(&[node, way, relation], 42);
+        let gone = Object {
+            id: 6,
+            version: 4,
+            ..node.clone()
+        };
+        let document = change_document(&[node, way, relation], &[gone], 42);
         assert_eq!(
             document,
             "<osmChange version=\"0.6\" generator=\"OSM Companion\">\
@@ -198,18 +214,21 @@ mod tests {
              <modify><way id=\"5\" version=\"2\" changeset=\"42\"><nd ref=\"7\"/><nd ref=\"8\"/><nd ref=\"7\"/>\
              <tag k=\"name\" v=\"Tea &amp; &quot;Co&quot; &lt;3\"/></way>\
              <relation id=\"5\" version=\"2\" changeset=\"42\"><member type=\"way\" ref=\"9\" role=\"outer\"/>\
-             </relation></modify></osmChange>"
+             </relation></modify>\
+             <delete><node id=\"6\" version=\"4\" changeset=\"42\" lat=\"52.1234568\" lon=\"21.0000000\">\
+             </node></delete></osmChange>"
         );
         let read = contents(document.as_bytes()).unwrap();
-        assert_eq!((read.len(), &read[0].tags), (3, &tags));
+        assert_eq!((read.len(), &read[0].tags), (4, &tags));
     }
 
     #[test]
     fn upload_results_are_understood() {
         let answer = br#"<?xml version="1.0"?><diffResult version="0.6">
             <node old_id="-1" new_id="77" new_version="1"/>
-            <way old_id="5" new_id="5" new_version="3"/></diffResult>"#;
+            <way old_id="5" new_id="5" new_version="3"/><node old_id="6"/></diffResult>"#;
         let results = uploaded(answer).unwrap();
+        assert_eq!(results.len(), 2, "one was deleted");
         assert_eq!(results[0].old_id, -1);
         assert_eq!(results[0].object.to_string(), "node/77");
         assert_eq!(

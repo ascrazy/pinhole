@@ -1,18 +1,12 @@
-//! The steps about the place itself: which one it is, where a new one goes, and what it is.
+//! The steps about the place itself: which one it is, and what kind of business.
 
 use osm_companion_api::{Place, Ticket};
 use rune::{El, Tx, col, el, row, text, tok::Theme};
 
-use super::{
-    BODY, NAME, SMALL,
-    check::heading,
-    field,
-    map::{ENTRANCE, map},
-    soft,
-};
+use super::{BODY, NAME, SMALL, check::heading, field, soft};
 use crate::{
-    app::{Point, State, Ui},
-    review::{Draft, NEW_PLACE, Step, find_kinds, likely, place_details, place_hint, place_name},
+    app::State,
+    review::{NEW_PLACE, Step, find_kinds, likely, place_details, place_hint, place_name},
 };
 
 /// How many entries of a long list are shown. The rest is found by typing.
@@ -100,9 +94,10 @@ fn place_answer(t: &Theme, ticket: &Ticket, place: &Place, is_guess: bool) -> El
 }
 
 /// Which place it is. "Not on the map yet" is one of the answers.
-pub fn place(t: &Theme, ticket: &Ticket, draft: &Draft) -> El {
+pub fn place(t: &Theme, ticket: &Ticket) -> El {
     let (places, is_new) = likely(ticket);
-    let was_new = draft.new || ticket.place.as_ref().is_some_and(|p| p.object.is_none());
+    let known = ticket.place.as_ref();
+    let was_new = known.is_some_and(|place| place.object.is_none() && place.replaces.is_none());
     let id = ticket.id.clone();
     let more = if is_new {
         vec!["No place nearby fits the sign well".to_owned()]
@@ -172,27 +167,4 @@ fn more(t: &Theme, list: El, found: usize) -> El {
     }
     let words = format!("{} more. Search to find them.", found - MOST);
     list.child(text(words).font(SMALL).color(t.text_secondary))
-}
-
-/// A map to move under a fixed mark. It fills the card.
-pub fn position(s: &State, ui: &Ui, ticket: &Ticket) -> El {
-    let t = &ui.theme;
-    col()
-        .gap(10.0)
-        .child(
-            col()
-                .w_full()
-                .px(16.0)
-                .pt(16.0)
-                .gap(4.0)
-                .child(heading(t, "Position", ""))
-                .child(
-                    text(ENTRANCE)
-                        .font(SMALL)
-                        .color(t.text_secondary)
-                        .w_full()
-                        .wrap(),
-                ),
-        )
-        .child(map(s, ui, &ticket.id, Point::NewPlace))
 }

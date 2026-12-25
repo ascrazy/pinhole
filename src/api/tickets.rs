@@ -109,6 +109,8 @@ pub async fn of_walk(
     let mut suggestions: HashMap<_, _> = suggestions.into_iter().collect();
     let snapshots = places::snapshots_of_walk(tx, walk_id).await?;
     let mut snapshots: HashMap<_, _> = snapshots.into_iter().collect();
+    let replaced = places::replaced_of_walk(tx, walk_id).await?;
+    let mut replaced: HashMap<_, _> = replaced.into_iter().collect();
     let sent = sending::objects_of_walk(tx, walk_id).await?;
     let sent: HashMap<_, _> = sent.into_iter().collect();
     let is_connected = context.is_connected();
@@ -157,6 +159,7 @@ pub async fn of_walk(
                     .map(location),
                 tags: snapshot.map(|snapshot| snapshot.tags).unwrap_or_default(),
                 kind: place.kind,
+                replaces: replaced.remove(&ticket.id),
             }),
             changes: changes.remove(&ticket.id).unwrap_or_default(),
             id: ticket.id,
@@ -191,6 +194,7 @@ const NOT_CONNECTED: &str = "Your OpenStreetMap account is not connected yet.";
 fn why_not_sent(code: &str) -> &'static str {
     match code {
         "changed" => "The map changed, so check it again.",
+        "in_use" => "That pin is part of a building, so it can't be replaced.",
         "not_allowed" => "OpenStreetMap refused your account. Connect it again.",
         "limit" => "OpenStreetMap wants a break. The app goes on later.",
         "unavailable" => "OpenStreetMap did not answer. The app keeps trying.",
@@ -250,6 +254,7 @@ async fn answer_place(
     let answer = review::Answer {
         answer: body.answer,
         object: body.object,
+        replaces: body.replaces,
         location: body.location.map(|location| (location.lat, location.lon)),
         kind: body.kind,
     };

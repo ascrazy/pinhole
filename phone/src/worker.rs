@@ -91,7 +91,7 @@ pub enum News {
     /// By the photo's hash, too.
     Large(String, Vec<u8>),
     /// A ticket after a decision of the mapper was carried out.
-    Saved(Ticket),
+    Saved(Box<Ticket>),
     /// A ticket is gone, as the mapper wanted.
     Removed(String),
     /// The server refused a decision about this ticket. The next answer has its real state.
@@ -537,7 +537,7 @@ impl Worker {
         match answer {
             Ok(Some(ticket)) => {
                 self.revisions.insert(ticket_id, ticket.revision);
-                (self.tell)(News::Saved(ticket));
+                (self.tell)(News::Saved(Box::new(ticket)));
             }
             Ok(None) => (self.tell)(News::Removed(ticket_id)),
             Err(error) => {

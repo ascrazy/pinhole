@@ -199,6 +199,8 @@ The backend sends every `ready` ticket by itself, one after the other, each in a
 
 `changesets` has one row per attempt, `sends` says which approval it was for, and `results` says what is on the map now. `tickets.send_problem` is the code of what went wrong: why a ticket is still `ready`, or why it is back in review.
 
+- A new place can replace an old one, which is then deleted in the same upload. The approval keeps the old one's tags as the mapper saw them. If they are different by now, or if the old one is gone, the mapper chooses again. The same happens if OpenStreetMap refuses, because the point is a corner of a building (`in_use`).
+- What was sent goes into the stored surroundings of all walks at once, so the next photo sees the map as it is.
 - Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept.
 - Check dates never conflict. The later one stays.
 - If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused if the walk has added it before.

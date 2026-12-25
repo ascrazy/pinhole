@@ -92,40 +92,33 @@ pub fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
 pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let draft = s.draft(&ticket.id);
-    let is_new = draft.new || ticket.place.as_ref().is_some_and(|p| p.object.is_none());
-    let (key, content, scrolls) = match now {
+    let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
+    let (key, content) = match now {
         Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
-            ("where", choose::location(t), true)
+            ("where", choose::location(t))
         }
-        Some(step) if step.ask == Ask::Place => ("place", choose::place(t, ticket, &draft), true),
-        Some(step) if step.ask == Ask::Position => {
-            ("position", choose::position(s, ui, ticket), false)
-        }
+        Some(step) if step.ask == Ask::Place => ("place", choose::place(t, ticket)),
         Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
-            ("kinds", choose::kinds(s, t, ticket, step), true)
+            ("kinds", choose::kinds(s, t, ticket, step))
         }
-        Some(step) if !s.editing.is_empty() => ("edit", editor(s, t, ticket, step), true),
-        Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new), true),
-        None if matches!(draft.sent, Some(crate::review::Sent::Place(_))) => {
-            ("sent", comparing(ui), true)
+        Some(step) if !s.editing.is_empty() => ("edit", editor(s, t, ticket, step)),
+        Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
+        None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
+            ("sent", comparing(ui))
         }
-        None => ("all", recorded(s, t, ticket), true),
+        None => ("all", recorded(s, t, ticket)),
     };
-    let mut content = content.key(format!("step-{}-{key}", ticket.id)).w_full();
-    content = if scrolls {
-        content.padding(16.0)
-    } else {
-        content.h_full()
-    };
-    let mut area = col()
+    let content = content
+        .key(format!("step-{}-{key}", ticket.id))
+        .w_full()
+        .padding(16.0);
+    let area = col()
         .key(format!("area-{}-{key}", ticket.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .transition(appear(if key == "sent" { 0.0 } else { SLIDE }));
-    if scrolls {
-        area = area.scroll(ScrollSpec::default());
-    }
+        .transition(appear(if key == "sent" { 0.0 } else { SLIDE }))
+        .scroll(ScrollSpec::default());
     col().w_full().grow(1.0).min_h(0.0).px(16.0).child(
         col()
             .key("card")
@@ -631,8 +624,11 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     };
     match step.ask {
         Ask::Place if ticket.location.is_none() => {
-            let main = button(t, "locate", "Set it on the map")
-                .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Photo, tx));
+            let main = button(t, "locate", "Set it on the map").on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.open_map(&id, Point::Photo, tx);
+                },
+            );
             area.child(last_row(t, Some(main)))
         }
         // Tapping one of the places is the answer as well.
@@ -642,18 +638,16 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             } else {
                 "Another place on the map"
             };
-            let on_map = half(t, "on-map", words)
-                .h(MAIN)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Existing, tx));
+            let on_map =
+                half(t, "on-map", words)
+                    .h(MAIN)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.open_map(&id, Point::Place, tx);
+                    });
             area.child(last_row(t, Some(on_map)))
         }
         // Tapping a kind is the answer.
         Ask::Kind if step.changes.is_empty() => area.child(last_row(t, None)),
-        Ask::Position => {
-            let main = button(t, "put-here", "Put it here")
-                .on_press(move |s: &mut State, tx: &mut Tx| s.put_here(&id, tx));
-            area.child(last_row(t, Some(main)))
-        }
         Ask::Nothing => {
             let main = button(t, "accept", "OK").on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx));
             area.child(last_row(t, Some(main)))

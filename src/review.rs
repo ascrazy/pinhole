@@ -1,7 +1,7 @@
 //! What the mapper decides: which place a photo shows, and what to change about it.
 
 use osm_companion_api::{
-    Action, Change, Decision, Location, ObjectId, PlaceAnswer, Tags, TicketState, kinds,
+    Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
 };
 use serde_json::json;
 
@@ -18,6 +18,11 @@ use crate::{
         tickets::{self, Actor, Placed, Ticket},
     },
 };
+
+/// Why a ticket is back: someone else has changed the place.
+pub const CHANGED: &str = "changed";
+/// The place cannot be deleted, because it is a corner of something else.
+pub const IN_USE: &str = "in_use";
 
 /// The longest value OpenStreetMap accepts.
 const LONGEST: usize = 255;
@@ -42,8 +47,8 @@ fn in_state(ticket: &Ticket, allowed: &[TicketState]) -> Result<()> {
     }
 }
 
-/// Stores which place a ticket is about, and suggests changes to it. `object` is the place's
-/// current state.
+/// Stores which place a ticket is about, and suggests changes to it. `object` is the current state
+/// of the place, or of the one that a new place replaces.
 pub async fn place(
     tx: &mut Tx,
     ticket_id: &str,
@@ -55,10 +60,15 @@ pub async fn place(
     if let (Some(id), Some(object)) = (&snapshot_id, object) {
         stored::add_snapshot(tx, id, ticket_id, object, now).await?;
     }
-    tickets::set_place(tx, ticket_id, placed, snapshot_id.as_deref(), now).await?;
+    // Nothing of a replaced place is kept, so there is nothing to compare with.
+    let is_same = placed.answer == PlaceAnswer::Same;
+    let snapshot_id = snapshot_id.as_deref().filter(|_| is_same);
+    tickets::set_place(tx, ticket_id, placed, snapshot_id, now).await?;
     let none = Tags::new();
-    let tags = object.map_or(&none, |object| &object.tags);
-    build(tx, ticket_id, placed, tags, snapshot_id.as_deref(), now).await
+    let tags = object
+        .filter(|_| is_same)
+        .map_or(&none, |object| &object.tags);
+    build(tx, ticket_id, placed, tags, snapshot_id, now).await
 }
 
 /// Builds the ticket's edit from its facts. Decisions of the mapper about suggestions that stay
@@ -127,6 +137,7 @@ async fn build(
 pub struct Answer {
     pub answer: PlaceAnswer,
     pub object: Option<ObjectId>,
+    pub replaces: Option<ObjectId>,
     pub location: Option<Point>,
     pub kind: Option<String>,
 }
@@ -182,12 +193,24 @@ pub async fn answer_place(
         answer: answer.answer,
         by_app: false,
         object: None,
+        replaces: None,
         new_location: None,
         kind,
     };
     let element = if answer.answer == PlaceAnswer::New {
-        placed.new_location = Some(valid(answer.location)?);
-        None
+        let old = match answer.replaces {
+            Some(object) if object.kind != ObjectType::Node => {
+                return Err(Error::InvalidValue("only a single pin can be replaced"));
+            }
+            Some(object) => Some(find(&mut tx, &ticket, object).await?),
+            None => None,
+        };
+        placed.replaces = answer.replaces;
+        let position = answer
+            .location
+            .or(old.as_ref().map(|old| (old.lat, old.lon)));
+        placed.new_location = Some(valid(position)?);
+        old
     } else {
         let object = answer
             .object
@@ -389,6 +412,7 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
         format: 1,
         object: place.object,
         version: snapshot.map(|snapshot| snapshot.version),
+        replaces: stored::replaced_of_ticket(&mut tx, id).await?,
         location: place.new_location.map(|(lat, lon)| Location { lat, lon }),
         changes,
     };
@@ -427,12 +451,14 @@ async fn is_added_already(
     }))
 }
 
-/// The object changed on the map after the mapper was done. Decisions about details that are still
-/// the same are kept. Without an object, it is gone, and the mapper has to choose again.
+/// Something changed on the map after the mapper was done, or it cannot be changed this way, which
+/// `why` says. Decisions about details that are still the same are kept. If the object is gone, or
+/// if a new place was to replace it, the mapper has to choose again.
 pub async fn check_again(
     tx: &mut Tx,
     ticket_id: &str,
     object: Option<&Object>,
+    why: &'static str,
     now: i64,
 ) -> sqlx::Result<()> {
     let Some(ticket) = tickets::get(tx, ticket_id).await? else {
@@ -442,28 +468,24 @@ pub async fn check_again(
     let position = stored::snapshot_of_ticket(tx, ticket_id)
         .await?
         .and_then(|snapshot| snapshot.location);
-    match (object, &ticket.place) {
-        (Some(object), Some(placed)) => {
-            let position = position.or(ticket.location).unwrap_or_default();
-            let element = object.element(position);
-            stored::update_area(tx, &ticket.walk_id, &element).await?;
-            place(tx, ticket_id, placed, Some(&element), now).await?;
+    let position = position.or(ticket.location).unwrap_or_default();
+    let element = object.map(|object| object.element(position));
+    let place_before = ticket.place.as_ref();
+    let was = place_before.and_then(|place| place.object.or(place.replaces));
+    let gone = was.filter(|_| object.is_none() && why == CHANGED);
+    stored::update_areas(tx, gone, element.as_ref()).await?;
+    match (&element, place_before) {
+        (Some(element), Some(placed)) if placed.object.is_some() => {
+            place(tx, ticket_id, placed, Some(element), now).await?;
         }
         _ => {
             edits::supersede(tx, ticket_id, now).await?;
             tickets::forget_place(tx, ticket_id, now).await?;
         }
     }
-    tickets::set_send_problem(tx, ticket_id, Some("changed")).await?;
-    tickets::add_event(
-        tx,
-        ticket_id,
-        Actor::Worker,
-        "changed_on_map",
-        &json!({}),
-        now,
-    )
-    .await
+    tickets::set_send_problem(tx, ticket_id, Some(why)).await?;
+    let detail = json!({ "why": why });
+    tickets::add_event(tx, ticket_id, Actor::Worker, "check_again", &detail, now).await
 }
 
 /// OpenStreetMap does not accept what the mapper approved. All decisions are kept.
