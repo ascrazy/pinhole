@@ -1,0 +1,45 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Only the newest state of a branch matters.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: [self-hosted, builder]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Migrations
+        run: scripts/check-migrations.sh ${{ github.event_name == 'push' && 'HEAD^' || 'origin/main' }}
+      - name: Tools
+        run: mise install
+      - name: Backend
+        run: |
+          mise exec -- cargo fmt --all --check
+          mise exec -- cargo clippy --all-targets --locked -- --deny warnings
+          mise exec -- cargo test --locked
+      - name: Phone app
+        working-directory: phone
+        run: |
+          mise exec -- cargo fmt --check
+          mise exec -- cargo clippy --all-targets --locked -- --deny warnings
+          mise exec -- cargo test --locked

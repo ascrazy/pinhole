@@ -1,0 +1,91 @@
+#cloud-config
+# The builder: an Ubuntu machine that runs GitHub's jobs. It knows nothing about Pinhole. Which
+# versions of Rust, Java and Android it needs is in the repository, and the jobs install them.
+#
+# There is nothing on it that has to be kept, and it has no secrets. "infra/apply builder" deletes it
+# and makes a new one.
+hostname: builder
+package_update: true
+package_upgrade: true
+packages:
+  - build-essential
+  - cmake
+  - curl
+  - gh
+  - git
+  - jq
+  - musl-tools
+  - pkg-config
+  - unattended-upgrades
+  - unzip
+  - zip
+users:
+  - name: runner
+    shell: /bin/bash
+swap:
+  filename: /swapfile
+  size: 8G
+  maxsize: 8G
+write_files:
+  - path: /etc/apt/apt.conf.d/60restart
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+  # Compiled dependencies stay between jobs. A release does not use them.
+  - path: /etc/builder.env
+    content: |
+      CARGO_INCREMENTAL=0
+      CARGO_TARGET_DIR=/home/runner/target
+      MISE_YES=1
+      LANG=C.UTF-8
+  - path: /etc/systemd/system/clean-cache.service
+    content: |
+      [Unit]
+      Description=Delete compiled dependencies when the disk fills up
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/bash -c '[ "$(df --output=pcent / | tail -1 | tr -dc 0-9)" -lt 70 ] || rm -rf /home/runner/target'
+  - path: /etc/systemd/system/clean-cache.timer
+    content: |
+      [Timer]
+      OnCalendar=*-*-* 04:00
+      [Install]
+      WantedBy=timers.target
+  - path: /usr/local/sbin/install-tools
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      # Checked downloads. The runner updates itself afterwards.
+      runner=2.339.1
+      runner_sha256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+      mise=2026.12.18
+      mise_sha256=a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564183438
+      cd "$(mktemp -d)"
+      curl -fsSL -o mise "https://github.com/jdx/mise/releases/download/v$mise/mise-v$mise-linux-x64"
+      curl -fsSL -o runner.tar.gz \
+        "https://github.com/actions/runner/releases/download/v$runner/actions-runner-linux-x64-$runner.tar.gz"
+      echo "$mise_sha256  mise
+      $runner_sha256  runner.tar.gz" | sha256sum --check
+      install -m 755 mise /usr/local/bin/mise
+      install -d -o runner -g runner /home/runner/actions-runner
+      tar xzf runner.tar.gz -C /home/runner/actions-runner
+      cp /etc/builder.env /home/runner/actions-runner/.env
+      chown -R runner:runner /home/runner/actions-runner
+      /home/runner/actions-runner/bin/installdependencies.sh
+  # Reads a token from GitHub that is good for one registration.
+  - path: /usr/local/sbin/register-runner
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      cd /home/runner/actions-runner
+      read -r token
+      runuser -u runner -- ./config.sh --unattended --replace --name builder --labels builder \
+        --url "$1" --token "$token"
+      ./svc.sh install runner
+      ./svc.sh start
+runcmd:
+  - [/usr/local/sbin/install-tools]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, clean-cache.timer]

@@ -312,7 +312,7 @@ async fn health(State(context): State<Shared>) -> Result<Json<Health>, Problem> 
     let disk = rustix::fs::statvfs(context.store.dir()).ok();
     Ok(Json(Health {
         status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
         oldest_due_at: jobs.oldest_due_at.map(rfc3339),
         jobs,
         last_backup_at: backup::last_backup(context.store.dir()).map(rfc3339),

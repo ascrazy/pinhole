@@ -66,7 +66,7 @@ pub fn client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
         // Names the app, but not its author.
-        .user_agent(concat!("pinhole/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("pinhole/{}", crate::VERSION))
         // A redirect could carry a photo or a token elsewhere.
         .redirect(reqwest::redirect::Policy::none())
         .build()

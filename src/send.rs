@@ -421,10 +421,7 @@ impl Sender<'_> {
         tx.commit().await?;
         let tags = BTreeMap::from([
             ("comment", comment),
-            (
-                "created_by",
-                concat!("Pinhole ", env!("CARGO_PKG_VERSION")).to_owned(),
-            ),
+            ("created_by", format!("Pinhole {}", crate::VERSION)),
             ("source", "survey".to_owned()),
         ]);
         let osm_id = match self.osm.create_changeset(&tags).await {

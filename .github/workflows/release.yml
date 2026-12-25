@@ -1,0 +1,84 @@
+# Started by hand: "Run workflow" on GitHub, or "gh workflow run release.yml".
+# Production looks for new releases by itself.
+name: Release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+permissions:
+  checks: read
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, builder]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      # The address that the app talks to. It is a variable of the repository, not in the code.
+      OSM_COMPANION_SERVER: ${{ vars.SERVER }}
+    steps:
+      - name: Wait for the checks of this commit
+        run: |
+          for _ in $(seq 60); do
+              result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=check" \
+                  --jq '.check_runs | sort_by(.started_at) | last | .conclusion // "none yet"')
+              case "$result" in
+                  success) exit 0 ;;
+                  "none yet" | "") sleep 20 ;;
+                  *) break ;;
+              esac
+          done
+          echo "::error::The checks of this commit did not succeed: $result"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Versions
+        run: |
+          [ -n "$OSM_COMPANION_SERVER" ] || { echo "::error::Set the variable SERVER."; exit 1; }
+          {
+              echo "PINHOLE_VERSION=0.1.$(git rev-list --count HEAD)"
+              echo "APP_VERSION=$(scripts/app-version.sh)"
+              # Nothing that another job compiled gets into a release.
+              echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target"
+          } >>"$GITHUB_ENV"
+      - name: Tools
+        run: |
+          mise install
+          mise exec -- rustup target add x86_64-unknown-linux-musl
+          cd phone
+          mise install
+          mise exec -- rustup target add aarch64-linux-android
+          yes | mise exec -- bash -c '$ANDROID_HOME/cmdline-tools/*/bin/android sdk install \
+              platforms/android-36 build-tools/36.1.0 ndk/29.0.14206865 platform-tools' >/dev/null
+      - name: Server
+        run: |
+          # Without outside libraries, so that it runs on any Linux.
+          mise exec -- cargo build --release --locked --target x86_64-unknown-linux-musl
+          mkdir -p dist
+          cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/osm-companion" dist/pinhole-server
+          dist/pinhole-server --version
+      - name: Phone app
+        working-directory: phone
+        # Production signs it again, with the key that phones know.
+        run: cp "$(mise exec -- ../scripts/build-app.sh)" ../dist/pinhole.apk
+      - name: Publish
+        run: |
+          cd dist
+          jq -n '{version: env.PINHOLE_VERSION, app: env.APP_VERSION, commit: env.GITHUB_SHA}' >release.json
+          sha256sum pinhole-server pinhole.apk release.json | tee SHA256SUMS
+          # A draft first, so that nobody sees a release without its files.
+          gh release create "v$PINHOLE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Pinhole $PINHOLE_VERSION" --generate-notes --draft ./*
+          gh release edit "v$PINHOLE_VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
