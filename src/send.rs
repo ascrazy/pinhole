@@ -423,7 +423,7 @@ impl Sender<'_> {
             ("comment", comment),
             (
                 "created_by",
-                concat!("OSM Companion ", env!("CARGO_PKG_VERSION")).to_owned(),
+                concat!("Pinhole ", env!("CARGO_PKG_VERSION")).to_owned(),
             ),
             ("source", "survey".to_owned()),
         ]);

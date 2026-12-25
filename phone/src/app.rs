@@ -50,6 +50,9 @@ pub enum Menu {
     Photo,
 }
 
+/// As under the icon on the home screen, which AndroidManifest.xml names.
+pub const APP_NAME: &str = "Pinhole";
+
 /// How long the mapper can take "Done" back, in seconds. Until then, only this phone knows of it.
 const TIME_TO_UNDO: f64 = 5.0;
 /// How long the bar stays afterwards. A tap that comes a little late must not hit what is below it.
@@ -155,6 +158,8 @@ pub struct State {
     pub map_size: (f32, f32),
     pub tiles: HashMap<TileId, Image>,
     pub walks: Vec<Walk>,
+    /// Whether the app knows which walks there are.
+    pub knows_walks: bool,
     pub details: HashMap<String, WalkDetail>,
     pub local: Vec<LocalPhoto>,
     /// Photos picked a moment ago that the worker is still copying, by walk.
@@ -199,6 +204,7 @@ impl State {
             map_size: (0.0, 0.0),
             tiles: HashMap::new(),
             walks: Vec::new(),
+            knows_walks: false,
             details: HashMap::new(),
             local: Vec::new(),
             picked: HashMap::new(),
@@ -1130,6 +1136,7 @@ impl State {
                 local,
             } => {
                 self.walks = walks;
+                self.knows_walks = true;
                 self.local = local;
                 for detail in details {
                     self.put_detail(detail);
@@ -1327,7 +1334,7 @@ fn folders() -> (PathBuf, PathBuf) {
 }
 
 pub fn start() {
-    let mut spec = AppSpec::new("OSM Companion", (390.0, 844.0), || unreachable!(), view);
+    let mut spec = AppSpec::new(APP_NAME, (390.0, 844.0), || unreachable!(), view);
     spec.setup = Some(|s: &mut State, waker| {
         s.images = Some(ImageCache::new(waker));
         if let Some((commands, handle)) = s.start.take() {
@@ -1477,6 +1484,28 @@ mod tests {
 
     fn left_edge(rt: &Runtime<State>, key: &str) -> f32 {
         rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0[0]
+    }
+
+    #[test]
+    fn the_first_start_says_what_the_app_is_for() {
+        let mut rt = runtime();
+        assert!(rt.find("welcome").is_none(), "there may be walks");
+        let server = |walks| News::Server {
+            walks,
+            details: vec![],
+            local: vec![],
+        };
+        tell(&mut rt, server(vec![]));
+        rt.frame(0.0);
+        assert!(rt.find("welcome").is_some() && rt.find("add").is_some());
+        tell(&mut rt, server(vec![walk("a", 1)]));
+        settle(&mut rt);
+        assert!(rt.find("welcome").is_none());
+        // Without a connection and without walks from before, too.
+        let mut rt = runtime();
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        rt.frame(0.0);
+        assert!(rt.find("welcome").is_some());
     }
 
     #[test]

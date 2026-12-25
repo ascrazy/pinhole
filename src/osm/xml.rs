@@ -97,7 +97,7 @@ pub fn change_document(objects: &[Object], deleted: &[Object], changeset: i64) -
         format!("<delete>{}</delete>", element(&bare, changeset))
     });
     format!(
-        "<osmChange version=\"0.6\" generator=\"OSM Companion\">{}{}{}</osmChange>",
+        "<osmChange version=\"0.6\" generator=\"Pinhole\">{}{}{}</osmChange>",
         block("create", true),
         block("modify", false),
         delete.collect::<String>()
@@ -208,7 +208,7 @@ mod tests {
         let document = change_document(&[node, way, relation], &[gone], 42);
         assert_eq!(
             document,
-            "<osmChange version=\"0.6\" generator=\"OSM Companion\">\
+            "<osmChange version=\"0.6\" generator=\"Pinhole\">\
              <create><node id=\"-1\" version=\"0\" changeset=\"42\" lat=\"52.1234568\" lon=\"21.0000000\">\
              <tag k=\"name\" v=\"Tea &amp; &quot;Co&quot; &lt;3\"/></node></create>\
              <modify><way id=\"5\" version=\"2\" changeset=\"42\"><nd ref=\"7\"/><nd ref=\"8\"/><nd ref=\"7\"/>\

@@ -1,16 +1,23 @@
 //! Home: all walks.
 
 use osm_companion_api::{Cover, Walk};
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text, tok::Theme};
 
 use super::{
-    COVERS, HEADING, NAME, button, countdown, first_time, messages, pill, soft, thumbnail,
+    BODY, COVERS, HEADING, NAME, button, countdown, first_time, messages, pill, soft, thumbnail,
 };
 use crate::{
-    app::{State, Ui, pick},
+    app::{APP_NAME, State, Ui, pick},
     cells::cells,
     labels::{walk_details, walk_name},
     worker::WALKS_WITH_COVERS,
+};
+
+/// The same drawing as the icon on the phone's home screen.
+static LOGO: Icon = Icon {
+    name: "logo",
+    view: 100.0,
+    body: include_str!("../../../favicon.svg"),
 };
 
 pub fn screen(s: &State, ui: &Ui) -> El {
@@ -35,8 +42,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         list = list.child(card(s, ui, &walk.id, Some(walk), shown < WALKS_WITH_COVERS));
         shown += 1;
     }
-    if shown == 0 {
-        list = list.child(soft(t, "Add the photos from a walk to start."));
+    // Not before it is certain, or it would flash up at every start.
+    if shown == 0 && (s.knows_walks || s.offline.is_some()) {
+        list = list.child(welcome(t));
     }
     let page = col()
         .w_full()
@@ -68,6 +76,26 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .child(messages(s, ui, "walks", true))
             .children(countdown(s, ui, "walks")),
     )
+}
+
+/// The start page before the first walk.
+fn welcome(t: &Theme) -> El {
+    col()
+        .key("welcome")
+        .w_full()
+        .pt(72.0)
+        .gap(14.0)
+        .items_center()
+        .child(icon(&LOGO, 104.0))
+        .child(text(APP_NAME).font(HEADING).color(t.text))
+        .child(
+            text("Photograph shop doors on a walk. Then add the photos here, and turn them into pins on OpenStreetMap.")
+                .font(BODY)
+                .color(t.text_secondary)
+                .align(Align::Center)
+                .max_w(300.0)
+                .wrap(),
+        )
 }
 
 fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) -> El {

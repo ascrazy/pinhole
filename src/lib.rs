@@ -1,4 +1,4 @@
-//! Backend of OSM Companion. See docs/flow.md and docs/data-model.md.
+//! Backend of Pinhole. See docs/flow.md and docs/data-model.md.
 
 pub mod api;
 pub mod app;

@@ -1,6 +1,8 @@
-# OSM Companion
+# <img src="favicon.svg" width="32" alt=""> Pinhole
 
 Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md).
+
+Its first name was OSM Companion. The code, the folders, the service and the app's Android ID are still called `osm-companion`, because renaming them would break updates and links.
 
 | Folder | Contents |
 | --- | --- |

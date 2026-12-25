@@ -1,4 +1,4 @@
-//! Phone app of OSM Companion. See docs/flow.md.
+//! Phone app of Pinhole. See docs/flow.md.
 
 pub mod app;
 pub mod batch;
