@@ -32,7 +32,7 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 
 #[derive(Parser)]
 #[command(
-    version,
+    version = osm_companion::VERSION,
     about = "Turns photos of business signs into reviewed OpenStreetMap edits"
 )]
 struct Cli {
