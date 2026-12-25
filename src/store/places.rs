@@ -229,6 +229,7 @@ pub async fn suggestions_of_walk(
             tags: from_json(&row.tags_json)?,
             distance_m: row.distance_m,
             chance: row.chance,
+            same_hours: None,
         };
         if let Some((_, suggestion)) = all.iter_mut().find(|(id, _)| *id == row.ticket_id) {
             suggestion.places.push(place);

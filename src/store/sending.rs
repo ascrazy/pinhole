@@ -1,6 +1,6 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use osm_companion_api::{Location, ObjectId, PlaceAnswer};
+use osm_companion_api::{Location, ObjectId};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
@@ -11,7 +11,6 @@ use crate::osm::Uploaded;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Payload {
     pub format: u32,
-    pub answer: PlaceAnswer,
     /// None for a new place.
     pub object: Option<ObjectId>,
     /// The object's version that the mapper saw.

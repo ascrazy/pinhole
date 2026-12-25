@@ -1,27 +1,27 @@
-//! One photo, and below it what the ticket needs: facts, a choice, or a review.
+//! One photo, and below it what the ticket needs: what was read so far, or the steps to check.
 //!
 //! Each number on the photo is where its fact was found.
 
-use osm_companion_api::{ReadingState, Ticket, TicketState};
+use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{BODY, NAME, SMALL, back, button, choose, messages, review, soft};
+use super::{BODY, NAME, SMALL, back, button, check, messages, soft};
 use crate::{
     app::{Look, State, Ui},
     facts::{self, Row, Value},
     labels::walk_name,
-    review::to_check,
+    review::{Step, steps, to_check},
     viewer::{Placement, around, place},
     worker::Command,
 };
 
 /// Height of the photo, as a share of the window's width.
 const TALL: f32 = 0.86;
-/// The same while there is a lot to read and decide below it.
-const SMALLER: f32 = 0.6;
+/// The same with a step below it.
+const SMALLER: f32 = 0.56;
 /// The same above the keyboard.
-const STRIP: f32 = 0.3;
+const LOW: f32 = 0.3;
 /// Size of a number.
 const PIN: f32 = 24.0;
 
@@ -53,56 +53,82 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         return page.child(col().px(16.0).child(soft(t, "This photo is gone.")));
     };
     let rows = facts::rows(&ticket.facts);
-    let choosing = s.choosing.as_deref() == Some(ticket_id);
-    let is_last = left <= usize::from(to_check(ticket));
-    let (tall, content, footer) = match ticket.state {
-        TicketState::Working => (TALL, below(s, ui, ticket, &rows), None),
-        TicketState::NeedsChoice => (
-            SMALLER,
-            choose::body(s, ui, ticket),
-            Some(choose::footer(s, ui, ticket)),
-        ),
-        TicketState::NeedsReview if choosing => (
-            SMALLER,
-            choose::body(s, ui, ticket),
-            Some(choose::footer(s, ui, ticket)),
-        ),
-        _ => (
-            SMALLER,
-            review::body(s, ui, ticket, &rows),
-            Some(review::footer(s, ui, ticket, is_last)),
-        ),
+    let page = page.child(messages(s, ui, "photo"));
+    let photo = |pins: Vec<Pin>, area, tall| {
+        let photo = viewer(s, ui, ticket, &rows.about, pins, area, tall);
+        col().w_full().px(16.0).child(photo)
     };
-    let mut page = page.child(messages(s, ui, "photo"));
-    // The keyboard leaves little room. What is being corrected stays visible, though.
-    let tall = match s.editing {
-        _ if ui.keyboard == 0.0 => Some(tall),
-        Some(_) => Some(STRIP),
-        None => None,
-    };
-    if let Some(tall) = tall {
-        let photo = viewer(s, ui, ticket, &rows.about, tall);
-        page = page.child(col().w_full().px(16.0).child(photo));
-    }
-    page = page.child(
-        col()
-            .key(format!(
-                "facts-{ticket_id}-{choosing}-{}",
-                ticket.state.as_str()
-            ))
+    if ticket.state == TicketState::Working {
+        let pins = rows.about.iter().enumerate().filter_map(|(n, row)| {
+            Some(Pin {
+                area: row.area?,
+                words: row.number?.to_string(),
+                chosen: s.look == Look::Fact(n),
+            })
+        });
+        let facts = col()
+            .key(format!("facts-{ticket_id}"))
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
-            .child(content),
-    );
-    match footer {
-        Some(footer) if ui.keyboard == 0.0 => page.child(footer),
-        _ => page,
+            .child(below(s, ui, ticket, &rows));
+        return page.child(photo(pins.collect(), None, TALL)).child(facts);
     }
+    let now = s.current_step(ticket);
+    let now = now.as_ref();
+    let is_last = left <= usize::from(to_check(ticket));
+    let pins = steps(ticket, &s.draft(ticket_id));
+    let pins = pins.iter().filter_map(|step| pin(step, now)).collect();
+    let area = now.and_then(|step| step.area);
+    if ui.keyboard == 0.0 {
+        return page
+            .child(photo(pins, area, SMALLER))
+            .child(check::strip(s, ui, ticket, now))
+            .child(check::card(s, ui, ticket, now))
+            .child(check::footer(s, ui, ticket, now, is_last));
+    }
+    // The keyboard leaves little room. What is being corrected stays visible, though.
+    let card = check::card(s, ui, ticket, now);
+    if s.editing.is_empty() {
+        return page.child(card);
+    }
+    page.child(photo(pins, area, LOW))
+        .child(card)
+        .child(check::footer(s, ui, ticket, now, is_last))
 }
 
-fn viewer(s: &State, ui: &Ui, ticket: &Ticket, rows: &[Row], tall: f32) -> El {
+/// A mark on the photo.
+struct Pin {
+    area: Area,
+    words: String,
+    chosen: bool,
+}
+
+/// What is recorded has a tick instead of its number.
+fn pin(step: &Step, now: Option<&Step>) -> Option<Pin> {
+    let number = step.number?;
+    Some(Pin {
+        area: step.area?,
+        words: if step.is_recorded() {
+            "✓".into()
+        } else {
+            number.to_string()
+        },
+        chosen: now.is_some_and(|now| now.id == step.id),
+    })
+}
+
+/// The photo, moved so that `area` fills the frame. Without one, all pins are visible.
+fn viewer(
+    s: &State,
+    ui: &Ui,
+    ticket: &Ticket,
+    rows: &[Row],
+    pins: Vec<Pin>,
+    area: Option<Area>,
+    tall: f32,
+) -> El {
     let size = (ui.width - 32.0, ui.width * tall);
     let frame = el()
         .key("viewer")
@@ -116,12 +142,11 @@ fn viewer(s: &State, ui: &Ui, ticket: &Ticket, rows: &[Row], tall: f32) -> El {
     };
     let chosen = match s.look {
         Look::Fact(n) => rows.get(n).and_then(|row| row.area),
-        _ => None,
+        _ => area,
     };
     let part = match s.look {
         Look::Whole => None,
-        Look::Facts => around(rows.iter().filter_map(|row| row.area)),
-        Look::Fact(_) => chosen,
+        _ => chosen.or_else(|| around(pins.iter().map(|pin| pin.area))),
     };
     let Placement { x, y, w, h } = place(size, photo.width as f32 / photo.height as f32, part);
     let mut whole = el().key("viewer-photo").absolute(x, y).size(w, h);
@@ -134,38 +159,36 @@ fn viewer(s: &State, ui: &Ui, ticket: &Ticket, rows: &[Row], tall: f32) -> El {
         let cover = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         whole = whole.child(cover.pixels(image.pixels()));
     }
-    for (n, row) in rows.iter().enumerate() {
-        let (Some(area), Some(number)) = (row.area, row.number) else {
-            continue;
-        };
+    if let Some(area) = chosen {
         let (left, top) = (area.x as f32, area.y as f32);
-        if s.look == Look::Fact(n) {
-            let (right, bottom) = (1.0 - left - area.w as f32, 1.0 - top - area.h as f32);
-            whole = whole.child(
-                el().key("viewer-frame")
-                    .pin_frac(Some(left), Some(top), Some(right), Some(bottom))
-                    .radius(4.0)
-                    .border(2.0, Color::WHITE),
-            );
-        }
+        let (right, bottom) = (1.0 - left - area.w as f32, 1.0 - top - area.h as f32);
+        whole = whole.child(
+            el().key("viewer-frame")
+                .pin_frac(Some(left), Some(top), Some(right), Some(bottom))
+                .radius(4.0)
+                .border(2.0, Color::WHITE),
+        );
+    }
+    for (n, pin) in pins.iter().enumerate() {
+        let (left, top) = (pin.area.x as f32, pin.area.y as f32);
         // Beside the text and not on it, as long as there is room on the photo.
-        let pin = (left * w - PIN - 4.0).max(2.0);
-        let middle = (top + area.h as f32 / 2.0) * h - PIN / 2.0;
+        let beside = (left * w - PIN - 4.0).max(2.0);
+        let middle = (top + pin.area.h as f32 / 2.0) * h - PIN / 2.0;
         whole = whole.child(
             el().key(format!("pin-{n}"))
-                .absolute(pin, middle.clamp(2.0, (h - PIN - 2.0).max(2.0)))
-                .child(mark(number, s.look == Look::Fact(n))),
+                .absolute(beside, middle.clamp(2.0, (h - PIN - 2.0).max(2.0)))
+                .child(mark(&pin.words, pin.chosen)),
         );
     }
     frame.label("Photo").child(whole).on_press(|s: &mut State| {
         s.look = match s.look {
-            Look::Facts => Look::Whole,
-            Look::Whole | Look::Fact(_) => Look::Facts,
+            Look::Step => Look::Whole,
+            Look::Whole | Look::Fact(_) => Look::Step,
         };
     })
 }
 
-pub fn mark(number: usize, chosen: bool) -> El {
+fn mark(words: &str, chosen: bool) -> El {
     let (back, front) = if chosen {
         (Color::BLACK, Color::WHITE)
     } else {
@@ -177,7 +200,7 @@ pub fn mark(number: usize, chosen: bool) -> El {
         .fill(back)
         .border(1.5, front)
         .child(
-            text(number.to_string())
+            text(words.to_owned())
                 .font(TextStyle::new(13.0, 700.0))
                 .color(front),
         )
@@ -272,7 +295,7 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
         }
     }
     let mark = match fact.number {
-        Some(number) => mark(number, chosen),
+        Some(number) => mark(&number.to_string(), chosen),
         None => el().size(PIN, PIN),
     };
     let card = row()
@@ -292,7 +315,7 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
         .press_scale(0.99)
         .on_press(move |s: &mut State| {
             s.look = if s.look == Look::Fact(n) {
-                Look::Facts
+                Look::Step
             } else {
                 Look::Fact(n)
             };

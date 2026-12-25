@@ -95,6 +95,8 @@ async fn build(
                 fact_id: change.fact_id,
                 optional: change.optional,
                 issues: change.issues.into_iter().map(str::to_owned).collect(),
+                old_hours: None,
+                new_hours: None,
             };
             if change
                 .value
@@ -129,7 +131,29 @@ pub struct Answer {
     pub kind: Option<String>,
 }
 
-/// The mapper says which place it is, and what happened to it.
+/// Builds open edits that older rules made again. Decisions of the mapper are kept where they still
+/// fit. Returns how many there were.
+pub async fn refresh(store: &Store, now: i64) -> sqlx::Result<usize> {
+    let mut tx = store.write().await?;
+    let outdated = edits::outdated(&mut tx, edit::VERSION).await?;
+    for id in &outdated {
+        let Some(ticket) = tickets::get(&mut tx, id).await? else {
+            continue;
+        };
+        let Some(placed) = &ticket.place else {
+            continue;
+        };
+        let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
+        let tags = snapshot.map(|snapshot| snapshot.tags).unwrap_or_default();
+        let snapshot_id = ticket.snapshot_id.as_deref();
+        build(&mut tx, id, placed, &tags, snapshot_id, now).await?;
+        tickets::set_state(&mut tx, id, ticket.state, now).await?;
+    }
+    tx.commit().await?;
+    Ok(outdated.len())
+}
+
+/// The mapper says which place it is, or that it is not on the map yet.
 pub async fn answer_place(
     store: &Store,
     id: &str,
@@ -143,12 +167,15 @@ pub async fn answer_place(
         &ticket,
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
     )?;
-    let other_business = matches!(answer.answer, PlaceAnswer::New | PlaceAnswer::TakenOver);
-    let mut kind = answer.kind.clone().filter(|_| other_business);
+    let mut kind = answer.kind.clone();
     if kind.as_deref().is_some_and(|kind| !is_kind(kind)) {
         return Err(Error::InvalidValue("that is not a kind of business"));
     }
-    if other_business && kind.is_none() {
+    if kind.is_none() {
+        // What the mapper chose before stays, for example when a new place is moved.
+        kind = ticket.place.as_ref().and_then(|place| place.kind.clone());
+    }
+    if kind.is_none() {
         kind = stored::suggested_kind(&mut tx, id).await?;
     }
     let mut placed = Placed {
@@ -169,9 +196,31 @@ pub async fn answer_place(
         Some(find(&mut tx, &ticket, object).await?)
     };
     place(&mut tx, id, &placed, element.as_ref(), now).await?;
+    if answer.kind.is_some() {
+        accept_kind(&mut tx, id, answer.kind.as_deref(), now).await?;
+    }
     let detail = json!({ "answer": answer.answer.as_str() });
     tickets::add_event(&mut tx, id, Actor::User, "answer_place", &detail, now).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// What the mapper chose from the list is no question any more.
+async fn accept_kind(
+    tx: &mut Tx,
+    ticket_id: &str,
+    kind: Option<&str>,
+    now: i64,
+) -> sqlx::Result<()> {
+    let Some(edit) = edits::current(tx, ticket_id).await? else {
+        return Ok(());
+    };
+    for (change, _) in edits::changes_of_ticket(tx, ticket_id).await? {
+        if change.says_kind(kind) {
+            let value = change.value.as_deref();
+            edits::decide(tx, &edit, &change.key, Decision::Accepted, value, now).await?;
+        }
+    }
     Ok(())
 }
 
@@ -247,8 +296,8 @@ pub async fn decide(
     in_state(&ticket, &[TicketState::NeedsReview])?;
     let changes = edits::changes_of_ticket(&mut tx, id).await?;
     let edit = edits::current(&mut tx, id).await?;
-    let found = changes.into_iter().find(|(change, _)| change.key == key);
-    let (Some((change, _)), Some(edit)) = (found, edit) else {
+    let found = changes.iter().find(|(change, _)| change.key == key);
+    let (Some((change, _)), Some(edit)) = (found.cloned(), edit) else {
         return Err(Error::InvalidValue("there is no such change"));
     };
     let value = value.map(str::trim).filter(|value| !value.is_empty());
@@ -270,6 +319,15 @@ pub async fn decide(
         }
     }
     edits::decide(&mut tx, &edit, key, decision, value.as_deref(), now).await?;
+    if let Some(place) = ticket.place.as_ref().filter(|_| key == "name") {
+        let followers = changes.iter().map(|(follower, _)| follower);
+        for follower in followers.filter(|follower| follower.follows_name(place.answer)) {
+            if let Some(decision) = follower.after_name(change.decision, decision) {
+                let value = follower.value.as_deref();
+                edits::decide(&mut tx, &edit, &follower.key, decision, value, now).await?;
+            }
+        }
+    }
     tickets::set_state(&mut tx, id, ticket.state, now).await?;
     tx.commit().await?;
     Ok(())
@@ -329,7 +387,6 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
     let payload = Payload {
         format: 1,
-        answer: place.answer,
         object: place.object,
         version: snapshot.map(|snapshot| snapshot.version),
         location: place.new_location.map(|(lat, lon)| Location { lat, lon }),

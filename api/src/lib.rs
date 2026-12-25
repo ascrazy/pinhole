@@ -48,15 +48,11 @@ text_enum!(
 );
 
 text_enum!(
-    /// Which place the photo shows, and what happened to it.
+    /// Whether the map has the place that a photo shows.
     PlaceAnswer {
-        /// The place is listed. Update its details.
+        /// It does. Its name and details may be out of date.
         Same = "same",
-        /// The same business has a new name.
-        Renamed = "renamed",
-        /// Another business is there now.
-        TakenOver = "taken_over",
-        /// The place is not listed yet.
+        /// It is not on the map yet.
         New = "new",
     }
 );
@@ -226,6 +222,9 @@ pub struct Place {
     pub distance_m: f64,
     /// How likely the photo shows this place, from 0 to 1. None if that was not checked.
     pub chance: Option<f64>,
+    /// Whether it has the opening hours on the sign. None if that cannot be compared.
+    #[serde(default)]
+    pub same_hours: Option<bool>,
 }
 
 /// `GET /tickets/{id}/places`, closest first.
@@ -254,7 +253,7 @@ pub struct TicketPlace {
     pub location: Option<Location>,
     /// The object's tags before any change. Empty for a new place.
     pub tags: Tags,
-    /// For a new or another business, what it is.
+    /// What the sign says it is, such as `shop=massage`.
     pub kind: Option<String>,
 }
 
@@ -277,9 +276,43 @@ pub struct Change {
     /// Why to look twice: `unsure`, `from_capitals`, `spelling`, `replaces`, `unusual_notation`,
     /// `kind_guess` or `too_long`.
     pub issues: Vec<String>,
+    /// For opening hours: `old` and `value` as on a sign, if they are easy to read.
+    #[serde(default)]
+    pub old_hours: Option<Vec<HoursRule>>,
+    #[serde(default)]
+    pub new_hours: Option<Vec<HoursRule>>,
 }
 
 impl Change {
+    /// Whether it says what kind of business the place is. `kind` is the ticket's.
+    pub fn says_kind(&self, kind: Option<&str>) -> bool {
+        let key = self.key.as_str();
+        self.source == "place_answer"
+            && (kinds::KEYS.contains(&key)
+                || kind.is_some_and(|kind| kinds::tags(kind).any(|(known, _)| known == key)))
+    }
+
+    /// Whether it was only suggested because the place has another name on the sign. Without the
+    /// new name, it makes no sense.
+    pub fn follows_name(&self, answer: PlaceAnswer) -> bool {
+        answer == PlaceAnswer::Same && self.source == "place_answer"
+    }
+
+    /// What a decision about the name means for a change that follows it. None if nothing.
+    pub fn after_name(&self, before: Decision, name: Decision) -> Option<Decision> {
+        match (name, self.decision) {
+            (Decision::Rejected, Decision::Pending | Decision::Accepted) => {
+                Some(Decision::Rejected)
+            }
+            (Decision::Accepted | Decision::Pending, Decision::Rejected)
+                if before == Decision::Rejected =>
+            {
+                Some(Decision::Pending)
+            }
+            _ => None,
+        }
+    }
+
     /// False for what is no news: check dates, and extras that were not added.
     pub fn matters(&self) -> bool {
         self.source != "check_date" && (!self.optional || self.decision == Decision::Accepted)
@@ -292,13 +325,13 @@ impl Change {
 pub struct AnswerPlace {
     pub expected_revision: i64,
     pub answer: PlaceAnswer,
-    /// For every answer except `new`.
+    /// For `same`: which place it is.
     #[serde(default)]
     pub object: Option<ObjectId>,
     /// For `new`: where it is.
     #[serde(default)]
     pub location: Option<Location>,
-    /// For `new` and `taken_over`: what it is. Without it, the suggested kind counts.
+    /// What the business is, if the mapper says so. Without it, the suggested kind counts.
     #[serde(default)]
     pub kind: Option<String>,
 }

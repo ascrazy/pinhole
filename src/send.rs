@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use osm_companion_api::{ObjectId, PlaceAnswer, Tags, TicketState};
+use osm_companion_api::{ObjectId, Tags, TicketState};
 use serde_json::json;
 
 use crate::{
@@ -96,15 +96,15 @@ fn apply(tags: &mut Tags, changes: &[ApprovedChange]) -> Result<bool, ()> {
 /// Summarizes a walk in the words that other mappers will read.
 pub fn default_comment(approved: &[Approved]) -> String {
     let count = |wanted: &dyn Fn(&Approved) -> bool| approved.iter().filter(|a| wanted(a)).count();
-    let is = |answer| move |a: &Approved| a.payload.answer == answer;
+    let is_new = |a: &Approved| a.payload.object.is_none();
     let only_dates = |a: &Approved| {
         a.payload
             .changes
             .iter()
             .all(|change| change.key.starts_with("check_date"))
     };
-    let new = count(&is(PlaceAnswer::New));
-    let confirmed = count(&|a| only_dates(a) && a.payload.answer != PlaceAnswer::New);
+    let new = count(&is_new);
+    let confirmed = count(&|a| only_dates(a) && !is_new(a));
     let updated = approved.len() - new - confirmed;
     let parts: Vec<_> = [
         (updated, "updated"),

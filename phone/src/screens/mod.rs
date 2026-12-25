@@ -1,9 +1,9 @@
 //! The screens, and what they share.
 
+mod check;
 mod choose;
 pub mod map;
 pub mod photo;
-mod review;
 pub mod send;
 pub mod walk;
 pub mod walks;
@@ -116,44 +116,6 @@ fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
         .fill(back)
         .press_scale(0.97)
         .child(text(words.to_owned()).font(SMALL).color(front))
-}
-
-/// One of several answers below each other, with a mark if it is chosen.
-fn choice(t: &Theme, key: String, words: &str, more: Option<String>, chosen: bool) -> El {
-    let mark = el().size(20.0, 20.0).radius(10.0).border(
-        if chosen { 6.0 } else { 1.5 },
-        if chosen { t.text } else { t.text_secondary },
-    );
-    let mut lines = col().grow(1.0).min_w(0.0).child(
-        text(words.to_owned())
-            .font(BODY)
-            .color(t.text)
-            .w_full()
-            .wrap(),
-    );
-    if let Some(more) = more {
-        lines = lines.child(
-            text(more)
-                .font(SMALL)
-                .color(t.text_secondary)
-                .w_full()
-                .wrap(),
-        );
-    }
-    row()
-        .key(key)
-        .label(words.to_owned())
-        .w_full()
-        .min_h(48.0)
-        .px(12.0)
-        .py(8.0)
-        .gap(12.0)
-        .items_center()
-        .radius(12.0)
-        .fill(t.card)
-        .press_scale(0.99)
-        .child(mark)
-        .child(lines)
 }
 
 /// Part of a page that belongs together.

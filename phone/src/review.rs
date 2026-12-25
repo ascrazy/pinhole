@@ -1,14 +1,14 @@
-//! What the screens say about a ticket: its result, its facts next to the map, and what is left
-//! to decide.
+//! What the screens say about a ticket: its result, and the steps in which the mapper checks it.
 
 use osm_companion_api::{
-    Action, Area, Change, Decision, ObjectId, Outcome, Place, PlaceAnswer, Ticket, TicketState,
-    kinds,
+    Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Ticket,
+    TicketState, kinds,
 };
 
 use crate::{
     facts::{self, Row, Value},
     labels::day,
+    viewer::around,
 };
 
 /// The results in the order of the walk screen.
@@ -82,7 +82,6 @@ pub fn title(ticket: &Ticket) -> String {
     let mapped = ticket
         .place
         .as_ref()
-        .filter(|place| place.answer == PlaceAnswer::Same)
         .and_then(|place| place.tags.get("name"))
         .map(String::as_str);
     let kind = || {
@@ -119,6 +118,29 @@ pub fn place_details(place: &Place) -> String {
         .join(" · ")
 }
 
+/// What speaks for or against a place, if the app knows.
+pub fn place_hint(place: &Place) -> Option<&'static str> {
+    Some(match place.same_hours? {
+        true => "Same hours as on the sign",
+        false => "Other hours than on the sign",
+    })
+}
+
+/// The places that the mapper sees first, and whether the app thinks that it is none of them.
+pub fn likely(ticket: &Ticket) -> (Vec<&Place>, bool) {
+    let Some(suggestion) = &ticket.suggestion else {
+        return (Vec::new(), false);
+    };
+    let is_new = suggestion.answer == Some(PlaceAnswer::New);
+    let chosen = ticket.place.as_ref().and_then(|place| place.object);
+    let places = suggestion.places.iter().enumerate();
+    let shown = places.filter(|(n, place)| {
+        let fits = place.chance.is_none_or(|chance| chance >= 0.05);
+        *n < 3 && (fits || *n == 0 && !is_new) || chosen == Some(place.object)
+    });
+    (shown.map(|(_, place)| place).collect(), is_new)
+}
+
 /// One line about what to expect.
 pub fn reason(ticket: &Ticket) -> String {
     match ticket.outcome() {
@@ -128,12 +150,11 @@ pub fn reason(ticket: &Ticket) -> String {
         },
         Outcome::NeedsChoice => why_choose(ticket),
         Outcome::Changes => {
-            let mut titles: Vec<String> = Vec::new();
-            for item in items(ticket) {
-                if item.mark == Mark::Change && !titles.contains(&item.title) {
-                    titles.push(item.title);
-                }
-            }
+            let changes = sort(ticket).steps.into_iter();
+            let titles: Vec<_> = changes
+                .filter(|step| !step.changes.is_empty())
+                .map(|step| step.title)
+                .collect();
             match titles.split_first() {
                 // A name in the middle of a sentence is not a title.
                 Some((first, rest)) => rest.iter().fold(first.clone(), |line, title| {
@@ -168,30 +189,16 @@ fn why_choose(ticket: &Ticket) -> String {
     let Some(best) = suggestion.places.first() else {
         return "Nothing on the map nearby".into();
     };
-    let name = place_name(best);
     let likely = |place: &&Place| place.chance.is_some_and(|chance| chance >= 0.05);
     match suggestion.answer {
-        Some(PlaceAnswer::Renamed) => format!("Was it {name}?"),
         Some(PlaceAnswer::New) => "Not on the map nearby".into(),
         Some(_) if suggestion.places.iter().filter(likely).count() > 1 => {
             "Several places nearby fit".into()
         }
         Some(_) if !best.tags.contains_key("name") => "A place without a name fits".into(),
-        Some(_) => format!("Is it {name}?"),
+        Some(_) => format!("Is it {}?", place_name(best)),
         None => "The sign says too little".into(),
     }
-}
-
-/// What the app thinks, for the screen on which the mapper decides.
-pub fn guess(ticket: &Ticket) -> Option<String> {
-    let suggestion = ticket.suggestion.as_ref()?;
-    let best = suggestion.places.first().map(place_name);
-    Some(match (suggestion.answer?, best) {
-        (PlaceAnswer::New, _) => "This looks like a new place.".into(),
-        (PlaceAnswer::Renamed, Some(name)) => format!("This looks like {name} with a new name."),
-        (_, Some(name)) => format!("This looks like {name}, but the app is not sure."),
-        (_, None) => return None,
-    })
 }
 
 /// Everything about a ticket that would change on the map, one line each.
@@ -201,7 +208,7 @@ pub fn summary(ticket: &Ticket) -> Vec<String> {
         .changes
         .iter()
         .filter(accepted)
-        .filter(|change| change.source != "check_date")
+        .filter(|change| !change.key.starts_with("check_date"))
         .map(|change| match &change.value {
             Some(value) => format!("{}: {value}", key_title(&change.key)),
             None => format!("{}: removed", key_title(&change.key)),
@@ -213,75 +220,9 @@ pub fn summary(ticket: &Ticket) -> Vec<String> {
     lines
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mark {
-    /// The map says the same.
-    Same,
-    Change,
-    /// Left out unless the mapper adds it.
-    Extra,
-    /// Cannot be put on the map by this app.
-    Note,
-}
-
-/// How the mapper decides about an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Choice {
-    /// Accept, edit or reject.
-    Value,
-    /// Remove or keep.
-    Removal,
-    /// Add or leave out.
-    Extra,
-    /// What kind of business it is: accept, or choose another.
-    Kind,
-    Nothing,
-}
-
-/// One card on the review screen: a fact, what the map says, or both.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Item {
-    pub title: String,
-    pub mark: Mark,
-    pub choice: Choice,
-    /// What the sign says.
-    pub sign: Option<Value>,
-    /// Whether the model was sure about it.
-    pub certain: bool,
-    /// Its place in the list of facts.
-    pub fact: Option<usize>,
-    /// Its number on the photo, and where that is.
-    pub number: Option<usize>,
-    pub area: Option<Area>,
-    pub changes: Vec<Change>,
-}
-
-impl Item {
-    pub fn pending(&self) -> bool {
-        self.changes.iter().any(|c| c.decision == Decision::Pending)
-    }
-
-    /// The decision about all changes of this item, if it is the same.
-    pub fn decision(&self) -> Option<Decision> {
-        let first = self.changes.first()?.decision;
-        self.changes
-            .iter()
-            .all(|change| change.decision == first)
-            .then_some(first)
-    }
-
-    pub fn keys(&self) -> Vec<String> {
-        self.changes
-            .iter()
-            .map(|change| change.key.clone())
-            .collect()
-    }
-}
-
-fn key_title(key: &str) -> String {
+pub fn key_title(key: &str) -> String {
     let title = match key.trim_start_matches("contact:") {
         "name" => "Name",
-        "old_name" => "Former name",
         "opening_hours" => "Opening hours",
         "phone" | "mobile" => "Phone",
         "website" | "url" => "Website",
@@ -295,7 +236,6 @@ fn key_title(key: &str) -> String {
         "description" => "Description",
         "facebook" => "Facebook",
         "instagram" => "Instagram",
-        "check_date" => "Last checked",
         key if key.starts_with("payment:") => "Payment",
         // Mappers know the keys that have no title here.
         _ => return key.to_owned(),
@@ -303,24 +243,151 @@ fn key_title(key: &str) -> String {
     title.to_owned()
 }
 
-/// Whether a change says what kind of business it is.
-fn about_kind(ticket: &Ticket, change: &Change) -> bool {
-    let chosen = ticket
-        .place
-        .as_ref()
-        .and_then(|place| place.kind.as_deref());
-    change.source == "place_answer"
-        && (kinds::KEYS.contains(&change.key.as_str())
-            || chosen.is_some_and(|kind| kinds::tags(kind).any(|(key, _)| key == change.key)))
+/// What a step asks the mapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Which place it is.
+    Place,
+    /// Where a new place goes.
+    Position,
+    /// What kind of business it is.
+    Kind,
+    /// Whether the sign is right.
+    Fact,
+    /// Whether to remove what only the map says, under another name.
+    Old,
+    /// Nothing: the sign and the map agree.
+    Nothing,
 }
 
-/// Everything to look at: the facts on the photo with their changes, then changes that follow
-/// from what happened to the place.
-pub fn items(ticket: &Ticket) -> Vec<Item> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// It has to wait until the place is known.
+    Later,
+    Open,
+    /// With one word about how it was decided.
+    Recorded(&'static str),
+}
+
+/// One fact, or one question about the place. The mapper gets them one by one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub id: String,
+    pub title: String,
+    /// A title that is short enough for a tab.
+    pub tab: String,
+    pub ask: Ask,
+    pub progress: Progress,
+    /// What is recorded, in one line.
+    pub value: String,
+    /// What the sign says.
+    pub sign: Vec<Value>,
+    /// Its number on the photo, and where that is.
+    pub number: Option<usize>,
+    pub area: Option<Area>,
+    pub changes: Vec<Change>,
+}
+
+impl Step {
+    fn new(id: &str, title: &str, ask: Ask, progress: Progress) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            tab: title.into(),
+            ask,
+            progress,
+            value: String::new(),
+            sign: Vec::new(),
+            number: None,
+            area: None,
+            changes: Vec::new(),
+        }
+    }
+
+    pub fn is_recorded(&self) -> bool {
+        matches!(self.progress, Progress::Recorded(_))
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.changes
+            .iter()
+            .map(|change| change.key.clone())
+            .collect()
+    }
+
+    /// Whether the map says something else, or nothing at all.
+    pub fn replaces(&self) -> bool {
+        self.changes.iter().any(|change| change.old.is_some())
+    }
+
+    fn on_photo(mut self, rows: &[&Row]) -> Self {
+        self.sign = rows.iter().map(|row| row.value.clone()).collect();
+        self.number = rows.iter().find_map(|row| row.number);
+        self.area = around(rows.iter().filter_map(|row| row.area));
+        self
+    }
+
+    /// Records what was decided about the changes, if everything is decided.
+    fn decided(mut self, changes: Vec<Change>) -> Self {
+        let (mut accepted, mut edited) = (false, false);
+        for change in &changes {
+            accepted |= change.decision == Decision::Accepted;
+            edited |= change.decision == Decision::Accepted && change.value != change.suggested;
+        }
+        let pending = |change: &Change| change.decision == Decision::Pending;
+        self.changes = changes;
+        self.progress = if self.changes.iter().any(pending) {
+            Progress::Open
+        } else {
+            Progress::Recorded(match (self.ask, accepted) {
+                (Ask::Old, true) => "removed",
+                (_, true) if edited => "edited",
+                (_, true) if self.replaces() => "changed",
+                (_, true) => "new",
+                (_, false) if self.replaces() => "kept",
+                (_, false) => "left out",
+            })
+        };
+        self
+    }
+}
+
+/// An extra on the sign, which is left out unless the mapper adds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extra {
+    pub title: String,
+    pub value: String,
+    /// Its place in the list of facts, if it is on the photo.
+    pub fact: Option<usize>,
+    pub added: bool,
+    pub keys: Vec<String>,
+}
+
+/// Everything about a ticket, sorted by what the mapper has to do.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sorted {
+    pub steps: Vec<Step>,
+    pub extras: Vec<Extra>,
+    /// What the app does not use.
+    pub unused: Vec<String>,
+}
+
+const CONTACT: [&str; 3] = ["phone", "website", "email"];
+
+pub fn sort(ticket: &Ticket) -> Sorted {
+    let mut sorted = Sorted::default();
+    let place = ticket.place.as_ref();
+    let is_listed = place.is_some_and(|place| place.answer == PlaceAnswer::Same);
+    let kind = place.and_then(|place| place.kind.as_deref());
+    let keeps_name = ticket
+        .changes
+        .iter()
+        .any(|change| change.key == "name" && change.decision == Decision::Rejected);
+    let follows = |change: &Change| place.is_some_and(|place| change.follows_name(place.answer));
     let mut left: Vec<Change> = ticket
         .changes
         .iter()
-        .filter(|change| change.source != "check_date")
+        .filter(|change| change.source != "check_date" && !(keeps_name && follows(change)))
         .cloned()
         .collect();
     let mut take = |wanted: &dyn Fn(&Change) -> bool| -> Vec<Change> {
@@ -328,89 +395,353 @@ pub fn items(ticket: &Ticket) -> Vec<Item> {
         left = rest;
         taken
     };
-    let mut kind = take(&|change| about_kind(ticket, change));
-    let mut items = Vec::new();
-    for (n, row) in facts::rows(&ticket.facts).about.into_iter().enumerate() {
-        let changes = if row.kind == "category" {
-            if kind.is_empty() {
-                // The map says what the place is, and nothing about that changes.
-                continue;
-            }
-            std::mem::take(&mut kind)
-        } else {
-            take(&|change| {
-                change
-                    .fact_id
-                    .as_ref()
-                    .is_some_and(|id| row.ids.contains(id))
-            })
+    let kinds = take(&|change| change.says_kind(kind));
+    let old = take(&|change| follows(change));
+
+    let rows = facts::rows(&ticket.facts);
+    let mut contact = (Vec::new(), Vec::new());
+    let mut same_contact = Vec::new();
+    let mut others = Vec::new();
+    for (n, row) in rows.about.iter().enumerate() {
+        let is = |change: &Change| {
+            let id = change.fact_id.as_ref();
+            id.is_some_and(|id| row.ids.contains(id))
         };
-        items.push(item(n, row, changes, ticket.place.is_some()));
+        let (extras, changes): (Vec<_>, Vec<_>) =
+            take(&is).into_iter().partition(|change| change.optional);
+        let is_contact = CONTACT.contains(&row.kind.as_str());
+        let compared = row.kind == "name" || is_contact || matches!(row.value, Value::Hours(_));
+        if !extras.is_empty() {
+            sorted.extras.push(Extra {
+                title: row.label.into(),
+                value: one_line(&row.value),
+                fact: row.area.map(|_| n),
+                added: extras.iter().all(|c| c.decision == Decision::Accepted),
+                keys: extras.into_iter().map(|change| change.key).collect(),
+            });
+        } else if !changes.is_empty() && is_contact {
+            contact.0.push(row);
+            contact.1.extend(changes);
+        } else if !changes.is_empty() {
+            let (id, tab) = short(row);
+            let mut step = Step::new(id, row.label, Ask::Fact, Progress::Open);
+            step.tab = tab.into();
+            others.push(step.on_photo(&[row]).decided(changes));
+        } else if place.is_none() && compared {
+            let (id, tab) = if is_contact {
+                ("contact", "Phone")
+            } else {
+                short(row)
+            };
+            if !sorted.steps.iter().any(|step| step.id == id) {
+                let mut step = Step::new(id, row.label, Ask::Fact, Progress::Later);
+                step.tab = tab.into();
+                sorted.steps.push(step.on_photo(&[row]));
+            }
+        } else if is_listed && is_contact {
+            same_contact.push(row);
+        } else if is_listed && compared {
+            let (id, tab) = short(row);
+            let mut step = Step::new(id, row.label, Ask::Nothing, Progress::Recorded("same"));
+            step.tab = tab.into();
+            step = step.on_photo(&[row]);
+            // Signs are often in capitals. The map's spelling is what stays.
+            let mapped = place.and_then(|place| place.tags.get("name"));
+            if let Some(name) = mapped.filter(|_| row.kind == "name") {
+                step.sign = vec![Value::Text(name.clone())];
+            }
+            sorted.steps.push(step);
+        } else if row.kind != "category" {
+            let line = format!("{}: {}", row.label, one_line(&row.value));
+            sorted.unused.push(line);
+        }
     }
-    if !kind.is_empty() {
-        items.push(from_answer("Type".into(), Choice::Kind, kind));
+    // A number that fits is no news next to one that does not.
+    same_contact.retain(|row| !contact.0.iter().any(|other: &&Row| other.kind == row.kind));
+    if !same_contact.is_empty() {
+        let labels = same_contact.iter().map(|row| row.label.to_owned());
+        let title = join(labels);
+        let mut step = Step::new(
+            "contact-same",
+            &title,
+            Ask::Nothing,
+            Progress::Recorded("same"),
+        );
+        step.tab = same_contact[0].label.into();
+        sorted.steps.push(step.on_photo(&same_contact));
+    }
+    // Here, everything is recorded or has to wait. What is open comes after it.
+    let at = others
+        .iter()
+        .position(|step| step.id != "name")
+        .unwrap_or(others.len());
+    if !kinds.is_empty() || place.is_some_and(|place| place.answer == PlaceAnswer::New) {
+        let sign: Vec<_> = rows.about.iter().filter(|r| r.kind == "category").collect();
+        let step = Step::new("type", "Type", Ask::Kind, Progress::Open).on_photo(&sign);
+        // Without a guess, the mapper has to choose one.
+        let step = if kinds.is_empty() {
+            step
+        } else {
+            step.decided(kinds)
+        };
+        others.insert(at, step);
+    }
+    sorted.steps.extend(others);
+    if !contact.1.is_empty() {
+        let title = join(contact.1.iter().map(|change| key_title(&change.key)));
+        let mut step = Step::new("contact", &title, Ask::Fact, Progress::Open);
+        step.tab = key_title(&contact.1[0].key);
+        sorted
+            .steps
+            .push(step.on_photo(&contact.0).decided(contact.1));
     }
     for change in left {
-        let optional = change.optional;
-        let choice = match change.action {
-            _ if optional => Choice::Extra,
-            Action::Remove => Choice::Removal,
-            Action::Set => Choice::Value,
-        };
-        let mut item = from_answer(key_title(&change.key), choice, vec![change]);
-        if optional {
-            item.mark = Mark::Extra;
-        }
-        items.push(item);
-    }
-    items
-}
-
-fn from_answer(title: String, choice: Choice, changes: Vec<Change>) -> Item {
-    Item {
-        title,
-        mark: Mark::Change,
-        choice,
-        sign: None,
-        certain: true,
-        fact: None,
-        number: None,
-        area: None,
-        changes,
-    }
-}
-
-fn item(fact: usize, row: Row, changes: Vec<Change>, answered: bool) -> Item {
-    let compared = match row.kind.as_str() {
-        "name" | "phone" | "website" | "email" => true,
-        "hours" => matches!(row.value, Value::Hours(_)),
-        _ => false,
-    };
-    let (mark, choice) = if row.kind == "category" && !changes.is_empty() {
-        (Mark::Change, Choice::Kind)
-    } else if changes.is_empty() {
-        let mark = if compared && answered {
-            Mark::Same
+        if change.optional {
+            sorted.extras.push(Extra {
+                title: key_title(&change.key),
+                value: change.value.clone().unwrap_or_default(),
+                fact: None,
+                added: change.decision == Decision::Accepted,
+                keys: vec![change.key],
+            });
         } else {
-            Mark::Note
-        };
-        (mark, Choice::Nothing)
-    } else if changes.iter().all(|change| change.optional) {
-        (Mark::Extra, Choice::Extra)
-    } else {
-        (Mark::Change, Choice::Value)
-    };
-    Item {
-        title: row.label.into(),
-        mark,
-        choice,
-        sign: Some(row.value),
-        certain: row.certain,
-        fact: Some(fact),
-        number: row.number,
-        area: row.area,
-        changes,
+            let (id, title) = (change.key.clone(), key_title(&change.key));
+            let step = Step::new(&id, &title, Ask::Fact, Progress::Open);
+            sorted.steps.push(step.decided(vec![change]));
+        }
     }
+    if !old.is_empty() {
+        let shown = |change: &&Change| !change.key.starts_with("check_date");
+        let known = |key: &str| ["Phone", "Website"].contains(&key);
+        let titles: Vec<_> = old
+            .iter()
+            .filter(shown)
+            .map(|c| key_title(&c.key))
+            .collect();
+        let title = if titles.iter().all(|title| known(title)) {
+            format!("Old {}", join(titles.into_iter()).to_lowercase())
+        } else {
+            "Old details".into()
+        };
+        let mut step = Step::new("old", &title, Ask::Old, Progress::Open);
+        step.tab = "Old details".into();
+        sorted.steps.push(step.decided(old));
+    }
+    for step in &mut sorted.steps {
+        step.value = recorded(step);
+    }
+    let foreign = rows.unused.iter();
+    let foreign = foreign.map(|row| format!("{}: {}", row.label, one_line(&row.value)));
+    sorted.unused.extend(foreign);
+    sorted
+}
+
+/// An ID and a short title.
+fn short(row: &Row) -> (&str, &'static str) {
+    match row.kind.as_str() {
+        "hours" => ("hours", "Hours"),
+        kind => (kind, row.label),
+    }
+}
+
+/// "Phone, website and email", without repeating a word.
+fn join(words: impl Iterator<Item = String>) -> String {
+    let mut all: Vec<String> = Vec::new();
+    for word in words {
+        if !all.contains(&word) {
+            all.push(word);
+        }
+    }
+    for word in all.iter_mut().skip(1) {
+        *word = word.to_lowercase();
+    }
+    match all.split_last() {
+        Some((last, before @ [_, ..])) => format!("{} and {last}", before.join(", ")),
+        _ => all.concat(),
+    }
+}
+
+fn one_line(value: &Value) -> String {
+    match value {
+        Value::Text(words) => words.clone(),
+        Value::Hours(lines) => {
+            let line = |(days, times): &(String, String)| format!("{days} {times}");
+            lines.iter().map(line).collect::<Vec<_>>().join(", ")
+        }
+    }
+}
+
+/// A web address without the parts that all of them have.
+pub fn plain(value: &str) -> &str {
+    let address = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"));
+    match address {
+        Some(address) => address.trim_start_matches("www.").trim_end_matches('/'),
+        None => value,
+    }
+}
+
+fn hours_or(rules: Option<&Vec<HoursRule>>, tag: Option<&String>) -> Option<String> {
+    let readable = rules.map(|rules| one_line(&Value::Hours(facts::hours(rules))));
+    readable.or_else(|| tag.map(|tag| plain(tag).to_owned()))
+}
+
+/// What a step's tab and line say.
+fn recorded(step: &Step) -> String {
+    let sign = || {
+        let lines: Vec<_> = step.sign.iter().map(one_line).collect();
+        lines.join(", ")
+    };
+    let value = |change: &Change| match (step.ask, change.decision) {
+        (Ask::Old, _) => change.old.as_deref().map(|old| plain(old).to_owned()),
+        (_, Decision::Rejected) => hours_or(change.old_hours.as_ref(), change.old.as_ref()),
+        _ => hours_or(change.new_hours.as_ref(), change.value.as_ref()),
+    };
+    if step.ask == Ask::Kind {
+        return match step.changes.first().map(|change| change.decision) {
+            Some(Decision::Rejected) => kind_of(&step.changes, |change| change.old.as_ref()),
+            _ => kind_of(&step.changes, |change| change.value.as_ref()),
+        }
+        .unwrap_or_default();
+    }
+    let shown = step.changes.iter();
+    let shown = shown.filter(|change| !change.key.starts_with("check_date"));
+    let values: Vec<_> = shown.filter_map(value).collect();
+    if values.is_empty() {
+        sign()
+    } else {
+        values.join(", ")
+    }
+}
+
+/// What the changes say a place is, or was.
+pub fn kind_of(changes: &[Change], value: fn(&Change) -> Option<&String>) -> Option<String> {
+    // The last tag is the most exact one, such as `beauty=nails` after `shop=beauty`.
+    let mut last = changes.iter().rev();
+    let (key, value) = last.find_map(|change| Some((change.key.as_str(), value(change)?)))?;
+    Some(kinds::label(key, value))
+}
+
+/// Days that the map and the sign treat alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoursRow {
+    pub days: String,
+    /// What the map says, if that is something else.
+    pub old: Option<String>,
+    pub new: String,
+}
+
+/// The new hours next to the old ones, day by day.
+pub fn compare_hours(old: Option<&[HoursRule]>, new: &[HoursRule]) -> Vec<HoursRow> {
+    use osm_companion_api::Day::{Fr, Mo, Ph, Sa, Su, Th, TradingSu, Tu, We};
+    let on = |rules: &[HoursRule], day| {
+        let rule = rules.iter().find(|rule| rule.days.contains(&day))?;
+        facts::hours(std::slice::from_ref(rule))
+            .pop()
+            .map(|line| line.1)
+    };
+    let mut all: Vec<(Vec<_>, String, String)> = Vec::new();
+    for day in [Mo, Tu, We, Th, Fr, Sa, Su, TradingSu, Ph] {
+        let silent = if matches!(day, TradingSu | Ph) {
+            "–"
+        } else {
+            "closed"
+        };
+        let new = on(new, day).unwrap_or_else(|| silent.into());
+        let old = old.map(|old| on(old, day).unwrap_or_else(|| silent.into()));
+        let old = old.unwrap_or_else(|| new.clone());
+        if new == silent && old == silent {
+            continue;
+        }
+        match all.last_mut() {
+            Some((days, before, after)) if *before == old && *after == new => days.push(day),
+            _ => all.push((vec![day], old, new)),
+        }
+    }
+    let row = |(days, old, new): (Vec<_>, String, String)| HoursRow {
+        days: facts::days(&days),
+        old: (old != new).then_some(old),
+        new,
+    };
+    all.into_iter().map(row).collect()
+}
+
+/// What the mapper is doing with a ticket that the server does not know yet.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Draft {
+    pub ticket_id: String,
+    /// The place is not on the map. Its position comes next.
+    pub new: bool,
+    /// The place that was tapped on the map.
+    pub object: Option<ObjectId>,
+    pub list: Option<List>,
+    pub sent: Option<Sent>,
+}
+
+/// A long list to choose from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Places,
+    Kinds,
+}
+
+/// An answer about the place that is on its way to the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    /// Another place, with its name. Everything is compared again.
+    Place(String),
+    /// The place stays the same.
+    Detail,
+}
+
+pub const NEW_PLACE: &str = "Not on the map yet";
+
+/// Every step of a ticket, in order. Facts for which the sign and the map agree come first, as
+/// nobody has to decide about them.
+pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
+    let known = |value: &str, how| Step {
+        value: value.into(),
+        ..Step::new("place", "Place", Ask::Place, Progress::Recorded(how))
+    };
+    let position = |progress| Step {
+        value: "On the map".into(),
+        ..Step::new("position", "Position", Ask::Position, progress)
+    };
+    let is_new = |place: &osm_companion_api::TicketPlace| place.answer == PlaceAnswer::New;
+    let was_new = ticket.place.as_ref().is_some_and(is_new);
+    let mut steps = match (&draft.sent, &ticket.place) {
+        (Some(Sent::Place(name)), _) => {
+            vec![known(name, if draft.new { "new" } else { "chosen" })]
+        }
+        _ if draft.new => vec![known(NEW_PLACE, "new")],
+        (_, Some(_)) if was_new => vec![known(NEW_PLACE, "new")],
+        (_, Some(place)) => {
+            let name = place.tags.get("name").map_or("No name", String::as_str);
+            vec![known(name, if place.by_app { "same" } else { "chosen" })]
+        }
+        (_, None) => vec![Step::new("place", "Place", Ask::Place, Progress::Open)],
+    };
+    // Another answer about the place is on its way.
+    let moves = matches!(draft.sent, Some(Sent::Place(_)));
+    if draft.new || was_new && !moves {
+        steps.push(position(if draft.new && !moves {
+            Progress::Open
+        } else {
+            Progress::Recorded("set")
+        }));
+    }
+    if (draft.new || moves) && ticket.place.is_some() {
+        let unanswered = Ticket {
+            place: None,
+            changes: Vec::new(),
+            ..ticket.clone()
+        };
+        steps.extend(sort(&unanswered).steps);
+    } else {
+        steps.extend(sort(ticket).steps);
+    }
+    steps
 }
 
 /// "Also notes that you checked this place on 24 Dec."
@@ -418,7 +749,7 @@ pub fn check_note(ticket: &Ticket) -> Option<String> {
     let date = ticket
         .changes
         .iter()
-        .find(|change| change.source == "check_date")?;
+        .find(|change| change.source == "check_date" && change.action == Action::Set)?;
     Some(format!(
         "Also notes on the map that you checked this place on {}.",
         day(date.value.as_deref()?)
@@ -428,102 +759,15 @@ pub fn check_note(ticket: &Ticket) -> Option<String> {
 /// Why the mapper should look twice, in words.
 pub fn explain(issue: &str) -> Option<&'static str> {
     Some(match issue {
-        "unsure" => "The sign was hard to read.",
+        "unsure" => "The sign was hard to read, so look twice.",
         "from_capitals" => "The sign is in capitals, so check upper and lower case.",
-        "spelling" => "The map spells it differently.",
-        "replaces" => "This replaces what the map has.",
-        "unusual_notation" => "The map's hours are written in a way that this app can't compare.",
+        "unusual_notation" => "The app can't compare the map's hours with the sign.",
         "kind_guess" => "Guessed from the sign.",
         "too_long" => "Too long for OpenStreetMap. Shorten it.",
+        // The old value stands next to the new one.
         _ => return None,
     })
 }
-
-/// What the mapper is about to answer on the "which place" screen.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Draft {
-    pub ticket_id: String,
-    pub answer: Option<PlaceAnswer>,
-    pub object: Option<ObjectId>,
-    pub kind: Option<String>,
-    /// Whether every place nearby is listed, and not just the likely ones.
-    pub all_places: bool,
-    /// Whether the list of kinds is open.
-    pub all_kinds: bool,
-}
-
-impl Draft {
-    /// Starts with the current answer, or with the app's suggestion.
-    pub fn new(ticket: &Ticket) -> Self {
-        let suggestion = ticket.suggestion.as_ref();
-        let likeliest = suggestion.and_then(|s| Some(s.places.first()?.object));
-        let suggested = suggestion.and_then(|s| s.answer);
-        let place = ticket.place.as_ref();
-        let answer = place.map(|place| place.answer).or(suggested);
-        let object = match place {
-            Some(place) => place.object,
-            None => likeliest.filter(|_| suggested.is_some_and(|a| a != PlaceAnswer::New)),
-        };
-        Self {
-            ticket_id: ticket.id.clone(),
-            answer,
-            object,
-            kind: place
-                .and_then(|place| place.kind.clone())
-                .or_else(|| suggestion?.kind.clone()),
-            all_places: false,
-            all_kinds: false,
-        }
-    }
-
-    /// Choosing a place also answers that it is not new.
-    pub fn choose(&mut self, object: ObjectId) {
-        self.object = Some(object);
-        if self.answer == Some(PlaceAnswer::New) {
-            self.answer = Some(PlaceAnswer::Same);
-        }
-    }
-
-    pub fn needs_kind(&self) -> bool {
-        matches!(self.answer, Some(PlaceAnswer::New | PlaceAnswer::TakenOver))
-    }
-
-    /// What is still missing, or None if the answer is complete.
-    pub fn missing(&self) -> Option<&'static str> {
-        match self.answer {
-            None => Some("Choose what happened"),
-            Some(PlaceAnswer::New) if self.kind.is_none() => Some("Choose what it is"),
-            Some(PlaceAnswer::New) => None,
-            Some(_) if self.object.is_none() => Some("Choose a place first"),
-            Some(PlaceAnswer::TakenOver) if self.kind.is_none() => Some("Choose what it is"),
-            Some(_) => None,
-        }
-    }
-
-    /// What the answer will do.
-    pub fn effect(&self, sign: &str, place: Option<&str>) -> Option<String> {
-        let place = place.unwrap_or("The place");
-        Some(match self.answer? {
-            PlaceAnswer::Same => format!("{place} stays, and its details are compared next."),
-            PlaceAnswer::Renamed => format!(
-                "The name becomes {sign}, and {place} is kept as the former name. Phone, website \
-                 and hours stay."
-            ),
-            PlaceAnswer::TakenOver => format!(
-                "The same spot gets the new name and type. The phone, website and hours of \
-                 {place} are removed."
-            ),
-            PlaceAnswer::New => "A new place is added. You set its position next.".into(),
-        })
-    }
-}
-
-pub const ANSWERS: [(PlaceAnswer, &str); 4] = [
-    (PlaceAnswer::Same, "Same place"),
-    (PlaceAnswer::Renamed, "Same business, new name"),
-    (PlaceAnswer::TakenOver, "A different business took over"),
-    (PlaceAnswer::New, "This is a new place"),
-];
 
 /// Kinds whose tag or meaning contains the words, best first.
 pub fn find_kinds(words: &str) -> Vec<(&'static str, String, &'static str)> {
@@ -545,7 +789,7 @@ pub mod tests {
     use std::collections::BTreeMap;
 
     use osm_companion_api::{
-        Day, Fact, HoursRule, Interval, Location, Owner, ReadingState, Suggestion, TicketPlace,
+        Day, Fact, Interval, Location, Owner, ReadingState, Suggestion, TicketPlace,
     };
 
     use super::*;
@@ -565,6 +809,17 @@ pub mod tests {
         }
     }
 
+    fn open(days: &[Day], open: &str, close: &str) -> HoursRule {
+        HoursRule {
+            days: days.to_vec(),
+            closed: false,
+            intervals: vec![Interval {
+                open: open.into(),
+                close: close.into(),
+            }],
+        }
+    }
+
     pub fn change(key: &str, value: Option<&str>, decision: Decision) -> Change {
         Change {
             key: key.into(),
@@ -581,6 +836,8 @@ pub mod tests {
             fact_id: None,
             optional: false,
             issues: vec![],
+            old_hours: None,
+            new_hours: None,
         }
     }
 
@@ -594,6 +851,7 @@ pub mod tests {
             tags: BTreeMap::from([("name".into(), name.into()), ("shop".into(), "tea".into())]),
             distance_m: 10.0,
             chance: Some(chance),
+            same_hours: None,
         }
     }
 
@@ -618,13 +876,15 @@ pub mod tests {
     }
 
     pub fn answered(id: &str, answer: PlaceAnswer, changes: Vec<Change>) -> Ticket {
+        let is_listed = answer == PlaceAnswer::Same;
+        let tags = [("name".to_owned(), "Thaim Massage".to_owned())];
         Ticket {
             place: Some(TicketPlace {
                 answer,
                 by_app: true,
-                object: Some("node/1".parse().unwrap()),
+                object: is_listed.then(|| "node/1".parse().unwrap()),
                 location: None,
-                tags: BTreeMap::from([("name".into(), "Thaim Massage".into())]),
+                tags: tags.into_iter().filter(|_| is_listed).collect(),
                 kind: None,
             }),
             changes,
@@ -632,11 +892,30 @@ pub mod tests {
         }
     }
 
+    fn of(id: &str, change: Change) -> Change {
+        Change {
+            fact_id: Some(id.into()),
+            ..change
+        }
+    }
+
+    fn by_answer(change: Change) -> Change {
+        Change {
+            source: "place_answer".into(),
+            ..change
+        }
+    }
+
     use Decision::{Accepted, Pending, Rejected};
+    use Progress::{Later, Open, Recorded};
+
+    fn short(steps: &[Step]) -> Vec<(&str, Progress)> {
+        steps.iter().map(|s| (s.id.as_str(), s.progress)).collect()
+    }
 
     #[test]
     fn a_walk_is_checked_in_the_order_of_its_results() {
-        let news = || vec![change("phone", Some("1"), Accepted)];
+        let news = || vec![change("phone", Some("1"), Pending)];
         let mut all = vec![
             answered("correct", PlaceAnswer::Same, vec![]),
             ticket("done", TicketState::Ready),
@@ -689,9 +968,8 @@ pub mod tests {
             ..ticket("t", TicketState::NeedsChoice)
         };
         let (tea, lira) = (place(1, "Tea", 0.6), place(2, "Lira", 0.3));
-        use PlaceAnswer::{New, Renamed, Same};
+        use PlaceAnswer::{New, Same};
         for (answer, places, line) in [
-            (Some(Renamed), vec![tea.clone()], "Was it Tea?"),
             (Some(New), vec![tea.clone()], "Not on the map nearby"),
             (Some(New), vec![], "Nothing on the map nearby"),
             (Some(Same), vec![tea.clone()], "Is it Tea?"),
@@ -705,7 +983,7 @@ pub mod tests {
             assert_eq!(reason(&suggest(answer, places)), line);
         }
         let changes = vec![
-            change("opening_hours", Some("24/7"), Accepted),
+            change("opening_hours", Some("24/7"), Pending),
             change("phone", Some("1"), Pending),
             Change {
                 optional: true,
@@ -714,42 +992,37 @@ pub mod tests {
         ];
         let changed = answered("t", PlaceAnswer::Same, changes);
         assert_eq!(reason(&changed), "Opening hours, phone");
-        assert_eq!(
-            (title(&changed).as_str(), changed.pending()),
-            ("Thaim Massage", 1)
-        );
+        assert_eq!(title(&changed), "Thaim Massage");
     }
 
     #[test]
-    fn facts_stand_next_to_what_they_change() {
+    fn what_matches_is_recorded_and_the_rest_comes_up_one_by_one() {
+        let week = [Day::Mo, Day::Tu];
         let hours = Fact {
             text: None,
-            hours: Some(vec![HoursRule {
-                days: vec![Day::Mo],
-                closed: false,
-                intervals: vec![Interval {
-                    open: "09:00".into(),
-                    close: "17:00".into(),
-                }],
-            }]),
+            hours: Some(vec![open(&week, "09:00", "17:00")]),
             ..fact("h", "hours", "")
-        };
-        let linked = |id: &str, change: Change| Change {
-            fact_id: Some(id.into()),
-            ..change
         };
         let extra = |id, key| Change {
             optional: true,
-            ..linked(id, change(key, Some("yes"), Rejected))
+            ..of(id, change(key, Some("yes"), Rejected))
+        };
+        let new_hours = |decision| Change {
+            old: Some("Mo-Tu 10:00-17:00".into()),
+            old_hours: Some(vec![open(&week, "10:00", "17:00")]),
+            new_hours: Some(vec![open(&week, "09:00", "17:00")]),
+            ..of(
+                "h",
+                change("opening_hours", Some("Mo-Tu 09:00-17:00"), decision),
+            )
         };
         let mut ticket = answered(
             "t",
             PlaceAnswer::Same,
             vec![
-                linked(
-                    "h",
-                    change("opening_hours", Some("Mo 09:00-17:00"), Accepted),
-                ),
+                new_hours(Pending),
+                of("p", change("phone", Some("+48 1"), Pending)),
+                of("w", change("website", Some("https://a.pl"), Pending)),
                 extra("v", "payment:visa"),
                 extra("b", "payment:blik"),
                 Change {
@@ -760,87 +1033,220 @@ pub mod tests {
         );
         ticket.facts.extend([
             hours,
+            fact("p", "phone", "1"),
+            fact("w", "website", "a.pl"),
             fact("v", "payment", "VISA"),
             fact("b", "payment", "BLIK"),
             fact("x", "parcels", "DHL"),
         ]);
-        let items = items(&ticket);
-        let short: Vec<_> = items
-            .iter()
-            .map(|i| (i.title.as_str(), i.mark, i.choice, i.changes.len()))
-            .collect();
+        let all = steps(&ticket, &Draft::default());
         assert_eq!(
-            short,
+            short(&all),
             [
-                ("Name", Mark::Same, Choice::Nothing, 0),
-                ("Opening hours", Mark::Change, Choice::Value, 1),
-                ("Payment", Mark::Extra, Choice::Extra, 2),
-                ("Parcels", Mark::Note, Choice::Nothing, 0),
+                ("place", Recorded("same")),
+                ("name", Recorded("same")),
+                ("hours", Open),
+                ("contact", Open),
             ]
         );
-        assert_eq!(items[2].decision(), Some(Rejected));
+        assert_eq!(all[1].value, "Thaim Massage", "as the map spells it");
+        assert_eq!(all[3].title, "Phone and website");
+        assert_eq!(all[3].keys(), ["phone", "website"]);
+        let sorted = sort(&ticket);
+        assert_eq!(sorted.extras.len(), 1);
+        assert_eq!(sorted.extras[0].keys, ["payment:visa", "payment:blik"]);
+        assert_eq!(sorted.unused, ["Parcels: DHL"]);
         let note = check_note(&ticket).unwrap();
         assert!(note.ends_with("on 24 Dec."), "{note}");
+
+        // What is recorded says how, and stays in its place.
+        for (decision, how, value) in [
+            (Accepted, "changed", "Mon, Tue 9:00–17:00"),
+            (Rejected, "kept", "Mon, Tue 10:00–17:00"),
+        ] {
+            ticket.changes[0] = new_hours(decision);
+            let hours = steps(&ticket, &Draft::default()).remove(2);
+            assert_eq!(
+                (hours.progress, hours.value.as_str()),
+                (Recorded(how), value)
+            );
+        }
+        ticket.changes[1].decision = Rejected;
+        ticket.changes[2].decision = Rejected;
+        let contact = steps(&ticket, &Draft::default()).remove(3);
+        assert_eq!(contact.progress, Recorded("left out"));
+        ticket.changes[1].decision = Accepted;
+        ticket.changes[1].value = Some("+48 2".into());
+        let contact = steps(&ticket, &Draft::default()).remove(3);
+        assert_eq!(contact.progress, Recorded("edited"));
     }
 
     #[test]
-    fn another_business_shows_its_kind_and_what_is_removed() {
-        let answer = |change: Change| Change {
-            source: "place_answer".into(),
-            ..change
+    fn a_number_that_fits_is_recorded_too() {
+        let mut ticket = answered("t", PlaceAnswer::Same, vec![]);
+        ticket.facts.push(fact("p", "phone", "1"));
+        let all = steps(&ticket, &Draft::default());
+        assert_eq!(all[2].title, "Phone");
+        assert_eq!(all[2].progress, Recorded("same"));
+        // A second number says nothing next to one that differs.
+        ticket.facts.push(fact("q", "phone", "2"));
+        ticket.changes = vec![of("q", change("phone", Some("+48 2"), Pending))];
+        let all = steps(&ticket, &Draft::default());
+        assert_eq!(short(&all)[2..], [("contact", Open)]);
+    }
+
+    #[test]
+    fn another_name_brings_up_the_type_and_the_old_details() {
+        let name = |decision| Change {
+            old: Some("Tao".into()),
+            ..of("n", change("name", Some("Thaim"), decision))
         };
         let mut ticket = answered(
             "t",
-            PlaceAnswer::TakenOver,
+            PlaceAnswer::Same,
             vec![
-                answer(change("contact:phone", None, Accepted)),
-                answer(change("shop", None, Accepted)),
-                answer(change("amenity", Some("cafe"), Pending)),
+                name(Pending),
+                by_answer(change("shop", None, Pending)),
+                by_answer(change("amenity", Some("cafe"), Pending)),
+                by_answer(change("contact:phone", None, Pending)),
+                by_answer(change("website", None, Pending)),
+                by_answer(change("check_date:opening_hours", None, Pending)),
             ],
         );
         ticket.facts.push(fact("c", "category", "bubble tea shop"));
         ticket.place.as_mut().unwrap().kind = Some("amenity=cafe".into());
-        let items = items(&ticket);
-        let short: Vec<_> = items
+        let all = steps(&ticket, &Draft::default());
+        assert_eq!(
+            short(&all)[1..],
+            [("name", Open), ("type", Open), ("old", Open)]
+        );
+        assert_eq!(all[2].keys(), ["shop", "amenity"]);
+        assert_eq!((all[2].value.as_str(), all[2].ask), ("cafe", Ask::Kind));
+        assert_eq!(
+            (all[3].title.as_str(), all[3].changes.len()),
+            ("Old phone and website", 3)
+        );
+        assert_eq!(all[3].value, "old, old");
+
+        // If the map's name is right, nothing else is in doubt.
+        ticket.changes[0] = name(Rejected);
+        let all = steps(&ticket, &Draft::default());
+        assert_eq!(short(&all)[1..], [("name", Recorded("kept"))]);
+        assert_eq!(all[1].value, "Tao");
+    }
+
+    #[test]
+    fn facts_wait_until_the_place_is_known() {
+        let mut ticket = ticket("t", TicketState::NeedsChoice);
+        ticket.facts.extend([
+            fact("p", "phone", "1"),
+            fact("w", "website", "a.pl"),
+            fact("x", "wifi", "yes"),
+        ]);
+        let waiting = [("name", Later), ("contact", Later)];
+        let mut draft = Draft::default();
+        let all = steps(&ticket, &draft);
+        assert_eq!(all[0].progress, Open);
+        assert_eq!(short(&all)[1..], waiting);
+
+        draft.new = true;
+        let all = steps(&ticket, &draft);
+        assert_eq!(
+            short(&all)[..2],
+            [("place", Recorded("new")), ("position", Open)]
+        );
+        assert_eq!(short(&all)[2..], waiting);
+        draft.sent = Some(Sent::Place(NEW_PLACE.into()));
+        assert_eq!(
+            steps(&ticket, &draft)[1].progress,
+            Recorded("set"),
+            "nothing is open while it is on its way"
+        );
+
+        // Without a guess, the mapper chooses the type.
+        let new = answered("t", PlaceAnswer::New, vec![]);
+        let all = steps(&new, &Draft::default());
+        assert_eq!(
+            short(&all),
+            [
+                ("place", Recorded("new")),
+                ("position", Recorded("set")),
+                ("type", Open)
+            ]
+        );
+        // Changing one's mind starts with the place again.
+        let other = Draft {
+            sent: Some(Sent::Place("Tea".into())),
+            ..Draft::default()
+        };
+        let all = steps(&new, &other);
+        assert_eq!(all[0].value, "Tea");
+        assert_eq!(short(&all)[1..], [("name", Later)]);
+        let detail = Draft {
+            sent: Some(Sent::Detail),
+            ..Draft::default()
+        };
+        assert_eq!(steps(&new, &detail).len(), 3);
+    }
+
+    #[test]
+    fn likely_places_are_shown_first() {
+        let mut ticket = ticket("t", TicketState::NeedsChoice);
+        let mut suggest = |answer, chances: &[f64]| {
+            let places = (1..)
+                .zip(chances)
+                .map(|(id, chance)| place(id, "A", *chance));
+            ticket.suggestion = Some(Suggestion {
+                answer: Some(answer),
+                kind: None,
+                places: places.collect(),
+            });
+            let (places, is_new) = likely(&ticket);
+            (places.len(), is_new)
+        };
+        assert_eq!(suggest(PlaceAnswer::Same, &[0.7, 0.2, 0.04]), (2, false));
+        assert_eq!(suggest(PlaceAnswer::Same, &[0.01, 0.0]), (1, false));
+        assert_eq!(suggest(PlaceAnswer::New, &[0.01, 0.0]), (0, true));
+    }
+
+    #[test]
+    fn web_addresses_are_shown_short() {
+        assert_eq!(plain("https://www.thaim.pl/"), "thaim.pl");
+        assert_eq!(plain("http://a.pl/b/?c=1"), "a.pl/b/?c=1");
+        assert_eq!(plain("+48 1"), "+48 1");
+    }
+
+    #[test]
+    fn hours_are_compared_day_by_day() {
+        let old = [
+            open(&[Day::Mo, Day::Tu, Day::We], "09:00", "17:00"),
+            open(&[Day::Su], "10:00", "18:00"),
+        ];
+        let new = [
+            open(&[Day::Mo, Day::Tu], "09:00", "17:00"),
+            open(&[Day::We, Day::Sa], "09:00", "18:00"),
+            open(&[Day::TradingSu], "10:00", "18:00"),
+        ];
+        let rows = compare_hours(Some(&old), &new);
+        let short: Vec<_> = rows
             .iter()
-            .map(|i| (i.title.as_str(), i.choice, i.pending()))
+            .map(|r| (r.days.as_str(), r.old.as_deref(), r.new.as_str()))
             .collect();
         assert_eq!(
             short,
             [
-                ("Name", Choice::Nothing, false),
-                ("Type", Choice::Kind, true),
-                ("Phone", Choice::Removal, false),
+                ("Mon, Tue", None, "9:00–17:00"),
+                ("Wed", Some("9:00–17:00"), "9:00–18:00"),
+                ("Sat", Some("closed"), "9:00–18:00"),
+                ("Sun", Some("10:00–18:00"), "closed"),
+                ("Trading Sundays", Some("–"), "10:00–18:00"),
             ]
         );
-        assert_eq!(items[1].keys(), ["shop", "amenity"]);
-    }
-
-    #[test]
-    fn a_draft_starts_with_the_suggestion() {
-        let mut ticket = ticket("t", TicketState::NeedsChoice);
-        ticket.suggestion = Some(Suggestion {
-            answer: Some(PlaceAnswer::New),
-            kind: Some("shop=massage".into()),
-            places: vec![place(1, "Tea", 0.2)],
-        });
-        let mut draft = Draft::new(&ticket);
-        assert_eq!((draft.answer, draft.object), (Some(PlaceAnswer::New), None));
-        assert_eq!((draft.missing(), draft.needs_kind()), (None, true));
-        draft.answer = Some(PlaceAnswer::TakenOver);
-        assert_eq!(draft.missing(), Some("Choose a place first"));
-        draft.answer = Some(PlaceAnswer::New);
-        draft.choose("node/1".parse().unwrap());
-        assert_eq!(
-            (draft.answer, draft.missing()),
-            (Some(PlaceAnswer::Same), None)
+        assert!(
+            compare_hours(None, &new)
+                .iter()
+                .all(|row| row.old.is_none())
         );
-
-        ticket.suggestion.as_mut().unwrap().answer = Some(PlaceAnswer::Renamed);
-        let draft = Draft::new(&ticket);
-        assert_eq!(draft.object.unwrap().id, 1);
-        let effect = draft.effect("THAIM", Some("Tea")).unwrap();
-        assert!(effect.starts_with("The name becomes THAIM, and Tea is kept"));
     }
 
     #[test]

@@ -65,6 +65,48 @@ pub fn compare(sign: &[HoursRule], tag: Option<&str>) -> Option<Comparison> {
     }
 }
 
+/// A tag's hours as a sign would show them: only days on which the place is open, and holidays if
+/// it says something about them. None if they are written in an unusual way.
+pub fn as_on_sign(tag: &str) -> Option<Vec<HoursRule>> {
+    let schedule = read(tag)?;
+    let rule = |day: Day, times: &Times| HoursRule {
+        days: vec![day],
+        closed: times.is_empty(),
+        intervals: times
+            .iter()
+            .map(|(open, close)| Interval {
+                open: clock(*open),
+                close: clock(*close),
+            })
+            .collect(),
+    };
+    let mut rules: Vec<HoursRule> = Vec::new();
+    for (day, times) in WEEK.into_iter().zip(&schedule.week) {
+        if times.is_empty() {
+            continue;
+        }
+        let new = rule(day, times);
+        match rules.last_mut() {
+            Some(last)
+                if last.intervals == new.intervals
+                    && last.days.last().map(|last| index(*last).map(|n| n + 1))
+                        == Some(index(day)) =>
+            {
+                last.days.push(day);
+            }
+            _ => rules.push(new),
+        }
+    }
+    let special = [
+        (Day::TradingSu, &schedule.trading_sundays),
+        (Day::Ph, &schedule.holidays),
+    ];
+    for (day, times) in special {
+        rules.extend(times.as_ref().map(|times| rule(day, times)));
+    }
+    Some(rules)
+}
+
 /// Whether OpenStreetMap's tools could read this value.
 pub fn is_valid(value: &str) -> bool {
     read(value).is_some() || opening_hours_syntax::parse(value).is_ok()
@@ -236,11 +278,12 @@ fn split(value: &str) -> Option<Vec<(bool, &str)>> {
     (!rules.is_empty()).then_some(rules)
 }
 
+fn clock(minute: u16) -> String {
+    let minute = if minute > DAY { minute - DAY } else { minute };
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
 fn write(schedule: &Schedule) -> String {
-    let clock = |minute: u16| {
-        let minute = if minute > DAY { minute - DAY } else { minute };
-        format!("{:02}:{:02}", minute / 60, minute % 60)
-    };
     let times = |times: &Times| {
         if times.is_empty() {
             return "off".to_owned();
@@ -374,6 +417,26 @@ mod tests {
             );
             assert!(is_valid(&value));
         }
+    }
+
+    #[test]
+    fn a_tag_is_shown_like_a_sign() {
+        let all = [
+            rule(WEEKDAYS, &[("08:00", "12:00"), ("13:00", "20:00")]),
+            rule(&[Sa], &[("22:00", "02:00")]),
+            rule(&[TradingSu], &[("10:00", "18:00")]),
+            rule(&[Ph], &[]),
+        ];
+        let tag = new_value(&all);
+        assert_eq!(as_on_sign(&tag).unwrap(), all);
+        assert_eq!(
+            as_on_sign("Mo,We 09:00-17:00; Su off").unwrap(),
+            [
+                rule(&[Mo], &[("09:00", "17:00")]),
+                rule(&[We], &[("09:00", "17:00")])
+            ]
+        );
+        assert_eq!(as_on_sign("Mo-Fr 09:00-17:00 \"by appointment\""), None);
     }
 
     #[test]

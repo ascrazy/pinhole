@@ -19,6 +19,7 @@ use crate::{
     app,
     places::Point,
     review,
+    rules::hours::{self, Comparison},
     store::{
         Tx, edits, jobs, photos, places, readings,
         tickets::{self, Ticket},
@@ -54,6 +55,20 @@ fn grouped<T>(rows: Vec<(String, T)>) -> HashMap<String, Vec<T>> {
     all
 }
 
+/// Whether a place has the hours on the sign.
+fn same_hours(facts: &[json::Fact], tags: &json::Tags) -> Option<bool> {
+    let is_ours = |fact: &&json::Fact| fact.owner == json::Owner::Business && !fact.temporary;
+    let sign = facts
+        .iter()
+        .filter(is_ours)
+        .find_map(|fact| fact.hours.as_ref())?;
+    match hours::compare(sign, Some(tags.get("opening_hours")?))? {
+        Comparison::Same => Some(true),
+        Comparison::Different(_) => Some(false),
+        Comparison::Unclear(_) => None,
+    }
+}
+
 /// Every ticket of a walk, in the order the photos were taken.
 pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticket>> {
     let photos = photos::of_walk(tx, walk_id).await?;
@@ -84,6 +99,18 @@ pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticke
     let mut suggestions: HashMap<_, _> = suggestions.into_iter().collect();
     let snapshots = places::snapshots_of_walk(tx, walk_id).await?;
     let mut snapshots: HashMap<_, _> = snapshots.into_iter().collect();
+    for change in changes.values_mut().flatten() {
+        if change.key == "opening_hours" {
+            change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
+            change.new_hours = change.value.as_deref().and_then(hours::as_on_sign);
+        }
+    }
+    for (ticket_id, suggestion) in &mut suggestions {
+        let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);
+        for place in &mut suggestion.places {
+            place.same_hours = same_hours(facts, &place.tags);
+        }
+    }
     let view = |ticket: Ticket| {
         let progress = progress.remove(&ticket.id);
         let snapshot = snapshots.remove(&ticket.id);
@@ -167,6 +194,7 @@ async fn places_near(
             tags: place.tags,
             distance_m,
             chance: None,
+            same_hours: None,
         })
         .collect();
     Ok(Json(json::Places { places }))

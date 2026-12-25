@@ -9,6 +9,7 @@ use crate::{
     review::place_name,
 };
 
+pub const ENTRANCE: &str = "Move the map until the entrance is under the mark.";
 const DOT: f32 = 12.0;
 /// From here on there is room for names.
 const NAMES: u8 = 18;
@@ -16,15 +17,18 @@ const NAMES: u8 = 18;
 pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let t = &ui.theme;
     let (hint, words) = match what {
-        Point::NewPlace => (
-            "Move the map until the entrance is under the mark.",
-            "Put it here",
-        ),
+        Point::NewPlace => (ENTRANCE, "Put it here"),
         Point::Photo => (
             "Move the map until the mark is where you stood.",
             "I was here",
         ),
         Point::Existing => ("Tap the place that is on the photo.", "Use this place"),
+    };
+    let use_it = button(t, "use-position", words);
+    let use_it = if what == Point::Existing && s.draft(ticket_id).object.is_none() {
+        use_it.opacity(0.35)
+    } else {
+        use_it.on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx))
     };
     col()
         .w_full()
@@ -33,15 +37,11 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         .child(back(t, "map", "Photo"))
         .child(col().w_full().px(16.0).child(soft(t, hint)))
         .child(map(s, ui, ticket_id, what))
-        .child(
-            col().w_full().px(16.0).pb(16.0).child(
-                button(t, "use-position", words)
-                    .on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx)),
-            ),
-        )
+        .child(col().w_full().px(16.0).pb(16.0).child(use_it))
 }
 
-fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
+/// The map itself, as large as there is room.
+pub fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let size = s.map_size;
     let mut map = el()
         .key("map")
@@ -86,10 +86,9 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         .flat_map(|suggestion| suggestion.places.iter().take(3))
         .map(|place| place.object)
         .collect();
-    let draft = ticket.map(|ticket| s.draft(ticket));
-    let chosen = draft
-        .and_then(|draft| draft.object)
-        .filter(|_| what == Point::Existing);
+    let known = || ticket?.place.as_ref()?.object;
+    let marked = s.draft(ticket_id).object.or_else(known);
+    let chosen = marked.filter(|_| what == Point::Existing);
     let mut near: Vec<_> = s.near.get(ticket_id).into_iter().flatten().collect();
     // The likely ones are drawn last, so a tap between two places finds them.
     near.sort_by_key(|place| likely.contains(&place.object));
@@ -108,7 +107,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
                 .label(place_name(place))
                 .absolute(x - 16.0, y - 16.0)
                 .size(32.0, 32.0);
-            map = map.child(target.on_press(move |s: &mut State| s.choose_place(&id, object)));
+            map = map.child(target.on_press(move |s: &mut State| s.mark_place(&id, object)));
         }
         if s.map.zoom >= NAMES || is_chosen || likely.contains(&place.object) {
             let name = match place.tags.get("name") {

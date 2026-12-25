@@ -10,7 +10,7 @@ use std::{
 };
 
 use osm_companion_api::{
-    AnswerPlace, Change, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, Sent,
+    AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, Sent,
     SetLocation, Ticket, TicketState, Walk, WalkDetail,
 };
 use rune::{
@@ -22,7 +22,9 @@ use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 use crate::{
     map::{FARTHEST, TileId, View},
     outbox::new_id,
-    review::{self, Draft},
+    review::{
+        self, Draft, List, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check,
+    },
     screens::{map, photo, send, walk, walks},
     server::{self, Act},
     worker::{Command, LocalPhoto, News, Status, Worker},
@@ -48,6 +50,14 @@ pub enum Sending {
     Failed(String),
 }
 
+/// How long a step has to be on the screen before it can be answered, in seconds.
+const MOMENT: f64 = 0.25;
+
+/// The key of a step's tab.
+pub fn tab_key(ticket_id: &str, step: &str) -> String {
+    format!("tab-{ticket_id}-{step}")
+}
+
 /// What the mapper shows on the map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
@@ -62,11 +72,11 @@ pub enum Point {
 /// The part of the photo that the photo screen shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Look {
-    /// Where the facts are.
+    /// What the open step is about, or else where the facts are.
     #[default]
-    Facts,
+    Step,
     Whole,
-    /// One fact, by its number.
+    /// One fact, by its place in the list.
     Fact(usize),
 }
 
@@ -88,15 +98,15 @@ pub struct State {
     order: Vec<String>,
     /// How many decisions about a ticket are on their way to the server.
     unsaved: HashMap<String, usize>,
-    /// The answer that the mapper is putting together.
-    draft: Option<Draft>,
-    /// The ticket whose place is being chosen again.
-    pub choosing: Option<String>,
-    /// The ticket whose place answer is on its way to the server.
-    answering: Option<String>,
-    /// The key of the change that is being written.
-    pub editing: Option<String>,
-    pub edit: TextEdit,
+    /// What the server does not know yet about the ticket on the screen.
+    draft: Draft,
+    /// The step that the mapper opened again. Otherwise, the first open one is shown.
+    step: Option<String>,
+    /// The step on the screen, and since when.
+    shown: (String, f64),
+    /// The keys of the changes that are being written, each with a line in `edits`.
+    pub editing: Vec<String>,
+    pub edits: [TextEdit; 3],
     pub filter: TextEdit,
     /// Everything around a ticket's photo.
     pub near: HashMap<String, Vec<Place>>,
@@ -131,11 +141,11 @@ impl State {
             sorted: HashSet::new(),
             order: Vec::new(),
             unsaved: HashMap::new(),
-            draft: None,
-            choosing: None,
-            answering: None,
-            editing: None,
-            edit: TextEdit::default(),
+            draft: Draft::default(),
+            step: None,
+            shown: (String::new(), 0.0),
+            editing: Vec::new(),
+            edits: Default::default(),
             filter: TextEdit::default(),
             near: HashMap::new(),
             map: View::default(),
@@ -208,16 +218,87 @@ impl State {
                 self.send(Command::Enlarge { sha256, photo_id });
             }
         }
-        self.look = Look::default();
         self.forget_inputs();
         NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
+        self.follow(tx);
     }
 
     fn forget_inputs(&mut self) {
-        self.draft = None;
-        self.choosing = None;
-        self.editing = None;
+        self.draft = Draft::default();
+        self.step = None;
+        self.leave_step();
+    }
+
+    /// Whether the mapper is writing something about a photo.
+    fn is_writing(&self) -> bool {
+        self.filter.focused
+            || !self.editing.is_empty() && self.edits.iter().any(|edit| edit.focused)
+    }
+
+    fn leave_step(&mut self) {
+        self.editing.clear();
         self.filter = TextEdit::default();
+        self.look = Look::default();
+    }
+
+    /// The step that the mapper is at. None if everything is recorded, or if the answer about the
+    /// place is on its way.
+    pub fn current_step(&self, ticket: &Ticket) -> Option<Step> {
+        if !to_check(ticket) {
+            return None;
+        }
+        let mut steps = review::steps(ticket, &self.draft(&ticket.id));
+        let wanted = |step: &Step| Some(&step.id) == self.step.as_ref();
+        let again = steps
+            .iter()
+            .position(|step| wanted(step) && step.progress != Progress::Later);
+        let open = || {
+            steps
+                .iter()
+                .position(|step| step.progress == Progress::Open)
+        };
+        again.or_else(open).map(|n| steps.swap_remove(n))
+    }
+
+    /// Brings the tab of a new step into view, and remembers since when it is on the screen.
+    fn follow(&mut self, tx: &mut Tx) {
+        let Page::Photo { ticket_id, .. } = self.pages.top() else {
+            return;
+        };
+        let step = self
+            .any_ticket(ticket_id)
+            .and_then(|ticket| self.current_step(ticket));
+        let tab = tab_key(ticket_id, step.as_ref().map_or("", |step| &step.id));
+        if self.shown.0 != tab {
+            if step.is_some() {
+                tx.scroll_into_view(tab.clone());
+            }
+            self.shown = (tab, tx.clock());
+        }
+    }
+
+    /// False for a moment after a step appeared, so that tapping twice cannot accept something
+    /// that nobody has seen.
+    fn has_been_seen(&self, tx: &Tx) -> bool {
+        tx.clock() - self.shown.1 >= MOMENT
+    }
+
+    pub fn open_step(&mut self, ticket_id: &str, step: &str, tx: &mut Tx) {
+        self.leave_step();
+        self.draft.list = None;
+        self.step = Some(step.to_owned());
+        if step == "position" {
+            self.aim(ticket_id, Point::NewPlace);
+        }
+        self.follow(tx);
+    }
+
+    /// Goes on with the first open step.
+    pub fn go_on(&mut self, tx: &mut Tx) {
+        self.leave_step();
+        self.draft.list = None;
+        self.step = None;
+        self.follow(tx);
     }
 
     /// Opens the photo that is to be checked next, or goes back to the walk after the last one.
@@ -326,6 +407,14 @@ impl State {
         }
     }
 
+    /// Records what the mapper decided in a step, and goes on with the next one.
+    pub fn record(&mut self, ticket_id: &str, keys: &[String], decision: Decision, tx: &mut Tx) {
+        if self.has_been_seen(tx) {
+            self.decide(ticket_id, keys, decision, None);
+            self.go_on(tx);
+        }
+    }
+
     /// Decides about changes. The screen shows it at once, and the server hears of it later.
     pub fn decide(
         &mut self,
@@ -335,18 +424,37 @@ impl State {
         value: Option<&str>,
     ) {
         for key in keys {
-            let Some(change) = self
-                .any_ticket_mut(ticket_id)
-                .and_then(|ticket| ticket.changes.iter_mut().find(|change| change.key == *key))
-            else {
+            let Some(ticket) = self.any_ticket_mut(ticket_id) else {
+                continue;
+            };
+            let Some(change) = ticket.changes.iter_mut().find(|change| change.key == *key) else {
                 continue;
             };
             if change.decision == decision && value.is_none() {
                 continue;
             }
+            let before = change.decision;
             change.decision = decision;
             if value.is_some() {
+                if change.value.as_deref() != value {
+                    // The server reads the new ones.
+                    change.new_hours = None;
+                }
                 change.value = value.map(str::to_owned);
+                if change.value == change.old {
+                    // What the map already says is no change.
+                    change.decision = Decision::Rejected;
+                }
+            }
+            let decided = change.decision;
+            // The server does the same.
+            if let Some(place) = ticket.place.as_ref().filter(|_| key == "name") {
+                for change in &mut ticket.changes {
+                    if change.follows_name(place.answer) {
+                        let after = change.after_name(before, decided);
+                        change.decision = after.unwrap_or(change.decision);
+                    }
+                }
             }
             self.act(
                 ticket_id,
@@ -360,17 +468,31 @@ impl State {
         }
     }
 
-    /// Starts writing another value for a change.
-    pub fn start_editing(&mut self, change: &Change) {
-        self.editing = Some(change.key.clone());
-        self.edit = TextEdit::new(change.value.clone().unwrap_or_default());
+    /// Starts writing other values for the changes of a step.
+    pub fn start_editing(&mut self, step: &Step, tx: &mut Tx) {
+        let changes = step.changes.iter().take(self.edits.len());
+        self.editing = changes.clone().map(|change| change.key.clone()).collect();
+        for (edit, change) in self.edits.iter_mut().zip(changes) {
+            *edit = TextEdit::new(change.value.clone().unwrap_or_default());
+        }
+        // The text on the photo, as large as possible.
+        self.look = Look::Step;
+        tx.focus_when_shown("edit-0", false);
     }
 
-    pub fn save_edit(&mut self, ticket_id: &str) {
-        let value = self.edit.text.trim().to_owned();
-        if let Some(key) = self.editing.take().filter(|_| !value.is_empty()) {
-            self.decide(ticket_id, &[key], Decision::Accepted, Some(&value));
+    /// Records what was written. An empty line leaves the value out.
+    pub fn save_edits(&mut self, ticket_id: &str, tx: &mut Tx) {
+        for (key, edit) in std::mem::take(&mut self.editing)
+            .iter()
+            .zip(self.edits.clone())
+        {
+            let key = std::slice::from_ref(key);
+            match edit.text.trim() {
+                "" => self.decide(ticket_id, key, Decision::Rejected, None),
+                value => self.decide(ticket_id, key, Decision::Accepted, Some(value)),
+            }
         }
+        self.go_on(tx);
     }
 
     /// Finishes a photo and opens the next one.
@@ -380,6 +502,9 @@ impl State {
             Act::Skip => TicketState::Skipped,
             _ => return,
         };
+        if !self.has_been_seen(tx) {
+            return;
+        }
         self.act(ticket_id, act);
         if let Some(ticket) = self.any_ticket_mut(ticket_id) {
             ticket.state = state;
@@ -391,32 +516,115 @@ impl State {
         self.act(ticket_id, Act::Reopen);
     }
 
-    /// The answer on the screen: what the mapper chose so far, or the suggestion.
-    pub fn draft(&self, ticket: &Ticket) -> Draft {
-        match &self.draft {
-            Some(draft) if draft.ticket_id == ticket.id => draft.clone(),
-            _ => Draft::new(ticket),
+    /// What the mapper is doing with this ticket.
+    pub fn draft(&self, ticket_id: &str) -> Draft {
+        if self.draft.ticket_id == ticket_id {
+            self.draft.clone()
+        } else {
+            Draft::default()
         }
     }
 
-    pub fn change_draft(&mut self, ticket_id: &str, change: impl FnOnce(&mut Draft)) {
-        if let Some(mut draft) = self.any_ticket(ticket_id).map(|ticket| self.draft(ticket)) {
-            change(&mut draft);
-            self.draft = Some(draft);
+    fn draft_mut(&mut self, ticket_id: &str) -> &mut Draft {
+        if self.draft.ticket_id != ticket_id {
+            self.draft = Draft {
+                ticket_id: ticket_id.to_owned(),
+                ..Draft::default()
+            };
         }
+        &mut self.draft
     }
 
-    pub fn choose_place(&mut self, ticket_id: &str, object: ObjectId) {
-        self.change_draft(ticket_id, |draft| {
-            draft.choose(object);
-            draft.all_places = false;
-        });
+    pub fn open_list(&mut self, ticket_id: &str, list: List) {
+        if list == List::Places {
+            self.look_around(ticket_id);
+        }
         self.filter = TextEdit::default();
+        self.draft_mut(ticket_id).list = Some(list);
     }
 
-    pub fn forget_draft(&mut self) {
-        self.draft = None;
+    pub fn close_list(&mut self) {
         self.filter = TextEdit::default();
+        self.draft.list = None;
+    }
+
+    /// Marks a place on the map. It is not an answer yet.
+    pub fn mark_place(&mut self, ticket_id: &str, object: ObjectId) {
+        self.draft_mut(ticket_id).object = Some(object);
+    }
+
+    /// The photo shows this place.
+    pub fn choose_place(&mut self, ticket_id: &str, object: ObjectId, tx: &mut Tx) {
+        let Some(ticket) = self.any_ticket(ticket_id) else {
+            return;
+        };
+        let known = ticket.place.as_ref().and_then(|place| place.object);
+        if known == Some(object) {
+            self.draft = Draft::default();
+            return self.go_on(tx);
+        }
+        let suggested = ticket.suggestion.iter().flat_map(|all| &all.places);
+        let near = self.near.get(ticket_id).into_iter().flatten();
+        let place = suggested.chain(near).find(|place| place.object == object);
+        let name = place.map(place_name).unwrap_or_default();
+        self.draft_mut(ticket_id).new = false;
+        let answer = AnswerPlace {
+            expected_revision: 0,
+            answer: PlaceAnswer::Same,
+            object: Some(object),
+            location: None,
+            kind: None,
+        };
+        self.send_answer(ticket_id, answer, SentPlace::Place(name), tx);
+    }
+
+    /// The photo shows a place that is not on the map yet. Its position comes next.
+    pub fn say_new(&mut self, ticket_id: &str, tx: &mut Tx) {
+        let place = self.any_ticket(ticket_id).and_then(|t| t.place.as_ref());
+        if place.is_none_or(|place| place.answer != PlaceAnswer::New) {
+            self.draft_mut(ticket_id).new = true;
+            self.aim(ticket_id, Point::NewPlace);
+        }
+        self.go_on(tx);
+    }
+
+    /// Puts a new place in the middle of the map.
+    pub fn put_here(&mut self, ticket_id: &str, tx: &mut Tx) {
+        let is_new = self.draft(ticket_id).new;
+        let answer = AnswerPlace {
+            expected_revision: 0,
+            answer: PlaceAnswer::New,
+            object: None,
+            location: Some(self.map.centre),
+            kind: None,
+        };
+        let sent = if is_new {
+            SentPlace::Place(NEW_PLACE.into())
+        } else {
+            SentPlace::Detail
+        };
+        self.send_answer(ticket_id, answer, sent, tx);
+    }
+
+    /// The mapper chose what kind of business it is.
+    pub fn choose_kind(&mut self, ticket_id: &str, kind: &str, tx: &mut Tx) {
+        let place = self.any_ticket(ticket_id).and_then(|t| t.place.as_ref());
+        let Some(place) = place else { return };
+        let is_new = place.answer == PlaceAnswer::New;
+        let answer = AnswerPlace {
+            expected_revision: 0,
+            answer: place.answer,
+            object: place.object,
+            location: place.location.filter(|_| is_new),
+            kind: Some(kind.to_owned()),
+        };
+        self.send_answer(ticket_id, answer, SentPlace::Detail, tx);
+    }
+
+    fn send_answer(&mut self, ticket_id: &str, answer: AnswerPlace, sent: SentPlace, tx: &mut Tx) {
+        self.draft_mut(ticket_id).sent = Some(sent);
+        self.act(ticket_id, Act::Place(answer));
+        self.go_on(tx);
     }
 
     /// Asks for every place nearby, once.
@@ -426,37 +634,15 @@ impl State {
         }
     }
 
-    /// Sends the answer, or lets the mapper set the position of a new place first.
-    pub fn answer(&mut self, ticket_id: &str, tx: &mut Tx) {
-        let Some(ticket) = self.any_ticket(ticket_id) else {
-            return;
-        };
-        let draft = self.draft(ticket);
-        if draft.missing().is_some() || self.is_saving(ticket_id) {
-            return;
-        }
-        if draft.answer == Some(PlaceAnswer::New) {
-            self.open_map(ticket_id, Point::NewPlace, tx);
-        } else {
-            self.send_answer(ticket_id, &draft, None);
-        }
-    }
-
-    fn send_answer(&mut self, ticket_id: &str, draft: &Draft, location: Option<Location>) {
-        let Some(answer) = draft.answer else { return };
-        let place = AnswerPlace {
-            expected_revision: 0,
-            answer,
-            object: draft.object.filter(|_| answer != PlaceAnswer::New),
-            location,
-            kind: draft.kind.clone().filter(|_| draft.needs_kind()),
-        };
-        self.answering = Some(ticket_id.to_owned());
-        self.act(ticket_id, Act::Place(place));
-        self.look = Look::default();
-    }
-
     pub fn open_map(&mut self, ticket_id: &str, what: Point, tx: &mut Tx) {
+        self.draft_mut(ticket_id).object = None;
+        self.aim(ticket_id, what);
+        let ticket_id = ticket_id.to_owned();
+        NavigationStack::push(&mut self.pages, Page::Map { ticket_id, what }, tx);
+    }
+
+    /// Moves the map to where the mapper will need it.
+    fn aim(&mut self, ticket_id: &str, what: Point) {
         let Some(ticket) = self.any_ticket(ticket_id) else {
             return;
         };
@@ -477,8 +663,6 @@ impl State {
         };
         self.look_around(ticket_id);
         self.want_tiles();
-        let ticket_id = ticket_id.to_owned();
-        NavigationStack::push(&mut self.pages, Page::Map { ticket_id, what }, tx);
     }
 
     /// Where another photo of the same walk was taken.
@@ -532,19 +716,15 @@ impl State {
         });
     }
 
-    /// Uses the middle of the map.
+    /// Uses the middle of the map, or the place that was marked on it.
     pub fn use_position(&mut self, tx: &mut Tx) {
         let Page::Map { ticket_id, what } = self.pages.top().clone() else {
             return;
         };
-        let Some(ticket) = self.any_ticket(&ticket_id) else {
-            return;
-        };
+        self.back(tx);
         match what {
-            Point::NewPlace => {
-                let draft = self.draft(ticket);
-                self.send_answer(&ticket_id, &draft, Some(self.map.centre));
-            }
+            // This map is part of a step.
+            Point::NewPlace => {}
             Point::Photo => {
                 let location = SetLocation {
                     expected_revision: 0,
@@ -553,10 +733,12 @@ impl State {
                 self.near.remove(&ticket_id);
                 self.act(&ticket_id, Act::Locate(location));
             }
-            // Chosen by tapping it.
-            Point::Existing => {}
+            Point::Existing => {
+                if let Some(object) = self.draft(&ticket_id).object {
+                    self.choose_place(&ticket_id, object, tx);
+                }
+            }
         }
-        self.back(tx);
     }
 
     pub fn ticket(&self, walk_id: &str, ticket_id: &str) -> Option<&Ticket> {
@@ -615,9 +797,8 @@ impl State {
                 let id = ticket.id.clone();
                 self.acted(&id);
                 if !self.is_saving(&id) {
-                    if self.answering.take_if(|sent| *sent == id).is_some() {
-                        self.choosing = None;
-                        self.draft = None;
+                    if self.draft(&id).sent.is_some() {
+                        self.draft = Draft::default();
                     }
                     if let Some(known) = self.any_ticket_mut(&id) {
                         *known = ticket;
@@ -625,7 +806,9 @@ impl State {
                 }
             }
             News::NotSaved(ticket_id) => {
-                self.answering.take_if(|sent| *sent == ticket_id);
+                if self.draft.ticket_id == ticket_id {
+                    self.draft.sent = None;
+                }
                 self.acted(&ticket_id);
             }
             News::Sent(result) => {
@@ -717,7 +900,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme: tok::theme(dark),
         kit: Kit::neutral(dark),
         width: cx.window_size().0,
-        keyboard: cx.keyboard_inset(),
+        // Where it will end, so that the page moves once and not with every frame. While a photo is
+        // checked, the keyboard only counts for a line that is being written.
+        keyboard: match s.pages.top() {
+            Page::Photo { .. } if !s.is_writing() => 0.0,
+            _ => cx.keyboard_inset_target(),
+        },
     };
     let top = cx.safe_area()[0];
     NavigationStack::new("pages", &s.pages)
@@ -765,7 +953,12 @@ pub fn start() {
         s.images = Some(ImageCache::new(waker));
         if let Some((commands, handle)) = s.start.take() {
             let (files, cache) = folders();
-            let tell = Arc::new(move |news| handle.update(move |s, _| s.apply(news)));
+            let tell = Arc::new(move |news| {
+                handle.update(move |s, tx| {
+                    s.apply(news);
+                    s.follow(tx);
+                });
+            });
             let worker = Worker::new(server::ADDRESS, files, cache, tell);
             std::thread::spawn(move || worker.run(&commands));
         }
@@ -783,7 +976,7 @@ pub fn start() {
 mod tests {
     use osm_companion_api::Tags;
     use osm_companion_api::{
-        Action, Area, Cover, Fact, Owner, ReadingState, Suggestion, TicketPlace,
+        Action, Area, Change, Cover, Fact, Owner, ReadingState, Suggestion, TicketPlace,
     };
     use rune::{Env, Runtime};
 
@@ -883,7 +1076,10 @@ mod tests {
             s.poll(tx.clock() + 10.0);
         });
         rt.settle_all();
-        rt.frame(1.0 / 60.0);
+        // People look before they tap.
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     fn left_edge(rt: &Runtime<State>, key: &str) -> f32 {
@@ -1000,7 +1196,7 @@ mod tests {
     fn read(mut detail: WalkDetail) -> WalkDetail {
         for (n, ticket) in detail.tickets.iter_mut().enumerate() {
             let fact = |kind: &str, text: &str, y| Fact {
-                id: String::new(),
+                id: kind.into(),
                 photo_id: String::new(),
                 kind: kind.into(),
                 text: Some(text.into()),
@@ -1065,9 +1261,9 @@ mod tests {
         assert_eq!(*rt.state.pages.top(), page);
         let height = |rt: &Runtime<State>| rt.presented("viewer-photo").unwrap().0[3];
         let both = height(&rt);
-        tap(&mut rt, "item-1");
+        assert!(rt.find("done").is_some(), "there is nothing to decide");
+        tap(&mut rt, "tab-t2-contact-same");
         settle(&mut rt);
-        assert_eq!(rt.state.look, Look::Fact(1));
         assert!(
             height(&rt) > both * 1.5,
             "one fact is seen closer than both"
@@ -1077,9 +1273,10 @@ mod tests {
             rt.presented("viewer-frame").unwrap().0,
         );
         assert!(frame[1] >= viewer[1] && frame[1] + frame[3] <= viewer[1] + viewer[3]);
-        tap(&mut rt, "item-1");
+        tap(&mut rt, "accept");
         settle(&mut rt);
-        assert_eq!((rt.state.look, height(&rt)), (Look::Facts, both));
+        assert_eq!((rt.state.look, height(&rt)), (Look::Step, both));
+        assert!(rt.find("done").is_some());
 
         // Back leads to the walk first, and then home.
         tap(&mut rt, "photo-back");
@@ -1127,19 +1324,33 @@ mod tests {
             value: Some(value.into()),
             decision,
             source: "fact".into(),
-            fact_id: None,
+            fact_id: Some(key.into()),
             optional: false,
             issues: vec![],
+            old_hours: None,
+            new_hours: None,
         }
     }
 
-    /// A walk with a new phone number to decide, a place to choose, and a photo that is correct.
+    /// A walk with another name and a new phone number, a place to choose, and a photo that is
+    /// correct.
     fn checkable() -> WalkDetail {
         let mut detail = read(detail("a", 3));
-        detail.tickets[0].changes = vec![
-            change("phone", "+48 1", Decision::Pending),
-            change("website", "https://a.pl", Decision::Accepted),
-        ];
+        let name = Change {
+            old: Some("Shop 0".into()),
+            ..change("name", "Shop Zero", Decision::Pending)
+        };
+        let website = Change {
+            action: Action::Remove,
+            old: Some("https://old.pl".into()),
+            suggested: None,
+            value: None,
+            source: "place_answer".into(),
+            fact_id: None,
+            ..change("website", "", Decision::Pending)
+        };
+        detail.tickets[0].changes =
+            vec![name, change("phone", "+48 1", Decision::Pending), website];
         let place = |id: i64| Place {
             object: format!("node/{id}").parse().unwrap(),
             location: Location {
@@ -1152,6 +1363,7 @@ mod tests {
             ]),
             distance_m: 5.0,
             chance: Some(0.4),
+            same_hours: Some(id == 1),
         };
         detail.tickets[1].state = TicketState::NeedsChoice;
         detail.tickets[1].place = None;
@@ -1221,13 +1433,29 @@ mod tests {
             "the skipped photo is not behind this one"
         );
 
-        // Nothing happens while something is undecided.
-        tap(&mut rt, "done");
-        assert_eq!(on(&rt), "t0");
-        let items = crate::review::items(rt.state.any_ticket("t0").unwrap());
-        let phone = items.iter().position(|item| item.pending()).unwrap();
-        reach(&mut rt, &format!("accept-{phone}"));
+        // One fact after the other, always with the same button.
+        let at = |rt: &Runtime<State>| {
+            let ticket = rt.state.any_ticket("t0").unwrap();
+            rt.state.current_step(ticket).map(|step| step.id)
+        };
+        let button = rt.find("accept").unwrap();
+        for step in ["name", "contact", "old"] {
+            assert_eq!(at(&rt).as_deref(), Some(step));
+            assert_eq!(rt.find("accept"), Some(button));
+            assert!(rt.find("done").is_none());
+            tap(&mut rt, "accept");
+            // The second half of a double tap is not an answer to the next question.
+            let next = at(&rt);
+            for key in ["accept", "done"] {
+                if rt.find(key).is_some() {
+                    tap(&mut rt, key);
+                }
+            }
+            assert_eq!((on(&rt).as_str(), at(&rt)), ("t0", next));
+            settle(&mut rt);
+        }
         assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 0);
+        assert_eq!(rt.find("done"), Some(button));
         tap(&mut rt, "done");
         settle(&mut rt);
         assert_eq!(on(&rt), "t2");
@@ -1240,10 +1468,69 @@ mod tests {
         );
         assert!(rt.find("check").is_none());
         let sent = sent(&rt);
-        assert!(
-            matches!(&sent[..], [Act::Skip, Act::Decide(decide), Act::Done, Act::Done] if decide.key == "phone"),
-            "{sent:?}"
+        let keys: Vec<_> = sent
+            .iter()
+            .map(|act| match act {
+                Act::Decide(decide) => decide.key.as_str(),
+                Act::Done => "done",
+                Act::Skip => "skip",
+                _ => "?",
+            })
+            .collect();
+        assert_eq!(keys, ["skip", "name", "phone", "website", "done", "done"]);
+    }
+
+    #[test]
+    fn recorded_facts_can_be_opened_again() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        let step = |rt: &Runtime<State>| {
+            let ticket = rt.state.any_ticket("t0").unwrap();
+            rt.state.current_step(ticket).map(|step| step.id)
+        };
+        assert_eq!(step(&rt).as_deref(), Some("contact"));
+        tap(&mut rt, "tab-t0-name");
+        settle(&mut rt);
+        assert_eq!(step(&rt).as_deref(), Some("name"));
+        // The map's name is right after all, so its website is in no doubt.
+        tap(&mut rt, "reject");
+        settle(&mut rt);
+        assert_eq!(
+            step(&rt).as_deref(),
+            Some("contact"),
+            "it goes on where it was"
         );
+        tap(&mut rt, "reject");
+        settle(&mut rt);
+        assert_eq!(step(&rt), None);
+        assert!(rt.find("tab-t0-old").is_none() && rt.find("record-name").is_some());
+        tap(&mut rt, "record-name");
+        settle(&mut rt);
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        assert_eq!(
+            step(&rt).as_deref(),
+            Some("old"),
+            "now it is in doubt again"
+        );
+        let decided: Vec<_> = sent(&rt)
+            .into_iter()
+            .filter_map(|act| match act {
+                Act::Decide(decide) => Some((decide.key, decide.decision)),
+                _ => None,
+            })
+            .collect();
+        use Decision::{Accepted, Rejected};
+        let expected = [
+            ("name", Accepted),
+            ("name", Rejected),
+            ("phone", Rejected),
+            ("name", Accepted),
+        ];
+        assert_eq!(decided, expected.map(|(key, to)| (key.to_owned(), to)));
     }
 
     #[test]
@@ -1251,18 +1538,18 @@ mod tests {
         let mut rt = open_checkable();
         rt.update(|s, _| s.decide("t0", &["phone".into()], Decision::Rejected, None));
         tell(&mut rt, server(checkable()));
-        assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 0);
+        assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 2);
         // The server's answer to the decision itself is the truth.
         let mut saved = checkable().tickets.remove(0);
         saved.revision = 9;
         tell(&mut rt, News::Saved(saved));
         let ticket = rt.state.any_ticket("t0").unwrap();
-        assert_eq!((ticket.revision, ticket.pending()), (9, 1));
+        assert_eq!((ticket.revision, ticket.pending()), (9, 3));
         // And a refused one is replaced by the next answer.
         rt.update(|s, _| s.decide("t0", &["phone".into()], Decision::Rejected, None));
         tell(&mut rt, News::NotSaved("t0".into()));
         tell(&mut rt, server(checkable()));
-        assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 1);
+        assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 3);
     }
 
     #[test]
@@ -1270,50 +1557,94 @@ mod tests {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t0");
         settle(&mut rt);
-        let items = crate::review::items(rt.state.any_ticket("t0").unwrap());
-        let phone = items.iter().position(|item| item.pending()).unwrap();
-        reach(&mut rt, &format!("edit-{phone}"));
-        assert_eq!(rt.state.edit.text, "+48 1");
-        rt.update(|s, _| s.edit = TextEdit::new("+48 2"));
-        reach(&mut rt, "save-edit");
-        let changes = &rt.state.any_ticket("t0").unwrap().changes;
+        tap(&mut rt, "edit");
+        settle(&mut rt);
+        assert_eq!(rt.state.edits[0].text, "Shop Zero");
+        rt.update(|s, _| s.edits[0] = TextEdit::new(" Shop Nil "));
+        tap(&mut rt, "save-edit");
+        settle(&mut rt);
+        let ticket = rt.state.any_ticket("t0").unwrap();
         assert_eq!(
-            (changes[0].value.as_deref(), changes[0].decision),
-            (Some("+48 2"), Decision::Accepted)
+            (
+                ticket.changes[0].value.as_deref(),
+                ticket.changes[0].decision
+            ),
+            (Some("Shop Nil"), Decision::Accepted)
         );
-        assert!(rt.state.editing.is_none());
-        assert!(matches!(&sent(&rt)[..], [Act::Decide(d)] if d.value.as_deref() == Some("+48 2")));
+        let step = rt.state.current_step(ticket).unwrap();
+        assert_eq!(step.id, "contact", "that is an answer");
+        assert!(rt.state.editing.is_empty());
+
+        // Writing what the map says already changes nothing.
+        tap(&mut rt, "tab-t0-name");
+        settle(&mut rt);
+        tap(&mut rt, "edit");
+        settle(&mut rt);
+        rt.update(|s, _| s.edits[0] = TextEdit::new("Shop 0"));
+        tap(&mut rt, "save-edit");
+        settle(&mut rt);
+        let ticket = rt.state.any_ticket("t0").unwrap();
+        assert_eq!(ticket.changes[0].decision, Decision::Rejected);
+        assert_eq!(ticket.changes[2].decision, Decision::Rejected);
+        assert!(
+            matches!(&sent(&rt)[..], [Act::Decide(a), Act::Decide(_)] if a.value.as_deref() == Some("Shop Nil"))
+        );
+    }
+
+    /// The server's answer to what was sent about `t1`.
+    fn answer_with(rt: &mut Runtime<State>, change: impl FnOnce(&mut Ticket)) {
+        let mut saved = checkable().tickets.remove(2);
+        saved.id = "t1".into();
+        change(&mut saved);
+        tell(rt, News::Saved(saved));
+        settle(rt);
     }
 
     #[test]
-    fn the_place_is_chosen_and_then_reviewed() {
+    fn tapping_a_place_is_the_answer() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
+        assert!(rt.find("accept").is_none() && rt.find("done").is_none());
         reach(&mut rt, "place-node/2");
-        reach(&mut rt, "answer-renamed");
-        tap(&mut rt, "continue");
-        tap(&mut rt, "continue");
-        let sent = sent(&rt);
-        let [Act::Place(place)] = &sent[..] else {
-            panic!("{sent:?}")
+        let first = sent(&rt);
+        let [Act::Place(place)] = &first[..] else {
+            panic!("{first:?}")
         };
         assert_eq!(
             (place.answer, place.object.unwrap().id, &place.kind),
-            (PlaceAnswer::Renamed, 2, &None)
+            (PlaceAnswer::Same, 2, &None)
         );
-        let mut saved = checkable().tickets.remove(0);
-        saved.id = "t1".into();
-        tell(&mut rt, News::Saved(saved));
-        settle(&mut rt);
-        assert!(rt.find("done").is_some() && rt.find("continue").is_none());
+        assert!(rt.find("saving").is_some() && rt.find("place-node/2").is_none());
+        answer_with(&mut rt, |_| {});
+        assert!(rt.find("done").is_some());
 
-        // The mapper can still change their mind.
-        reach(&mut rt, "other-place");
-        assert!(rt.find("continue").is_some());
-        tap(&mut rt, "keep-place");
+        // The mapper can still change their mind, or stay with the answer.
+        tap(&mut rt, "tab-t1-place");
+        settle(&mut rt);
+        assert!(rt.find("place-new").is_some());
+        tap(&mut rt, "tab-t1-name");
+        settle(&mut rt);
+        tap(&mut rt, "accept");
         settle(&mut rt);
         assert!(rt.find("done").is_some());
+        assert!(sent(&rt).is_empty());
+    }
+
+    #[test]
+    fn a_place_further_away_is_found_by_name() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        reach(&mut rt, "all-places");
+        let suggestion = checkable().tickets[1].suggestion.clone().unwrap();
+        tell(&mut rt, News::Places("t1".into(), suggestion.places));
+        rt.update(|s, _| s.filter = TextEdit::new("place 2"));
+        settle(&mut rt);
+        assert!(rt.find("place-node/1").is_none());
+        reach(&mut rt, "place-node/2");
+        let sent = sent(&rt);
+        assert!(matches!(&sent[..], [Act::Place(place)] if place.object.unwrap().id == 2));
     }
 
     #[test]
@@ -1321,20 +1652,9 @@ mod tests {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
-        reach(&mut rt, "answer-new");
-        reach(&mut rt, "kind");
-        rt.update(|s, _| s.filter = TextEdit::new("bubble"));
-        reach(&mut rt, "kind-amenity=cafe");
-        tap(&mut rt, "continue");
-        settle(&mut rt);
-        assert!(matches!(
-            rt.state.pages.top(),
-            Page::Map {
-                what: Point::NewPlace,
-                ..
-            }
-        ));
-        assert!(rt.state.map_size.1 > 300.0, "{:?}", rt.state.map_size);
+        reach(&mut rt, "place-new");
+        assert!(sent(&rt).is_empty(), "it needs a position first");
+        assert!(rt.state.map_size.1 > 150.0, "{:?}", rt.state.map_size);
         let start = rt.state.map.centre;
         let (x, y) = rt.find("map").unwrap();
         rt.pointer_down(x, y);
@@ -1342,16 +1662,58 @@ mod tests {
         rt.pointer_up(x + 50.0, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.state.map.centre.lon < start.lon);
+        tap(&mut rt, "put-here");
+        settle(&mut rt);
+        let first = sent(&rt);
+        let [Act::Place(place)] = &first[..] else {
+            panic!("{first:?}")
+        };
+        assert_eq!((place.answer, place.object), (PlaceAnswer::New, None));
+        let location = place.location.unwrap();
+        assert!(location.lon < start.lon);
+
+        // Without a guess, the type is chosen from the list.
+        answer_with(&mut rt, |ticket| {
+            let place = ticket.place.as_mut().unwrap();
+            (place.answer, place.object) = (PlaceAnswer::New, None);
+            place.location = Some(location);
+            place.tags.clear();
+        });
+        rt.update(|s, _| s.filter = TextEdit::new("bubble"));
+        reach(&mut rt, "kind-amenity=cafe");
+        let second = sent(&rt);
+        let [Act::Place(place)] = &second[..] else {
+            panic!("{second:?}")
+        };
+        assert_eq!(place.kind.as_deref(), Some("amenity=cafe"));
+        assert_eq!(place.location, Some(location), "it stays where it was put");
+    }
+
+    #[test]
+    fn a_place_can_be_chosen_on_the_map() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        reach(&mut rt, "all-places");
+        let mut places = checkable().tickets[1].suggestion.clone().unwrap().places;
+        for place in &mut places {
+            place.location = Location { lat: 1.0, lon: 2.0 };
+        }
+        places.truncate(1);
+        tell(&mut rt, News::Places("t1".into(), places));
+        reach(&mut rt, "on-map");
+        tap(&mut rt, "use-position");
+        assert!(
+            matches!(rt.state.pages.top(), Page::Map { .. }),
+            "none is marked"
+        );
+        tap(&mut rt, "dot-node/1");
+        assert!(sent(&rt).is_empty(), "marking is not an answer");
         tap(&mut rt, "use-position");
         settle(&mut rt);
         assert!(matches!(rt.state.pages.top(), Page::Photo { .. }));
         let sent = sent(&rt);
-        let [Act::Place(place)] = &sent[..] else {
-            panic!("{sent:?}")
-        };
-        assert_eq!((place.answer, place.object), (PlaceAnswer::New, None));
-        assert_eq!(place.kind.as_deref(), Some("amenity=cafe"));
-        assert!(place.location.unwrap().lon < start.lon);
+        assert!(matches!(&sent[..], [Act::Place(place)] if place.object.unwrap().id == 1));
     }
 
     #[test]

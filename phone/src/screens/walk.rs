@@ -8,7 +8,7 @@ use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    HEADING, NAME, SMALL, back, button, first_time, messages, pill, quiet_button, soft, thumbnail,
+    HEADING, NAME, SMALL, back, button, first_time, messages, quiet_button, soft, thumbnail,
 };
 use crate::{
     app::{State, Ui, pick},
@@ -61,6 +61,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         list.child(grid)
     };
     let more = id.to_owned();
+    let can_send = matches!(left_and_ready(s, id), (1.., 1..));
     col()
         .w_full()
         .h_full()
@@ -100,6 +101,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                     row()
                         .w_full()
                         .gap(8.0)
+                        .equal_columns(if can_send { 2 } else { 1 })
                         .children(send_ready(s, ui, id))
                         .child(quiet_button(t, "add-more", "Add more photos").on_press(
                             move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone())),
@@ -220,10 +222,6 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
             .truncate(),
     );
     line = line.child(words);
-    let pending = ticket.pending();
-    if to_check(ticket) && pending > 0 {
-        line = line.child(pill(t, format!("{pending} to decide")));
-    }
     let id = ticket.id.clone();
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }

@@ -29,6 +29,18 @@ pub async fn supersede(db: &mut SqliteConnection, ticket_id: &str, now: i64) -> 
     Ok(())
 }
 
+/// Tickets in review whose edit was made by rules before this version.
+pub async fn outdated(db: &mut SqliteConnection, version: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT t.id FROM tickets t
+         JOIN edits e ON e.ticket_id = t.id AND e.status = 'open' AND e.rules_version < ?1
+         WHERE t.state = 'needs_review'",
+    )
+    .bind(version)
+    .fetch_all(db)
+    .await
+}
+
 /// Stores a ticket's new edit with its changes, in this order.
 pub async fn insert(
     db: &mut SqliteConnection,
@@ -133,6 +145,8 @@ async fn load(db: &mut SqliteConnection, column: &str, id: &str) -> sqlx::Result
                 fact_id: row.fact_id,
                 optional: row.optional,
                 issues: from_json(&row.issues_json)?,
+                old_hours: None,
+                new_hours: None,
             },
         })
     };

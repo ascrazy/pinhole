@@ -24,27 +24,37 @@ Reading comes before choosing the place, because the name, type and hours on the
 | --- | --- |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
 | Walk | Its photos sorted by result, filling up while photos are still being read. "Add more photos" and "Send to OSM" |
-| Choose the place | Shown only when the app is not sure. From a list, by searching, or on a map |
-| Review the facts | Photo, numbered facts, and a decision for each change. "Done" opens the next photo |
-| Map | Position of a new place, or of a photo without a location |
+| Photo | Checks one photo, one fact at a time. "Done" opens the next photo |
+| Map | To pick a place on it, or for the position of a photo without a location |
 | Send | Everything that will change, with the comment for other mappers |
 
 A walk is named by its day and time, and can be renamed. While the app works on a walk, its photos stay in the order they were taken, so nothing moves. Afterwards, they are sorted by result. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. While uploading, every photo already has its final place in the grid, with a mark on it until the server has it. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
 
-Changes start as accepted when the sign is clear. When the reading is uncertain, the mapper has to tap.
+## Checking a photo
 
-## Which place, and what happened to it
+Below the photo is a strip with one tab for each fact, and below that the open fact with all the room there is.
 
-The app suggests an answer. The mapper confirms anything except a clear match: the decision model gives it at least 90%, and the names agree as well. The second rule matters because the model called a renamed butcher "the same place" with 95%.
+- **Recorded by itself:** everything for which the sign and the map agree. If nothing differs, the photo needs one tap.
+- **One by one:** everything else. A fact is accepted, edited or rejected, its tab gets a tick and its value, and the next one opens. Nothing is accepted without a tap.
+- **Back:** tapping a tab opens it again.
+- **At the end:** everything recorded in one list, and the extras on the sign with a button to add them.
 
-| Answer | Effect |
-| --- | --- |
-| Same place | Update its details |
-| Same business, new name | Change the name, suggest keeping the old one as `old_name`, keep the other details |
-| A different business took over | Keep the OSM object, replace name and type, remove the old business's contact details and hours |
-| New place | Add it at a position the mapper sets |
+The main button stays in the same place through all steps. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
 
-A photo alone often cannot tell these apart, so the app also uses what OSM has nearby. One test photo shows a butcher missing from OSM by name, but a butcher in the same area has exactly the same hours and the same name in French.
+## Which place
+
+There is one question about the place: which one on the map is it, or is it not on the map yet? The app asks it unless the match is clear: the decision model gives it at least 90%, and the names agree as well. The second rule matters because the model called a renamed butcher "the same place" with 95%.
+
+The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more steps come up:
+
+- **Type**, if the sign shows another kind of business.
+- **Old details**: the phone number, website and so on that the map has and the sign does not show. They may belong to a business that has left. The mapper removes or keeps them together. Address, floor and wheelchair access are not among them.
+
+If the mapper keeps the map's name, both go away again. The old name is not stored as `old_name`.
+
+A new place also gets a position, set on the map, and a type.
+
+A name alone often does not find the place, so the app also uses what OSM has nearby. One test photo shows a butcher missing from OSM by name, but a butcher in the same area has exactly the same hours and the same name in French.
 
 ## Facts
 
@@ -61,7 +71,7 @@ Rules for every fact:
 - It says whose it is. Doors also show numbers for franchise sales, security companies and data-protection contacts. Those are never suggested as the business's own.
 - A dated notice, such as holiday hours, is not a regular fact.
 - If the app does not know how to map a fact, it stays a note.
-- A fact missing from the photo is never a reason to remove something, except after "a different business took over".
+- A fact missing from the photo is a reason to doubt what the map says only if the name has changed too.
 
 **Still correct** is a useful result. A photo with only a name proves that the place exists. Confirming records the date in `check_date`, and in `check_date:opening_hours` if the photo shows the hours.
 
@@ -87,7 +97,7 @@ The [data model draft](data-model.md) works these out.
 
 - Read the photo before choosing the place, not after.
 - Store facts with their kind, owner and position in the photo, instead of a fixed list of fields.
-- Allow edits that remove tags, add a place, or mark one as closed.
+- Allow edits that remove tags or add a place.
 - Record check dates.
 - Support trading Sundays in the hours format.
 - Group photos into walks, and send a walk together.

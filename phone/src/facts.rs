@@ -66,7 +66,7 @@ pub fn rows(facts: &[Fact]) -> Rows {
             .find(|(kind, _)| *kind == fact.kind)
             .map_or("Other", |(_, label)| label);
         let value = match (&fact.hours, &fact.text) {
-            (Some(hours), _) => Value::Hours(hours.iter().map(line).collect()),
+            (Some(rules), _) => Value::Hours(hours(rules)),
             (None, Some(text)) => Value::Text(text.clone()),
             (None, None) => continue,
         };
@@ -115,6 +115,11 @@ pub fn name(facts: &[Fact]) -> Option<&str> {
         .as_deref()
 }
 
+/// Days and times, line by line.
+pub fn hours(rules: &[HoursRule]) -> Vec<(String, String)> {
+    rules.iter().map(line).collect()
+}
+
 /// Like "Mon–Fri" and "9:00–20:00".
 fn line(rule: &HoursRule) -> (String, String) {
     let time = |time: &str| time.strip_prefix('0').unwrap_or(time).to_owned();
@@ -145,7 +150,8 @@ const fn day(day: Day) -> &'static str {
     }
 }
 
-fn days(all: &[Day]) -> String {
+/// Like "Mon–Fri" or "Sat, Sun".
+pub fn days(all: &[Day]) -> String {
     const WEEK: [Day; 7] = [
         Day::Mo,
         Day::Tu,
@@ -155,6 +161,9 @@ fn days(all: &[Day]) -> String {
         Day::Sa,
         Day::Su,
     ];
+    if all == WEEK {
+        return "Every day".into();
+    }
     let index = |day: &Day| WEEK.iter().position(|d| d == day);
     let mut runs: Vec<(Day, Day)> = Vec::new();
     for next in all {

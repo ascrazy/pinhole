@@ -268,8 +268,9 @@ pub fn verdict(found: &Match, facts: &[Fact], best: Option<&Tags>) -> Verdict {
         };
     };
     match names_agree(facts, tags) {
+        // It may have a new name, or another business may be there now.
         Some(false) => Verdict {
-            answer: PlaceAnswer::Renamed,
+            answer: PlaceAnswer::Same,
             settled: false,
         },
         agree => Verdict {
@@ -388,7 +389,7 @@ mod tests {
             answer,
             settled: false,
         };
-        use PlaceAnswer::{New, Renamed, Same};
+        use PlaceAnswer::{New, Same};
         assert_eq!(
             verdict(&found(0.95, false), &sign, Some(&same)),
             settled(Same)
@@ -401,7 +402,7 @@ mod tests {
         let other = tags(&[("name", "Tea House"), ("phone", "+48 799 111 997")]);
         assert_eq!(
             verdict(&found(0.99, false), &sign, Some(&other)),
-            asks(Renamed)
+            asks(Same)
         );
         // Without a name on the map, the phone number has to agree.
         let nameless = tags(&[("shop", "tea")]);

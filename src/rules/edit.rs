@@ -13,7 +13,7 @@ use super::{
 };
 
 /// Change the number when the same input gives another result.
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 pub type Tags = BTreeMap<String, String>;
 
@@ -22,7 +22,7 @@ pub struct Input<'a> {
     /// The place's current tags. Empty for a new place.
     pub tags: &'a Tags,
     pub facts: &'a [Fact],
-    /// What a new business is, such as `shop=massage`.
+    /// What the sign says it is, such as `shop=massage`.
     pub kind: Option<&'a str>,
     /// The day the photo was taken.
     pub day: Option<NaiveDate>,
@@ -63,16 +63,22 @@ pub struct NewChange {
 struct Builder<'a> {
     input: Input<'a>,
     changes: Vec<NewChange>,
+    /// Whether the sign has another name than the map. Then the map's details may belong to a
+    /// business that has left.
+    other_name: bool,
+    other_kind: bool,
+    /// Keys for which the sign and the map agree.
+    confirmed: Vec<&'static str>,
 }
 
 pub fn changes(input: Input) -> Vec<NewChange> {
     let mut builder = Builder {
         input,
         changes: Vec::new(),
+        other_name: false,
+        other_kind: false,
+        confirmed: Vec::new(),
     };
-    if builder.input.answer == PlaceAnswer::TakenOver {
-        builder.forget_old_business();
-    }
     builder.name();
     builder.kind();
     let hours_seen = builder.hours();
@@ -80,6 +86,7 @@ pub fn changes(input: Input) -> Vec<NewChange> {
     builder.website();
     builder.email();
     builder.extras();
+    builder.question_old_details();
     builder.check_dates(hours_seen);
     builder.changes
 }
@@ -138,15 +145,7 @@ fn is_detail(key: &str) -> bool {
 }
 
 impl Builder<'_> {
-    fn is_other_business(&self) -> bool {
-        matches!(self.input.answer, PlaceAnswer::New | PlaceAnswer::TakenOver)
-    }
-
-    /// The tag's value, unless it belongs to a business that has left.
     fn current(&self, key: &str) -> Option<&str> {
-        if self.input.answer == PlaceAnswer::TakenOver && is_detail(key) {
-            return None;
-        }
         self.input.tags.get(key).map(String::as_str)
     }
 
@@ -173,7 +172,7 @@ impl Builder<'_> {
         self.changes.push(change);
     }
 
-    /// Suggests a value from a fact.
+    /// Suggests a value from a fact. The mapper decides about each.
     fn suggest(
         &mut self,
         key: &str,
@@ -194,11 +193,7 @@ impl Builder<'_> {
             optional: false,
             old: self.input.tags.get(key).cloned(),
             new: Some(value),
-            decision: if issues.is_empty() {
-                Decision::Accepted
-            } else {
-                Decision::Pending
-            },
+            decision: Decision::Pending,
             issues,
         });
     }
@@ -212,10 +207,10 @@ impl Builder<'_> {
             optional: false,
             old: self.input.tags.get(key).cloned(),
             new: Some(value.into()),
-            decision: if issues.is_empty() {
-                Decision::Accepted
-            } else {
-                Decision::Pending
+            // Only the date is no question.
+            decision: match source {
+                Source::CheckDate => Decision::Accepted,
+                Source::Fact | Source::PlaceAnswer => Decision::Pending,
             },
             issues,
         });
@@ -233,22 +228,52 @@ impl Builder<'_> {
             optional: false,
             old: Some(old),
             new: None,
-            decision: Decision::Accepted,
+            decision: Decision::Pending,
             issues: Vec::new(),
         });
     }
 
-    fn forget_old_business(&mut self) {
-        let details: Vec<_> = self
-            .input
-            .tags
-            .keys()
-            .filter(|key| is_detail(key))
-            .cloned()
-            .collect();
-        for key in details {
+    /// If the sign has another name, asks about every detail that it does not show. A phone number
+    /// may belong to the business that was there before. If the kind of business stays, so do
+    /// details about it.
+    fn question_old_details(&mut self) {
+        const ABOUT_KIND: [&str; 7] = [
+            "beauty",
+            "clothes",
+            "cuisine",
+            "massage",
+            "second_hand",
+            "service",
+            "speciality",
+        ];
+        if !self.other_name {
+            return;
+        }
+        let first = |key: &str| key.split(':').next().unwrap_or_default().to_owned();
+        let asks = |key: &&String| {
+            is_detail(key)
+                && *key != "check_date"
+                && !kinds::KEYS.contains(&key.as_str())
+                && (self.other_kind || !ABOUT_KIND.contains(&first(key).as_str()))
+                && !self.confirmed.contains(&key.as_str())
+                && !self.changes.iter().any(|change| change.key == **key)
+        };
+        let mut keys: Vec<_> = self.input.tags.keys().filter(asks).cloned().collect();
+        // The date of the hours goes with them.
+        if !keys.iter().any(|key| key == "opening_hours") {
+            keys.retain(|key| key != "check_date:opening_hours");
+        }
+        for key in keys {
             self.remove(&key);
         }
+    }
+
+    /// Whether the place is also known by this name.
+    fn is_known_as(&self, name: &str) -> bool {
+        ["alt_name", "short_name", "official_name", "brand"]
+            .iter()
+            .filter_map(|key| self.current(key))
+            .any(|known| text::likeness(name, known) != Likeness::Different)
     }
 
     fn name(&mut self) {
@@ -260,34 +285,27 @@ impl Builder<'_> {
         if toned_down {
             issues.push("from_capitals");
         }
-        let old = self.input.tags.get("name").cloned();
-        match (self.input.answer, old) {
-            (PlaceAnswer::Same, Some(old)) => match text::likeness(&sign, &old) {
-                Likeness::Same | Likeness::Part => {}
-                Likeness::Spelling => {
-                    issues.push("spelling");
-                    self.suggest("name", name, (id, certain), issues);
-                }
-                Likeness::Different => {
-                    self.extra("name", &name, id);
-                }
-            },
-            (PlaceAnswer::Renamed, Some(old)) => {
-                self.suggest("name", name, (id, certain), issues);
-                if !self.input.tags.contains_key("old_name") {
-                    self.set("old_name", &old, Source::PlaceAnswer, Vec::new());
-                }
-            }
-            _ => self.suggest("name", name, (id, certain), issues),
+        match self.current("name").map(|old| text::likeness(&sign, old)) {
+            Some(Likeness::Same | Likeness::Part) => return,
+            Some(Likeness::Spelling) => issues.push("spelling"),
+            Some(Likeness::Different) if self.is_known_as(&sign) => return,
+            Some(Likeness::Different) => self.other_name = true,
+            None => {}
         }
+        self.suggest("name", name, (id, certain), issues);
     }
 
+    /// What the business is: for a new place, and for one that also has another name.
     fn kind(&mut self) {
-        if !self.is_other_business() {
-            return;
-        }
         let Some(kind) = self.input.kind else { return };
         let tags: Vec<_> = kinds::tags(kind).collect();
+        if self.input.answer == PlaceAnswer::Same {
+            let wanted = tags.first().map(|(key, value)| kinds::label(key, value));
+            if !self.other_name || kinds::place_label(self.input.tags) == wanted {
+                return;
+            }
+            self.other_kind = true;
+        }
         for key in kinds::KEYS {
             if !tags.iter().any(|(known, _)| *known == key) {
                 self.remove(key);
@@ -309,7 +327,7 @@ impl Builder<'_> {
         };
         match hours::compare(&rules, self.current("opening_hours")) {
             None => return false,
-            Some(Comparison::Same) => {}
+            Some(Comparison::Same) => self.confirmed.push("opening_hours"),
             Some(Comparison::Different(value)) => {
                 self.suggest("opening_hours", value, (id, certain), Vec::new());
             }
@@ -323,6 +341,16 @@ impl Builder<'_> {
             }
         }
         true
+    }
+
+    /// Remembers the keys whose value fits the sign, and returns whether there are any.
+    fn confirm(&mut self, keys: &[&'static str], fits: impl Fn(&str) -> bool) -> bool {
+        let fitting = keys
+            .iter()
+            .filter(|key| self.current(key).is_some_and(&fits));
+        let fitting: Vec<_> = fitting.copied().collect();
+        self.confirmed.extend(&fitting);
+        !fitting.is_empty()
     }
 
     /// The key a place already uses for this, or the usual one.
@@ -345,10 +373,7 @@ impl Builder<'_> {
             return;
         };
         let keys = ["phone", "contact:phone", "mobile", "contact:mobile"];
-        if keys.iter().any(|key| {
-            self.current(key)
-                .is_some_and(|tag| text::has_phone(tag, &number))
-        }) {
+        if self.confirm(&keys, |tag| text::has_phone(tag, &number)) {
             return;
         }
         let key = self.key("phone", &keys[1..2]);
@@ -368,10 +393,7 @@ impl Builder<'_> {
             return;
         };
         let keys = ["website", "contact:website", "url"];
-        if keys.iter().any(|key| {
-            self.current(key)
-                .is_some_and(|tag| text::same_website(tag, &address))
-        }) {
+        if self.confirm(&keys, |tag| text::same_website(tag, &address)) {
             return;
         }
         let key = self.key("website", &keys[1..]);
@@ -393,11 +415,13 @@ impl Builder<'_> {
                 && text::website(host).is_some()
                 && !address.contains(char::is_whitespace)
         });
-        let known = ["email", "contact:email"]
-            .iter()
-            .any(|key| self.current(key).is_some());
-        if usable && !known {
-            self.suggest("email", address, (id, certain), Vec::new());
+        let keys = ["email", "contact:email"];
+        if !usable || self.confirm(&keys, |tag| tag.trim().to_lowercase() == address) {
+            return;
+        }
+        let key = self.key("email", &keys[1..]);
+        if self.current(key).is_none() || self.other_name {
+            self.suggest(key, address, (id, certain), Vec::new());
         }
     }
 
@@ -432,7 +456,7 @@ impl Builder<'_> {
             let not = words
                 .split(|c: char| !c.is_alphanumeric())
                 .any(|word| matches!(word, "no" | "not" | "without"));
-            let tags: Vec<(&str, &str)> = match fact.kind.as_str() {
+            let tags: Vec<(&'static str, &str)> = match fact.kind.as_str() {
                 "wifi" => vec![("internet_access", if not { "no" } else { "wlan" })],
                 "dogs" => vec![("dog", if not { "no" } else { "yes" })],
                 "appointment" => vec![("reservation", if not { "no" } else { "required" })],
@@ -443,19 +467,15 @@ impl Builder<'_> {
                 _ => Vec::new(),
             };
             for (key, value) in tags {
-                if self.current(key).is_some() {
-                    continue;
-                }
-                if self.input.tags.contains_key(key) {
-                    // It replaces what the old business had, which goes in any case.
-                    self.suggest(
-                        key,
-                        value.into(),
-                        (fact.id.clone(), fact.certain),
-                        Vec::new(),
-                    );
-                } else {
-                    self.extra(key, value, fact.id.clone());
+                match self.current(key) {
+                    None => self.extra(key, value, fact.id.clone()),
+                    Some(known) if known == value => self.confirmed.push(key),
+                    // What the map says may be about a business that has left.
+                    Some(_) if self.other_name => {
+                        let fact = (fact.id.clone(), fact.certain);
+                        self.suggest(key, value.into(), fact, Vec::new());
+                    }
+                    Some(_) => {}
                 }
             }
         }
@@ -595,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn sure_facts_are_accepted_and_others_wait_for_the_mapper() {
+    fn every_change_waits_for_the_mapper() {
         let tags = tags(&[
             ("name", "Bubella"),
             ("opening_hours", "Mo-Fr 09:00-17:00"),
@@ -618,7 +638,7 @@ mod tests {
                 ("check_date", Some("2026-12-24"), Accepted),
                 ("check_date:opening_hours", Some("2026-12-24"), Accepted),
                 ("name", Some("Bubbella"), Pending),
-                ("opening_hours", Some("Mo-Fr 10:00-20:00"), Accepted),
+                ("opening_hours", Some("Mo-Fr 10:00-20:00"), Pending),
                 ("phone", Some("+48 799 111 997"), Pending),
                 ("website", Some("https://bubbella.pl"), Pending),
             ]
@@ -661,40 +681,47 @@ mod tests {
     }
 
     #[test]
-    fn a_new_name_keeps_the_old_one_and_the_other_details() {
+    fn another_name_questions_what_the_sign_does_not_show() {
         let tags = tags(&[
             ("name", "Boucherie de Varsovie"),
             ("shop", "butcher"),
             ("phone", "+48 224 903 960"),
             ("website", "https://boucherie.pl"),
             ("opening_hours", "Mo-Fr 10:30-19:30"),
+            ("service", "meat"),
+            ("addr:street", "Przasnyska"),
         ]);
         let facts = [
             fact("name", "Buczeria Warszawska"),
             weekdays("10:30", "19:30"),
         ];
+        let same_kind = build(PlaceAnswer::Same, &tags, &facts, Some("shop=butcher"));
         assert_eq!(
-            short(&build(PlaceAnswer::Renamed, &tags, &facts, None)),
+            short(&same_kind),
             [
                 ("check_date", Some("2026-12-24"), Accepted),
                 ("check_date:opening_hours", Some("2026-12-24"), Accepted),
-                ("name", Some("Buczeria Warszawska"), Accepted),
-                ("old_name", Some("Boucherie de Varsovie"), Accepted),
+                ("name", Some("Buczeria Warszawska"), Pending),
+                ("phone", None, Pending),
+                ("website", None, Pending),
             ]
         );
+        // Without hours on the sign, the old ones are a question too.
+        let nothing_else = build(PlaceAnswer::Same, &tags, &facts[..1], None);
+        assert!(short(&nothing_else).contains(&("opening_hours", None, Pending)));
     }
 
     #[test]
-    fn another_business_replaces_every_detail_of_the_old_one() {
+    fn another_kind_of_business_replaces_every_detail() {
         let tags = tags(&[
             ("name", "Modus Tao"),
             ("shop", "massage"),
+            ("massage", "thai"),
             ("phone", "+48 224 903 960"),
             ("contact:instagram", "tao"),
             ("internet_access", "wlan"),
             ("payment:cash", "yes"),
             ("opening_hours", "Mo-Fr 09:00-17:00"),
-            ("check_date", "2027-01-01"),
             ("addr:street", "Przasnyska"),
             ("wheelchair", "yes"),
             ("level", "0"),
@@ -704,20 +731,21 @@ mod tests {
             weekdays("09:00", "17:00"),
             fact("website", "thaim.pl"),
         ];
-        let changes = build(PlaceAnswer::TakenOver, &tags, &facts, Some("amenity=cafe"));
+        let changes = build(PlaceAnswer::Same, &tags, &facts, Some("amenity=cafe"));
         assert_eq!(
             short(&changes),
             [
                 ("amenity", Some("cafe"), Pending),
                 ("check_date", Some("2026-12-24"), Accepted),
                 ("check_date:opening_hours", Some("2026-12-24"), Accepted),
-                ("contact:instagram", None, Accepted),
-                ("internet_access", None, Accepted),
-                ("name", Some("Thaim"), Accepted),
-                ("payment:cash", None, Accepted),
-                ("phone", None, Accepted),
-                ("shop", None, Accepted),
-                ("website", Some("https://thaim.pl"), Accepted),
+                ("contact:instagram", None, Pending),
+                ("internet_access", None, Pending),
+                ("massage", None, Pending),
+                ("name", Some("Thaim"), Pending),
+                ("payment:cash", None, Pending),
+                ("phone", None, Pending),
+                ("shop", None, Pending),
+                ("website", Some("https://thaim.pl"), Pending),
             ]
         );
         // The hours happen to be the same, so nothing would be sent for them.
@@ -725,18 +753,38 @@ mod tests {
     }
 
     #[test]
-    fn extras_of_the_old_business_do_not_survive() {
+    fn a_name_that_the_map_also_knows_changes_nothing() {
+        let tags = tags(&[
+            ("name", "Sklep u Ani"),
+            ("brand", "Żabka"),
+            ("shop", "convenience"),
+            ("phone", "+48 1"),
+        ]);
+        let changes = build(
+            PlaceAnswer::Same,
+            &tags,
+            &[fact("name", "ŻABKA")],
+            Some("shop=bakery"),
+        );
+        assert_eq!(
+            short(&changes),
+            [("check_date", Some("2026-12-24"), Accepted)]
+        );
+    }
+
+    #[test]
+    fn extras_under_another_name_are_compared() {
         let tags = tags(&[("name", "A"), ("internet_access", "no"), ("dog", "yes")]);
         let facts = [
             fact("name", "B"),
             fact("wifi", "available"),
             fact("dogs", "yes"),
         ];
-        let changes = build(PlaceAnswer::TakenOver, &tags, &facts, None);
+        let changes = build(PlaceAnswer::Same, &tags, &facts, None);
         let of = |key: &str| changes.iter().find(|c| c.key == key);
         let wifi = of("internet_access").unwrap();
         assert_eq!((wifi.new.as_deref(), wifi.optional), (Some("wlan"), false));
-        assert!(of("dog").is_none(), "the new business says the same");
+        assert!(of("dog").is_none(), "the sign says the same");
     }
 
     #[test]
@@ -759,10 +807,10 @@ mod tests {
                 ("beauty", Some("nails"), Pending),
                 ("check_date", Some("2026-12-24"), Accepted),
                 ("check_date:opening_hours", Some("2026-12-24"), Accepted),
-                ("email", Some("hi@razor.pl"), Accepted),
+                ("email", Some("hi@razor.pl"), Pending),
                 ("name", Some("Razor Artist"), Pending),
-                ("opening_hours", Some("Mo-Fr 09:00-22:00"), Accepted),
-                ("phone", Some("+48 736 811 808"), Accepted),
+                ("opening_hours", Some("Mo-Fr 09:00-22:00"), Pending),
+                ("phone", Some("+48 736 811 808"), Pending),
                 ("shop", Some("beauty"), Pending),
             ]
         );

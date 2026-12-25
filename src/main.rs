@@ -11,6 +11,7 @@ use osm_companion::{
     places::{matcher::Matcher, overpass::Overpass},
     queue::{self, Queue, Work},
     reader::Reader,
+    review,
     store::{Store, backup, database_path, jobs},
     vision::Vision,
 };
@@ -107,6 +108,10 @@ async fn main() -> anyhow::Result<ExitCode> {
 
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
+    let refreshed = review::refresh(&store, app::now()).await?;
+    if refreshed > 0 {
+        tracing::info!(refreshed, "suggestions of older rules were made again");
+    }
     let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
     let mut work = start_work(&store, &context, config).await?;
     if config.allowed_clients.is_empty() {

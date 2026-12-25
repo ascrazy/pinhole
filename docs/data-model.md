@@ -19,10 +19,10 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 | No walks | `walks`, and every ticket belongs to one | Home screen, sending together |
 | `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
 | One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
-| A place is only chosen | Place answer: `same`, `renamed`, `taken_over` or `new` | Decides which old details stay |
+| A place is only chosen | Place answer: `same` or `new` | New places |
 | `proposals` always change an existing object | `edits`, which can also add a place | New places |
-| Changes can only set a tag | Changes can `set` or `remove` | Another business took over |
-| Name-mismatch check blocks approval | Removed; the place answer covers it | One question instead of two |
+| Changes can only set a tag | Changes can `set` or `remove` | Details of a business that has left |
+| Name-mismatch check blocks approval | Another name is a change that the mapper decides about | One question instead of two |
 | Five steps of waiting in the ticket state | One `working` state | The screens only show "still reading" |
 
 Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
@@ -162,16 +162,17 @@ CREATE TABLE changes (
 ) STRICT;
 ```
 
-`candidates` also gets `reasons_json`, such as `["same_hours","same_type"]`, which the "choose the place" screen shows. `searches` gets `suggested_answer`.
+`candidates` also gets `reasons_json`, which is not used yet. Whether a place has the hours on the sign is worked out when it is shown. `searches` gets `suggested_answer`.
 
 ## Rules
 
-- **Decisions:** a change from a clear fact starts as `accepted` by the app. One from an unsure fact starts as `pending`, and an extra as `rejected`. "Done" is refused while anything is pending, and freezes the edit as an approval.
+- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Done" is refused while anything is pending, and freezes the edit as an approval.
 - **Facts become changes only if** the owner is `business`, the fact is not temporary, and Rust has a rule for its kind. Everything else is shown as "not used".
 - **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
-- **Another business took over:** contact details, hours, brand and check dates of the old one become `remove` changes, unless the photo gives a new value. Address and position stay.
-- **Closed or gone** is not supported for now: a photo of a door sign rarely shows it. The database would still accept `gone`, but the app never writes it.
+- **Another name:** contact details, hours, brand and the like that the photo does not show become `remove` changes with the source `place_answer`, and so does the old type if the sign shows another one. If the name is rejected, they are rejected too, and wait again once it is accepted. Address and position stay.
+- **Closed places** are not supported for now: a photo of a door sign rarely shows that. The columns for the place answer still accept `renamed`, `taken_over` and `gone` from earlier versions, but nothing writes them.
+- **New rules:** when the service starts, open edits of older rules are made again. Decisions of the mapper stay where the suggestion is still the same.
 - **Changing the place answer** builds a new edit from the same facts.
 
 ## Phone and offline use

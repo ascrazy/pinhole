@@ -20,10 +20,13 @@ use osm_companion::{
     gateway::Gateway,
     places::{matcher::Matcher, overpass::Overpass},
     queue::Queue,
+    review,
     store::{Store, jobs, tickets},
     vision,
 };
-use osm_companion_api::{Decision, Outcome, PlaceAnswer, Ticket, TicketState, WalkDetail};
+use osm_companion_api::{
+    Decision, HoursRule, Outcome, PlaceAnswer, Ticket, TicketState, WalkDetail,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::sleep};
@@ -271,13 +274,25 @@ async fn a_clear_match_goes_straight_to_review() {
             ("check_date", Some("2026-12-20"), Accepted),
             ("check_date:opening_hours", Some("2026-12-20"), Accepted),
             ("internet_access", Some("wlan"), Rejected),
-            ("opening_hours", Some("Mo-Fr 10:00-17:00"), Accepted),
+            ("opening_hours", Some("Mo-Fr 10:00-17:00"), Pending),
             ("phone", Some("+48 22 668 60 06"), Pending),
         ]
     );
+    let hours = ticket
+        .changes
+        .iter()
+        .find(|c| c.key == "opening_hours")
+        .unwrap();
+    let opens = |rules: &Option<Vec<HoursRule>>| {
+        let rules = rules.as_ref().unwrap();
+        (rules[0].days.len(), rules[0].intervals[0].open.clone())
+    };
+    assert_eq!(opens(&hours.old_hours), (5, "09:00".into()));
+    assert_eq!(opens(&hours.new_hours), (5, "10:00".into()));
     let suggestion = ticket.suggestion.unwrap();
     assert_eq!(suggestion.places.len(), 1, "a bench is no business");
     assert_eq!(suggestion.places[0].chance, Some(0.97));
+    assert_eq!(suggestion.places[0].same_hours, Some(false));
 
     // What the model was asked: the sign and the place, but not where the photo was taken.
     let question = service.world.questions.lock().unwrap()[0].to_string();
@@ -314,6 +329,8 @@ async fn the_mapper_decides_and_the_result_is_frozen() {
     assert_eq!((status, &problem["code"]), (409, &json!("undecided")));
     let wrong = json!({ "key": "opening_hours", "decision": "accepted", "value": "at noon" });
     assert_eq!(service.try_act(&id, "decision", wrong).await.0, 422);
+    let own_kind = json!({ "key": "shop", "decision": "accepted" });
+    assert_eq!(service.try_act(&id, "decision", own_kind).await.0, 422);
     let own =
         json!({ "key": "opening_hours", "decision": "accepted", "value": "Mo-Fr 10:00-18:00" });
     service.act(&id, "decision", own).await;
@@ -422,13 +439,14 @@ async fn a_doubtful_match_waits_for_the_mapper() {
     // Changing one's mind starts over, but keeps decisions that still fit.
     let phone = json!({ "key": "phone", "decision": "accepted" });
     service.act(&id, "decision", phone).await;
-    let taken = json!({ "answer": "taken_over", "object": "node/2", "kind": "amenity=cafe" });
-    let ticket = service.act(&id, "place", taken).await;
+    let other = json!({ "answer": "same", "object": "node/2", "kind": "amenity=cafe" });
+    let ticket = service.act(&id, "place", other).await;
     let changes = values(&ticket);
     for expected in [
-        ("amenity", Some("cafe"), Pending),
+        // The mapper chose the kind, so that is no question.
+        ("amenity", Some("cafe"), Accepted),
         ("shop", None, Accepted),
-        ("name", Some("Thaim"), Accepted),
+        ("name", Some("Thaim"), Pending),
         ("phone", Some("+48 22 668 60 06"), Accepted),
     ] {
         assert!(changes.contains(&expected), "{expected:?} in {changes:?}");
@@ -440,20 +458,68 @@ async fn a_doubtful_match_waits_for_the_mapper() {
 
 #[tokio::test]
 async fn another_name_is_never_settled_by_the_app() {
-    let shop = json!({ "shop": "massage", "name": "Boucherie de Varsovie" });
+    let shop = json!({
+        "shop": "butcher", "name": "Boucherie de Varsovie", "website": "https://boucherie.pl" });
     let places = [place(1, 0.001, shop)];
     let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
     let id = service.add(1, &sign("Buczeria", "10:00")).await;
     let ticket = service.found(&id).await;
     assert_eq!(ticket.outcome(), Outcome::NeedsChoice);
-    assert_eq!(
-        ticket.suggestion.unwrap().answer,
-        Some(PlaceAnswer::Renamed)
-    );
-    let renamed = json!({ "answer": "renamed", "object": "node/1" });
-    let ticket = service.act(&id, "place", renamed).await;
-    let changes = values(&ticket);
-    assert!(changes.contains(&("old_name", Some("Boucherie de Varsovie"), Accepted)));
+    assert_eq!(ticket.suggestion.unwrap().answer, Some(PlaceAnswer::Same));
+    let same = json!({ "answer": "same", "object": "node/1" });
+    let ticket = service.act(&id, "place", same).await;
+    let of_name = |ticket: &Ticket| -> Vec<_> {
+        let all = values(ticket).into_iter();
+        let all = all.filter(|(key, ..)| ["name", "shop", "website"].contains(key));
+        all.map(|(key, _, decision)| (key.to_owned(), decision))
+            .collect()
+    };
+    let each = |name, others| {
+        [("name", name), ("shop", others), ("website", others)]
+            .map(|(key, decision)| (key.to_owned(), decision))
+    };
+    assert_eq!(of_name(&ticket), each(Pending, Pending));
+
+    // Without the new name, there is no reason to doubt the rest.
+    let name = |decision: &str| json!({ "key": "name", "decision": decision });
+    let ticket = service.act(&id, "decision", name("rejected")).await;
+    assert_eq!(of_name(&ticket), each(Rejected, Rejected));
+    let ticket = service.act(&id, "decision", name("accepted")).await;
+    assert_eq!(of_name(&ticket), each(Accepted, Pending));
+    // Saying it again takes nothing back.
+    let keep = json!({ "key": "website", "decision": "rejected" });
+    service.act(&id, "decision", keep).await;
+    let ticket = service.act(&id, "decision", name("accepted")).await;
+    let website = ("website".to_owned(), Rejected);
+    assert!(of_name(&ticket).contains(&website));
+}
+
+#[tokio::test]
+async fn edits_of_older_rules_are_made_again() {
+    let shop = json!({ "shop": "massage", "name": "Tao", "opening_hours": "Mo-Fr 09:00-17:00" });
+    let places = [place(1, 0.001, shop)];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    service.found(&id).await;
+    let phone = json!({ "key": "phone", "decision": "accepted" });
+    let before = service.act(&id, "decision", phone).await;
+    assert_eq!(review::refresh(&service.store, 9).await.unwrap(), 0);
+
+    // Older rules accepted clear hours by themselves.
+    let mut tx = service.store.write().await.unwrap();
+    for sql in [
+        "UPDATE edits SET rules_version = 1",
+        "UPDATE changes SET decision = 'accepted', decided_by = 'app'
+         WHERE tag_key = 'opening_hours'",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert_eq!(review::refresh(&service.store, 9).await.unwrap(), 1);
+    let after = service.ticket(&id).await;
+    assert_eq!(values(&after), values(&before));
+    assert!(after.revision > before.revision);
+    assert_eq!(review::refresh(&service.store, 9).await.unwrap(), 0);
 }
 
 #[tokio::test]
