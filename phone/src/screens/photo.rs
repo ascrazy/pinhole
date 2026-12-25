@@ -62,16 +62,20 @@ fn content(
     );
     let tickets = s.tickets(walk_id);
     let left = tickets.iter().filter(|ticket| to_check(ticket)).count() + finished;
-    let mut top = row()
+    let top = row()
         .w_full()
         .items_center()
         .justify_between()
-        .pr(16.0)
         .child(back(t, "photo", &name));
+    let menu = ticket.and_then(|ticket| check::menu_button(t, ticket));
+    let mut right = row()
+        .items_center()
+        .gap(4.0)
+        .pr(if menu.is_some() { 8.0 } else { 16.0 });
     if let Some(status) = sending {
-        top = top.child(status);
+        right = right.child(status);
     } else if left > 0 {
-        top = top.child(
+        right = right.child(
             text(format!("{left} to check"))
                 .key("photo-remaining")
                 .font(SMALL)
@@ -79,6 +83,7 @@ fn content(
                 .pt(8.0),
         );
     }
+    let top = top.child(right.children(menu));
     let page = col().w_full().h_full().gap(8.0).child(top);
     let Some(ticket) = ticket else {
         return page.child(col().px(16.0).child(soft(t, "This photo is gone.")));
