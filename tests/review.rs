@@ -504,3 +504,25 @@ async fn moving_the_photo_searches_again() {
     let walk: WalkDetail = serde_json::from_value(body).unwrap();
     assert_eq!((walk.walk.to_check_count, walk.walk.unread_count), (1, 0));
 }
+
+#[tokio::test]
+async fn two_photos_do_not_add_the_same_place_twice() {
+    let service = Service::new(&[], json!({ "none": 1.0 }), "not_listed").await;
+    let mut ids = Vec::new();
+    for (n, name) in [(1, "Thaim"), (2, "THAIM"), (3, "Lira")] {
+        let id = service.add(n, &sign(name, "10:00")).await;
+        service.found(&id).await;
+        let here =
+            json!({ "answer": "new", "location": { "lat": 52.1, "lon": 4.9 + n as f64 * 0.0001 } });
+        let ticket = service.act(&id, "place", here).await;
+        for change in ticket.changes.iter().filter(|c| c.decision == Pending) {
+            let accept = json!({ "key": change.key, "decision": "accepted" });
+            service.act(&id, "decision", accept).await;
+        }
+        ids.push(id);
+    }
+    service.act(&ids[0], "done", json!({})).await;
+    let (status, problem) = service.try_act(&ids[1], "done", json!({})).await;
+    assert_eq!(status, 422, "{problem}");
+    service.act(&ids[2], "done", json!({})).await;
+}

@@ -13,7 +13,7 @@ use super::{
 };
 
 /// Change the number when the same input gives another result.
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 
 pub type Tags = BTreeMap<String, String>;
 
@@ -88,47 +88,57 @@ pub fn changes(input: Input) -> Vec<NewChange> {
     builder.changes
 }
 
-/// Details that belong to a business and not to its rooms.
+/// Details that belong to a business and not to its rooms. A key such as `payment:cash` belongs to
+/// its first part. Unknown keys stay, and so do address, floor and wheelchair access.
 fn is_detail(key: &str) -> bool {
-    const DETAILS: [&str; 19] = [
-        "name",
+    const DETAILS: [&str; 45] = [
         "alt_name",
-        "old_name",
-        "short_name",
-        "official_name",
+        "beauty",
         "brand",
-        "operator",
-        "opening_hours",
-        "phone",
-        "mobile",
-        "fax",
-        "email",
-        "website",
-        "url",
-        "facebook",
-        "instagram",
-        "description",
+        "bulk_purchase",
         "check_date",
+        "clothes",
+        "contact",
         "cuisine",
+        "delivery",
+        "description",
+        "diet",
+        "dog",
+        "drink",
+        "email",
+        "facebook",
+        "fair_trade",
+        "fax",
+        "healthcare",
+        "image",
+        "instagram",
+        "internet_access",
+        "massage",
+        "mobile",
+        "name",
+        "official_name",
+        "old_name",
+        "opening_hours",
+        "operator",
+        "organic",
+        "origin",
+        "payment",
+        "phone",
+        "reservation",
+        "second_hand",
+        "self_service",
+        "service",
+        "short_name",
+        "smoking",
+        "speciality",
+        "start_date",
+        "takeaway",
+        "url",
+        "website",
+        "wikidata",
+        "wikipedia",
     ];
-    let first = key.split(':').next().unwrap_or(key);
-    DETAILS.contains(&key)
-        || matches!(
-            first,
-            "contact"
-                | "payment"
-                | "name"
-                | "brand"
-                | "operator"
-                | "check_date"
-                | "opening_hours"
-                | "takeaway"
-                | "delivery"
-                | "reservation"
-                | "beauty"
-                | "healthcare"
-                | "massage"
-        )
+    DETAILS.contains(&key.split(':').next().unwrap_or(key))
 }
 
 impl Builder<'_> {
@@ -456,7 +466,18 @@ impl Builder<'_> {
                 _ => Vec::new(),
             };
             for (key, value) in tags {
-                if self.current(key).is_none() {
+                if self.current(key).is_some() {
+                    continue;
+                }
+                if self.input.tags.contains_key(key) {
+                    // It replaces what the old business had, which goes in any case.
+                    self.suggest(
+                        key,
+                        value.into(),
+                        (fact.id.clone(), fact.certain),
+                        Vec::new(),
+                    );
+                } else {
                     self.extra(key, value, fact.id.clone());
                 }
             }
@@ -693,6 +714,8 @@ mod tests {
             ("shop", "massage"),
             ("phone", "+48 224 903 960"),
             ("contact:instagram", "tao"),
+            ("internet_access", "wlan"),
+            ("payment:cash", "yes"),
             ("opening_hours", "Mo-Fr 09:00-17:00"),
             ("check_date", "2027-01-01"),
             ("addr:street", "Przasnyska"),
@@ -712,7 +735,9 @@ mod tests {
                 ("check_date", Some("2026-12-24"), Accepted),
                 ("check_date:opening_hours", Some("2026-12-24"), Accepted),
                 ("contact:instagram", None, Accepted),
+                ("internet_access", None, Accepted),
                 ("name", Some("Thaim"), Accepted),
+                ("payment:cash", None, Accepted),
                 ("phone", None, Accepted),
                 ("shop", None, Accepted),
                 ("website", Some("https://thaim.pl"), Accepted),
@@ -720,6 +745,21 @@ mod tests {
         );
         // The hours happen to be the same, so nothing would be sent for them.
         assert!(changes.iter().all(|c| c.new != c.old));
+    }
+
+    #[test]
+    fn extras_of_the_old_business_do_not_survive() {
+        let tags = tags(&[("name", "A"), ("internet_access", "no"), ("dog", "yes")]);
+        let facts = [
+            fact("name", "B"),
+            fact("wifi", "available"),
+            fact("dogs", "yes"),
+        ];
+        let changes = build(PlaceAnswer::TakenOver, &tags, &facts, None);
+        let of = |key: &str| changes.iter().find(|c| c.key == key);
+        let wifi = of("internet_access").unwrap();
+        assert_eq!((wifi.new.as_deref(), wifi.optional), (Some("wlan"), false));
+        assert!(of("dog").is_none(), "the new business says the same");
     }
 
     #[test]

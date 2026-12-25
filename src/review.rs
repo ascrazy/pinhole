@@ -14,7 +14,7 @@ use crate::{
         Store, Tx, edits,
         jobs::{self, JobKind},
         places as stored, readings,
-        sending::{ApprovedChange, Payload},
+        sending::{self, ApprovedChange, Payload},
         tickets::{self, Actor, Placed, Ticket},
     },
 };
@@ -321,6 +321,11 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     if place.answer == PlaceAnswer::New && !changes.iter().any(says_what) {
         return Err(Error::InvalidValue("choose what kind of business it is"));
     }
+    if place.answer == PlaceAnswer::New && is_added_already(&mut tx, &ticket, &changes).await? {
+        return Err(Error::InvalidValue(
+            "another photo of this walk already adds this place; leave this one out",
+        ));
+    }
     let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
     let payload = Payload {
         format: 1,
@@ -335,6 +340,33 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Whether another ticket of the walk adds a new place with the same name nearby. Two photos of
+/// one existing place become one edit, but two new places would both appear on the map.
+async fn is_added_already(
+    tx: &mut Tx,
+    ticket: &Ticket,
+    changes: &[ApprovedChange],
+) -> sqlx::Result<bool> {
+    const NEAR: f64 = 150.0;
+    let name = |changes: &[ApprovedChange]| {
+        let name = changes.iter().find(|change| change.key == "name")?;
+        name.new.as_ref().map(|name| name.to_lowercase())
+    };
+    let position = ticket.place.as_ref().and_then(|place| place.new_location);
+    let (Some(wanted), Some(position)) = (name(changes), position) else {
+        return Ok(false);
+    };
+    let ready = sending::ready(tx, &ticket.walk_id).await?;
+    Ok(ready.iter().any(|other| {
+        let is_near = other.payload.location.is_some_and(|location| {
+            places::distance(position, (location.lat, location.lon)) < NEAR
+        });
+        other.payload.object.is_none()
+            && is_near
+            && name(&other.payload.changes).as_ref() == Some(&wanted)
+    }))
 }
 
 /// The object changed on the map after the mapper was done. Decisions about details that are still
