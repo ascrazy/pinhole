@@ -46,7 +46,7 @@ pub struct Context {
     pub wake: Arc<Notify>,
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
-    tiles: Tiles,
+    tiles: Arc<Tiles>,
     /// Held while a photo is decoded.
     images: Semaphore,
     /// The requests of people who are signed in.
@@ -98,7 +98,7 @@ impl Context {
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             store,
-            tiles,
+            tiles: Arc::new(tiles),
             wake: Arc::default(),
             send: Arc::default(),
             images: Semaphore::new(1),

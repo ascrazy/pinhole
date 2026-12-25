@@ -200,7 +200,7 @@ Reviewing offline will need more. These come with it, as new tables:
 
 ## Finding the place
 
-1. One request to Overpass gets every business within 300 metres of all photos of the walk. `osm_areas` keeps it for 12 hours, and the list and map on the phone use it too.
+1. One request to Overpass gets every business around all photos of the walk so far. `osm_areas` keeps it for 12 hours, and the list and map on the phone use it too, up to 300 metres from a photo. Photos that arrive later only cause a request for what is around them, and none if they were taken within about 30 metres of a known one.
 2. A decision model gets the text on the sign and the places within 250 metres. It returns a chance for each place, whether the name changed, and what kind of business it is. It gets neither the photo nor its position.
 3. The app settles the ticket if the best chance is at least 90% and the names agree. Without a name on the map, the phone number or website must agree instead.
 4. Otherwise the ticket waits in `needs_choice` with the likeliest places in `candidates`.

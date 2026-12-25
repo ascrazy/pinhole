@@ -24,6 +24,7 @@ use crate::{
     server::{Act, Error, Server},
     session::{self, Proof, Trouble, read_dev_link, read_link},
     thumbnails,
+    tile_queue::TileQueue,
     uploads::Uploads,
 };
 
@@ -173,7 +174,7 @@ pub struct Worker {
     revisions: HashMap<String, i64>,
     /// Tickets whose surroundings to list.
     places: VecDeque<String>,
-    tiles: VecDeque<TileId>,
+    tiles: TileQueue,
     /// Thumbnails to fetch from the server, as hash and photo ID.
     wanted: VecDeque<(String, String)>,
     /// Hashes of thumbnails that were asked for, here or on the server.
@@ -224,7 +225,7 @@ impl Worker {
             acts: VecDeque::new(),
             revisions: HashMap::new(),
             places: VecDeque::new(),
-            tiles: VecDeque::new(),
+            tiles: TileQueue::default(),
             wanted: VecDeque::new(),
             asked: HashSet::new(),
             duplicates: 0,
@@ -453,7 +454,10 @@ impl Worker {
         } else {
             (!self.too_old && !self.waiting.is_empty()).then(|| until(self.upload_at))
         };
-        work.into_iter().chain(upload).min()
+        // Only the map waits, so everything else goes on.
+        let map = self.tiles.rests_until().filter(|_| !self.too_old);
+        let map = map.map(|at| until(Some(at)));
+        work.into_iter().chain(upload).chain(map).min()
     }
 
     /// Starts the next upload, and tells how the last one went.
@@ -482,7 +486,7 @@ impl Worker {
                 || !self.enlarge.is_empty()
                 || !self.acts.is_empty()
                 || !self.places.is_empty()
-                || !self.tiles.is_empty()
+                || self.tiles.next(Instant::now()).is_some()
                 || !self.wanted.is_empty())
     }
 
@@ -545,8 +549,7 @@ impl Worker {
                 act,
             } => self.acts.push_back((ticket_id, revision, act)),
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
-            // Those of an earlier view are not needed any more.
-            Command::Tiles(tiles) => self.tiles = tiles.into(),
+            Command::Tiles(tiles) => self.tiles.want(tiles, Instant::now()),
             Command::Retry(ticket_id) => {
                 match self.server.retry(&ticket_id) {
                     Err(Error::SignedOut) => return self.signed_out(),
@@ -620,7 +623,7 @@ impl Worker {
             self.fetch_large(sha256, &photo_id)
         } else if let Some(ticket_id) = self.places.front().cloned() {
             self.fetch_places(ticket_id)
-        } else if let Some(tile) = self.tiles.front().copied() {
+        } else if let Some(tile) = self.tiles.next(Instant::now()) {
             self.fetch_tile(tile)
         } else if self.refresh {
             self.ask_server()
@@ -816,9 +819,13 @@ impl Worker {
     fn fetch_tile(&mut self, tile: TileId) -> Result<(), Error> {
         let bytes = match self.server.tile(tile) {
             Err(error) if error.is_general() => return Err(error),
+            Err(Error::NoMap(_)) => {
+                self.tiles.rest(Instant::now());
+                return Ok(());
+            }
             bytes => bytes.unwrap_or_default(),
         };
-        self.tiles.pop_front();
+        self.tiles.done(tile, Instant::now());
         if !bytes.is_empty() {
             (self.tell)(News::Tile(tile, bytes));
         }

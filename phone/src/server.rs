@@ -46,6 +46,9 @@ pub enum Error {
     /// The session is over.
     #[error("signed out")]
     SignedOut,
+    /// The server is fine, but the one that draws the map is not.
+    #[error("{0}")]
+    NoMap(String),
     /// Anything else the server refused.
     #[error("{0}")]
     Refused(String),
@@ -324,6 +327,9 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         return Ok(body);
     }
     let detail = match serde_json::from_slice::<Problem>(&body) {
+        Ok(problem) if problem.code == "map_unavailable" => {
+            return Err(Error::NoMap(problem.detail));
+        }
         Ok(problem) => problem.detail,
         Err(_) => format!("the server answered {status}"),
     };
