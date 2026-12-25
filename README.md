@@ -83,7 +83,7 @@ keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepas
 
 `cd phone && OSM_COMPANION_SERVER=https://osm-companion.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
 
-Only this script and the one for Fly.io can build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `OSM_COMPANION_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
+Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `OSM_COMPANION_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 
 ### Accounts
 
