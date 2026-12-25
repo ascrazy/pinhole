@@ -10,6 +10,7 @@ use super::{BODY, NAME, SMALL, blue, button, floating};
 use crate::{
     app::{Point, State, Ui},
     facts,
+    map::{Tile, View},
     review::{place_details, place_hint, place_name, plain},
 };
 
@@ -26,6 +27,10 @@ const CARD: f32 = 292.0;
 /// Heights of the card's buttons.
 const USE: f32 = 46.0;
 const REPLACE: f32 = 56.0;
+/// The map's own colour, until its pieces are there.
+pub fn paper() -> Color {
+    Color::srgb_u8(0xf2, 0xef, 0xe9)
+}
 /// Between the edge of the screen and what floats on the map.
 const EDGE: f32 = 12.0;
 
@@ -191,7 +196,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     let size = s.map_size;
     let id = ticket_id.to_owned();
     let layout_id = id.clone();
-    let mut map = el()
+    let map = el()
         .key(if inline { "place-map" } else { "map" })
         .label("Map")
         .w_full()
@@ -199,7 +204,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         .h_full()
         .min_h(0.0)
         .clip_rounded(if inline { 16.0 } else { 0.0 })
-        .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
+        .fill(paper())
         .on_layout(move |s: &mut State, [_, _, w, h]| {
             s.size_map(&layout_id, inline, (w, h));
         })
@@ -211,16 +216,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
             s.pinch_map((!is_over).then_some((pinch.x, pinch.y)), pinch.delta);
             true
         });
-    for tile in s.shown_tiles() {
-        if let Some(image) = s.tiles.get(&tile.id) {
-            let square = el()
-                .key(format!("tile-{}-{}-{}", tile.id.z, tile.id.x, tile.id.y))
-                .absolute(tile.x, tile.y)
-                // A little more, or thin lines show between the squares.
-                .size(tile.side + 0.5, tile.side + 0.5);
-            map = map.child(square.pixels(image.pixels()));
-        }
-    }
+    let mut map = map.children(squares(s, &s.map, size));
     let ticket = s.any_ticket(ticket_id);
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
         map = map.child(photo_point(at));
@@ -246,18 +242,34 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     } else if let Some(place) = marked(s, ticket_id) {
         map = map.children(card(s, ui, ticket_id, ticket, place, inline));
     }
-    map.child(
-        // Asked for by everyone who shows this map.
-        el().pin(None, None, Some(0.0), Some(0.0))
-            .px(6.0)
-            .py(2.0)
-            .fill(Color::WHITE.alpha(0.8))
-            .child(
-                text("© OpenStreetMap contributors")
-                    .font(TextStyle::new(11.0, 400.0))
-                    .color(Color::BLACK),
-            ),
-    )
+    map.child(credit())
+}
+
+/// The pieces of the map that are there already.
+pub fn squares(s: &State, view: &View, size: (f32, f32)) -> Vec<El> {
+    let square = |tile: Tile| {
+        let square = el()
+            .key(format!("tile-{}-{}-{}", tile.id.z, tile.id.x, tile.id.y))
+            .absolute(tile.x, tile.y)
+            // A little more, or thin lines show between the squares.
+            .size(tile.side + 0.5, tile.side + 0.5);
+        Some(square.pixels(s.tiles.get(&tile.id)?.pixels()))
+    };
+    let shown = s.shown_tiles(view, size).into_iter();
+    shown.filter_map(square).collect()
+}
+
+/// Asked for by everyone who shows this map.
+pub fn credit() -> El {
+    el().pin(None, None, Some(0.0), Some(0.0))
+        .px(6.0)
+        .py(2.0)
+        .fill(Color::WHITE.alpha(0.8))
+        .child(
+            text("© OpenStreetMap contributors")
+                .font(TextStyle::new(11.0, 400.0))
+                .color(Color::BLACK),
+        )
 }
 
 /// Where a point is on the map's part of the screen, if it is there or close to it.

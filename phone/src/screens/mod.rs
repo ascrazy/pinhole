@@ -3,6 +3,7 @@
 pub mod account;
 mod check;
 mod choose;
+pub mod edits;
 pub mod locked;
 pub mod map;
 pub mod photo;

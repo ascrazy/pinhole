@@ -13,12 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{Account, AddedPhoto, Place, SignedIn, Ticket, Walk, WalkDetail, Walks};
+use osm_companion_api::{
+    Account, AddedPhoto, Edits, Place, SignedIn, Ticket, Walk, WalkDetail, Walks,
+};
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     cache,
+    edits::{Answer, Wish},
     map::TileId,
     outbox::{Outbox, Waiting},
     server::{Act, Error, Server},
@@ -53,6 +56,8 @@ pub enum Command {
     Places(String),
     /// Fetch pieces of the map.
     Tiles(Vec<TileId>),
+    /// All that the pages about the mapper's edits want now, most urgent first.
+    Edits(Vec<Wish>),
     /// Read the photos of a ticket again after a failure.
     Retry(String),
     /// Whether the app is on the screen.
@@ -110,6 +115,9 @@ pub enum News {
     /// All places around a ticket's photo.
     Places(String, Vec<Place>),
     Tile(TileId, Vec<u8>),
+    /// The newest edits as they were the last time.
+    RememberedEdits(Edits),
+    Edits(Wish, Answer),
     /// How much of the photo with the status "sending" has been sent, from 0 to 1.
     Progress(f32),
     /// Why the server cannot be reached, or None once it can.
@@ -174,6 +182,7 @@ pub struct Worker {
     /// Tickets whose surroundings to list.
     places: VecDeque<String>,
     tiles: VecDeque<TileId>,
+    wishes: VecDeque<Wish>,
     /// Thumbnails to fetch from the server, as hash and photo ID.
     wanted: VecDeque<(String, String)>,
     /// Hashes of thumbnails that were asked for, here or on the server.
@@ -184,6 +193,15 @@ pub struct Worker {
     offline: bool,
     pause: Duration,
     retry_at: Option<Instant>,
+}
+
+/// An answer that the mapper has to hear of, also if it is a refusal. Everything else is an error,
+/// after which the worker tries again.
+fn told<T>(answer: Result<T, Error>) -> Result<Result<T, String>, Error> {
+    match answer {
+        Err(error) if error.is_general() => Err(error),
+        answer => Ok(answer.map_err(|error| error.to_string())),
+    }
 }
 
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -225,6 +243,7 @@ impl Worker {
             revisions: HashMap::new(),
             places: VecDeque::new(),
             tiles: VecDeque::new(),
+            wishes: VecDeque::new(),
             wanted: VecDeque::new(),
             asked: HashSet::new(),
             duplicates: 0,
@@ -483,6 +502,7 @@ impl Worker {
                 || !self.acts.is_empty()
                 || !self.places.is_empty()
                 || !self.tiles.is_empty()
+                || !self.wishes.is_empty()
                 || !self.wanted.is_empty())
     }
 
@@ -547,6 +567,14 @@ impl Worker {
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
             // Those of an earlier view are not needed any more.
             Command::Tiles(tiles) => self.tiles = tiles.into(),
+            Command::Edits(wishes) => {
+                if wishes.contains(&Wish::Newest)
+                    && let Some(edits) = self.recall("edits")
+                {
+                    (self.tell)(News::RememberedEdits(edits));
+                }
+                self.wishes = wishes.into();
+            }
             Command::Retry(ticket_id) => {
                 match self.server.retry(&ticket_id) {
                     Err(Error::SignedOut) => return self.signed_out(),
@@ -622,6 +650,8 @@ impl Worker {
             self.fetch_places(ticket_id)
         } else if let Some(tile) = self.tiles.front().copied() {
             self.fetch_tile(tile)
+        } else if let Some(wish) = self.wishes.front().cloned() {
+            self.fetch_edits(wish)
         } else if self.refresh {
             self.ask_server()
         } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
@@ -822,6 +852,20 @@ impl Worker {
         if !bytes.is_empty() {
             (self.tell)(News::Tile(tile, bytes));
         }
+        Ok(())
+    }
+
+    fn fetch_edits(&mut self, wish: Wish) -> Result<(), Error> {
+        let answer = match &wish {
+            Wish::Newest => Answer::Edits(told(self.server.edits(None))?),
+            Wish::Before(time) => Answer::Edits(told(self.server.edits(Some(time)))?),
+            Wish::Detail(id) => Answer::Detail(told(self.server.edit(*id).map(Box::new))?),
+        };
+        self.wishes.pop_front();
+        if let (Wish::Newest, Answer::Edits(Ok(edits))) = (&wish, &answer) {
+            self.remember("edits", edits);
+        }
+        (self.tell)(News::Edits(wish, answer));
         Ok(())
     }
 

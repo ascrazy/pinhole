@@ -6,7 +6,7 @@ use rune_kit::Spinner;
 
 use super::{
     BODY, HEADING, NAME, SMALL, back, button, filled, messages, orange, quiet_button, red, rising,
-    soft, walks::LOGO,
+    soft, walk::NEXT, walks::LOGO,
 };
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
@@ -230,6 +230,19 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             )
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
+    let edits = card().child(
+        row()
+            .key("open-edits")
+            .label("Your edits")
+            .w_full()
+            .h(54.0)
+            .px(14.0)
+            .items_center()
+            .justify_between()
+            .child(text("Your edits").font(NAME).color(t.text))
+            .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx)),
+    );
     let used = s.account.as_ref().map(|account| {
         let share = account.photos_read as f32 / account.photos_limit.max(1) as f32;
         let words = format!("{} of {}", account.photos_read, account.photos_limit);
@@ -288,6 +301,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .gap(10.0)
                 .child(head)
                 .children(refused(s, t))
+                .child(edits)
                 .children(used)
                 .child(ways_out)
                 .child(

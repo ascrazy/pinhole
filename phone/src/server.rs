@@ -7,8 +7,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, Places, Problem, PutWalk,
-    SetLocation, SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, EditDetail, Edits, FinishSignIn, Places, Problem,
+    PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{
@@ -282,6 +282,25 @@ impl Server {
         )
     }
 
+    /// The mapper's edits on OpenStreetMap: the newest ones, or those from before a time.
+    pub fn edits(&self, before: Option<&str>) -> Result<Edits> {
+        let before = before.map_or_else(String::new, |time| format!("?before={time}"));
+        json(
+            self.agent
+                .get(format!("{}/edits{before}", self.address))
+                .call(),
+        )
+    }
+
+    /// What one of them changed.
+    pub fn edit(&self, id: i64) -> Result<EditDetail> {
+        json(
+            self.agent
+                .get(format!("{}/edits/{id}", self.address))
+                .call(),
+        )
+    }
+
     /// Reads the photos of a ticket again after a failure.
     pub fn retry(&self, ticket_id: &str) -> Result<()> {
         let url = format!("{}/tickets/{ticket_id}/retry", self.address);
@@ -323,11 +342,17 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
     if response.status().is_success() {
         return Ok(body);
     }
-    let detail = match serde_json::from_slice::<Problem>(&body) {
-        Ok(problem) => problem.detail,
-        Err(_) => format!("the server answered {status}"),
-    };
+    let problem = serde_json::from_slice::<Problem>(&body).ok();
+    // Our server works, but OpenStreetMap does not. Nothing else has to wait for that.
+    let is_elsewhere = problem
+        .as_ref()
+        .is_some_and(|problem| problem.code == "edits_unavailable");
+    let detail = problem.map_or_else(
+        || format!("the server answered {status}"),
+        |problem| problem.detail,
+    );
     Err(match status {
+        _ if is_elsewhere => Error::Refused(detail),
         401 => Error::SignedOut,
         426 => Error::TooOld,
         413 | 415 | 422 => Error::BadPhoto(detail),

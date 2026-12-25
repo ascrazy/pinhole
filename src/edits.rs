@@ -168,8 +168,10 @@ fn describe(steps: Vec<Step>, old: Vec<Object>) -> (Vec<EditedObject>, u32) {
             objects.push(compare(&step, before));
         }
     }
+    // A line often only got another shape because something was added next to it.
+    let is_minor = |object: &EditedObject| object.changes.is_empty() && object.moved_m.is_none();
     let unnamed = |object: &EditedObject| !object.tags.contains_key("name");
-    objects.sort_by_key(|object| (unnamed(object), object.tags.is_empty()));
+    objects.sort_by_key(|object| (is_minor(object), unnamed(object)));
     (objects, bare_points)
 }
 
@@ -353,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn corners_are_only_counted_and_names_come_first() {
+    fn corners_are_only_counted_and_what_matters_comes_first() {
         let line = |version, nodes| Object {
             nodes,
             ..object("way/9", version, &[("building", "yes")])
@@ -362,16 +364,15 @@ mod tests {
             after(object("node/1", 1, &[])),
             gone("node/2", 5),
             after(line(2, vec![1, 3, 1])),
+            after(object("node/5", 1, &[("barrier", "gate")])),
             after(object("node/4", 1, &[("name", "Tea")])),
         ];
         let old = vec![line(1, vec![2, 3, 2]), object("node/2", 4, &[])];
         let (objects, bare) = all(changes, old);
         let names: Vec<_> = objects.iter().map(|o| o.object.to_string()).collect();
-        assert_eq!(
-            (names.as_slice(), bare),
-            (&["node/4".into(), "way/9".into()][..], 2)
-        );
-        assert!(objects[1].reshaped && objects[1].changes.is_empty());
+        assert_eq!(names, ["node/4", "node/5", "way/9"]);
+        assert_eq!(bare, 2);
+        assert!(objects[2].reshaped && objects[2].changes.is_empty());
     }
 
     #[test]

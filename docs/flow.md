@@ -25,7 +25,9 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
-| Account | Behind the circle on the home screen: who is signed in, how many photos were read in 24 hours, signing out and deleting the account |
+| Account | Behind the circle on the home screen: who is signed in, their edits, how many photos were read in 24 hours, signing out and deleting the account |
+| Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
+| Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |
 
 A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
@@ -40,6 +42,16 @@ The app opens OpenStreetMap in the browser, where the mapper allows it to edit i
 - **Daily limit:** the panel with the new photos says that the rest are read later.
 - **Signing out** asks only if photos are not uploaded yet. They stay on the phone until the same mapper signs in again.
 - **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap.
+
+## Your edits
+
+The account page leads to a list of all the mapper's edits, newest first and grouped by day. An edit is one of OpenStreetMap's changesets, so those from iD, StreetComplete and other apps are there as well. Older ones load while scrolling. Those made with Pinhole have its logo, and all others a grey pencil and the name of their app. ([Screens](../phone/docs/edits/screens.png))
+
+Tapping one opens it at once with what the list knows: a small map, the comment, the time and the app. What it changed follows a moment later, one card per object: opening hours as a table with before and after, and other details with the old value struck out. Points without a name or any other tag are only counted. An edit with more than 1000 objects is not taken apart, but it has a link to its page on OpenStreetMap, like all others.
+
+All of this is public and read from OpenStreetMap each time, through our server, which stores nothing of it. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
+
+The pages only show edits. Reverting one may come later.
 
 ## The walk
 

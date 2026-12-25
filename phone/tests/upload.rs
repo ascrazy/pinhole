@@ -8,12 +8,14 @@ use std::{
     path::Path,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
 };
 
 use companion::{
+    edits::{Answer, Wish},
     outbox::new_id,
     server::Act,
     session::{self, Trouble},
@@ -577,6 +579,81 @@ fn photos_wait_for_the_update_when_the_app_is_too_old() {
     assert!(!news.iter().any(sent), "{news:?}");
     let waiting = companion::outbox::Outbox::new(storage.join("files/user-1/outbox"));
     assert_eq!(waiting.waiting().unwrap().len(), 2);
+}
+
+/// Has one edit of the made-up mapper, until it is down.
+fn fake_history(is_down: Arc<AtomicBool>) -> (String, tokio::runtime::Runtime) {
+    use axum::{Json, Router, http::StatusCode, routing};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let site = format!("http://{}", listener.local_addr().unwrap());
+    let one = serde_json::json!({
+        "id": 5, "uid": 1, "created_at": "2026-12-24T18:58:03Z", "changes_count": 1,
+        "tags": { "comment": "Add Tea", "created_by": "Pinhole 0.1.60" },
+    });
+    let all = serde_json::json!({ "changesets": [one] });
+    let list = move || async move {
+        if is_down.load(Ordering::Relaxed) {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Ok(Json(all))
+    };
+    let routes = Router::new().route("/api/0.6/changesets.json", routing::get(list));
+    runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    (site, runtime)
+}
+
+#[test]
+fn edits_are_remembered_and_trouble_with_them_stops_nothing_else() {
+    let folder = TempDir::new().unwrap();
+    let is_down = Arc::new(AtomicBool::new(false));
+    let (site, _fake) = fake_history(Arc::clone(&is_down));
+    let server = folder.path().join("server");
+    let start = |config: &Config| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        (address, serve_with(listener, &server, config))
+    };
+    // Makes the session.
+    drop(serve(TcpListener::bind("127.0.0.1:0").unwrap(), &server));
+    let (address, _server) = start(&Config {
+        osm_url: Some(site),
+        ..Config::default()
+    });
+    let storage = folder.path().join("phone");
+    let ask = |phone: &Phone| {
+        let wishes = Command::Edits(vec![Wish::Newest]);
+        phone.commands.send(wishes).unwrap();
+        let news = phone.until("edits", |news| matches!(news, News::Edits(..)));
+        let is_remembered = |news: &News| matches!(news, News::RememberedEdits(_));
+        (news.iter().any(is_remembered), news)
+    };
+
+    let phone = Phone::start(address, &storage);
+    let (was_remembered, news) = ask(&phone);
+    let Some(News::Edits(Wish::Newest, Answer::Edits(Ok(page)))) = news.last() else {
+        panic!("{news:?}")
+    };
+    assert!(!was_remembered && page.edits[0].by_pinhole && page.next.is_none());
+
+    // After a restart, the list is there at once.
+    is_down.store(true, Ordering::Relaxed);
+    let phone = Phone::start(address, &storage);
+    let (was_remembered, news) = ask(&phone);
+    let failed = Some(&News::Edits(
+        Wish::Newest,
+        Answer::Edits(Err("OpenStreetMap did not answer.".into())),
+    ));
+    assert!(was_remembered && news.last() == failed, "{news:?}");
+    phone.commands.send(Command::Visible(true)).unwrap();
+    let news = phone.until(
+        "walks",
+        |news| matches!(news, News::Server { account, .. } if account.is_some()),
+    );
+    let is_offline = |news: &News| matches!(news, News::Offline(Some(_)));
+    assert!(!news.iter().any(is_offline), "our server works");
 }
 
 #[test]

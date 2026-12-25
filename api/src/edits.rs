@@ -53,7 +53,7 @@ pub struct Bounds {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditDetail {
     pub edit: Edit,
-    /// Those with a name come first.
+    /// The most important ones first.
     pub objects: Vec<EditedObject>,
     /// How many points without tags changed as well. They only give lines and areas their shape.
     pub bare_points: u32,

@@ -326,7 +326,7 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
 
-fn green() -> Color {
+pub fn green() -> Color {
     Color::srgb_u8(0x2b, 0x8a, 0x3e)
 }
 
@@ -488,7 +488,7 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
     menu(&ui.theme, place, Vec2::new(1.0, 0.0), vec![add])
 }
 
-static NEXT: Icon = Icon {
+pub static NEXT: Icon = Icon {
     name: "next",
     view: 16.0,
     body: r#"<path d="M6 3L11 8L6 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
