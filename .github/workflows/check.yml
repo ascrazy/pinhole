@@ -1,5 +1,5 @@
-# Runs for every pull request, and on main, where it leaves the compiled dependencies that new pull
-# requests start with. GitHub lets a pull request use the cache of main, but not that of another one.
+# Runs for every pull request, and on main, where it also makes a release. There it leaves the compiled
+# dependencies that new pull requests start with: they can use the cache of main, but not of each other.
 name: Check
 
 on:
@@ -91,3 +91,29 @@ jobs:
         run: cargo test "$FAST" --locked
       - name: Keep only dependencies for the cache
         run: cargo clean --package osm-companion-phone --package osm-companion --package osm-companion-api
+
+  # The computer that has the keys looks for new releases and deploys them. See deploy/auto.
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: [backend, phone]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The same number that deploy/fly/deploy.sh gives the backend.
+          version=0.1.$(git rev-list --count HEAD)
+          if gh release view "v$version" >/dev/null 2>&1; then
+              echo "There is a release of this commit already."
+              exit
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Pinhole $version" --generate-notes
