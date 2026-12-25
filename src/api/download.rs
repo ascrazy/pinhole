@@ -16,6 +16,11 @@ use super::{Shared, error::Problem};
 const NAME: &str = "osm-companion-";
 const LOGO: &str = include_str!("../../favicon.svg");
 
+/// Whether a path can only lead to the routes below.
+pub fn is_part(path: &str) -> bool {
+    path == "/app" || path.starts_with("/app/")
+}
+
 /// `/app/` is the page, and the files are next to it.
 pub fn routes(folder: &Path) -> Router<Shared> {
     // Without the slash, the links on the page would lead nowhere.
@@ -35,10 +40,14 @@ async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<
     let newest = tokio::task::spawn_blocking(move || newest(folder))
         .await
         .map_err(|error| Problem::internal(&error))?;
-    // One of our own names, or the request would not have come this far.
     let host = headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
+        // It becomes part of the page.
+        .filter(|host| {
+            host.chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c))
+        })
         .unwrap_or_default();
     let content = match newest {
         // Only one link, so that an updater cannot choose an old version.

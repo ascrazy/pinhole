@@ -2,6 +2,8 @@
 data_dir = "/data/pinhole"
 bind = ["0.0.0.0:8700"]
 public = true
+# The phone app, which comes in the same image.
+app_dir = "/app"
 stop_when_unused_for_minutes = 5
 keep_originals = false
 # Nothing is sent before the data folder has the token of an account.

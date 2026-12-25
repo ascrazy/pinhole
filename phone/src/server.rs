@@ -17,7 +17,7 @@ use ureq::{
     middleware::MiddlewareNext,
 };
 
-use crate::map::TileId;
+use crate::{access::Lock, map::TileId};
 
 /// Where the backend is, and what it takes to get in.
 #[derive(Clone)]
@@ -28,14 +28,27 @@ pub struct Backend {
     pub token: Option<String>,
 }
 
+/// Such as `0.1.50`, for the server. Unknown in builds for development.
+const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
+
 impl Backend {
-    /// The one that was set when the app was built.
+    /// The address that was set when the app was built. The token is not in the app.
     pub fn built_in() -> Self {
         let address = option_env!("OSM_COMPANION_SERVER").unwrap_or("http://127.0.0.1:8700");
         Self {
             address: address.into(),
-            token: option_env!("OSM_COMPANION_TOKEN").map(Into::into),
+            token: None,
         }
+    }
+
+    /// Whether it is clear without asking the server that a token is missing.
+    pub fn lacks_token(&self) -> bool {
+        self.token.is_none() && self.address.starts_with("https://")
+    }
+
+    /// Where a newer app is.
+    pub fn download_page(&self) -> String {
+        format!("{}/app/", self.address.trim_end_matches('/'))
     }
 }
 
@@ -47,9 +60,31 @@ pub enum Error {
     /// The server will never accept this photo.
     #[error("{0}")]
     BadPhoto(String),
+    #[error("the server does not accept the token")]
+    WrongToken,
+    #[error("this version of the app is too old for the server")]
+    TooOld,
     /// Anything else the server refused.
     #[error("{0}")]
     Refused(String),
+}
+
+impl Error {
+    /// Whether it is not about this request, so that all others would fail as well.
+    pub fn is_general(&self) -> bool {
+        matches!(self, Self::Unavailable(_)) || self.lock().is_some()
+    }
+
+    /// What the mapper has to do before anything works again.
+    pub fn lock(&self) -> Option<Lock> {
+        match self {
+            Self::WrongToken => Some(Lock::Token(Some(
+                "The server does not accept this token.".into(),
+            ))),
+            Self::TooOld => Some(Lock::Update),
+            _ => None,
+        }
+    }
 }
 
 /// Something the mapper decided about a ticket. The revision is filled in when it is sent.
@@ -89,6 +124,10 @@ impl Server {
         let authorize = move |mut request: Request<SendBody>, next: MiddlewareNext| {
             if let Some(token) = &token {
                 request.headers_mut().insert(AUTHORIZATION, token.clone());
+            }
+            if let Some(version) = VERSION {
+                let version = HeaderValue::from_static(version);
+                request.headers_mut().insert("x-app-version", version);
             }
             next.handle(request)
         };
@@ -273,6 +312,8 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         Err(_) => format!("the server answered {status}"),
     };
     Err(match status {
+        401 => Error::WrongToken,
+        426 => Error::TooOld,
         413 | 415 | 422 => Error::BadPhoto(detail),
         500.. => Error::Unavailable(detail),
         _ => Error::Refused(detail),

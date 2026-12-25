@@ -14,10 +14,11 @@ use std::{
 };
 
 use osm_companion_api::{AddedPhoto, Place, Ticket, Walk, WalkDetail, Walks};
-use rune::FileHandle;
+use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    access::{self, Lock},
     cache,
     map::TileId,
     outbox::{Outbox, Waiting},
@@ -53,6 +54,8 @@ pub enum Command {
     Retry(String),
     /// Whether the app is on the screen.
     Visible(bool),
+    /// Use this token from now on, if the server accepts it.
+    Token(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +108,17 @@ pub enum News {
     Offline(Option<String>),
     /// Something the mapper should know.
     Notice(String),
+    /// Nothing works before the mapper has done something about this. None once it is over.
+    Locked(Option<Lock>),
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
 
 pub struct Worker {
+    backend: Backend,
+    credentials: Credentials,
+    /// Whether to leave the server alone until the mapper has done something.
+    locked: bool,
     server: Server,
     outbox: Outbox,
     cache: PathBuf,
@@ -156,15 +165,28 @@ const SOON: Duration = Duration::from_millis(2500);
 const TICK: Duration = Duration::from_millis(150);
 
 impl Worker {
-    pub fn new(backend: &Backend, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
+    /// Looks up the token, unless the backend comes with one.
+    pub fn new(
+        mut backend: Backend,
+        credentials: Credentials,
+        files: PathBuf,
+        cache: PathBuf,
+        tell: Tell,
+    ) -> Self {
+        if backend.token.is_none() {
+            backend.token = access::load(&credentials).unwrap_or_else(|error| {
+                tell(News::Notice(format!("cannot read the token: {error}")));
+                None
+            });
+        }
         Self {
-            server: Server::new(backend),
+            server: Server::new(&backend),
             outbox: Outbox::new(files.join("outbox")),
             cache,
             tell,
             waiting: VecDeque::new(),
             local: Vec::new(),
-            uploads: Uploads::start(backend),
+            uploads: Uploads::start(&backend),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,
@@ -183,11 +205,17 @@ impl Worker {
             offline: false,
             pause: FIRST_PAUSE,
             retry_at: None,
+            locked: false,
+            backend,
+            credentials,
         }
     }
 
     /// Runs until the app drops its end of the channel.
     pub fn run(mut self, commands: &Receiver<Command>) {
+        if self.backend.lacks_token() {
+            self.lock(Lock::Token(None));
+        }
         self.look_in_outbox(None);
         // Show what we knew last time while the server is asked.
         if let Some(Walks { walks }) = self.recall("walks") {
@@ -234,7 +262,7 @@ impl Worker {
         let upload = if self.uploads.current.is_some() {
             Some(TICK)
         } else {
-            (!self.waiting.is_empty()).then(|| until(self.upload_at))
+            (!self.locked && !self.waiting.is_empty()).then(|| until(self.upload_at))
         };
         work.into_iter().chain(upload).min()
     }
@@ -248,6 +276,7 @@ impl Worker {
         }
         let is_due = self.upload_at.is_none_or(|at| at <= Instant::now());
         if self.uploads.current.is_none()
+            && !self.locked
             && is_due
             && let Some(photo) = self.waiting.front().cloned()
         {
@@ -258,12 +287,59 @@ impl Worker {
     }
 
     fn has_work(&self) -> bool {
-        self.refresh
-            || !self.enlarge.is_empty()
-            || !self.acts.is_empty()
-            || !self.places.is_empty()
-            || !self.tiles.is_empty()
-            || !self.wanted.is_empty()
+        !self.locked
+            && (self.refresh
+                || !self.enlarge.is_empty()
+                || !self.acts.is_empty()
+                || !self.places.is_empty()
+                || !self.tiles.is_empty()
+                || !self.wanted.is_empty())
+    }
+
+    /// Everything that is left to do waits until the mapper has done something. Photos are safe.
+    fn lock(&mut self, lock: Lock) {
+        self.locked = true;
+        self.refresh = true;
+        self.ask_again = None;
+        (self.tell)(News::Locked(Some(lock)));
+    }
+
+    /// Locks the app if no other request would work either.
+    fn is_locked_by(&mut self, error: &Error) -> bool {
+        let lock = match error.lock() {
+            // There was none that could be wrong.
+            Some(Lock::Token(_)) if self.backend.token.is_none() => Lock::Token(None),
+            Some(lock) => lock,
+            None => return false,
+        };
+        self.lock(lock);
+        true
+    }
+
+    /// Goes on with this token, if the server accepts it.
+    fn use_token(&mut self, token: String) {
+        let backend = Backend {
+            token: Some(token.clone()),
+            ..self.backend.clone()
+        };
+        let server = Server::new(&backend);
+        if let Err(error) = server.walks() {
+            let lock = error.lock().unwrap_or_else(|| {
+                let why = "The server could not be reached. Try again in a moment.";
+                Lock::Token(Some(why.into()))
+            });
+            return self.lock(lock);
+        }
+        if let Err(error) = access::save(&self.credentials, &token) {
+            self.notice(format!(
+                "You have to paste the token again next time: {error}"
+            ));
+        }
+        self.uploads = Uploads::start(&backend);
+        self.server = server;
+        self.backend = backend;
+        self.locked = false;
+        (self.tell)(News::Locked(None));
     }
 
     fn obey(&mut self, command: Command) {
@@ -317,6 +393,7 @@ impl Worker {
                 self.refresh |= visible;
                 self.ask_again = None;
             }
+            Command::Token(token) => self.use_token(token),
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
@@ -391,6 +468,9 @@ impl Worker {
                 self.is_reachable();
             }
             Err(error) => {
+                if self.is_locked_by(&error) {
+                    return;
+                }
                 self.is_failing(&error);
                 self.retry_at = Some(Instant::now() + self.pause);
                 self.pause = (self.pause * 2).min(LONGEST_PAUSE);
@@ -497,7 +577,7 @@ impl Worker {
 
     fn fetch_thumbnail(&mut self, sha256: &str, photo_id: &str) -> Result<(), Error> {
         let bytes = match self.server.thumbnail(photo_id) {
-            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            Err(error) if error.is_general() => return Err(error),
             // Without an answer, the photo is gone. The next answer will say so.
             bytes => bytes.unwrap_or_default(),
         };
@@ -511,7 +591,7 @@ impl Worker {
 
     fn fetch_large(&mut self, sha256: String, photo_id: &str) -> Result<(), Error> {
         let bytes = match self.server.large(photo_id) {
-            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            Err(error) if error.is_general() => return Err(error),
             // Without an answer, the thumbnail stays on the screen instead.
             bytes => bytes.unwrap_or_default(),
         };
@@ -530,7 +610,7 @@ impl Worker {
             .get(&ticket_id)
             .map_or(seen, |own| seen.max(*own));
         let answer = match self.server.act(&ticket_id, revision, act) {
-            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            Err(error) if error.is_general() => return Err(error),
             answer => answer,
         };
         self.acts.pop_front();
@@ -553,7 +633,7 @@ impl Worker {
 
     fn fetch_places(&mut self, ticket_id: String) -> Result<(), Error> {
         let found = match self.server.places(&ticket_id) {
-            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            Err(error) if error.is_general() => return Err(error),
             found => found.unwrap_or_default(),
         };
         self.places.pop_front();
@@ -563,7 +643,7 @@ impl Worker {
 
     fn fetch_tile(&mut self, tile: TileId) -> Result<(), Error> {
         let bytes = match self.server.tile(tile) {
-            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            Err(error) if error.is_general() => return Err(error),
             bytes => bytes.unwrap_or_default(),
         };
         self.tiles.pop_front();
@@ -601,6 +681,9 @@ impl Worker {
             }
             Err(error) => {
                 self.set_status(photo, Status::Waiting);
+                if self.is_locked_by(&error) {
+                    return;
+                }
                 self.is_failing(&error);
                 self.upload_at = Some(Instant::now() + self.upload_pause);
                 self.upload_pause = (self.upload_pause * 2).min(LONGEST_PAUSE);

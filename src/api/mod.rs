@@ -68,6 +68,10 @@ enum Access {
     Token([u8; 32]),
 }
 
+/// The number of the oldest app that works with this service: 50 for version 0.1.50. Raise it when
+/// something changes that older apps cannot deal with. They then ask the mapper to update.
+const OLDEST_APP: u32 = 48;
+
 /// Shorter tokens could be guessed.
 const SHORTEST_TOKEN: usize = 32;
 
@@ -163,8 +167,18 @@ pub fn router(context: Shared) -> Router {
 
 /// Lets a request in, or answers it with a refusal.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
+    if is_too_old(request.headers(), OLDEST_APP) {
+        return Problem::new(
+            StatusCode::UPGRADE_REQUIRED,
+            "app_too_old",
+            "this version of the app is too old; update it",
+        )
+        .into_response();
+    }
     let access = match &context.access {
         Access::Devices { clients, hosts } => from_known_device(&request, clients, hosts),
+        // The app is for everyone, and has nothing secret in it.
+        Access::Token(_) if download::is_part(request.uri().path()) => Ok(()),
         Access::Token(token) => has_token(request.headers(), token),
     };
     if let Err(problem) = access.and_then(|()| from_known_origin(&context, request.headers())) {
@@ -173,6 +187,13 @@ async fn guard(State(context): State<Shared>, request: Request, next: Next) -> R
     // Others do not keep the service awake.
     let _running = context.activity.request();
     next.run(request).await
+}
+
+/// Whether an app says that it is older than this. Everything else says nothing.
+fn is_too_old(headers: &HeaderMap, oldest: u32) -> bool {
+    let version = text(headers, header::HeaderName::from_static("x-app-version"));
+    let number = version.and_then(|version| version.rsplit('.').next()?.parse::<u32>().ok());
+    number.is_some_and(|number| number < oldest)
 }
 
 fn has_token(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), Problem> {
@@ -316,6 +337,23 @@ mod tests {
         assert_eq!(without_port("localhost"), "localhost");
         assert_eq!(without_port("[::1]:8700"), "[::1]");
         assert_eq!(without_port("[::1]"), "[::1]");
+    }
+
+    #[test]
+    fn only_old_apps_are_too_old() {
+        let with = |version: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "x-app-version",
+                version
+                    .parse()
+                    .unwrap_or(header::HeaderValue::from_static("")),
+            );
+            is_too_old(&headers, 50)
+        };
+        assert!(with("0.1.49") && with("0.1.9"));
+        assert!(!with("0.1.50") && !with("0.1.123") && !with("?"));
+        assert!(!is_too_old(&HeaderMap::new(), 50));
     }
 
     #[test]

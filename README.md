@@ -94,11 +94,11 @@ flyctl apps create <app> --org personal
 flyctl secrets import --app <app> --stage < ~/.config/osm-companion/fly.env
 ```
 
-`mise exec -- deploy/fly/deploy.sh <app>` builds the backend, uploads it and starts it. Run it again for every update. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+`mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Run it again for every update. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets as well.
 
-The phone app gets the address and the token when it is built, as `OSM_COMPANION_SERVER` and `OSM_COMPANION_TOKEN`. Whoever has that app file can use the service, so don't pass it on.
+The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it: it asks for the token when it starts for the first time, and keeps it in Android's safe place for secrets. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `OLDEST_APP` in `src/api/mod.rs`, and older ones ask for the update.
 
 Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
 

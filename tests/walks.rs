@@ -514,7 +514,21 @@ async fn a_public_service_wants_its_token_for_everything() {
         }
         router.clone().oneshot(request).await.unwrap().status()
     };
-    for path in ["/api/v1/walks", "/healthz", "/app/", "/nothing"] {
+    std::fs::write(dir.path().join("osm-companion-0.1.50.apk"), "the app").unwrap();
+    for path in [
+        "/app/",
+        "/app/logo.svg",
+        "/app/files/osm-companion-0.1.50.apk",
+    ] {
+        assert_eq!(status(path, None).await, 200, "{path} is for everyone");
+    }
+    for path in [
+        "/api/v1/walks",
+        "/healthz",
+        "/nothing",
+        "/apps",
+        "//app/../healthz",
+    ] {
         for wrong in [
             None,
             Some(TOKEN.to_owned()),

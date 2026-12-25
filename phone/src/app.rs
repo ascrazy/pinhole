@@ -17,11 +17,13 @@ use osm_companion_api::{
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
     TextEdit, Tx,
+    credentials::Credentials,
     tok::{self, Theme},
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
+    access::{Lock, find_token},
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
     map::{FARTHEST, Tile, TileId, View},
@@ -30,7 +32,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{map, photo, walk, walks},
+    screens::{locked, map, photo, walk, walks},
     server::{Act, Backend},
     worker::{Command, LocalPhoto, News, Status, Worker},
 };
@@ -168,6 +170,10 @@ pub struct State {
     /// Whether the reason is shown too.
     pub offline_details: bool,
     pub notice: Option<String>,
+    /// What keeps the app from using the server. Then this is shown instead of the pages.
+    pub lock: Option<Lock>,
+    /// Whether the server is being asked about a token.
+    pub is_checking_token: bool,
 }
 
 impl State {
@@ -211,6 +217,32 @@ impl State {
             offline: None,
             offline_details: false,
             notice: None,
+            lock: None,
+            is_checking_token: false,
+        }
+    }
+
+    /// Tries the token that the mapper has copied.
+    pub fn use_copied(&mut self, copied: &rune::ClipboardContent, _: &mut Tx) {
+        match find_token(copied.text()) {
+            Some(token) => {
+                self.is_checking_token = true;
+                self.send(Command::Token(token));
+            }
+            None => self.lock = Some(Lock::Token(Some("You have not copied a token yet.".into()))),
+        }
+    }
+
+    /// Opens the page with the newest version of the app.
+    pub fn get_update(&mut self, tx: &mut Tx) {
+        let page = Backend::built_in().download_page();
+        let opened = tx.open_url_redacted_then(&page, |s: &mut Self, result, _| {
+            if result.is_err() {
+                s.notice = Some("No browser could be opened".into());
+            }
+        });
+        if opened.is_err() {
+            self.notice = Some("No browser could be opened".into());
         }
     }
 
@@ -1290,6 +1322,10 @@ impl State {
             News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::Notice(text) => self.notice = Some(text),
+            News::Locked(lock) => {
+                self.lock = lock;
+                self.is_checking_token = false;
+            }
         }
     }
 
@@ -1373,6 +1409,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             _ => cx.keyboard_inset_target(),
         },
     };
+    if let Some(lock) = &s.lock {
+        // The other pages get this space from their container.
+        return locked::screen(s, &ui, lock).pb(cx.safe_area()[2] + 16.0);
+    }
     NavigationStack::new("pages", &s.pages)
         .with_cx(cx)
         .page(|page| {
@@ -1426,7 +1466,8 @@ pub fn start() {
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
-            let worker = Worker::new(&Backend::built_in(), files, cache, tell);
+            let (backend, credentials) = (Backend::built_in(), Credentials::system());
+            let worker = Worker::new(backend, credentials, files, cache, tell);
             std::thread::spawn(move || worker.run(&commands));
         }
     });
@@ -2714,5 +2755,38 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(rt.state.tab, Tab::ToDo);
+    }
+
+    #[test]
+    fn without_a_token_only_the_question_is_shown() {
+        let mut rt = runtime();
+        tell(&mut rt, News::Locked(Some(Lock::Token(None))));
+        assert!(rt.find("paste-token").is_some() && rt.find("add").is_none());
+        let height = rt.find("paste-token");
+
+        // Something else was copied.
+        rt.update(|s, tx| s.use_copied(&rune::ClipboardContent::new("milk"), tx));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.lock,
+            Some(Lock::Token(Some("You have not copied a token yet.".into())))
+        );
+        assert_eq!(rt.find("paste-token"), height, "the button stays in place");
+
+        let token = "0123456789abcdef0123456789abcdef";
+        rt.update(|s, tx| s.use_copied(&rune::ClipboardContent::new(token), tx));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.find("checking-token"), height);
+        tell(&mut rt, News::Locked(None));
+        assert!(rt.find("add").is_some() && rt.find("checking-token").is_none());
+    }
+
+    #[test]
+    fn an_old_app_leads_to_the_new_one() {
+        let mut rt = runtime();
+        tell(&mut rt, News::Locked(Some(Lock::Update)));
+        tap(&mut rt, "get-update");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains("/app/"), "{asked}");
     }
 }

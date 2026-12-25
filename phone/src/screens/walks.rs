@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// The same drawing as the icon on the phone's home screen.
-static LOGO: Icon = Icon {
+pub static LOGO: Icon = Icon {
     name: "logo",
     view: 100.0,
     body: include_str!("../../../favicon.svg"),

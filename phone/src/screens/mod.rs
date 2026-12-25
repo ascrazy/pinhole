@@ -2,6 +2,7 @@
 
 mod check;
 mod choose;
+pub mod locked;
 pub mod map;
 pub mod photo;
 pub mod walk;

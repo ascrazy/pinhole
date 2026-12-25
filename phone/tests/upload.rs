@@ -14,6 +14,7 @@ use std::{
 };
 
 use companion::{
+    access::Lock,
     outbox::new_id,
     server::{Act, Backend, Error, Server},
     worker::{Command, News, Status, Worker},
@@ -23,7 +24,7 @@ use osm_companion::{
     config::Config,
     store::Store,
 };
-use rune::FileHandle;
+use rune::{FileHandle, credentials::Credentials};
 use tempfile::TempDir;
 
 fn png(shade: u8) -> Vec<u8> {
@@ -74,6 +75,10 @@ struct Phone {
 
 impl Phone {
     fn start(address: SocketAddr, storage: &Path) -> Self {
+        Self::start_with(address, storage, Credentials::memory())
+    }
+
+    fn start_with(address: SocketAddr, storage: &Path, credentials: Credentials) -> Self {
         let (commands, receiver) = channel();
         let (tell, news) = channel();
         let tell = Arc::new(move |item| drop(tell.send(item)));
@@ -82,7 +87,7 @@ impl Phone {
             token: None,
         };
         let (files, cache) = (storage.join("files"), storage.join("cache"));
-        let worker = Worker::new(&backend, files, cache, tell);
+        let worker = Worker::new(backend, credentials, files, cache, tell);
         std::thread::spawn(move || worker.run(&receiver));
         Self { commands, news }
     }
@@ -360,7 +365,7 @@ fn a_public_server_wants_the_token() {
         })
     };
     for wrong in [None, Some("something else")] {
-        assert!(matches!(server(wrong).walks(), Err(Error::Refused(_))));
+        assert!(matches!(server(wrong).walks(), Err(Error::WrongToken)));
     }
     let server = server(Some(token));
     assert!(server.walks().unwrap().walks.is_empty());
@@ -398,4 +403,56 @@ fn photos_wait_while_the_server_has_moved() {
     let phone = Phone::start(new, &storage);
     phone.commands.send(Command::Show(Some(walk_id))).unwrap();
     phone.until("both photos", walk_with(2));
+}
+
+#[test]
+fn the_token_is_asked_for_once_and_photos_wait_for_it() {
+    let folder = TempDir::new().unwrap();
+    let storage = folder.path().join("phone");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    let config = Config {
+        public: true,
+        ..Config::default()
+    };
+    let _server = serve_with(
+        listener,
+        &folder.path().join("server"),
+        &config,
+        Some(token),
+    );
+    let credentials = Credentials::memory();
+    let phone = Phone::start_with(address, &storage, credentials.clone());
+    let asks = |news: &News| matches!(news, News::Locked(Some(Lock::Token(None))));
+    phone.until("the question", asks);
+
+    let walk_id = new_id();
+    let add = Command::Add {
+        walk_id: walk_id.clone(),
+        photos: photos(0..2),
+    };
+    phone.commands.send(add).unwrap();
+    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
+    let wrong = Command::Token(token.replace('0', "x"));
+    phone.commands.send(wrong).unwrap();
+    let refused = |news: &News| matches!(news, News::Locked(Some(Lock::Token(Some(_)))));
+    let news = phone.until("the refusal", refused);
+    let sent = |news: &News| {
+        matches!(news, News::Local { photos, .. }
+            if photos.iter().any(|photo| photo.status != Status::Waiting))
+    };
+    assert!(!news.iter().any(sent), "nothing is tried without a token");
+
+    phone.commands.send(Command::Token(token.into())).unwrap();
+    phone.until("access", |news| *news == News::Locked(None));
+    phone.until("both photos", walk_with(2));
+    drop(phone);
+
+    let phone = Phone::start_with(address, &storage, credentials);
+    phone.commands.send(Command::Visible(true)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let news: Vec<_> = phone.news.try_iter().collect();
+    assert!(news.iter().any(|news| matches!(news, News::Server { .. })));
+    assert!(!news.iter().any(|news| matches!(news, News::Locked(_))));
 }
