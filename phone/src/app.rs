@@ -1902,6 +1902,26 @@ mod tests {
     }
 
     #[test]
+    fn a_double_tap_comes_closer() {
+        let mut rt = open_map();
+        let start = rt.state.map;
+        for _ in 0..2 {
+            rt.pointer_down(60.0, 700.0);
+            rt.pointer_up(60.0, 700.0);
+            rt.frame(1.0 / 60.0);
+        }
+        settle(&mut rt);
+        let closer = rt.state.map;
+        assert!(closer.zoom > start.zoom + 0.5, "{}", closer.zoom);
+        assert!(closer.centre.lat < start.centre.lat, "towards the finger");
+        // Once is not enough.
+        rt.pointer_down(300.0, 700.0);
+        rt.pointer_up(300.0, 700.0);
+        settle(&mut rt);
+        assert_eq!(rt.state.map, closer);
+    }
+
+    #[test]
     fn a_thrown_map_glides_on() {
         let mut rt = open_map();
         let start = rt.state.map.centre;
