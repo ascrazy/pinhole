@@ -36,19 +36,17 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
             .child(content(s, ui, walk_id, Some(ticket), finished));
     }
     let ticket = s.ticket(walk_id, ticket_id);
-    // On the photo, so that nothing below it moves.
-    let messages = el()
-        .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
-        .child(messages(s, ui, "photo", true));
-    // Above all buttons, in reach of the thumb that tapped "Done".
-    let countdown = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
-    let countdown = countdown.map(|bar| {
-        el().pin(Some(24.0), None, Some(24.0), Some(check::BUTTONS + 8.0))
-            .child(bar)
-    });
-    page.child(content(s, ui, walk_id, ticket, 0))
-        .child(messages)
+    // Keep Undo in the photo's top right, with any notices below it.
+    let countdown = countdown(s, ui, "photo")
+        .filter(|_| ui.keyboard == 0.0)
+        .map(|bar| row().w_full().justify_end().child(bar));
+    let overlays = col()
+        .pin(Some(24.0), Some(ui.top + 68.0), Some(24.0), None)
+        .gap(8.0)
         .children(countdown)
+        .child(messages(s, ui, "photo", true));
+    page.child(content(s, ui, walk_id, ticket, 0))
+        .child(overlays)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
 }
 

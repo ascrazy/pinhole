@@ -294,16 +294,19 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
         .radius(10.0)
         .fill(t.bg.alpha(0.18))
         .child(text("Undo").font(NAME).color(t.bg));
+    let (bar, transition) = if page == "photo" {
+        (row().max_w_full(), Transition::opacity())
+    } else {
+        (row().w_full(), rising())
+    };
     Some(
         floating(
-            row()
-                .key(format!("{page}-undo-{}", held.before.id))
+            bar.key(format!("{page}-undo-{}", held.before.id))
                 .label(if is_over {
                     format!("Sending {name}")
                 } else {
                     format!("Undo: {name} is sent in {} seconds", held.left)
                 })
-                .w_full()
                 .h(54.0)
                 .pl(14.0)
                 .pr(10.0)
@@ -312,7 +315,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                 .radius(16.0)
                 .fill(t.text),
         )
-        .transition(rising())
+        .transition(transition)
         .press_scale(0.98)
         .child(seconds)
         .child(

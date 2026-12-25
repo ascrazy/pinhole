@@ -32,8 +32,6 @@ const MAIN: f32 = 52.0;
 const BELOW: f32 = 8.0;
 /// Height of the smaller buttons.
 const HALF: f32 = 46.0;
-/// Room for all buttons of a step.
-pub const BUTTONS: f32 = BELOW + MAIN + 8.0 + HALF;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
