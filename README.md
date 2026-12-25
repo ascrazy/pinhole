@@ -7,10 +7,10 @@ Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
-| `deploy/` | systemd service for the backend |
+| `deploy/` | Scripts that install the backend and publish the app |
 | `experiments/` | Throwaway tests, with their results |
 
-So far, the app collects photos into walks, and the backend reads them with an AI model. Finding the places in OpenStreetMap comes next.
+Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone and send the walk as one changeset. Sending has only been tested against a fake server so far.
 
 ## Setup
 
@@ -37,24 +37,46 @@ cd phone && cargo test                  # includes the app against a real backen
 
 ## Run it for real
 
-The backend has no login. Instead it only accepts devices listed in `allowed_clients`, by their Tailscale address.
+The backend has no login. Instead it only accepts devices listed in `allowed_clients`, by their Tailscale addresses.
 
-1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` as a full path, `bind` and `allowed_hosts` to this computer's Tailscale address, and `allowed_clients` to the phone's.
+1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` and `app_dir` to `~/.local/share/osm-companion/app`, both as full paths.
 2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/osm-companion/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
-3. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
-4. Put the backend's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "http://100.64.0.1:8700"`.
-5. Build the app and copy the APK to the phone:
+3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `osm-companion` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
+4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
+
+```sh
+sudo tailscale serve --service=svc:osm-companion --https=443 http://127.0.0.1:8700
+```
+
+### The phone app
+
+Put the service's address in `mise.local.toml`, under `[env]`: `OSM_COMPANION_SERVER = "https://osm-companion.example.ts.net"`. Then install the tools, once:
 
 ```sh
 cd phone && mise trust && mise install
 mise exec -- bash -c '$ANDROID_HOME/cmdline-tools/*/bin/android sdk install \
   platforms/android-36 build-tools/36.1.0 ndk/29.0.14206865 platform-tools'
 mise exec -- rustup target add aarch64-linux-android
-mise exec -- bash -c 'ANDROID_NDK_LATEST_HOME=$ANDROID_HOME/ndk/29.0.14206865 \
-  rune android build --abi arm64-v8a --release'
 ```
 
-Installing the Android SDK means accepting Google's licence. The build prints harmless warnings about Kotlin metadata.
+Installing the Android SDK means accepting Google's licence. Android only installs an update if it has the same signing key, so make one and keep a copy of it:
+
+```sh
+keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepass android \
+  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=OSM-Companion
+```
+
+`cd phone && mise exec -- ../deploy/publish-app.sh` builds the app and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
+
+### Sending to OpenStreetMap
+
+Off until you connect an account:
+
+1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application. Redirect URI: `urn:ietf:wg:oauth:2.0:oob`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
+2. Set `osm_url = "https://www.openstreetmap.org"` in the settings file, and run `deploy/install.sh`.
+3. Run `osm-companion login <client ID>` with the same `--config`, as below for backups. The token is stored in the data folder as `osm-token`, and not in backups. Delete that file to turn sending off.
+
+Try it on `https://master.apis.dev.openstreetmap.org` first. It has its own accounts, and its map does not know your places, so only new ones can be sent there.
 
 ### Backup
 

@@ -29,6 +29,10 @@ What the rules missed and most models found:
 
 The hard case is a chain with several branches: one Żabka is close but has other Sunday hours, and one is farther away with the hours on the sign.
 
+**It also knows the kind of business.** Asked in the same request to choose among 140 OpenStreetMap tags, Jev was right or close for 20 of 21 photos, and its answers about the place stayed the same. That makes a request about 9,000 tokens long and costs $0.0004.
+
+**A high chance is not enough.** Jev called the renamed butcher "the same" with 95%. The app therefore also compares the names.
+
 **Positions are rough.** The phone reused its last position: 21 photos have only 7 different ones, and one place was 170 metres from its photo. Searching within 50 metres would miss many places.
 
 Limits: one walk, answers not yet confirmed on the spot, and the question was reworded once after seeing the first results.

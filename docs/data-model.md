@@ -1,6 +1,6 @@
 # Data model
 
-For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). `migrations/0001_initial.sql` has the whole schema. The code uses walks, photos, tickets, jobs, readings and facts so far; places and edits come with their features.
+For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). The [migrations](../migrations) have the whole schema.
 
 ```text
 walk ─┬─ ticket ─┬─ photos ── readings ── facts
@@ -184,9 +184,24 @@ Reviewing offline will need more. These come with it, as new tables:
 - `sync_source`: a database ID that changes when a backup is restored, which tells the phone to reload everything.
 - `handled_commands`: IDs of commands already carried out, so the phone can safely repeat one after a lost connection.
 
+## Finding the place
+
+1. One request to Overpass gets every business within 300 metres of all photos of the walk. `osm_areas` keeps it for 12 hours, and the list and map on the phone use it too.
+2. A decision model gets the text on the sign and the places within 250 metres. It returns a chance for each place, whether the name changed, and what kind of business it is. It gets neither the photo nor its position.
+3. The app settles the ticket if the best chance is at least 90% and the names agree. Without a name on the map, the phone number or website must agree instead.
+4. Otherwise the ticket waits in `needs_choice` with the likeliest places in `candidates`.
+
+`searches` keeps the model, its suggestion and the chance that no place fits, so that later walks show whether 90% is the right limit.
+
 ## Sending
 
-Added when sending is built: `changesets`, several per walk if some photos are finished later, and one row per edit sent with its result. The conflict rules in section 10 of the backend plan still apply.
+`changesets` has one row per attempt, `sends` lists its approvals, and `results` says what is on the map now.
+
+- Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept.
+- Check dates never conflict. The later one stays.
+- Two tickets about one object become one edit.
+- OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then downloaded to see whether it has contents. Nothing else is sent until that is known.
+- If someone changes an object between reading and uploading, it is read again, up to three times.
 
 ## Open questions
 

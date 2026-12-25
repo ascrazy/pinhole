@@ -257,11 +257,11 @@ impl Sender<'_> {
         let mut read = BTreeMap::<ObjectId, (Object, Option<usize>)>::new();
         for approved in ready {
             let Some(name) = approved.payload.object else {
+                let Some(place) = approved.payload.location else {
+                    self.back(&approved, None, total).await?;
+                    continue;
+                };
                 let placeholder = -1 - i64::try_from(plan.objects.len()).unwrap_or(0);
-                let place = approved
-                    .payload
-                    .location
-                    .unwrap_or(osm_companion_api::Location { lat: 0.0, lon: 0.0 });
                 let tags = new_tags(&approved);
                 let object = Object::new_node(placeholder, (place.lat, place.lon), tags);
                 plan.objects.push(object);

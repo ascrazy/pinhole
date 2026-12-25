@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** adding photos, the list of walks, reading the photos, and a screen for each photo with its facts.
+**Built so far:** everything below. Sending has only been tested against a fake server. Not built yet: renaming a walk, joining photos of one business, and reviewing offline after the app was closed.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
@@ -24,16 +24,18 @@ Reading comes before choosing the place, because the name, type and hours on the
 | --- | --- |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
 | Walk | Its photos sorted by result, filling up while photos are still being read. "Add more photos" and "Send to OSM" |
-| Choose the place | Shown only when the app is not sure |
-| Review the facts | Photo, numbered facts, and a decision for each change |
+| Choose the place | Shown only when the app is not sure. From a list, by searching, or on a map |
+| Review the facts | Photo, numbered facts, and a decision for each change. "Done" opens the next photo |
+| Map | Position of a new place, or of a photo without a location |
+| Send | Everything that will change, with the comment for other mappers |
 
-A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. While uploading, every photo already has its final place in the grid, with a mark on it until the server has it. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
+A walk is named by its day and time, and can be renamed. While the app works on a walk, its photos stay in the order they were taken, so nothing moves. Afterwards, they are sorted by result. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. While uploading, every photo already has its final place in the grid, with a mark on it until the server has it. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
 
 Changes start as accepted when the sign is clear. When the reading is uncertain, the mapper has to tap.
 
 ## Which place, and what happened to it
 
-The app suggests an answer with its reason. The mapper confirms anything except a clear match.
+The app suggests an answer. The mapper confirms anything except a clear match: the decision model gives it at least 90%, and the names agree as well. The second rule matters because the model called a renamed butcher "the same place" with 95%.
 
 | Answer | Effect |
 | --- | --- |
@@ -97,4 +99,5 @@ Storage, backups, the job queue and the opening-hours checks still fit.
 ## Open questions
 
 - Is one upload always one walk, or are photos from different days split automatically?
-- Which extras are worth offering first?
+- Which extras are worth offering first? Wi-Fi, dogs, payment and appointments are offered now.
+- Should "still correct" places get a new `check_date` every time, or only if the last check is some months old?
