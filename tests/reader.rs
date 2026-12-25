@@ -209,6 +209,22 @@ const READINGS: &str = "SELECT coalesce(error_code, status), count(*) FROM readi
 const JOBS: &str = "SELECT kind || ' ' || status, count(*) FROM jobs GROUP BY 1";
 
 #[tokio::test]
+async fn reading_finishes_while_the_next_upload_is_still_open() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    service.start();
+    service.add(SIGN).await;
+
+    // Hold the second request open after its first bytes reach the server.
+    let path = format!("/walks/{WALK}/photos");
+    let slow = Body::from(&SIGN[..10]).with_trailers(std::future::pending());
+    tokio::select! {
+        biased;
+        _ = service.call("POST", &path, Body::new(slow)) => panic!("upload ended early"),
+        ticket = service.until(ReadingState::Done) => assert!(!ticket.facts.is_empty()),
+    }
+}
+
+#[tokio::test]
 async fn an_added_photo_is_read_and_its_facts_appear() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
     service.start();

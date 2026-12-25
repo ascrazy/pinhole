@@ -365,9 +365,10 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
             .shrink()
             .truncate(),
     );
-    if view.finished > 0 {
+    let ready = view.finished - view.failed;
+    if ready > 0 {
         heading = heading.child(
-            text(format!("{} ready", view.finished))
+            text(format!("{ready} ready"))
                 .font(BODY)
                 .color(t.text_secondary),
         );
@@ -412,7 +413,8 @@ fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
         Stage::Waiting => photo.child(cover(0.0, 0.55)),
         // The photo appears from the top while it is sent.
         Stage::Sending => photo.child(cover(sending, 0.55)),
-        Stage::Reading => {
+        Stage::Queued => photo.child(cover(0.0, 0.25)),
+        Stage::Reading | Stage::FindingPlace => {
             let spinner = Spinner::new().size(16.0).color(Color::WHITE).build(&ui.kit);
             photo.child(cover(0.0, 0.25).center().child(spinner))
         }

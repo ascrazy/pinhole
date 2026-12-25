@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use osm_companion_api::{Ticket, TicketState};
+use osm_companion_api::{ReadingState, Ticket, TicketState};
 
 use crate::{cells::Cell, worker::Status};
 
@@ -14,8 +14,9 @@ pub enum Stage {
     /// On this phone only.
     Waiting,
     Sending,
-    /// The server has it, and finds out what it shows.
+    Queued,
     Reading,
+    FindingPlace,
     /// It is in the walk's list.
     Done,
     Failed,
@@ -23,7 +24,7 @@ pub enum Stage {
 
 impl Stage {
     pub fn is_pending(self) -> bool {
-        matches!(self, Self::Waiting | Self::Sending | Self::Reading)
+        !matches!(self, Self::Done | Self::Failed)
     }
 
     fn is_uploaded(self) -> bool {
@@ -46,7 +47,13 @@ pub fn stages(cells: Vec<Cell>, tickets: &[Ticket]) -> Vec<(Cell, Stage)> {
         let stage = match (by_photo.get(cell.sha256.as_str()), cell.status) {
             (Some(ticket), _) if ticket.stuck => Stage::Failed,
             (Some(ticket), _) if ticket.state != TicketState::Working => Stage::Done,
-            (Some(_), _) | (None, Status::Uploaded) => Stage::Reading,
+            (Some(ticket), _) => match ticket.reading {
+                ReadingState::Waiting => Stage::Queued,
+                ReadingState::Reading => Stage::Reading,
+                ReadingState::Done => Stage::FindingPlace,
+                ReadingState::Failed => Stage::Failed,
+            },
+            (None, Status::Uploaded) => Stage::Queued,
             (None, Status::Sending) => Stage::Sending,
             (None, Status::Waiting) => Stage::Waiting,
         };
@@ -91,6 +98,8 @@ impl Batch {
             total: photos.len() + copying,
             copying,
             uploaded: count(Stage::is_uploaded),
+            reading: count(|stage| stage == Stage::Reading),
+            finding: count(|stage| stage == Stage::FindingPlace),
             finished: count(|stage| !stage.is_pending()),
             failed: count(|stage| stage == Stage::Failed),
             sending: if count(|stage| stage == Stage::Sending) > 0 {
@@ -111,6 +120,8 @@ pub struct View<'a> {
     /// Still being copied from the gallery.
     pub copying: usize,
     pub uploaded: usize,
+    pub reading: usize,
+    pub finding: usize,
     /// Done or failed.
     pub finished: usize,
     pub failed: usize,
@@ -133,19 +144,30 @@ impl View<'_> {
             total,
             copying,
             uploaded,
-            finished,
+            reading,
+            finding,
             ..
-        } = self;
-        if *copying == *total {
+        } = *self;
+        if copying == total {
             return "Getting your photos…".into();
         }
-        if uploaded == total {
-            return format!("Reading {} of {total}", (finished + 1).min(*total));
-        }
-        if is_offline {
+        if is_offline && uploaded < total {
             return format!("Waiting for the server, {uploaded} of {total} uploaded");
         }
-        format!("Uploading {} of {total}", uploaded + 1)
+        let mut parts = Vec::new();
+        if uploaded < total {
+            parts.push(format!("Uploading {} of {total}", uploaded + 1));
+        }
+        if reading > 0 {
+            parts.push(format!("Reading {reading}"));
+        } else if finding > 0 {
+            parts.push("Finding places".into());
+        }
+        let queued = uploaded - self.finished - reading - finding;
+        if uploaded == total && queued > 0 {
+            parts.push(format!("{queued} queued"));
+        }
+        parts.join(" · ")
     }
 
     /// The good news, once everything is finished.
@@ -191,10 +213,13 @@ mod tests {
     fn photos_go_through_their_stages() {
         let mut broken = on_server("e", TicketState::Working);
         broken.stuck = true;
+        let mut reading = on_server("c", TicketState::Working);
+        reading.reading = ReadingState::Reading;
         let tickets = [
-            on_server("c", TicketState::Working),
+            reading,
             on_server("d", TicketState::NeedsReview),
             broken,
+            on_server("f", TicketState::Working),
         ];
         let cells = [
             ("a", Status::Waiting),
@@ -203,11 +228,23 @@ mod tests {
             ("c", Status::Uploaded),
             ("d", Status::Uploaded),
             ("e", Status::Uploaded),
+            ("f", Status::Uploaded),
         ];
         let cells = cells.map(|(name, status)| cell(name, status)).to_vec();
         let all: Vec<_> = stages(cells, &tickets).into_iter().map(|s| s.1).collect();
-        use Stage::{Done, Failed, Reading, Sending, Waiting};
-        assert_eq!(all, [Waiting, Sending, Reading, Reading, Done, Failed]);
+        use Stage::{Done, Failed, FindingPlace, Queued, Reading, Sending, Waiting};
+        assert_eq!(
+            all,
+            [
+                Waiting,
+                Sending,
+                Queued,
+                Reading,
+                Done,
+                Failed,
+                FindingPlace
+            ]
+        );
     }
 
     #[test]
@@ -235,8 +272,18 @@ mod tests {
         assert_eq!(view.progress(), (0.5, 1.0 / 3.0));
         assert_eq!(view.title(false), "Uploading 2 of 3");
         assert_eq!(view.title(true), "Waiting for the server, 1 of 3 uploaded");
-        let now = photos([Done, Done, Done, Reading]);
-        assert_eq!(batch.view(&now, 0, 0.9).title(false), "Reading 3 of 3");
+        let now = photos([Done, Reading, Reading, Sending]);
+        assert_eq!(
+            batch.view(&now, 0, 0.9).title(false),
+            "Uploading 3 of 3 · Reading 2"
+        );
+        let now = photos([Done, Reading, Reading, Stage::Queued]);
+        assert_eq!(
+            batch.view(&now, 0, 0.0).title(false),
+            "Reading 2 · 1 queued"
+        );
+        let now = photos([Done, Done, Done, Stage::FindingPlace]);
+        assert_eq!(batch.view(&now, 0, 0.0).title(false), "Finding places");
 
         let end = photos([Done, Done, Failed, Done]);
         batch.update(&end, 0);
