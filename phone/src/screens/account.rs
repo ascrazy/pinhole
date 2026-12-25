@@ -1,7 +1,9 @@
 //! Signing in with OpenStreetMap, and the page about the mapper.
 
 use osm_companion_api::Walk;
-use rune::{Align, BackGestureEvent, Color, El, Tx, col, el, icon, row, text, tok::Theme};
+use rune::{
+    Align, BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text, tok::Theme,
+};
 use rune_kit::Spinner;
 
 use super::{
@@ -296,9 +298,15 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(row().w_full().child(back(t, "account", "Walks")))
         .child(
             col()
+                .key("account-content")
                 .w_full()
+                .grow(1.0)
+                .min_h(0.0)
                 .px(16.0)
+                .pb(16.0)
                 .gap(10.0)
+                // Small phones have no room for all of it.
+                .scroll(ScrollSpec::default())
                 .child(head)
                 .children(refused(s, t))
                 .child(edits)
@@ -310,7 +318,8 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                         .color(t.text_secondary)
                         .w_full()
                         .wrap(),
-                ),
+                )
+                .child(about_the_map(t)),
         );
     el().w_full()
         .h_full()
@@ -321,6 +330,35 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(messages(s, ui, "account", true)),
         )
         .children(question(s, t, name))
+}
+
+/// What OpenStreetMap's licence and its trademark policy ask an app to say.
+fn about_the_map(t: &Theme) -> El {
+    let small = |words: &str| {
+        text(words.to_owned())
+            .font(SMALL)
+            .color(t.text_secondary)
+            .w_full()
+            .wrap()
+    };
+    col()
+        .key("about-the-map")
+        .w_full()
+        .gap(10.0)
+        .child(
+            el().key("map-licence")
+                .label("Map data © OpenStreetMap contributors")
+                .w_full()
+                .child(
+                    small("Map data © OpenStreetMap contributors, under the Open Database License")
+                        .color(super::blue()),
+                )
+                .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx)),
+        )
+        .child(small(
+            "OpenStreetMap is a trademark of the OpenStreetMap Foundation, and is used with their \
+             permission. Pinhole is not endorsed by or affiliated with the OpenStreetMap Foundation.",
+        ))
 }
 
 /// A question that has to be answered first.

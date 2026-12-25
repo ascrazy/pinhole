@@ -5,6 +5,7 @@ use std::time::Duration;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use osm_companion_api::{ObjectId, ObjectType, Tags};
 use serde::{Deserialize, de::DeserializeOwned};
+use tokio::sync::Semaphore;
 
 use super::{Changed, Elements, Object, api, xml};
 use crate::remote::{self, RemoteError};
@@ -17,6 +18,9 @@ const VERSIONS: usize = 300;
 pub struct History {
     client: reqwest::Client,
     api: String,
+    /// One request at a time, whoever asks. OpenStreetMap allows two, and the other one is for
+    /// sending places.
+    turn: Semaphore,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -61,13 +65,19 @@ fn seconds(time: DateTime<Utc>) -> String {
 impl History {
     pub fn new(site: &str) -> reqwest::Result<Self> {
         Ok(Self {
-            client: remote::client(Duration::from_secs(30))?,
+            client: remote::osm_client(Duration::from_secs(30))?,
+            turn: Semaphore::new(1),
             api: api(site.trim_end_matches('/')),
         })
     }
 
+    async fn get(&self, path: &str) -> Result<Vec<u8>, RemoteError> {
+        let _turn = self.turn.acquire().await;
+        remote::bytes(self.client.get(format!("{}/{path}", self.api))).await
+    }
+
     async fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, RemoteError> {
-        let body = remote::bytes(self.client.get(format!("{}/{path}", self.api))).await?;
+        let body = self.get(path).await?;
         serde_json::from_slice(&body)
             .map_err(|error| RemoteError::unavailable(format!("unusable answer: {error}")))
     }
@@ -108,18 +118,16 @@ impl History {
 
     /// Everything in a changeset, as it was afterwards.
     pub async fn changes(&self, id: i64) -> Result<Vec<Changed>, RemoteError> {
-        let url = format!("{}/changeset/{id}/download", self.api);
-        xml::changes(&remote::bytes(self.client.get(url)).await?)
+        xml::changes(&self.get(&format!("changeset/{id}/download")).await?)
     }
 
     /// Objects as they were in these versions. Those that OpenStreetMap hides are left out.
     pub async fn versions(&self, wanted: &[(ObjectId, i64)]) -> Result<Vec<Object>, RemoteError> {
-        let (nodes, ways, relations) = tokio::try_join!(
-            self.versions_of(ObjectType::Node, wanted),
-            self.versions_of(ObjectType::Way, wanted),
-            self.versions_of(ObjectType::Relation, wanted),
-        )?;
-        Ok([nodes, ways, relations].concat())
+        let mut found = Vec::new();
+        for kind in [ObjectType::Node, ObjectType::Way, ObjectType::Relation] {
+            found.extend(self.versions_of(kind, wanted).await?);
+        }
+        Ok(found)
     }
 
     async fn versions_of(

@@ -301,9 +301,11 @@ pub fn squares(s: &State, view: &View, size: (f32, f32)) -> Vec<El> {
     shown.filter_map(square).collect()
 }
 
-/// Asked for by everyone who shows this map.
+/// Asked for by everyone who shows this map, with a way to its licence.
 pub fn credit() -> El {
-    el().pin(None, None, Some(0.0), Some(0.0))
+    el().key("map-authors")
+        .label("© OpenStreetMap contributors")
+        .pin(None, None, Some(0.0), Some(0.0))
         .px(6.0)
         .py(2.0)
         .fill(Color::WHITE.alpha(0.8))
@@ -312,6 +314,7 @@ pub fn credit() -> El {
                 .font(TextStyle::new(11.0, 400.0))
                 .color(Color::BLACK),
         )
+        .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx))
 }
 
 /// Where a point is on the map's part of the screen, if it is there or close to it.

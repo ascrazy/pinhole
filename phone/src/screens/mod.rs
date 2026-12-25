@@ -40,6 +40,9 @@ fn button(t: &Theme, key: &str, words: &str) -> El {
     filled(key, words, t.text, t.bg)
 }
 
+/// Who made the map, and under which licence.
+const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
+
 /// Sends something to OpenStreetMap. No other button has this colour.
 fn send_button(key: &str, words: &str) -> El {
     filled(key, words, blue(), Color::WHITE)

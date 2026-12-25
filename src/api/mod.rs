@@ -23,7 +23,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use osm_companion_api::ObjectId;
+use osm_companion_api::{GENERATION, GENERATION_HEADER, ObjectId};
 use serde::Serialize;
 use tokio::sync::{Notify, Semaphore};
 
@@ -47,7 +47,7 @@ pub struct Context {
     pub wake: Arc<Notify>,
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
-    tiles: Tiles,
+    tiles: Arc<Tiles>,
     /// Held while a photo is decoded.
     images: Semaphore,
     /// The requests of people who are signed in.
@@ -73,11 +73,6 @@ enum Access {
     Public,
 }
 
-/// The number of the oldest app that works with this service: 50 for version 0.1.50. Raise it when
-/// something changes that older apps cannot deal with. They then ask the mapper to update.
-/// Before 50, apps could not sign in.
-const OLDEST_APP: u32 = 50;
-
 impl Access {
     fn new(config: &Config) -> Self {
         if config.public {
@@ -101,7 +96,7 @@ impl Context {
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             store,
-            tiles,
+            tiles: Arc::new(tiles),
             wake: Arc::default(),
             send: Arc::default(),
             images: Semaphore::new(1),
@@ -177,7 +172,7 @@ pub fn router(context: Shared) -> Router {
 
 /// Lets a request in, or answers it with a refusal. Signing in comes after that.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
-    if is_too_old(request.headers(), OLDEST_APP) {
+    if is_too_old(request.headers(), GENERATION) {
         return Problem::new(
             StatusCode::UPGRADE_REQUIRED,
             "app_too_old",
@@ -195,11 +190,16 @@ async fn guard(State(context): State<Shared>, request: Request, next: Next) -> R
     next.run(request).await
 }
 
-/// Whether an app says that it is older than this. Everything else says nothing.
+/// Whether an app says that it is of an older generation. Everything else says nothing.
 fn is_too_old(headers: &HeaderMap, oldest: u32) -> bool {
-    let version = text(headers, header::HeaderName::from_static("x-app-version"));
-    let number = version.and_then(|version| version.rsplit('.').next()?.parse::<u32>().ok());
-    number.is_some_and(|number| number < oldest)
+    let number = |name| {
+        let value = text(headers, header::HeaderName::from_static(name))?;
+        value.rsplit('.').next()?.parse::<u32>().ok()
+    };
+    // Before there were generations, apps only sent their version. From 0.1.50 on, they can sign in.
+    let generation = number(GENERATION_HEADER)
+        .or_else(|| number("x-app-version").map(|version| u32::from(version >= 50)));
+    generation.is_some_and(|generation| generation < oldest)
 }
 
 /// Web pages on a listed device are the other risk: checking `Host` stops DNS
@@ -332,19 +332,21 @@ mod tests {
 
     #[test]
     fn only_old_apps_are_too_old() {
-        let with = |version: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                "x-app-version",
-                version
-                    .parse()
-                    .unwrap_or(header::HeaderValue::from_static("")),
-            );
-            is_too_old(&headers, 50)
+        let too_old = |sent: &[(&'static str, &'static str)], oldest| {
+            let headers = sent.iter().map(|(name, value)| {
+                let name = header::HeaderName::from_static(name);
+                (name, header::HeaderValue::from_static(value))
+            });
+            is_too_old(&headers.collect(), oldest)
         };
-        assert!(with("0.1.49") && with("0.1.9"));
-        assert!(!with("0.1.50") && !with("0.1.123") && !with("?"));
-        assert!(!is_too_old(&HeaderMap::new(), 50));
+        let version = |version| [("x-app-version", version)];
+        assert!(too_old(&version("0.1.49"), 1) && too_old(&version("0.1.9"), 1));
+        assert!(!too_old(&version("0.1.50"), 1) && !too_old(&version("?"), 1));
+        assert!(too_old(&version("0.1.53"), 2));
+        // The version no longer counts once there is a generation.
+        let both = [("x-app-version", "0.1.99"), (GENERATION_HEADER, "2")];
+        assert!(!too_old(&both, 2) && too_old(&both, 3));
+        assert!(!too_old(&[], 2));
     }
 
     #[test]

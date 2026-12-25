@@ -14,6 +14,7 @@ pub mod screens;
 pub mod server;
 pub mod session;
 pub mod thumbnails;
+pub mod tile_queue;
 pub mod uploads;
 pub mod viewer;
 pub mod worker;

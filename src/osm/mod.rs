@@ -114,7 +114,7 @@ impl Osm {
     pub fn new(site: &str, token: &str) -> anyhow::Result<Self> {
         let site = site.trim_end_matches('/');
         Ok(Self {
-            client: remote::client(Duration::from_secs(60))?,
+            client: remote::osm_client(Duration::from_secs(60))?,
             api: api(site),
             token: token.trim().to_owned(),
         })

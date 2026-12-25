@@ -26,7 +26,7 @@ use osm_companion::{
     config::Config,
     store::{self, Store, users},
 };
-use osm_companion_api::SignedIn;
+use osm_companion_api::{GENERATION, SignedIn};
 use rune::{FileHandle, credentials::Credentials};
 use tempfile::TempDir;
 
@@ -552,14 +552,20 @@ fn photos_wait_while_the_server_has_moved() {
 
 #[test]
 fn photos_wait_for_the_update_when_the_app_is_too_old() {
-    use axum::{Router, http::StatusCode};
+    use axum::{
+        Router,
+        http::{HeaderMap, StatusCode},
+    };
     let folder = TempDir::new().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let address = listener.local_addr().unwrap();
-    let routes = Router::new().fallback(async || StatusCode::UPGRADE_REQUIRED);
+    let routes = Router::new().fallback(async |headers: HeaderMap| {
+        assert_eq!(headers["x-app-generation"], GENERATION.to_string());
+        StatusCode::UPGRADE_REQUIRED
+    });
     runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
     let storage = folder.path().join("phone");
     let phone = Phone::start(address, &storage);
