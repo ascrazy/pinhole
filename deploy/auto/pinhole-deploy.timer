@@ -1,0 +1,10 @@
+# systemd user timer. See "Releases" in README.md.
+[Unit]
+Description=Look for a new release of Pinhole every minute
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

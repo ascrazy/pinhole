@@ -69,7 +69,7 @@ async fn changesets(
         .changesets
         .iter()
         .rev()
-        .filter(|one| one["uid"].to_string() == query["user"])
+        .filter(|one| one["uid"].as_i64() == query["user"].parse().ok())
         .filter(|one| end.is_none_or(|end| one["created_at"].as_str().unwrap() < end.as_str()))
         .take(query["limit"].parse().unwrap())
         .collect();
@@ -78,9 +78,9 @@ async fn changesets(
 
 async fn one(State(fake): State<Fake>, Path(id): Path<String>) -> Response {
     let world = fake.lock().unwrap();
-    let id = id.trim_end_matches(".json");
+    let id = id.trim_end_matches(".json").parse().ok();
     let mut all = world.changesets.iter();
-    match all.find(|one| one["id"].to_string() == id) {
+    match all.find(|one| one["id"].as_i64() == id) {
         Some(one) => Json(json!({ "changeset": one })).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }

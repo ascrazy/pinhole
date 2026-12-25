@@ -2295,8 +2295,11 @@ mod tests {
         };
         let button = rt.find("accept").unwrap();
         let place = rt.presented("accept").unwrap().0;
+        let menu = rt.presented("photo-menu").unwrap().0;
+        assert!(menu[0] > 300.0 && menu[1] < 100.0, "top right: {menu:?}");
         for step in ["name", "contact", "old"] {
             assert_eq!(at(&rt).as_deref(), Some(step));
+            assert_eq!(rt.presented("photo-menu").unwrap().0, menu);
             assert_eq!(rt.find("accept"), Some(button));
             assert!(rt.find("done").is_none());
             tap(&mut rt, "accept");
@@ -2472,6 +2475,9 @@ mod tests {
             card[1] >= map[1] && card[1] + card[3] <= pin[1],
             "{map:?} {card:?} {pin:?}"
         );
+        let tools = rt.presented("new-pin").unwrap().0;
+        assert!(pin[1] + pin[3] <= tools[1], "{pin:?} {tools:?}");
+        assert!(tools[1] + tools[3] <= map[1] + map[3], "{map:?} {tools:?}");
         tap(&mut rt, "dot-node/2");
         settle(&mut rt);
         assert!(rt.find("card-node/2").is_some());
@@ -2504,6 +2510,23 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("done").is_some());
         assert!(sent(&rt).is_empty());
+    }
+
+    #[test]
+    fn tapping_the_card_below_a_photo_opens_the_full_map() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tap(&mut rt, "preview");
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Map { .. }));
+        // The same place is still chosen, now with everything about it.
+        assert_eq!(rt.state.draft("t1").object, "node/1".parse().ok());
+        assert!(rt.find("use-place").is_some() && rt.find("replace-place").is_some());
+        assert!(sent(&rt).is_empty());
+        tap(&mut rt, "map-back");
+        settle(&mut rt);
+        assert!(rt.find("preview").is_some() && rt.find("accept").is_some());
     }
 
     #[test]
