@@ -13,6 +13,16 @@ pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use text::UnknownValue;
 
+/// The backend asks apps with a smaller number to update. Raise it together with a change that older
+/// apps cannot deal with, and add a line here. Two branches that both do so then conflict, instead of
+/// sharing a number.
+///
+/// 1. People sign in.
+pub const GENERATION: u32 = 1;
+
+/// The header in which the app sends its [`GENERATION`].
+pub const GENERATION_HEADER: &str = "x-app-generation";
+
 /// An object's tags in OpenStreetMap.
 pub type Tags = BTreeMap<String, String>;
 

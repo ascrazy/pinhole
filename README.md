@@ -131,7 +131,7 @@ With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` bu
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`). `PINHOLE_CONTACT` [belongs there](#whom-openstreetmap-can-contact) as well.
 
-The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it, and only invited people can sign in. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `OLDEST_APP` in `src/api/mod.rs`, and older ones ask for the update.
+The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it, and only invited people can sign in. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `GENERATION` in `api/src/lib.rs`, and older ones ask for the update.
 
 Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
 
