@@ -144,7 +144,7 @@ Once a place is on the map, the original of its photo is replaced by a copy of a
 
 So a release holds exactly what was deployed. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
-If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. After three failed tries it shows a notification and waits for the next release. The repository's page on GitHub lists each try under *Deployments*.
+If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
 On GitHub, set the variable `OSM_COMPANION_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev`. The computer needs:
 

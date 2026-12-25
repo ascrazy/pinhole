@@ -61,14 +61,18 @@ report() {
 }
 
 failed() {
-    local count
-    count=$(wc -l <"$tries")
-    echo "Could not $1 $tag, try $count of 3."
-    if [ "$count" -ge 3 ]; then
-        notify-send --urgency=critical "Pinhole $tag was not deployed" \
-            "journalctl --user -u pinhole-deploy says why." || true
-    fi
+    count=$((count + 1))
+    echo "Could not $1 $tag, try $count of 5."
+    case $count in
+        2) tell "is not deployed yet" "It tries again by itself." ;;
+        5) tell "was not deployed" "It waits for the next release now." ;;
+    esac
     exit 1
+}
+
+tell() {
+    notify-send --urgency=critical "Pinhole $tag $1" \
+        "$2 \"journalctl --user -u pinhole-deploy\" says why." || true
 }
 
 : "${FLY_APP:?is missing}" "${FLY_API_TOKEN:?is missing}" "${GH_REPO:?is missing}" "${STATE_DIRECTORY:?is missing}"
@@ -85,9 +89,15 @@ newest=$(jq -r 'def number: .tag_name | ltrimstr("v") | split(".") | map(tonumbe
 read -r tag draft <<<"$newest"
 if [ -f "$deployed" ] && [ "$tag" = "v$(jq -r .version "$deployed")" ]; then exit 0; fi
 
-# The network can fail, but a mistake in the code does not go away.
+# Fly.io can have no room for a while, because the disk ties the service to one computer there. So this
+# waits longer after each try: 5, 15, 45 and 135 minutes.
 tries=$STATE_DIRECTORY/tries-$tag
-if [ -f "$tries" ] && [ "$(wc -l <"$tries")" -ge 3 ]; then exit 0; fi
+count=0
+if [ -f "$tries" ]; then
+    count=$(wc -l <"$tries")
+    waited=$(($(date +%s) - $(stat -c %Y "$tries")))
+    if [ "$count" -ge 5 ] || [ "$waited" -lt $((100 * 3 ** count)) ]; then exit 0; fi
+fi
 date >>"$tries"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
