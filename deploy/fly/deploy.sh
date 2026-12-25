@@ -17,6 +17,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/server" "$work/phone/app"
 install -m 755 target/release/osm-companion "$work/server/pinhole"
 install -m 644 deploy/fly/pinhole.toml "$work/server/pinhole.toml"
+echo "public_url = \"https://$app.fly.dev\"" >>"$work/server/pinhole.toml"
 install -m 644 "$apk" "$work/phone/app/"
 # A layer each, so that an unchanged phone app is not uploaded again.
 for layer in server phone; do

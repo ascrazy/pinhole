@@ -104,6 +104,41 @@ pub struct PutWalk {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Walks {
     pub walks: Vec<Walk>,
+    /// Whose walks they are.
+    #[serde(default)]
+    pub account: Option<Account>,
+}
+
+/// `GET /account`: whoever is signed in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    /// OpenStreetMap's number for this mapper, which never changes.
+    pub osm_id: i64,
+    pub name: String,
+    pub profile_url: Option<String>,
+    /// How many photos were read in the last 24 hours, and how many can be.
+    pub photos_read: u32,
+    pub photos_limit: u32,
+    /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
+    pub can_send: bool,
+}
+
+/// `POST /auth/session`, outside of `/api/v1`: the last step of signing in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinishSignIn {
+    /// From the address that opened the app.
+    pub code: String,
+    /// The secret whose SHA-256 the app sent at the start.
+    pub verifier: String,
+}
+
+/// The app sends `token` with every request, as `Authorization: Bearer`.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub token: String,
+    pub osm_id: i64,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

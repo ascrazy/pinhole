@@ -1,5 +1,6 @@
 //! The screens, and what they share.
 
+pub mod account;
 mod check;
 mod choose;
 pub mod locked;

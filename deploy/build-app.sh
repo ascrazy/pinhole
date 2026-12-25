@@ -45,12 +45,10 @@ built=phone/target/android/osm-companion-phone/osm-companion-phone-arm64-v8a.apk
 inside=$(mktemp -d)
 trap 'rm -rf "$inside"' EXIT
 unzip -q "$built" -d "$inside"
-for secret in "$HOME" "${OSM_COMPANION_TOKEN:-}"; do
-    if [ -n "$secret" ] && grep -rqaF -- "$secret" "$inside"; then
-        echo "The app contains something private: a folder of this computer or the server's token." >&2
-        exit 1
-    fi
-done
+if grep -rqaF -- "$HOME" "$inside"; then
+    echo "The app contains something private: a folder of this computer." >&2
+    exit 1
+fi
 install -m 644 "$built" "$apk.new"
 mv "$apk.new" "$apk"
 echo "$apk"

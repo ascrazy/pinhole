@@ -38,8 +38,14 @@ pub struct Config {
     pub tiles_url: String,
     /// Stops reading more photos after this many in 24 hours.
     pub max_readings_per_day: u32,
+    /// Reads no more photos of one user than this in 24 hours. The others wait.
+    pub max_readings_per_user: u32,
     /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
     pub osm_url: Option<String>,
+    /// The application registered on that site, with which people sign in.
+    pub osm_client_id: Option<String>,
+    /// Where browsers reach this service, such as `https://my-server.example.ts.net`.
+    pub public_url: Option<String>,
     /// Whether the original of a photo stays after its places are on the map. Otherwise, a smaller
     /// copy replaces it.
     pub keep_originals: bool,
@@ -66,11 +72,14 @@ impl Default for Config {
             keep_originals: true,
             moved: false,
             osm_url: None,
+            osm_client_id: None,
+            public_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),
             tiles_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
             max_readings_per_day: 300,
+            max_readings_per_user: 100,
         }
     }
 }
@@ -111,6 +120,10 @@ mod tests {
         assert_eq!(example.overpass_url, defaults.overpass_url);
         assert_eq!(example.tiles_url, defaults.tiles_url);
         assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
+        assert_eq!(
+            example.max_readings_per_user,
+            defaults.max_readings_per_user
+        );
         assert!(
             defaults
                 .bind

@@ -26,7 +26,7 @@ auto_start_machines = true
 policy = "on-failure"
 retries = 5
 
-# Every request needs the token, so this only looks whether something listens.
+# Nearly every request needs a session, so this only looks whether something listens.
 [checks.listening]
 type = "tcp"
 port = 8700

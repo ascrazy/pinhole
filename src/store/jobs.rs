@@ -42,21 +42,47 @@ pub async fn enqueue(
     Ok(())
 }
 
-/// Starts the job that has waited longest, if one is due.
+/// Starts a job that is due, if any. Users take turns: first comes whoever was served least recently.
+/// `resting` are those whose jobs have to wait.
 pub async fn claim(
     db: &mut SqliteConnection,
     kind: JobKind,
+    resting: &[String],
     now: i64,
 ) -> sqlx::Result<Option<Job>> {
     sqlx::query_as(
-        "UPDATE jobs SET status = 'running', attempts = attempts + 1, started_at = ?2
-         WHERE id = (SELECT id FROM jobs WHERE kind = ?1 AND status = 'queued' AND run_after <= ?2
-                     ORDER BY run_after, id LIMIT 1)
+        "WITH owned AS (SELECT t.id AS ticket_id, w.user_id
+                        FROM tickets t JOIN walks w ON w.id = t.walk_id),
+              served AS (SELECT user_id, max(started_at) AS at
+                         FROM jobs JOIN owned USING (ticket_id) WHERE kind = ?1 GROUP BY user_id)
+         UPDATE jobs SET status = 'running', attempts = attempts + 1, started_at = ?2
+         WHERE id = (SELECT j.id FROM jobs j JOIN owned USING (ticket_id)
+                     LEFT JOIN served USING (user_id)
+                     WHERE j.kind = ?1 AND j.status = 'queued' AND j.run_after <= ?2
+                       AND user_id NOT IN (SELECT value FROM json_each(?3))
+                     ORDER BY served.at, j.run_after, j.id LIMIT 1)
          RETURNING id, ticket_id, attempts",
     )
     .bind(kind)
     .bind(now)
+    .bind(super::to_json(&resting)?)
     .fetch_optional(db)
+    .await
+}
+
+/// Users with jobs that wait, and how many of their jobs are running.
+pub async fn users_waiting(
+    db: &mut SqliteConnection,
+    kind: JobKind,
+) -> sqlx::Result<Vec<(String, u32)>> {
+    sqlx::query_as(
+        "SELECT w.user_id, count(*) FILTER (WHERE j.status = 'running')
+         FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id
+         WHERE j.kind = ?1 AND j.status IN ('queued', 'running') AND w.user_id IS NOT NULL
+         GROUP BY w.user_id",
+    )
+    .bind(kind)
+    .fetch_all(db)
     .await
 }
 
@@ -68,11 +94,20 @@ pub async fn running(db: &mut SqliteConnection, kind: JobKind) -> sqlx::Result<u
 }
 
 /// When the next job of this kind is due, if any waits.
-pub async fn next_due(db: &mut SqliteConnection, kind: JobKind) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar("SELECT min(run_after) FROM jobs WHERE kind = ?1 AND status = 'queued'")
-        .bind(kind)
-        .fetch_one(db)
-        .await
+pub async fn next_due(
+    db: &mut SqliteConnection,
+    kind: JobKind,
+    resting: &[String],
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT min(j.run_after) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+         JOIN walks w ON w.id = t.walk_id WHERE j.kind = ?1 AND j.status = 'queued'
+           AND w.user_id NOT IN (SELECT value FROM json_each(?2))",
+    )
+    .bind(kind)
+    .bind(super::to_json(&resting)?)
+    .fetch_one(db)
+    .await
 }
 
 /// Ends a job. False if its result no longer matters: it was cancelled, or the ticket moved on.

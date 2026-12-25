@@ -8,10 +8,7 @@ use std::{
 
 use tokio::time::sleep;
 
-use crate::{
-    osm::Osm,
-    store::{Store, jobs, sending},
-};
+use crate::store::{Store, jobs, sending};
 
 /// The requests of clients that may use the service.
 #[derive(Debug)]
@@ -67,8 +64,7 @@ impl Drop for Running<'_> {
 #[derive(Debug, Clone)]
 pub struct Works {
     pub reads: bool,
-    /// Where places are sent, if an account is connected there.
-    pub site: Option<String>,
+    pub sends: bool,
 }
 
 impl Works {
@@ -81,9 +77,8 @@ impl Works {
                 return Ok(true);
             }
         }
-        // The account can be connected at any time, by another process.
-        Ok(Osm::is_connected(self.site.as_deref(), store.dir())
-            && !sending::waiting(&mut tx).await?.is_empty())
+        // Without those whose owner has to sign in again first.
+        Ok(self.sends && !sending::waiting(&mut tx).await?.is_empty())
     }
 }
 

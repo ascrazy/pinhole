@@ -70,6 +70,23 @@ pub async fn count_since(db: &mut SqliteConnection, start: i64) -> sqlx::Result<
         .await
 }
 
+/// Like [`count_since`], for the photos of one user.
+pub async fn count_of_user(
+    db: &mut SqliteConnection,
+    user_id: &str,
+    start: i64,
+) -> sqlx::Result<u32> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT r.id) FROM readings r
+         JOIN ticket_photos tp ON tp.photo_id = r.photo_id JOIN tickets t ON t.id = tp.ticket_id
+         JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1 AND r.started_at >= ?2",
+    )
+    .bind(user_id)
+    .bind(start)
+    .fetch_one(db)
+    .await
+}
+
 /// The part of a fact that differs by kind.
 #[derive(Serialize, Deserialize)]
 struct Content {

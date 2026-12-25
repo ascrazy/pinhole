@@ -1,5 +1,6 @@
 //! HTTP routes and JSON. No SQL here.
 
+mod auth;
 mod download;
 mod error;
 mod map;
@@ -13,7 +14,6 @@ use std::{
     time::Instant,
 };
 
-use anyhow::ensure;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, Request, State},
@@ -24,13 +24,13 @@ use axum::{
 };
 use osm_companion_api::ObjectId;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::{
+    accounts::Accounts,
     activity::Activity,
     config::Config,
-    osm::{self, Osm},
+    osm,
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
@@ -41,6 +41,7 @@ use error::Problem;
 
 pub struct Context {
     pub store: Arc<Store>,
+    pub accounts: Arc<Accounts>,
     /// Tells the reader about new jobs.
     pub wake: Arc<Notify>,
     /// Tells the courier that something can be sent.
@@ -48,13 +49,14 @@ pub struct Context {
     tiles: Tiles,
     /// Held while a photo is decoded.
     images: Semaphore,
-    /// The requests that were let in.
+    /// The requests of people who are signed in.
     pub activity: Activity,
     access: Access,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
     moved: bool,
     osm_url: Option<String>,
+    max_per_user: u32,
 }
 
 /// Who may use the service.
@@ -64,65 +66,58 @@ enum Access {
         clients: Vec<IpAddr>,
         hosts: Vec<String>,
     },
-    /// Whoever knows the token with this SHA-256.
-    Token([u8; 32]),
+    /// The internet. Only signing in counts.
+    Public,
 }
 
 /// The number of the oldest app that works with this service: 50 for version 0.1.50. Raise it when
 /// something changes that older apps cannot deal with. They then ask the mapper to update.
-const OLDEST_APP: u32 = 48;
-
-/// Shorter tokens could be guessed.
-const SHORTEST_TOKEN: usize = 32;
+/// Before 50, apps could not sign in.
+const OLDEST_APP: u32 = 50;
 
 impl Access {
-    fn new(config: &Config, token: Option<&str>) -> anyhow::Result<Self> {
+    fn new(config: &Config) -> Self {
         if config.public {
-            let token = token.unwrap_or_default();
-            ensure!(
-                token.len() >= SHORTEST_TOKEN,
-                "a public service needs {TOKEN} with at least {SHORTEST_TOKEN} characters"
-            );
-            return Ok(Self::Token(Sha256::digest(token).into()));
+            return Self::Public;
         }
         let local = ["localhost", "127.0.0.1", "[::1]"].map(str::to_owned);
-        Ok(Self::Devices {
+        Self::Devices {
             clients: config.allowed_clients.clone(),
             hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
-        })
+        }
     }
 }
-
-/// The environment variable with the token of a public service.
-pub const TOKEN: &str = "OSM_COMPANION_TOKEN";
 
 fn lower(names: &[String]) -> Vec<String> {
     names.iter().map(|name| name.to_lowercase()).collect()
 }
 
 impl Context {
-    pub fn new(store: Arc<Store>, config: &Config, token: Option<&str>) -> anyhow::Result<Self> {
+    pub fn new(store: Arc<Store>, config: &Config) -> anyhow::Result<Self> {
         let tiles = Tiles::new(&config.tiles_url, store.dir().join("tiles"))?;
         Ok(Self {
+            accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             store,
             tiles,
             wake: Arc::default(),
             send: Arc::default(),
             images: Semaphore::new(1),
             activity: Activity::default(),
-            access: Access::new(config, token)?,
+            access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             moved: config.moved,
             osm_url: config.osm_url.clone(),
+            max_per_user: config.max_readings_per_user,
         })
     }
 }
 
 impl Context {
-    /// Whether an OpenStreetMap account is connected.
-    fn is_connected(&self) -> bool {
-        Osm::is_connected(self.osm_url.as_deref(), self.store.dir())
+    /// Someone's page on OpenStreetMap.
+    fn profile(&self, name: &str) -> Option<String> {
+        let site = self.osm_url.as_deref()?.trim_end_matches('/');
+        Some(format!("{site}/user/{}", osm::login::encode(name)))
     }
 
     fn page(&self, object: ObjectId) -> Option<String> {
@@ -134,23 +129,33 @@ pub type Shared = Arc<Context>;
 
 pub fn router(context: Shared) -> Router {
     let app = context.app_dir.as_deref().map(download::routes);
-    let api = if context.moved {
+    let session = middleware::from_fn_with_state(context.clone(), auth::guard);
+    let (api, sign_in) = if context.moved {
         // The phone keeps what it could not send, until its next version knows the new address.
-        Router::new().fallback(|| async {
+        let moved = Router::new().fallback(|| async {
             Problem::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "moved",
                 "the service has moved; update the app",
             )
-        })
+        });
+        (moved, Router::new())
     } else {
-        walks::routes()
+        let api = walks::routes()
             .merge(tickets::routes())
             .merge(map::routes())
+            .merge(auth::routes())
+            .layer(session.clone());
+        (api, auth::public_routes())
+    };
+    let health = match context.access {
+        Access::Devices { .. } => get(health),
+        Access::Public => get(health).layer(session),
     };
     Router::new()
-        .route("/healthz", get(health))
+        .route("/healthz", health)
         .merge(app.unwrap_or_default())
+        .merge(sign_in)
         .nest("/api/v1", api)
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {
@@ -165,7 +170,7 @@ pub fn router(context: Shared) -> Router {
         .with_state(context)
 }
 
-/// Lets a request in, or answers it with a refusal.
+/// Lets a request in, or answers it with a refusal. Signing in comes after that.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
     if is_too_old(request.headers(), OLDEST_APP) {
         return Problem::new(
@@ -177,15 +182,11 @@ async fn guard(State(context): State<Shared>, request: Request, next: Next) -> R
     }
     let access = match &context.access {
         Access::Devices { clients, hosts } => from_known_device(&request, clients, hosts),
-        // The app is for everyone, and has nothing secret in it.
-        Access::Token(_) if download::is_part(request.uri().path()) => Ok(()),
-        Access::Token(token) => has_token(request.headers(), token),
+        Access::Public => Ok(()),
     };
     if let Err(problem) = access.and_then(|()| from_known_origin(&context, request.headers())) {
         return problem.into_response();
     }
-    // Others do not keep the service awake.
-    let _running = context.activity.request();
     next.run(request).await
 }
 
@@ -196,22 +197,7 @@ fn is_too_old(headers: &HeaderMap, oldest: u32) -> bool {
     number.is_some_and(|number| number < oldest)
 }
 
-fn has_token(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), Problem> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "));
-    // Comparing the hashes takes a different time for each guess, but says nothing about the token.
-    if token.is_some_and(|token| <[u8; 32]>::from(Sha256::digest(token)) == *expected) {
-        return Ok(());
-    }
-    Err(Problem::new(
-        StatusCode::UNAUTHORIZED,
-        "token_needed",
-        "this service needs its token",
-    ))
-}
-
-/// Without a token, web pages on a listed device are the other risk: checking `Host` stops DNS
+/// Web pages on a listed device are the other risk: checking `Host` stops DNS
 /// rebinding, and checking `Origin` stops cross-site requests.
 fn from_known_device(
     request: &Request,
