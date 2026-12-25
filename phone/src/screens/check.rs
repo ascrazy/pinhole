@@ -17,7 +17,7 @@ use crate::{
     facts::Value,
     review::{
         Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, explain, key_title, kind_of,
-        likely, plain, sort, steps, to_check,
+        plain, sort, steps, to_check,
     },
     server::Act,
 };
@@ -97,7 +97,7 @@ pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
         Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
             ("where", choose::location(t))
         }
-        Some(step) if step.ask == Ask::Place => ("place", choose::place(t, ticket)),
+        Some(step) if step.ask == Ask::Place => return super::map::picker(s, ui, &ticket.id),
         Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
             ("kinds", choose::kinds(s, t, ticket, step))
         }
@@ -631,20 +631,31 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             );
             area.child(last_row(t, Some(main)))
         }
-        // Tapping one of the places is the answer as well.
         Ask::Place => {
-            let words = if likely(ticket).0.is_empty() {
-                "Choose it on the map"
+            let expand = id.clone();
+            let full = half(t, "on-map", "Full map").on_press(move |s: &mut State, tx: &mut Tx| {
+                s.expand_map(&expand, tx);
+            });
+            let mode = if draft.placing.is_some() {
+                half(t, "cancel-pin", "Choose existing").on_press(|s: &mut State| s.stop_placing())
             } else {
-                "Another place on the map"
+                let new = id.clone();
+                half(t, "new-pin", "New pin")
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&new, tx))
             };
-            let on_map =
-                half(t, "on-map", words)
-                    .h(MAIN)
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.open_map(&id, Point::Place, tx);
-                    });
-            area.child(last_row(t, Some(on_map)))
+            let main = if draft.placing.is_some() || super::map::selection_visible(s, &id) {
+                let words = if draft.placing.is_some() {
+                    "Put it here"
+                } else {
+                    "Use this place"
+                };
+                button(t, "accept", words)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.accept_place(&id, tx))
+            } else {
+                button(t, "pick-pin", "Tap a place on the map").opacity(0.45)
+            };
+            area.child(other_row().child(mode).child(full))
+                .child(last_row(t, Some(main)))
         }
         // Tapping a kind is the answer.
         Ask::Kind if step.changes.is_empty() => area.child(last_row(t, None)),

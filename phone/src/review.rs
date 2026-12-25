@@ -157,19 +157,16 @@ pub fn place_hint(place: &Place) -> Option<&'static str> {
     })
 }
 
-/// The places that the mapper sees first, and whether the app thinks that it is none of them.
-pub fn likely(ticket: &Ticket) -> (Vec<&Place>, bool) {
-    let Some(suggestion) = &ticket.suggestion else {
-        return (Vec::new(), false);
-    };
-    let is_new = suggestion.answer == Some(PlaceAnswer::New);
-    let chosen = ticket.place.as_ref().and_then(|place| place.object);
-    let places = suggestion.places.iter().enumerate();
-    let shown = places.filter(|(n, place)| {
-        let fits = place.chance.is_none_or(|chance| chance >= 0.05);
-        *n < 3 && (fits || *n == 0 && !is_new) || chosen == Some(place.object)
-    });
-    (shown.map(|(_, place)| place).collect(), is_new)
+/// A saved choice takes precedence over the best guess, including a saved new pin.
+pub fn initial_object(ticket: &Ticket) -> Option<ObjectId> {
+    if let Some(place) = &ticket.place {
+        return place.object;
+    }
+    let suggestion = ticket.suggestion.as_ref()?;
+    if suggestion.answer != Some(PlaceAnswer::Same) {
+        return None;
+    }
+    Some(suggestion.places.first()?.object)
 }
 
 /// One line about what to expect.
@@ -1273,7 +1270,7 @@ pub mod tests {
     }
 
     #[test]
-    fn likely_places_are_shown_first() {
+    fn only_a_suggested_match_opens_a_pin() {
         let mut ticket = ticket("t", TicketState::NeedsChoice);
         let mut suggest = |answer, chances: &[f64]| {
             let places = (1..)
@@ -1284,12 +1281,11 @@ pub mod tests {
                 kind: None,
                 places: places.collect(),
             });
-            let (places, is_new) = likely(&ticket);
-            (places.len(), is_new)
+            initial_object(&ticket).map(|object| object.id)
         };
-        assert_eq!(suggest(PlaceAnswer::Same, &[0.7, 0.2, 0.04]), (2, false));
-        assert_eq!(suggest(PlaceAnswer::Same, &[0.01, 0.0]), (1, false));
-        assert_eq!(suggest(PlaceAnswer::New, &[0.01, 0.0]), (0, true));
+        assert_eq!(suggest(PlaceAnswer::Same, &[0.7, 0.2]), Some(1));
+        assert_eq!(suggest(PlaceAnswer::Same, &[]), None);
+        assert_eq!(suggest(PlaceAnswer::New, &[0.2]), None);
     }
 
     #[test]

@@ -1,5 +1,4 @@
-//! The map. It fills the screen, to pick a place, to put a new one there, or to say where a photo was
-//! taken.
+//! The place picker and its full-screen map.
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use rune::{
@@ -11,7 +10,7 @@ use super::{BODY, NAME, SMALL, blue, button, floating};
 use crate::{
     app::{Point, State, Ui},
     facts,
-    review::{place_name, plain},
+    review::{place_details, place_hint, place_name, plain},
 };
 
 /// Size of a pin, and of the one that is marked.
@@ -113,7 +112,7 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     };
     el().w_full()
         .h_full()
-        .child(map(s, ui, ticket_id, what))
+        .child(map(s, ui, ticket_id, what, false))
         // The clock and the battery stay readable.
         .child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), None)
@@ -174,24 +173,35 @@ fn top(ui: &Ui, hint: String) -> El {
         )
 }
 
+pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
+    let area = col().w_full().grow(1.0).min_h(0.0).px(16.0);
+    if !matches!(s.pages.top(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
+        return area;
+    }
+    area.child(map(s, ui, id, Point::Place, true))
+}
+
+pub fn preview_room((w, h): (f32, f32)) -> [f32; 4] {
+    let side = (CARD / 2.0 + EDGE).min(w / 2.0);
+    [side, 128.0_f32.min((h - 40.0).max(0.0)), side, 40.0]
+}
+
 /// The map itself, as large as there is room.
-fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
+fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     let size = s.map_size;
     let id = ticket_id.to_owned();
+    let layout_id = id.clone();
     let mut map = el()
-        .key("map")
+        .key(if inline { "place-map" } else { "map" })
         .label("Map")
         .w_full()
         .grow(1.0)
         .h_full()
         .min_h(0.0)
-        .clip_rounded(0.0)
+        .clip_rounded(if inline { 16.0 } else { 0.0 })
         .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
-        .on_layout(|s: &mut State, [_, _, w, h]| {
-            if s.map_size != (w, h) {
-                s.map_size = (w, h);
-                s.want_tiles();
-            }
+        .on_layout(move |s: &mut State, [_, _, w, h]| {
+            s.size_map(&layout_id, inline, (w, h));
         })
         .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
             s.touch_map(&id, what, drag, tx);
@@ -219,8 +229,22 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     map = map.children(places(s, ticket, ticket_id, what, has_mark));
     if has_mark {
         map = map.child(mark(size));
+        if inline && size.1 > 190.0 {
+            map = map.child(
+                row()
+                    .pin(Some(0.0), Some(8.0), Some(0.0), None)
+                    .justify_center()
+                    .child(
+                        floating(el().px(12.0).py(6.0).radius(15.0).fill(ui.theme.card)).child(
+                            text("Move the pin to the door")
+                                .font(SMALL)
+                                .color(ui.theme.text),
+                        ),
+                    ),
+            );
+        }
     } else if let Some(place) = marked(s, ticket_id) {
-        map = map.children(card(s, ui, ticket_id, ticket, place));
+        map = map.children(card(s, ui, ticket_id, ticket, place, inline));
     }
     map.child(
         // Asked for by everyone who shows this map.
@@ -244,10 +268,15 @@ fn visible(s: &State, at: Location, margin: f32) -> Option<(f32, f32)> {
     (on(x, size.0) && on(y, size.1)).then_some((x, y))
 }
 
+/// Don't offer to accept a place the mapper has panned away from.
+pub fn selection_visible(s: &State, id: &str) -> bool {
+    marked(s, id).is_some_and(|place| visible(s, place.location, 0.0).is_some())
+}
+
 /// The place whose card is open.
 fn marked<'a>(s: &'a State, ticket_id: &str) -> Option<&'a Place> {
     let object = s.draft(ticket_id).object?;
-    let mut near = s.near.get(ticket_id)?.iter();
+    let mut near = s.map_places(ticket_id).iter();
     near.find(|place| place.object == object)
 }
 
@@ -272,7 +301,7 @@ fn places(
         place.object.or(Some(place.replaces.as_ref()?.object))
     };
     let chosen = s.draft(ticket_id).object.or_else(known);
-    let near = s.near.get(ticket_id).into_iter().flatten();
+    let near = s.map_places(ticket_id).iter();
     let mut shown: Vec<_> = near
         .filter_map(|place| {
             let at = visible(s, place.location, 40.0)?;
@@ -450,12 +479,62 @@ fn replace_button(t: &Theme) -> El {
 }
 
 /// More about the marked place, with the buttons to use or replace it.
-fn card(s: &State, ui: &Ui, ticket_id: &str, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
+fn card(
+    s: &State,
+    ui: &Ui,
+    ticket_id: &str,
+    ticket: Option<&Ticket>,
+    place: &Place,
+    inline: bool,
+) -> Vec<El> {
     let t = &ui.theme;
     let size = s.map_size;
     let Some((x, y)) = visible(s, place.location, MARKED) else {
         return Vec::new();
     };
+    if inline {
+        let line = |words: String| {
+            text(words)
+                .font(SMALL)
+                .color(t.text_secondary)
+                .w_full()
+                .truncate()
+        };
+        let likely = ticket.is_some_and(|t| {
+            t.place.is_none() && crate::review::initial_object(t) == Some(place.object)
+        });
+        let preview = floating(
+            col()
+                .w(CARD.min((size.0 - EDGE * 2.0).max(0.0)))
+                .px(12.0)
+                .py(8.0)
+                .radius(13.0)
+                .fill(t.card),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(
+                    text(place_name(place))
+                        .font(NAME)
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .children(likely.then(|| text("likely").font(SMALL).color(t.text_secondary))),
+        )
+        .child(line(place_details(place)))
+        .children(
+            place_hint(place)
+                .filter(|_| size.1 >= 165.0)
+                .map(|hint| line(hint.to_owned())),
+        )
+        .on_press(|_: &mut State| {});
+        return popup(t, size, (x, y), place, preview);
+    }
     let small = |words: String| {
         text(words)
             .font(SMALL)
@@ -524,9 +603,6 @@ fn card(s: &State, ui: &Ui, ticket_id: &str, ticket: Option<&Ticket>, place: &Pl
     } else {
         "Use this place"
     };
-    let left = (x - CARD / 2.0).clamp(EDGE, (size.0 - CARD - EDGE).max(EDGE));
-    let above = MARKED / 2.0 + 12.0;
-    let tip = ((x - left) / CARD).clamp(0.0, 1.0);
     let content = floating(
         col()
             .w(CARD)
@@ -552,6 +628,13 @@ fn card(s: &State, ui: &Ui, ticket_id: &str, ticket: Option<&Ticket>, place: &Pl
     )
     // A tap on the card is not a tap on the map.
     .on_press(|_: &mut State| {});
+    popup(t, size, (x, y), place, content)
+}
+
+fn popup(t: &Theme, size: (f32, f32), (x, y): (f32, f32), place: &Place, content: El) -> Vec<El> {
+    let left = (x - CARD / 2.0).clamp(EDGE, (size.0 - CARD - EDGE).max(EDGE));
+    let above = MARKED / 2.0 + 12.0;
+    let tip = ((x - left) / CARD).clamp(0.0, 1.0);
     let arrow = el()
         .absolute(x - left - 8.0, 0.0)
         .size(16.0, 16.0)

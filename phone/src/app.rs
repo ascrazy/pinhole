@@ -305,13 +305,6 @@ impl State {
             }
         }
         self.forget_inputs();
-        // The map starts with them, if the mapper needs it.
-        if self
-            .any_ticket(&ticket_id)
-            .is_some_and(|ticket| ticket.place.is_none())
-        {
-            self.look_around(&ticket_id);
-        }
         NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
         self.follow(tx);
     }
@@ -362,6 +355,13 @@ impl State {
             .any_ticket(ticket_id)
             .and_then(|ticket| self.current_step(ticket));
         let tab = tab_key(ticket_id, step.as_ref().map_or("", |step| &step.id));
+        if step
+            .as_ref()
+            .is_some_and(|step| step.ask == review::Ask::Place)
+            && (self.shown.0 != tab || self.draft.ticket_id != *ticket_id)
+        {
+            self.begin_place(&ticket_id.clone());
+        }
         if self.shown.0 != tab {
             if step.is_some() {
                 tx.scroll_into_view(tab.clone());
@@ -763,15 +763,67 @@ impl State {
         self.draft.all_kinds = false;
     }
 
+    /// Show the suggestion immediately, while the other pins are still on their way.
+    pub fn map_places(&self, id: &str) -> &[Place] {
+        self.near
+            .get(id)
+            .map(Vec::as_slice)
+            .or_else(|| Some(self.any_ticket(id)?.suggestion.as_ref()?.places.as_slice()))
+            .unwrap_or_default()
+    }
+
+    fn begin_place(&mut self, id: &str) {
+        let Some(ticket) = self.any_ticket(id) else {
+            return;
+        };
+        let Some(photo) = ticket.location else { return };
+        let object = review::initial_object(ticket);
+        let saved = ticket.place.as_ref();
+        let replaces = saved.and_then(|place| Some(place.replaces.as_ref()?.object));
+        let centre = self
+            .map_places(id)
+            .iter()
+            .find(|p| Some(p.object) == object)
+            .map(|p| p.location)
+            .or_else(|| saved?.location)
+            .unwrap_or(photo);
+        let draft = self.draft_mut(id);
+        draft.object = object;
+        draft.placing = object.is_none().then_some(Placing { replaces });
+        self.map = View { centre, zoom: 19.0 };
+        self.map_size = (0.0, 0.0);
+        self.look_around(id);
+    }
+
+    /// Only the visible map owns the viewport during a page transition.
+    pub fn size_map(&mut self, id: &str, inline: bool, size: (f32, f32)) {
+        let active = match self.pages.top() {
+            Page::Photo { ticket_id, .. } => inline && ticket_id == id,
+            Page::Map { ticket_id, .. } => !inline && ticket_id == id,
+            _ => false,
+        };
+        if active && self.map_size != size {
+            self.map_size = size;
+            self.mark_place(id, self.draft(id).object);
+        }
+    }
+
     /// Marks a place on the map, which opens its card. It is not an answer yet.
     fn mark_place(&mut self, ticket_id: &str, object: Option<ObjectId>) {
         self.draft_mut(ticket_id).object = object;
-        let near = self.near.get(ticket_id).into_iter().flatten();
-        let mut near = near.into_iter();
-        if let Some(place) = near.find(|place| Some(place.object) == object) {
-            let room = map::room(place);
-            self.move_map(self.map.with_room(self.map_size, place.location, room));
+        if let Some(place) = self
+            .map_places(ticket_id)
+            .iter()
+            .find(|place| Some(place.object) == object)
+        {
+            let room = if matches!(self.pages.top(), Page::Photo { .. }) {
+                map::preview_room(self.map_size)
+            } else {
+                map::room(place)
+            };
+            self.map = self.map.with_room(self.map_size, place.location, room);
         }
+        self.want_tiles();
     }
 
     /// The photo shows this place.
@@ -799,10 +851,27 @@ impl State {
         self.send_answer(ticket_id, answer, SentPlace::Place(name, "chosen"), tx);
     }
 
-    /// The photo shows a place that is not on the map yet. Its position comes next.
-    pub fn say_new(&mut self, ticket_id: &str, tx: &mut Tx) {
-        if self.open_map(ticket_id, Point::Place, tx) {
-            self.place_new(ticket_id);
+    pub fn accept_place(&mut self, id: &str, tx: &mut Tx) {
+        if !self.has_been_seen(tx) {
+            return;
+        }
+        if let Some(object) = self.draft(id).object {
+            self.choose_place(id, object, tx);
+        } else {
+            self.put_here(id, tx);
+        }
+    }
+
+    pub fn expand_map(&mut self, id: &str, tx: &mut Tx) {
+        if self.has_been_seen(tx) {
+            NavigationStack::push(
+                &mut self.pages,
+                Page::Map {
+                    ticket_id: id.to_owned(),
+                    what: Point::Place,
+                },
+                tx,
+            );
         }
     }
 
@@ -872,7 +941,7 @@ impl State {
 
     /// The photo shows a new place where another one was. The old one is deleted.
     pub fn replace_place(&mut self, ticket_id: &str, object: ObjectId, tx: &mut Tx) {
-        let mut near = self.near.get(ticket_id).into_iter().flatten();
+        let mut near = self.map_places(ticket_id).iter();
         let Some(old) = near.find(|place| place.object == object) else {
             return;
         };
@@ -931,11 +1000,16 @@ impl State {
         if !self.has_been_seen(tx) {
             return false;
         }
-        let draft = self.draft_mut(ticket_id);
-        (draft.object, draft.placing) = (None, None);
+        // Locating a photo precedes the Place step, which needs a fresh draft.
+        if what == Point::Place {
+            let draft = self.draft_mut(ticket_id);
+            (draft.object, draft.placing) = (None, None);
+        }
         self.aim(ticket_id, what);
         // What was sent a moment ago may be news here.
-        self.send(Command::Places(ticket_id.to_owned()));
+        if what == Point::Place {
+            self.send(Command::Places(ticket_id.to_owned()));
+        }
         let ticket_id = ticket_id.to_owned();
         NavigationStack::push(&mut self.pages, Page::Map { ticket_id, what }, tx);
         true
@@ -1036,7 +1110,7 @@ impl State {
             let at = self.map.position(self.map_size, place.location);
             (at.0 - x).hypot(at.1 - y)
         };
-        let near = self.near.get(ticket_id)?.iter();
+        let near = self.map_places(ticket_id).iter();
         let reached = near
             .map(|place| (place, far(place)))
             .filter(|(_, far)| *far < REACH);
@@ -1097,6 +1171,7 @@ impl State {
             location: self.map.centre,
         };
         self.leave_map(tx);
+        self.draft = Draft::default();
         self.near.remove(ticket_id);
         self.act(ticket_id, Act::Locate(location));
     }
@@ -1196,7 +1271,16 @@ impl State {
                 self.acted(&ticket_id);
             }
             News::Places(ticket_id, places) => {
-                self.near.insert(ticket_id, places);
+                let selected = self.draft(&ticket_id).object;
+                let missing = selected.is_some()
+                    && !self
+                        .map_places(&ticket_id)
+                        .iter()
+                        .any(|p| Some(p.object) == selected);
+                self.near.insert(ticket_id.clone(), places);
+                if missing {
+                    self.mark_place(&ticket_id, selected);
+                }
             }
             News::Tile(tile, bytes) => {
                 if let Some(images) = &self.images {
@@ -1793,8 +1877,8 @@ mod tests {
         let place = |id: i64| Place {
             object: format!("node/{id}").parse().unwrap(),
             location: Location {
-                lat: 52.0,
-                lon: 21.0,
+                lat: 1.0,
+                lon: 2.0 + (id - 1) as f64 * 20.0 / 111_320.0,
             },
             tags: Tags::from([
                 ("name".into(), format!("Place {id}")),
@@ -2047,12 +2131,24 @@ mod tests {
     }
 
     #[test]
-    fn tapping_a_place_is_the_answer() {
+    fn tapping_a_place_only_previews_it_until_accepted() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
-        assert!(rt.find("accept").is_none() && rt.find("done").is_none());
-        reach(&mut rt, "place-node/2");
+        let accept = rt.find("accept").unwrap();
+        let map = rt.presented("place-map").unwrap().0;
+        let card = rt.presented("card-node/1").unwrap().0;
+        let pin = rt.presented("dot-node/1").unwrap().0;
+        assert!(
+            card[1] >= map[1] && card[1] + card[3] <= pin[1],
+            "{map:?} {card:?} {pin:?}"
+        );
+        tap(&mut rt, "dot-node/2");
+        settle(&mut rt);
+        assert!(rt.find("card-node/2").is_some());
+        assert!(sent(&rt).is_empty());
+        assert_eq!(rt.find("accept"), Some(accept));
+        tap(&mut rt, "accept");
         let first = sent(&rt);
         let [Act::Place(place)] = &first[..] else {
             panic!("{first:?}")
@@ -2061,14 +2157,18 @@ mod tests {
             (place.answer, place.object.unwrap().id, &place.kind),
             (PlaceAnswer::Same, 2, &None)
         );
-        assert!(rt.find("saving").is_some() && rt.find("place-node/2").is_none());
-        answer_with(&mut rt, |_| {});
+        assert!(rt.find("saving").is_some() && rt.find("place-map").is_none());
+        let suggestion = checkable().tickets[1].suggestion.clone();
+        answer_with(&mut rt, |ticket| {
+            ticket.place.as_mut().unwrap().object = "node/2".parse().ok();
+            ticket.suggestion = suggestion;
+        });
         assert!(rt.find("done").is_some());
 
         // The mapper can still change their mind, or stay with the answer.
         tap(&mut rt, "tab-t1-place");
         settle(&mut rt);
-        assert!(rt.find("place-new").is_some());
+        assert!(rt.find("card-node/2").is_some());
         tap(&mut rt, "tab-t1-name");
         settle(&mut rt);
         tap(&mut rt, "accept");
@@ -2078,21 +2178,54 @@ mod tests {
     }
 
     #[test]
-    fn a_new_place_is_put_on_the_map() {
+    fn locating_a_photo_opens_the_suggested_place_after_saving() {
         let mut rt = open_checkable();
+        rt.update(|s, _| s.any_ticket_mut("t1").unwrap().location = None);
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
-        reach(&mut rt, "place-new");
-        assert!(matches!(rt.state.pages.top(), Page::Map { .. }));
+        tap(&mut rt, "locate");
+        settle(&mut rt);
+        tap(&mut rt, "use-position");
+        settle(&mut rt);
+        assert!(matches!(&sent(&rt)[..], [Act::Locate(_)]));
+        tell(
+            &mut rt,
+            News::Saved(Box::new(checkable().tickets.remove(1))),
+        );
+        settle(&mut rt);
+        assert!(rt.find("card-node/1").is_some());
+        assert!(sent(&rt).is_empty());
+        let (x, y) = rt.find("place-map").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 350.0, y);
+        rt.pointer_up(x + 350.0, y);
+        settle(&mut rt);
+        assert!(rt.find("accept").is_none());
+    }
+
+    #[test]
+    fn a_new_place_is_put_on_the_map() {
+        let mut rt = open_checkable();
+        rt.update(|s, _| {
+            s.any_ticket_mut("t1")
+                .unwrap()
+                .suggestion
+                .as_mut()
+                .unwrap()
+                .answer = None
+        });
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        assert!(rt.find("pin").is_some());
         assert!(sent(&rt).is_empty(), "it needs a position first");
         let start = rt.state.map.centre;
-        let (x, y) = rt.find("map").unwrap();
+        let (x, y) = rt.find("place-map").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_move(x + 50.0, y);
         rt.pointer_up(x + 50.0, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.state.map.centre.lon < start.lon);
-        tap(&mut rt, "put-here");
+        tap(&mut rt, "accept");
         settle(&mut rt);
         assert!(matches!(rt.state.pages.top(), Page::Photo { .. }));
         let first = sent(&rt);
@@ -2231,6 +2364,10 @@ mod tests {
             };
         }
         tell(&mut rt, News::Places("t1".into(), places));
+        tap(&mut rt, "new-pin");
+        settle(&mut rt);
+        tap(&mut rt, "cancel-pin");
+        settle(&mut rt);
         reach(&mut rt, "on-map");
         assert!(matches!(
             rt.state.pages.top(),
