@@ -14,17 +14,16 @@ use osm_companion_api::{
     SetLocation, Ticket, TicketState, Walk, WalkDetail,
 };
 use rune::{
-    App, AppHandle, AppSpec, Cx, El, Image, ImageCache, PhotoPickerOptions, TextEdit, Tx,
+    App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
+    TextEdit, Tx,
     tok::{self, Theme},
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
-    map::{FARTHEST, TileId, View},
+    map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
-    review::{
-        self, Draft, List, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check,
-    },
+    review::{self, Draft, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check},
     screens::{map, photo, send, walk, walks},
     server::{self, Act},
     worker::{Command, LocalPhoto, News, Status, Worker},
@@ -52,6 +51,9 @@ pub enum Sending {
 
 /// How long a step has to be on the screen before it can be answered, in seconds.
 const MOMENT: f64 = 0.25;
+
+/// About the size of a phone's screen, in points.
+const SCREEN: (f32, f32) = (411.0, 880.0);
 
 /// The key of a step's tab.
 pub fn tab_key(ticket_id: &str, step: &str) -> String {
@@ -111,8 +113,10 @@ pub struct State {
     /// Everything around a ticket's photo.
     pub near: HashMap<String, Vec<Place>>,
     pub map: View,
-    /// The map when the finger touched it.
-    pub grabbed: View,
+    /// The map when the finger touched it. None if this finger does not move the map.
+    grabbed: Option<View>,
+    /// The point between two fingers.
+    pinched: Option<(f32, f32)>,
     /// Size of the map on the screen.
     pub map_size: (f32, f32),
     pub tiles: HashMap<TileId, Image>,
@@ -149,7 +153,8 @@ impl State {
             filter: TextEdit::default(),
             near: HashMap::new(),
             map: View::default(),
-            grabbed: View::default(),
+            grabbed: None,
+            pinched: None,
             map_size: (0.0, 0.0),
             tiles: HashMap::new(),
             sending: Sending::default(),
@@ -219,6 +224,13 @@ impl State {
             }
         }
         self.forget_inputs();
+        // The map starts with them, if the mapper needs it.
+        if self
+            .any_ticket(&ticket_id)
+            .is_some_and(|ticket| ticket.place.is_none())
+        {
+            self.look_around(&ticket_id);
+        }
         NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
         self.follow(tx);
     }
@@ -285,7 +297,7 @@ impl State {
 
     pub fn open_step(&mut self, ticket_id: &str, step: &str, tx: &mut Tx) {
         self.leave_step();
-        self.draft.list = None;
+        self.draft.all_kinds = false;
         self.step = Some(step.to_owned());
         if step == "position" {
             self.aim(ticket_id, Point::NewPlace);
@@ -296,7 +308,7 @@ impl State {
     /// Goes on with the first open step.
     pub fn go_on(&mut self, tx: &mut Tx) {
         self.leave_step();
-        self.draft.list = None;
+        self.draft.all_kinds = false;
         self.step = None;
         self.follow(tx);
     }
@@ -535,22 +547,25 @@ impl State {
         &mut self.draft
     }
 
-    pub fn open_list(&mut self, ticket_id: &str, list: List) {
-        if list == List::Places {
-            self.look_around(ticket_id);
+    pub fn open_kinds(&mut self, ticket_id: &str) {
+        self.filter = TextEdit::default();
+        self.draft_mut(ticket_id).all_kinds = true;
+    }
+
+    pub fn close_kinds(&mut self) {
+        self.filter = TextEdit::default();
+        self.draft.all_kinds = false;
+    }
+
+    /// Marks a place on the map, which opens its card. It is not an answer yet.
+    fn mark_place(&mut self, ticket_id: &str, object: Option<ObjectId>) {
+        self.draft_mut(ticket_id).object = object;
+        let near = self.near.get(ticket_id).into_iter().flatten();
+        let mut near = near.into_iter();
+        if let Some(place) = near.find(|place| Some(place.object) == object) {
+            let room = map::room(place);
+            self.move_map(self.map.with_room(self.map_size, place.location, room));
         }
-        self.filter = TextEdit::default();
-        self.draft_mut(ticket_id).list = Some(list);
-    }
-
-    pub fn close_list(&mut self) {
-        self.filter = TextEdit::default();
-        self.draft.list = None;
-    }
-
-    /// Marks a place on the map. It is not an answer yet.
-    pub fn mark_place(&mut self, ticket_id: &str, object: ObjectId) {
-        self.draft_mut(ticket_id).object = Some(object);
     }
 
     /// The photo shows this place.
@@ -653,14 +668,20 @@ impl State {
             .or(ticket.location)
             // Photos of one walk are close together.
             .or_else(|| self.neighbour(ticket_id));
-        self.map = View {
-            centre: start.unwrap_or(self.map.centre),
-            zoom: match (start, what) {
-                (None, _) => FARTHEST,
-                (_, Point::Existing) => 17,
-                _ => 18,
+        let near = self.near.get(ticket_id).into_iter().flatten();
+        let near = near.map(|place| place.location);
+        self.map = match (start, what) {
+            (None, _) => View {
+                zoom: FARTHEST,
+                ..self.map
             },
+            (Some(centre), Point::Existing) => View::around(centre, near, SCREEN),
+            (Some(centre), _) => View { centre, zoom: 19.0 },
         };
+        if what != Point::NewPlace {
+            // Corrected as soon as the page is there.
+            self.map_size = SCREEN;
+        }
         self.look_around(ticket_id);
         self.want_tiles();
     }
@@ -673,22 +694,112 @@ impl State {
     }
 
     /// Moves the map, and fetches what comes into view.
-    pub fn move_map(&mut self, view: View) {
+    fn move_map(&mut self, view: View) {
         self.map = view;
         self.want_tiles();
+    }
+
+    /// One finger on the map: drags it, or taps something.
+    pub fn touch_map(&mut self, ticket_id: &str, what: Point, drag: &Drag, tx: &mut Tx) {
+        /// A finger is never quite still.
+        const STILL: f32 = 8.0;
+        /// How far the map glides on, in seconds at the finger's speed.
+        const GLIDE: f32 = 0.16;
+        match drag.phase {
+            Phase::Down => self.grabbed = Some(self.map),
+            Phase::Move => {
+                if let Some(grabbed) = self.grabbed {
+                    self.move_map(grabbed.dragged(drag.dx, drag.dy));
+                }
+            }
+            Phase::Up => {
+                let Some(grabbed) = self.grabbed.take().filter(|_| !drag.cancelled) else {
+                    return;
+                };
+                if drag.dx.hypot(drag.dy) < STILL {
+                    self.map = grabbed;
+                    return self.tap_map(ticket_id, what, (drag.x, drag.y), drag.clicks);
+                }
+                let [vx, vy] = drag.velocity;
+                if vx.hypot(vy) > 150.0 {
+                    self.move_map(self.map.dragged(vx * GLIDE, vy * GLIDE));
+                    tx.motion(Spring::new(0.6, 0.0));
+                }
+            }
+        }
+    }
+
+    /// Opens the card of the place at this point, or closes it. Tapping twice comes closer.
+    fn tap_map(&mut self, ticket_id: &str, what: Point, at: (f32, f32), clicks: u32) {
+        if what == Point::Existing {
+            let found = self.place_at(ticket_id, at);
+            let was_open = self.draft(ticket_id).object.is_some();
+            if found.is_some() || was_open {
+                return self.mark_place(ticket_id, found);
+            }
+        }
+        if clicks == 2 {
+            self.move_map(self.map.zoomed(self.map_size, 1.0, at));
+        }
+    }
+
+    /// The place closest to a tap, if the finger can have meant it.
+    fn place_at(&self, ticket_id: &str, (x, y): (f32, f32)) -> Option<ObjectId> {
+        const REACH: f32 = 30.0;
+        let far = |place: &Place| {
+            let at = self.map.position(self.map_size, place.location);
+            (at.0 - x).hypot(at.1 - y)
+        };
+        let near = self.near.get(ticket_id)?.iter();
+        let reached = near
+            .map(|place| (place, far(place)))
+            .filter(|(_, far)| *far < REACH);
+        let closest = reached.min_by(|a, b| a.1.total_cmp(&b.1));
+        closest.map(|(place, _)| place.object)
+    }
+
+    /// Two fingers on the map: `at` is the point between them, and None when they leave.
+    pub fn pinch_map(&mut self, at: Option<(f32, f32)>, delta: f32) {
+        // The finger that came first does not drag the map any more.
+        self.grabbed = None;
+        let before = std::mem::replace(&mut self.pinched, at);
+        let Some(at) = at else { return };
+        // Two fingers can also move the map.
+        let (dx, dy) = before.map_or((0.0, 0.0), |before| (at.0 - before.0, at.1 - before.1));
+        let by = f64::from(1.0 + delta).max(0.1).log2();
+        self.move_map(self.map.dragged(dx, dy).zoomed(self.map_size, by, at));
+    }
+
+    /// The squares to draw. Until all of them are there, others stand in below them.
+    pub fn shown_tiles(&self) -> Vec<Tile> {
+        let mut right = self.map.tiles(self.map_size);
+        let all = right.len();
+        right.retain(|tile| self.tiles.contains_key(&tile.id));
+        if right.len() == all {
+            return right;
+        }
+        let known = self.tiles.keys().copied();
+        let mut tiles = self.map.stand_ins(self.map_size, known);
+        tiles.extend(right);
+        tiles
     }
 
     pub fn want_tiles(&mut self) {
         let shown = self.map.tiles(self.map_size);
         // Far more than one screen needs.
-        if self.tiles.len() > 150 {
+        if self.tiles.len() > 220 {
+            let level = shown.first().map_or(0, |tile| tile.id.z);
+            let drawn: HashSet<_> = self.shown_tiles().iter().map(|tile| tile.id).collect();
             self.tiles
-                .retain(|tile, _| shown.iter().any(|(shown, ..)| shown == tile));
+                .retain(|id, _| drawn.contains(id) || id.z == level && drawn.len() < 60);
+            if self.tiles.len() > 220 {
+                self.tiles.retain(|id, _| drawn.contains(id));
+            }
         }
         let missing = shown
             .into_iter()
-            .map(|(tile, ..)| tile)
-            .filter(|tile| !self.tiles.contains_key(tile))
+            .map(|tile| tile.id)
+            .filter(|id| !self.tiles.contains_key(id))
             .collect();
         self.send(Command::Tiles(missing));
     }
@@ -888,6 +999,8 @@ pub fn pick(tx: &mut Tx, walk_id: Option<String>) {
 pub struct Ui {
     pub theme: Theme,
     pub kit: Kit,
+    /// Height of the clock and the battery at the top.
+    pub top: f32,
     /// Width of the window.
     pub width: f32,
     /// Height of the on-screen keyboard, or 0.
@@ -899,6 +1012,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let ui = Ui {
         theme: tok::theme(dark),
         kit: Kit::neutral(dark),
+        top: cx.safe_area()[0],
         width: cx.window_size().0,
         // Where it will end, so that the page moves once and not with every frame. While a photo is
         // checked, the keyboard only counts for a line that is being written.
@@ -907,7 +1021,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             _ => cx.keyboard_inset_target(),
         },
     };
-    let top = cx.safe_area()[0];
     NavigationStack::new("pages", &s.pages)
         .with_cx(cx)
         .page(|page| {
@@ -925,6 +1038,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Map",
                     map::screen(s, &ui, ticket_id, *what),
                 ),
+            };
+            // The map lies below the clock.
+            let top = if matches!(page, Page::Map { .. }) {
+                0.0
+            } else {
+                ui.top
             };
             NavigationPage::new(key, title, content.pt(top).pb(ui.keyboard))
                 .hide_bar(true)
@@ -978,7 +1097,7 @@ mod tests {
     use osm_companion_api::{
         Action, Area, Change, Cover, Fact, Owner, ReadingState, Suggestion, TicketPlace,
     };
-    use rune::{Env, Runtime};
+    use rune::{Env, Runtime, TouchPhase};
 
     use super::*;
 
@@ -1364,6 +1483,7 @@ mod tests {
             distance_m: 5.0,
             chance: Some(0.4),
             same_hours: Some(id == 1),
+            hours: None,
         };
         detail.tickets[1].state = TicketState::NeedsChoice;
         detail.tickets[1].place = None;
@@ -1632,22 +1752,6 @@ mod tests {
     }
 
     #[test]
-    fn a_place_further_away_is_found_by_name() {
-        let mut rt = open_checkable();
-        tap(&mut rt, "ticket-t1");
-        settle(&mut rt);
-        reach(&mut rt, "all-places");
-        let suggestion = checkable().tickets[1].suggestion.clone().unwrap();
-        tell(&mut rt, News::Places("t1".into(), suggestion.places));
-        rt.update(|s, _| s.filter = TextEdit::new("place 2"));
-        settle(&mut rt);
-        assert!(rt.find("place-node/1").is_none());
-        reach(&mut rt, "place-node/2");
-        let sent = sent(&rt);
-        assert!(matches!(&sent[..], [Act::Place(place)] if place.object.unwrap().id == 2));
-    }
-
-    #[test]
     fn a_new_place_is_put_on_the_map() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");
@@ -1689,31 +1793,128 @@ mod tests {
         assert_eq!(place.location, Some(location), "it stays where it was put");
     }
 
-    #[test]
-    fn a_place_can_be_chosen_on_the_map() {
+    /// The map with two places: one at the photo, and one 20 metres east of it.
+    fn open_map() -> Runtime<State> {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
-        reach(&mut rt, "all-places");
         let mut places = checkable().tickets[1].suggestion.clone().unwrap().places;
-        for place in &mut places {
-            place.location = Location { lat: 1.0, lon: 2.0 };
+        for (n, place) in places.iter_mut().enumerate() {
+            place.location = Location {
+                lat: 1.0,
+                lon: 2.0 + n as f64 * 20.0 / 111_320.0,
+            };
         }
-        places.truncate(1);
         tell(&mut rt, News::Places("t1".into(), places));
         reach(&mut rt, "on-map");
-        tap(&mut rt, "use-position");
-        assert!(
-            matches!(rt.state.pages.top(), Page::Map { .. }),
-            "none is marked"
-        );
+        assert!(matches!(
+            rt.state.pages.top(),
+            Page::Map {
+                what: Point::Existing,
+                ..
+            }
+        ));
+        rt
+    }
+
+    #[test]
+    fn a_place_is_chosen_on_the_map() {
+        let mut rt = open_map();
+        assert!(rt.state.map.zoom > 18.0, "close enough to tell doors apart");
+        let size = rt.state.map_size;
+        assert_eq!(size, (390.0, 844.0), "it fills the screen");
+        assert!(rt.find("use-position").is_none(), "nothing is marked");
+
         tap(&mut rt, "dot-node/1");
-        assert!(sent(&rt).is_empty(), "marking is not an answer");
+        settle(&mut rt);
+        assert!(rt.find("card-node/1").is_some());
+        assert!(sent(&rt).is_empty(), "looking is not an answer");
+        let pin = rt.presented("dot-node/1").unwrap().0;
+        let card = rt.presented("card-node/1").unwrap().0;
+        assert!(
+            card[1] > 60.0 && card[1] + card[3] <= pin[1],
+            "{card:?} above {pin:?}"
+        );
+        assert!(card[0] >= 0.0 && card[0] + card[2] <= size.0);
+
+        // Another pin takes over, and the map closes it.
+        tap(&mut rt, "dot-node/2");
+        settle(&mut rt);
+        assert!(rt.find("card-node/1").is_none() && rt.find("card-node/2").is_some());
+        rt.pointer_down(20.0, 800.0);
+        rt.pointer_up(20.0, 800.0);
+        settle(&mut rt);
+        assert!(rt.find("card-node/2").is_none());
+
+        tap(&mut rt, "dot-node/2");
+        settle(&mut rt);
         tap(&mut rt, "use-position");
         settle(&mut rt);
         assert!(matches!(rt.state.pages.top(), Page::Photo { .. }));
         let sent = sent(&rt);
-        assert!(matches!(&sent[..], [Act::Place(place)] if place.object.unwrap().id == 1));
+        assert!(matches!(&sent[..], [Act::Place(place)] if place.object.unwrap().id == 2));
+    }
+
+    #[test]
+    fn two_fingers_zoom_the_map() {
+        let mut rt = open_map();
+        let start = rt.state.map;
+        let frame = |rt: &mut Runtime<State>| rt.frame(1.0 / 60.0);
+        rt.touch(1, TouchPhase::Started, 150.0, 400.0, 1.00);
+        frame(&mut rt);
+        rt.touch(2, TouchPhase::Started, 250.0, 400.0, 1.02);
+        frame(&mut rt);
+        for step in 1..=20 {
+            let far = step as f32 * 5.0;
+            let time = 1.02 + f64::from(step) * 0.01;
+            rt.touch(1, TouchPhase::Moved, 150.0 - far, 400.0, time);
+            rt.touch(2, TouchPhase::Moved, 250.0 + far, 400.0, time);
+            frame(&mut rt);
+        }
+        let closer = rt.state.map;
+        assert!(
+            closer.zoom > start.zoom + 0.7,
+            "{} from {}",
+            closer.zoom,
+            start.zoom
+        );
+        // What was between the fingers is still there.
+        let middle = |view: View| view.dragged(195.0 - 200.0, 422.0 - 400.0).centre;
+        let (x, y) = closer.position(rt.state.map_size, middle(start));
+        assert!(
+            (x - 200.0).abs() < 8.0 && (y - 400.0).abs() < 8.0,
+            "{x} {y}"
+        );
+
+        // One finger leaves before the other, and does not take the map with it.
+        rt.touch(2, TouchPhase::Ended, 350.0, 400.0, 1.3);
+        frame(&mut rt);
+        rt.touch(1, TouchPhase::Moved, 90.0, 300.0, 1.32);
+        frame(&mut rt);
+        rt.touch(1, TouchPhase::Ended, 90.0, 300.0, 1.34);
+        settle(&mut rt);
+        let (x, y) = rt.state.map.position(rt.state.map_size, closer.centre);
+        assert!(
+            (x - 195.0).abs() < 1.0 && (y - 422.0).abs() < 1.0,
+            "{x} {y}"
+        );
+        assert!(rt.state.draft("t1").object.is_none());
+    }
+
+    #[test]
+    fn a_thrown_map_glides_on() {
+        let mut rt = open_map();
+        let start = rt.state.map.centre;
+        rt.pointer_down(200.0, 500.0);
+        for step in 1..=6 {
+            rt.pointer_move(200.0, 500.0 - step as f32 * 15.0);
+            rt.frame(1.0 / 60.0);
+        }
+        let held = rt.state.map.centre;
+        rt.pointer_up(200.0, 410.0);
+        settle(&mut rt);
+        let end = rt.state.map.centre;
+        assert!(held.lat < start.lat && end.lat < held.lat);
     }
 
     #[test]

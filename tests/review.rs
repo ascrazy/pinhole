@@ -403,7 +403,11 @@ async fn a_doubtful_match_waits_for_the_mapper() {
             0.001,
             json!({ "shop": "massage", "name": "Tao", "phone": "+48 1" }),
         ),
-        place(2, 0.002, json!({ "shop": "books", "name": "Lira" })),
+        place(
+            2,
+            0.002,
+            json!({ "shop": "books", "name": "Lira", "opening_hours": "Mo-Fr 10:00-17:00" }),
+        ),
     ];
     let chances = json!({ "p001": 0.3, "p002": 0.1, "none": 0.6 });
     let service = Service::new(&places, chances, "not_listed").await;
@@ -420,6 +424,12 @@ async fn a_doubtful_match_waits_for_the_mapper() {
         .call("GET", &format!("/tickets/{id}/places"), &Value::Null)
         .await;
     assert_eq!(near["places"][1]["object"], "node/2");
+    assert_eq!(near["places"][1]["same_hours"], true);
+    assert_eq!(
+        near["places"][1]["hours"][0]["days"],
+        json!(["Mo", "Tu", "We", "Th", "Fr"])
+    );
+    assert_eq!(near["places"][0]["same_hours"], Value::Null);
 
     // A new place needs a position.
     let (status, _) = service

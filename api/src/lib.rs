@@ -225,6 +225,9 @@ pub struct Place {
     /// Whether it has the opening hours on the sign. None if that cannot be compared.
     #[serde(default)]
     pub same_hours: Option<bool>,
+    /// Its opening hours as on a sign, if they are easy to read.
+    #[serde(default)]
+    pub hours: Option<Vec<HoursRule>>,
 }
 
 /// `GET /tickets/{id}/places`, closest first.

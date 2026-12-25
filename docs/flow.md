@@ -25,7 +25,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
 | Walk | Its photos sorted by result, filling up while photos are still being read. "Add more photos" and "Send to OSM" |
 | Photo | Checks one photo, one fact at a time. "Done" opens the next photo |
-| Map | To pick a place on it, or for the position of a photo without a location |
+| Map | Fills the screen. To pick a place that the app did not suggest, or to say where a photo without a location was taken |
 | Send | Everything that will change, with the comment for other mappers |
 
 A walk is named by its day and time, and can be renamed. While the app works on a walk, its photos stay in the order they were taken, so nothing moves. Afterwards, they are sorted by result. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. While uploading, every photo already has its final place in the grid, with a mark on it until the server has it. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
@@ -44,6 +44,8 @@ The main button stays in the same place through all steps. A new step ignores ta
 ## Which place
 
 There is one question about the place: which one on the map is it, or is it not on the map yet? The app asks it unless the match is clear: the decision model gives it at least 90%, and the names agree as well. The second rule matters because the model called a renamed butcher "the same place" with 95%.
+
+The app lists the few places that are likely. Every other one is chosen on the map, which starts close to the photo. A tap on a pin opens a card with the place's type, address, hours and contact details, and says whether the hours fit the sign. "Use this place" is the answer.
 
 The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more steps come up:
 

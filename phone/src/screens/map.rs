@@ -1,133 +1,181 @@
-//! A map to move under a fixed mark, for the position of a new place or of a photo.
+//! The map. On its own page, it fills the screen, to pick a place or to say where a photo was taken.
+//! As a step, it sets the position of a new place.
 
-use osm_companion_api::{Location, kinds};
-use rune::{Color, Drag, El, Phase, TextStyle, Tx, col, el, row, text};
+use osm_companion_api::{Location, Place, Ticket, kinds};
+use rune::{
+    Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
+    Transition, Tx, Vec2, col, el, icon, row, text, tok::Theme,
+};
 
-use super::{SMALL, back, button, soft};
+use super::{BODY, NAME, SMALL, button};
 use crate::{
     app::{Point, State, Ui},
-    review::place_name,
+    facts,
+    review::{place_name, plain},
 };
 
 pub const ENTRANCE: &str = "Move the map until the entrance is under the mark.";
-const DOT: f32 = 12.0;
-/// From here on there is room for names.
-const NAMES: u8 = 18;
+/// Size of a pin, and of the one that is marked.
+const PIN: f32 = 30.0;
+const MARKED: f32 = 42.0;
+/// From here on, there is room for pins with icons. Farther out, places are dots.
+const ICONS: f64 = 17.2;
+const NAMES: f64 = 17.8;
+const DOT: f32 = 14.0;
+const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
+const LABEL_WIDTH: f32 = 88.0;
+const CARD: f32 = 292.0;
+/// Between the edge of the screen and what floats on the map.
+const EDGE: f32 = 12.0;
+
+/// What a marked place needs around it, so that its card fits above it: left, top, right, bottom.
+pub fn room(place: &Place) -> [f32; 4] {
+    const LINE: f32 = 20.0;
+    /// The clock and the way back.
+    const TOP: f32 = 116.0;
+    let has = |keys: &[&str]| {
+        keys.iter()
+            .filter(|key| place.tags.contains_key(**key))
+            .count()
+    };
+    let name = if place_name(place).chars().count() > 28 {
+        2.0
+    } else {
+        1.0
+    };
+    let hours = match &place.hours {
+        Some(rules) => rules.len().min(4),
+        None => has(&["opening_hours"]),
+    };
+    let contact = has(&["phone", "contact:phone", "website", "contact:website"]).min(2);
+    let hint = usize::from(place.same_hours.is_some());
+    let lines = name + (2 + hours + hint + contact) as f32;
+    let rules = usize::from(hours > 0) + usize::from(contact > 0);
+    let card = 28.0 + 12.0 + 46.0 + lines * LINE + rules as f32 * 12.0;
+    [48.0, TOP + card + MARKED / 2.0 + 12.0, 48.0, 90.0]
+}
 
 pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let t = &ui.theme;
-    let (hint, words) = match what {
-        Point::NewPlace => (ENTRANCE, "Put it here"),
-        Point::Photo => (
-            "Move the map until the mark is where you stood.",
-            "I was here",
-        ),
-        Point::Existing => ("Tap the place that is on the photo.", "Use this place"),
+    let ticket = s.any_ticket(ticket_id);
+    let sign = ticket.and_then(|ticket| facts::name(&ticket.facts));
+    let hint = match (what, sign) {
+        (Point::Existing, Some(name)) => format!("Which place is {name}?"),
+        (Point::Existing, None) => "Which place is it?".into(),
+        (Point::Photo, _) => "Where did you stand?".into(),
+        (Point::NewPlace, _) => ENTRANCE.into(),
     };
-    let use_it = button(t, "use-position", words);
-    let use_it = if what == Point::Existing && s.draft(ticket_id).object.is_none() {
-        use_it.opacity(0.35)
-    } else {
-        use_it.on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx))
-    };
-    col()
+    let mut page = el()
         .w_full()
         .h_full()
-        .gap(8.0)
-        .child(back(t, "map", "Photo"))
-        .child(col().w_full().px(16.0).child(soft(t, hint)))
         .child(map(s, ui, ticket_id, what))
-        .child(col().w_full().px(16.0).pb(16.0).child(use_it))
+        // The clock and the battery stay readable.
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                .h(ui.top)
+                .fill(t.bg.alpha(0.8)),
+        )
+        .child(top(ui, hint));
+    if what == Point::Photo {
+        page = page.child(
+            col().pin(Some(EDGE), None, Some(EDGE), Some(28.0)).child(
+                floating(button(t, "use-position", "I was here"))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx)),
+            ),
+        );
+    }
+    page
+}
+
+/// Something that lies on the map.
+fn floating(element: El) -> El {
+    element.shadow(2.0, 10.0, Color::BLACK.alpha(0.25))
+}
+
+/// The way back, and what to do here.
+fn top(ui: &Ui, hint: String) -> El {
+    let t = &ui.theme;
+    row()
+        .pin(Some(EDGE), Some(ui.top + 6.0), Some(EDGE), None)
+        .gap(8.0)
+        .items_center()
+        .child(
+            floating(
+                el().key("map-back")
+                    .label("Back to the photo")
+                    .size(46.0, 46.0)
+                    .radius(23.0)
+                    .center()
+                    .fill(t.card),
+            )
+            .press_scale(0.95)
+            .child(icon(&BACK, 22.0).color(t.text))
+            .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
+        )
+        .child(
+            floating(
+                row()
+                    .h(46.0)
+                    .px(18.0)
+                    .shrink()
+                    .items_center()
+                    .radius(23.0)
+                    .fill(t.card),
+            )
+            .child(text(hint).font(BODY).color(t.text).shrink().truncate()),
+        )
 }
 
 /// The map itself, as large as there is room.
 pub fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let size = s.map_size;
+    let id = ticket_id.to_owned();
     let mut map = el()
         .key("map")
         .label("Map")
         .w_full()
         .grow(1.0)
+        .h_full()
         .min_h(0.0)
         .clip_rounded(0.0)
-        .fill(ui.theme.control_track)
+        .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
         .on_layout(|s: &mut State, [_, _, w, h]| {
             if s.map_size != (w, h) {
                 s.map_size = (w, h);
                 s.want_tiles();
             }
         })
-        .on_drag(|s: &mut State, drag: &mut Drag, _: &mut Tx| {
-            if drag.phase == Phase::Down {
-                s.grabbed = s.map;
-            }
-            let view = s.grabbed.dragged(drag.dx, drag.dy);
-            s.move_map(view);
+        .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            s.touch_map(&id, what, drag, tx);
+        })
+        .on_magnify(|s: &mut State, pinch: MagnifyEvent, _: &mut Tx| {
+            let is_over = pinch.phase == GesturePhase::Ended;
+            s.pinch_map((!is_over).then_some((pinch.x, pinch.y)), pinch.delta);
+            true
         });
-    for (tile, x, y) in s.map.tiles(size) {
-        if let Some(image) = s.tiles.get(&tile) {
+    for tile in s.shown_tiles() {
+        if let Some(image) = s.tiles.get(&tile.id) {
             let square = el()
-                .key(format!("tile-{}-{}-{}", tile.z, tile.x, tile.y))
-                .absolute(x, y)
-                .size(256.0, 256.0);
+                .key(format!("tile-{}-{}-{}", tile.id.z, tile.id.x, tile.id.y))
+                .absolute(tile.x, tile.y)
+                // A little more, or thin lines show between the squares.
+                .size(tile.side + 0.5, tile.side + 0.5);
             map = map.child(square.pixels(image.pixels()));
         }
     }
-    let at = |location: Location| {
-        let (x, y) = s.map.position(size, location);
-        let visible = (-60.0..size.0 + 60.0).contains(&x) && (-20.0..size.1 + 20.0).contains(&y);
-        visible.then_some((x, y))
-    };
     let ticket = s.any_ticket(ticket_id);
-    let likely: Vec<_> = ticket
-        .and_then(|ticket| ticket.suggestion.as_ref())
-        .filter(|_| what == Point::Existing)
-        .into_iter()
-        .flat_map(|suggestion| suggestion.places.iter().take(3))
-        .map(|place| place.object)
-        .collect();
-    let known = || ticket?.place.as_ref()?.object;
-    let marked = s.draft(ticket_id).object.or_else(known);
-    let chosen = marked.filter(|_| what == Point::Existing);
-    let mut near: Vec<_> = s.near.get(ticket_id).into_iter().flatten().collect();
-    // The likely ones are drawn last, so a tap between two places finds them.
-    near.sort_by_key(|place| likely.contains(&place.object));
-    for place in near {
-        let Some((x, y)) = at(place.location) else {
-            continue;
-        };
-        let is_chosen = chosen == Some(place.object);
-        let color = if is_chosen { mark() } else { Color::BLACK };
-        map = map.child(dot(x, y, color));
-        if what == Point::Existing {
-            // A finger needs more room than the dot has.
-            let (id, object) = (ticket_id.to_owned(), place.object);
-            let target = el()
-                .key(format!("dot-{object}"))
-                .label(place_name(place))
-                .absolute(x - 16.0, y - 16.0)
-                .size(32.0, 32.0);
-            map = map.child(target.on_press(move |s: &mut State| s.mark_place(&id, object)));
-        }
-        if s.map.zoom >= NAMES || is_chosen || likely.contains(&place.object) {
-            let name = match place.tags.get("name") {
-                Some(_) => place_name(place),
-                None => kinds::place_label(&place.tags).unwrap_or_default(),
-            };
-            map = map.child(label(x, y, name));
-        }
+    if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
+        map = map.child(photo_point(at));
     }
-    if let Some((x, y)) = ticket.and_then(|ticket| at(ticket.location?)) {
-        map = map
-            .child(dot(x, y, Color::srgb_u8(0x1a, 0x73, 0xe8)))
-            .child(label(x, y, "photo".into()));
-    }
+    map = map.children(places(s, ticket, ticket_id, what));
     if what != Point::Existing {
-        map = map.child(pin(size));
+        map = map.child(mark(size));
+    } else if let Some(place) = marked(s, ticket_id) {
+        map = map.children(card(s, ui, ticket, place));
     }
-    map.child(zoom(ui)).child(
+    map.child(
         // Asked for by everyone who shows this map.
-        el().pin(None, Some(0.0), Some(0.0), None)
+        el().pin(None, None, Some(0.0), Some(0.0))
             .px(6.0)
             .py(2.0)
             .fill(Color::WHITE.alpha(0.8))
@@ -139,68 +187,373 @@ pub fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     )
 }
 
-/// The colour of what the mapper chooses.
-fn mark() -> Color {
-    Color::srgb_u8(0xd9, 0x30, 0x25)
+/// Where a point is on the map's part of the screen, if it is there or close to it.
+fn visible(s: &State, at: Location, margin: f32) -> Option<(f32, f32)> {
+    let size = s.map_size;
+    let (x, y) = s.map.position(size, at);
+    let on = |at: f32, length: f32| (-margin..length + margin).contains(&at);
+    (on(x, size.0) && on(y, size.1)).then_some((x, y))
 }
 
-fn dot(x: f32, y: f32, color: Color) -> El {
-    el().absolute(x - DOT / 2.0, y - DOT / 2.0)
-        .size(DOT, DOT)
-        .radius(DOT / 2.0)
-        .fill(color)
-        .border(2.0, Color::WHITE)
+/// The place whose card is open.
+fn marked<'a>(s: &'a State, ticket_id: &str) -> Option<&'a Place> {
+    let object = s.draft(ticket_id).object?;
+    let mut near = s.near.get(ticket_id)?.iter();
+    near.find(|place| place.object == object)
 }
 
-fn label(x: f32, y: f32, words: String) -> El {
-    el().absolute(x + DOT, y - 9.0)
-        .px(4.0)
-        .radius(4.0)
-        .fill(Color::WHITE.alpha(0.85))
+/// Pins for all places, and names for as many as there is room for.
+fn places(s: &State, ticket: Option<&Ticket>, ticket_id: &str, what: Point) -> Vec<El> {
+    let picks = what == Point::Existing;
+    let suggested = ticket.and_then(|ticket| ticket.suggestion.as_ref());
+    let is_likely = |place: &Place| {
+        let mut all = suggested.into_iter().flat_map(|all| &all.places);
+        all.any(|known| {
+            known.object == place.object && known.chance.is_some_and(|chance| chance >= 0.05)
+        })
+    };
+    let known = || ticket?.place.as_ref()?.object;
+    let chosen = s.draft(ticket_id).object.or_else(known);
+    let near = s.near.get(ticket_id).into_iter().flatten();
+    let mut shown: Vec<_> = near
+        .filter_map(|place| {
+            let at = visible(s, place.location, 40.0)?;
+            let is_chosen = picks && chosen == Some(place.object);
+            Some((place, at, is_chosen, picks && is_likely(place)))
+        })
+        .collect();
+    // The closest ones come first already.
+    shown.sort_by_key(|(_, _, is_chosen, is_likely)| (!is_chosen, !is_likely));
+
+    // While a position is set, the other places only help to find it.
+    let has_icons = picks && s.map.zoom >= ICONS;
+    let half = if has_icons { PIN / 2.0 } else { DOT / 2.0 };
+    // What a name must not cover, as left, top, right and bottom.
+    let mut taken: Vec<[f32; 4]> = shown
+        .iter()
+        .map(|(_, (x, y), ..)| [x - half, y - half, x + half, y + half])
+        .collect();
+    if !picks {
+        let (x, y) = (s.map_size.0 / 2.0, s.map_size.1 / 2.0);
+        taken.push([x - 17.0, y - 52.0, x + 17.0, y]);
+    }
+    let mut pins = Vec::new();
+    let mut names = Vec::new();
+    for (place, (x, y), is_chosen, _) in &shown {
+        pins.push(pin(place, (*x, *y), *is_chosen, has_icons));
+        // The card has the name of the open one.
+        let is_open = *is_chosen && s.draft(ticket_id).object.is_some();
+        if s.map.zoom < NAMES || is_open {
+            continue;
+        }
+        let name = match place.tags.get("name") {
+            Some(name) => name.clone(),
+            None => kinds::place_label(&place.tags).unwrap_or_default(),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let half = if *is_chosen { MARKED / 2.0 } else { half };
+        let overlaps = |area: &[f32; 4]| {
+            let hits = |other: &[f32; 4]| {
+                area[0] < other[2] && other[0] < area[2] && area[1] < other[3] && other[1] < area[3]
+            };
+            taken.iter().any(hits)
+        };
+        let free = label_areas((*x, *y), half, label_size(&name));
+        if let Some(area) = free.into_iter().find(|area| !overlaps(area)) {
+            taken.push(area);
+            names.push(label(place, name, area));
+        }
+    }
+    // The most important one is drawn last, above the others.
+    names.extend(pins.into_iter().rev());
+    names
+}
+
+/// About how much room a name takes, in one or two lines.
+fn label_size(name: &str) -> (f32, f32) {
+    let width = name.chars().count() as f32 * 6.0 + 6.0;
+    if width <= LABEL_WIDTH {
+        (width, 16.0)
+    } else {
+        (LABEL_WIDTH, 29.0)
+    }
+}
+
+/// Where a name can go: below the pin, above it, or beside it.
+fn label_areas((x, y): (f32, f32), half: f32, (w, h): (f32, f32)) -> [[f32; 4]; 4] {
+    let gap = 2.0;
+    let area = |left: f32, top: f32| [left, top, left + w, top + h];
+    [
+        area(x - w / 2.0, y + half + gap),
+        area(x - w / 2.0, y - half - gap - h),
+        area(x + half + gap, y - h / 2.0),
+        area(x - half - gap - w, y - h / 2.0),
+    ]
+}
+
+fn label(place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
+    col()
+        .key(format!("name-{}", place.object))
+        .absolute(left, top)
+        .w(right - left)
+        .items_center()
         .child(
-            text(words)
-                .font(TextStyle::new(11.0, 600.0))
-                .color(Color::BLACK),
+            el().px(3.0)
+                .radius(4.0)
+                .fill(Color::WHITE.alpha(0.92))
+                .child(
+                    text(name)
+                        .font(LABEL)
+                        .color(Color::srgb_u8(0x20, 0x21, 0x24))
+                        .max_w(LABEL_WIDTH)
+                        .align(Align::Center)
+                        .wrap()
+                        .max_lines(2),
+                ),
+        )
+}
+
+fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El {
+    let (color, sign) = look(place);
+    let side = match (is_chosen, has_icon) {
+        (true, _) => MARKED,
+        (_, true) => PIN,
+        (_, false) => DOT,
+    };
+    let color = if is_chosen { Color::BLACK } else { color };
+    let pin = el()
+        .key(format!("dot-{}", place.object))
+        .label(place_name(place))
+        .absolute(x - side / 2.0, y - side / 2.0)
+        .size(side, side)
+        .radius(side / 2.0)
+        .center()
+        .fill(color)
+        .border(if side < PIN { 2.0 } else { 2.5 }, Color::WHITE)
+        .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
+    if side < PIN {
+        return pin;
+    }
+    pin.child(icon(sign, side * 0.54).color(Color::WHITE))
+}
+
+/// Where the photo says it was taken.
+fn photo_point((x, y): (f32, f32)) -> El {
+    let blue = Color::srgb_u8(0x1a, 0x73, 0xe8);
+    el().key("photo-point")
+        .label("Where the photo was taken")
+        .absolute(x - 24.0, y - 24.0)
+        .size(48.0, 48.0)
+        .radius(24.0)
+        .center()
+        .fill(blue.alpha(0.18))
+        .child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .fill(blue)
+                .border(3.0, Color::WHITE),
         )
 }
 
 /// The mark in the middle. Its lower end is the position.
-fn pin(size: (f32, f32)) -> El {
+fn mark(size: (f32, f32)) -> El {
+    let red = Color::srgb_u8(0xd9, 0x30, 0x25);
     let (x, y) = (size.0 / 2.0, size.1 / 2.0);
     col()
         .key("pin")
-        .absolute(x - 13.0, y - 40.0)
-        .size(26.0, 40.0)
+        .absolute(x - 17.0, y - 52.0)
+        .size(34.0, 52.0)
         .items_center()
-        .child(
-            el().size(26.0, 26.0)
-                .radius(13.0)
-                .fill(mark())
-                .border(3.0, Color::WHITE),
-        )
-        .child(el().size(3.0, 14.0).fill(mark()))
+        .child(floating(el().size(34.0, 34.0).radius(17.0).fill(red)).border(4.0, Color::WHITE))
+        .child(el().size(3.5, 18.0).fill(red))
 }
 
-fn zoom(ui: &Ui) -> El {
+/// More about the marked place, with the button to use it.
+fn card(s: &State, ui: &Ui, ticket: Option<&Ticket>, place: &Place) -> Vec<El> {
     let t = &ui.theme;
-    let step = |key: &str, words: &str, by: i8| {
-        el().key(key.to_owned())
-            .label(if by > 0 { "Closer" } else { "Farther" })
-            .size(44.0, 44.0)
-            .center()
-            .radius(12.0)
-            .fill(t.bg)
-            .child(
-                text(words.to_owned())
-                    .font(TextStyle::new(22.0, 600.0))
-                    .color(t.text),
-            )
-            .on_press(move |s: &mut State| s.move_map(s.map.zoomed(by)))
+    let size = s.map_size;
+    let Some((x, y)) = visible(s, place.location, MARKED) else {
+        return Vec::new();
     };
-    row()
-        .pin(None, Some(12.0), None, Some(12.0))
-        .gap(8.0)
-        .child(step("farther", "−", -1))
-        .child(step("closer", "+", 1))
-        .font(SMALL)
+    let small = |words: String| {
+        text(words)
+            .font(SMALL)
+            .color(t.text_secondary)
+            .w_full()
+            .wrap()
+    };
+    let street = place.tags.get("addr:street").map(|street| {
+        let number = place.tags.get("addr:housenumber");
+        number.map_or_else(|| street.clone(), |number| format!("{street} {number}"))
+    });
+    let what: Vec<_> = kinds::place_label(&place.tags)
+        .into_iter()
+        .chain(street)
+        .collect();
+    let mut lines = col().w_full().gap(3.0).child(
+        text(place_name(place))
+            .font(NAME)
+            .color(t.text)
+            .w_full()
+            .wrap()
+            .max_lines(2),
+    );
+    if !what.is_empty() {
+        lines = lines.child(small(what.join(" · ")));
+    }
+    lines = lines.child(small(format!("{:.0} m from the photo", place.distance_m)));
+    let hours = match (&place.hours, place.tags.get("opening_hours")) {
+        (Some(rules), _) => facts::hours(rules),
+        // Not in an ordinary form, so as it is on the map.
+        (None, Some(tag)) => vec![(tag.clone(), String::new())],
+        (None, None) => Vec::new(),
+    };
+    if !hours.is_empty() {
+        lines = lines.child(line(t));
+    }
+    // More lines hardly ever help to recognise a place.
+    for (days, times) in hours.into_iter().take(4) {
+        lines = lines.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .justify_between()
+                .child(text(days).font(SMALL).color(t.text).shrink().truncate())
+                .child(text(times).font(SMALL).color(t.text)),
+        );
+    }
+    lines = lines.children(place.same_hours.map(|same| hint(t, same)));
+    let contact = ["phone", "contact:phone", "website", "contact:website"];
+    let contact: Vec<_> = contact
+        .iter()
+        .filter_map(|key| place.tags.get(*key))
+        .map(|value| plain(value).to_owned())
+        .collect();
+    if !contact.is_empty() {
+        lines = lines.child(line(t));
+        for value in contact.into_iter().take(2) {
+            lines = lines.child(text(value).font(SMALL).color(t.text).w_full().truncate());
+        }
+    }
+    let known = ticket.and_then(|ticket| ticket.place.as_ref()?.object);
+    let words = if known == Some(place.object) {
+        "Keep this place"
+    } else {
+        "Use this place"
+    };
+    let left = (x - CARD / 2.0).clamp(EDGE, (size.0 - CARD - EDGE).max(EDGE));
+    let above = MARKED / 2.0 + 12.0;
+    let tip = ((x - left) / CARD).clamp(0.0, 1.0);
+    let content = floating(
+        col()
+            .w(CARD)
+            .padding(14.0)
+            .gap(12.0)
+            .radius(18.0)
+            .fill(t.card),
+    )
+    .child(lines)
+    .child(
+        button(t, "use-position", words)
+            .h(46.0)
+            .on_press(|s: &mut State, tx: &mut Tx| s.use_position(tx)),
+    )
+    // A tap on the card is not a tap on the map.
+    .on_press(|_: &mut State| {});
+    let arrow = el()
+        .absolute(x - left - 8.0, 0.0)
+        .size(16.0, 16.0)
+        .rotate(std::f32::consts::FRAC_PI_4)
+        .fill(t.card);
+    vec![
+        col()
+            .key(format!("card-{}", place.object))
+            .pin(Some(left), None, None, Some(size.1 - y + above))
+            .transition(
+                Transition::scale_anchor(0.92, Vec2::new(tip, 1.0))
+                    .springs(SpringPair::new(Spring::new(0.22, 0.0), Spring::NONE)),
+            )
+            // The arrow is half behind the card.
+            .child(el().pin(Some(0.0), None, None, Some(8.0)).child(arrow))
+            .child(content),
+    ]
 }
+
+fn line(t: &Theme) -> El {
+    el().w_full().h(1.0).my(4.0).fill(t.control_track)
+}
+
+/// Whether the hours speak for this place.
+fn hint(t: &Theme, same: bool) -> El {
+    let (words, color) = if same {
+        ("✓ Same hours as on the sign", t.text)
+    } else {
+        ("Other hours than on the sign", t.text_secondary)
+    };
+    text(words).font(SMALL).color(color).pt(2.0)
+}
+
+/// The colour and the icon of a place, by what it is.
+fn look(place: &Place) -> (Color, &'static Icon) {
+    let tag = |key: &str| place.tags.get(key).map_or("", String::as_str);
+    let is_health = matches!(
+        tag("amenity"),
+        "clinic" | "dentist" | "doctors" | "hospital" | "pharmacy" | "veterinary"
+    );
+    if is_health || place.tags.contains_key("healthcare") {
+        return (Color::srgb_u8(0xc2, 0x2f, 0x3d), &HEALTH);
+    }
+    match (tag("amenity"), tag("shop")) {
+        ("restaurant" | "cafe" | "fast_food" | "bar" | "pub" | "ice_cream" | "food_court", _)
+        | (_, "bakery" | "pastry" | "confectionery" | "coffee" | "tea") => {
+            (Color::srgb_u8(0xc9, 0x62, 0x0c), &FOOD)
+        }
+        (_, "hairdresser" | "beauty" | "massage" | "cosmetics" | "tattoo") => {
+            (Color::srgb_u8(0x9c, 0x36, 0xb5), &BEAUTY)
+        }
+        (_, shop) if !shop.is_empty() => (Color::srgb_u8(0x36, 0x4f, 0xc7), &SHOP),
+        ("bank" | "post_office", _) => (Color::srgb_u8(0x49, 0x50, 0x57), &OFFICE),
+        _ if place.tags.contains_key("office") || place.tags.contains_key("craft") => {
+            (Color::srgb_u8(0x49, 0x50, 0x57), &OFFICE)
+        }
+        _ => (Color::srgb_u8(0x2b, 0x7a, 0x4b), &OTHER),
+    }
+}
+
+static BACK: Icon = Icon {
+    name: "back",
+    view: 16.0,
+    body: r#"<path d="M10 3L5 8L10 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static SHOP: Icon = Icon {
+    name: "shop",
+    view: 16.0,
+    body: r#"<path d="M3.2 5.6H12.8L13.4 13.6H2.6Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M5.5 5.4V4.6A2.5 2.5 0 0 1 10.5 4.6V5.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
+static FOOD: Icon = Icon {
+    name: "food",
+    view: 16.0,
+    body: r#"<path d="M5 7V13.8M3 2.2V5.2A2 2 0 0 0 7 5.2V2.2M5 2.2V6M11 13.8V2.4C9.3 3.4 8.8 6 9.1 9H11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static HEALTH: Icon = Icon {
+    name: "health",
+    view: 16.0,
+    body: r#"<path d="M8 3V13M3 8H13" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>"#,
+};
+static BEAUTY: Icon = Icon {
+    name: "beauty",
+    view: 16.0,
+    body: r#"<circle cx="4" cy="4.2" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="11.8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.3L13.4 11.6M5.5 10.7L13.4 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
+static OFFICE: Icon = Icon {
+    name: "office",
+    view: 16.0,
+    body: r#"<path d="M2.6 5.4H13.4V12.8H2.6Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.8 5V3.4H10.2V5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#,
+};
+static OTHER: Icon = Icon {
+    name: "other",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="3" fill="currentColor"/>"#,
+};

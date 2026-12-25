@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     app,
-    places::Point,
+    places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
     store::{
@@ -69,6 +69,12 @@ fn same_hours(facts: &[json::Fact], tags: &json::Tags) -> Option<bool> {
     }
 }
 
+fn compare_hours(place: &mut json::Place, facts: &[json::Fact]) {
+    place.same_hours = same_hours(facts, &place.tags);
+    let tag = place.tags.get("opening_hours");
+    place.hours = tag.and_then(|tag| hours::as_on_sign(tag));
+}
+
 /// Every ticket of a walk, in the order the photos were taken.
 pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticket>> {
     let photos = photos::of_walk(tx, walk_id).await?;
@@ -108,7 +114,7 @@ pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticke
     for (ticket_id, suggestion) in &mut suggestions {
         let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);
         for place in &mut suggestion.places {
-            place.same_hours = same_hours(facts, &place.tags);
+            compare_hours(place, facts);
         }
     }
     let view = |ticket: Ticket| {
@@ -186,17 +192,24 @@ async fn places_near(
     Path(id): Path<String>,
 ) -> Result<Json<json::Places>, Problem> {
     let found = review::places_near(&context.store, &id, REACH).await?;
-    let places = found
-        .into_iter()
-        .map(|(place, distance_m)| json::Place {
+    let facts = {
+        let mut tx = context.store.read().await?;
+        readings::facts_of_ticket(&mut tx, &id).await?
+    };
+    let view = |(place, distance_m): (Element, f64)| {
+        let mut place = json::Place {
             object: place.object,
             location: location((place.lat, place.lon)),
             tags: place.tags,
             distance_m,
             chance: None,
             same_hours: None,
-        })
-        .collect();
+            hours: None,
+        };
+        compare_hours(&mut place, &facts);
+        place
+    };
+    let places = found.into_iter().map(view).collect();
     Ok(Json(json::Places { places }))
 }
 

@@ -4,10 +4,13 @@ use std::f64::consts::PI;
 
 use osm_companion_api::Location;
 
-/// Side of a square, in points.
+/// Side of a square in points, at its own zoom.
 const TILE: f64 = 256.0;
-pub const CLOSEST: u8 = 19;
-pub const FARTHEST: u8 = 14;
+/// The zooms for which there are squares.
+const LEVELS: (u8, u8) = (12, 19);
+/// Closer than the closest squares, which are drawn larger then. Doors stand further apart there.
+pub const CLOSEST: f64 = 20.2;
+pub const FARTHEST: f64 = 13.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileId {
@@ -16,26 +19,37 @@ pub struct TileId {
     pub y: u32,
 }
 
+/// A square and where it is on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tile {
+    pub id: TileId,
+    pub x: f32,
+    pub y: f32,
+    pub side: f32,
+}
+
 /// The part of the map on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
     pub centre: Location,
-    pub zoom: u8,
+    /// As in web maps: one more shows everything twice as large.
+    pub zoom: f64,
 }
 
-fn world(zoom: u8) -> f64 {
-    TILE * f64::from(1u32 << zoom.min(CLOSEST))
+/// Width of the world in points.
+fn world(zoom: f64) -> f64 {
+    TILE * zoom.exp2()
 }
 
 /// Points from the north-west corner of the world.
-fn project(at: Location, zoom: u8) -> (f64, f64) {
+fn project(at: Location, zoom: f64) -> (f64, f64) {
     let lat = at.lat.clamp(-85.0, 85.0).to_radians();
     let x = (at.lon + 180.0) / 360.0;
     let y = (1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / PI) / 2.0;
     (x * world(zoom), y * world(zoom))
 }
 
-fn unproject((x, y): (f64, f64), zoom: u8) -> Location {
+fn unproject((x, y): (f64, f64), zoom: f64) -> Location {
     let (x, y) = (x / world(zoom), y / world(zoom));
     Location {
         lat: (PI * (1.0 - 2.0 * y)).sinh().atan().to_degrees(),
@@ -57,6 +71,33 @@ impl Default for View {
 }
 
 impl View {
+    /// As close as possible while a few places around the centre are still on the screen.
+    pub fn around(
+        centre: Location,
+        places: impl IntoIterator<Item = Location>,
+        size: (f32, f32),
+    ) -> Self {
+        const FEW: usize = 6;
+        const CLOSE: (f64, f64) = (18.4, 19.4);
+        let far = |place| {
+            let ((x, y), (cx, cy)) = (project(place, 0.0), project(centre, 0.0));
+            // The screen is taller than it is wide.
+            let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
+            (dx / f64::from(size.0)).max(dy / f64::from(size.1))
+        };
+        let mut far: Vec<f64> = places.into_iter().map(far).collect();
+        far.sort_by(f64::total_cmp);
+        let zoom = match far.get(FEW - 1).or(far.last()) {
+            // A place that far away is at four fifths of the way to the edge.
+            Some(far) if *far > 0.0 => (0.4 / far).log2(),
+            _ => CLOSE.1,
+        };
+        Self {
+            centre,
+            zoom: zoom.clamp(CLOSE.0, CLOSE.1),
+        }
+    }
+
     /// Where a point is on a screen of this size, from its top left corner.
     pub fn position(&self, size: (f32, f32), at: Location) -> (f32, f32) {
         let (cx, cy) = project(self.centre, self.zoom);
@@ -77,36 +118,95 @@ impl View {
         }
     }
 
-    pub fn zoomed(&self, by: i8) -> Self {
+    /// The view after zooming. What was at this point of the screen stays there.
+    pub fn zoomed(&self, size: (f32, f32), by: f64, at: (f32, f32)) -> Self {
+        let zoom = (self.zoom + by).clamp(FARTHEST, CLOSEST);
+        let from_centre = (size.0 / 2.0 - at.0, size.1 / 2.0 - at.1);
+        let there = self.dragged(from_centre.0, from_centre.1).centre;
         Self {
-            zoom: self.zoom.saturating_add_signed(by).clamp(FARTHEST, CLOSEST),
-            ..*self
+            centre: there,
+            zoom,
+        }
+        .dragged(-from_centre.0, -from_centre.1)
+    }
+
+    /// Moves the map so that a point has this much room around it: left, top, right and bottom.
+    pub fn with_room(&self, size: (f32, f32), at: Location, room: [f32; 4]) -> Self {
+        let (x, y) = self.position(size, at);
+        let move_by = |at: f32, before: f32, after: f32, length: f32| {
+            // On a small screen, the room before it counts.
+            at.min(length - after).max(before) - at
+        };
+        self.dragged(
+            move_by(x, room[0], room[2], size.0),
+            move_by(y, room[1], room[3], size.1),
+        )
+    }
+
+    /// The zoom whose squares are closest to their own size.
+    fn level(&self) -> u8 {
+        self.zoom.round().clamp(LEVELS.0.into(), LEVELS.1.into()) as u8
+    }
+
+    fn side(&self, level: u8) -> f64 {
+        TILE * (self.zoom - f64::from(level)).exp2()
+    }
+
+    pub fn tile(&self, size: (f32, f32), id: TileId) -> Tile {
+        let (cx, cy) = project(self.centre, self.zoom);
+        let side = self.side(id.z);
+        Tile {
+            id,
+            x: (f64::from(id.x) * side - cx + f64::from(size.0) / 2.0) as f32,
+            y: (f64::from(id.y) * side - cy + f64::from(size.1) / 2.0) as f32,
+            side: side as f32,
         }
     }
 
-    /// The squares that cover the screen, with the position of each, nearest to the middle first.
-    pub fn tiles(&self, size: (f32, f32)) -> Vec<(TileId, f32, f32)> {
-        let (cx, cy) = project(self.centre, self.zoom);
-        let (left, top) = (cx - f64::from(size.0) / 2.0, cy - f64::from(size.1) / 2.0);
-        let (right, bottom) = (left + f64::from(size.0), top + f64::from(size.1));
-        let most = (1u32 << self.zoom) - 1;
-        let range = |from: f64, to: f64| {
-            let index = |at: f64| ((at / TILE).floor().max(0.0) as u32).min(most);
-            index(from)..=index(to)
+    /// The squares that cover the screen, nearest to the middle first.
+    pub fn tiles(&self, size: (f32, f32)) -> Vec<Tile> {
+        let (z, (cx, cy)) = (self.level(), project(self.centre, self.zoom));
+        let side = self.side(z);
+        let most = (1u32 << z) - 1;
+        let range = |middle: f64, length: f32| {
+            let index = |at: f64| ((at / side).floor().max(0.0) as u32).min(most);
+            let half = f64::from(length) / 2.0;
+            index(middle - half)..=index(middle + half)
         };
         let mut tiles = Vec::new();
-        for x in range(left, right) {
-            for y in range(top, bottom) {
-                let tile = TileId { z: self.zoom, x, y };
-                let at = (f64::from(x) * TILE - left, f64::from(y) * TILE - top);
-                tiles.push((tile, at.0 as f32, at.1 as f32));
+        for x in range(cx, size.0) {
+            for y in range(cy, size.1) {
+                tiles.push(self.tile(size, TileId { z, x, y }));
             }
         }
-        let away = |(_, x, y): &(TileId, f32, f32)| {
-            let half = TILE as f32 / 2.0;
-            (x + half - size.0 / 2.0).hypot(y + half - size.1 / 2.0)
+        let away = |tile: &Tile| {
+            let half = tile.side / 2.0;
+            (tile.x + half - size.0 / 2.0).hypot(tile.y + half - size.1 / 2.0)
         };
         tiles.sort_by(|a, b| away(a).total_cmp(&away(b)));
+        tiles
+    }
+
+    /// Squares of other zooms that cover a part of the screen, from coarse to fine. They stand in
+    /// until the right ones are there.
+    pub fn stand_ins(
+        &self,
+        size: (f32, f32),
+        known: impl IntoIterator<Item = TileId>,
+    ) -> Vec<Tile> {
+        let level = self.level();
+        let is_close = |id: &TileId| id.z != level && id.z + 3 >= level && id.z <= level + 1;
+        let is_visible = |tile: &Tile| {
+            let on = |at: f32, length: f32| at < length && at + tile.side > 0.0;
+            on(tile.x, size.0) && on(tile.y, size.1)
+        };
+        let mut tiles: Vec<_> = known
+            .into_iter()
+            .filter(is_close)
+            .map(|id| self.tile(size, id))
+            .filter(is_visible)
+            .collect();
+        tiles.sort_by_key(|tile| (tile.id.z, tile.id.x, tile.id.y));
         tiles
     }
 }
@@ -121,53 +221,132 @@ mod tests {
     };
     const SIZE: (f32, f32) = (360.0, 500.0);
 
-    #[test]
-    fn squares_have_the_usual_numbers() {
-        // From the formula in the OpenStreetMap wiki.
-        let view = View {
-            centre: HERE,
-            zoom: 18,
-        };
-        let (tile, x, y) = view.tiles(SIZE)[0];
-        assert_eq!(
-            tile,
-            TileId {
-                z: 18,
-                x: 146_372,
-                y: 86_317
-            }
-        );
-        assert!((-256.0..=180.0).contains(&x) && (-256.0..=250.0).contains(&y));
+    fn view(zoom: f64) -> View {
+        View { centre: HERE, zoom }
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).hypot(a.1 - b.1) < 0.1
     }
 
     #[test]
-    fn the_screen_is_covered() {
-        for zoom in FARTHEST..=CLOSEST {
-            let tiles = View { centre: HERE, zoom }.tiles(SIZE);
-            let left = tiles.iter().map(|t| t.1).fold(f32::MAX, f32::min);
-            let right = tiles.iter().map(|t| t.1 + 256.0).fold(f32::MIN, f32::max);
-            let top = tiles.iter().map(|t| t.2).fold(f32::MAX, f32::min);
-            let bottom = tiles.iter().map(|t| t.2 + 256.0).fold(f32::MIN, f32::max);
-            assert!(left <= 0.0 && top <= 0.0 && right >= SIZE.0 && bottom >= SIZE.1);
-            assert!(tiles.len() <= 12);
+    fn squares_have_the_usual_numbers() {
+        // From the formula in the OpenStreetMap wiki.
+        let tile = view(18.0).tiles(SIZE)[0];
+        let id = TileId {
+            z: 18,
+            x: 146_372,
+            y: 86_317,
+        };
+        assert_eq!((tile.id, tile.side), (id, 256.0));
+        assert!((-256.0..=180.0).contains(&tile.x) && (-256.0..=250.0).contains(&tile.y));
+    }
+
+    #[test]
+    fn the_screen_is_covered_at_every_zoom() {
+        let mut zoom = FARTHEST;
+        while zoom <= CLOSEST {
+            let tiles = view(zoom).tiles(SIZE);
+            let edge = |of: fn(&Tile) -> f32, pick: fn(f32, f32) -> f32| {
+                tiles.iter().map(of).reduce(pick).unwrap_or_default()
+            };
+            assert!(edge(|t| t.x, f32::min) <= 0.0 && edge(|t| t.y, f32::min) <= 0.0);
+            assert!(edge(|t| t.x + t.side, f32::max) >= SIZE.0);
+            assert!(edge(|t| t.y + t.side, f32::max) >= SIZE.1);
+            assert!(tiles.len() <= 20, "{} at {zoom}", tiles.len());
+            // Neither blurry nor tiny, as far as there are squares.
+            let side = tiles[0].side;
+            assert!(
+                (181.0..=363.0).contains(&side) || zoom > 19.5,
+                "{side} at {zoom}"
+            );
+            zoom += 0.25;
         }
     }
 
     #[test]
     fn dragging_moves_the_map_with_the_finger() {
-        let view = View {
-            centre: HERE,
-            zoom: 19,
-        };
-        assert_eq!(view.position(SIZE, HERE), (180.0, 250.0));
-        let moved = view.dragged(30.0, -40.0);
-        let (x, y) = moved.position(SIZE, HERE);
-        assert!(
-            (x - 210.0).abs() < 0.1 && (y - 210.0).abs() < 0.1,
-            "{x} {y}"
-        );
+        let start = view(19.0);
+        assert_eq!(start.position(SIZE, HERE), (180.0, 250.0));
+        let moved = start.dragged(30.0, -40.0);
+        assert!(close(moved.position(SIZE, HERE), (210.0, 210.0)));
         assert!(moved.centre.lon < HERE.lon && moved.centre.lat < HERE.lat);
-        assert_eq!(view.zoomed(1), view, "it is as close as it gets");
-        assert_eq!(view.zoomed(-9).zoom, FARTHEST);
+    }
+
+    #[test]
+    fn zooming_keeps_what_is_between_the_fingers() {
+        let finger = (90.0, 400.0);
+        let start = view(18.0);
+        // What is under the finger is the centre after dragging it there.
+        let there = start
+            .dragged(SIZE.0 / 2.0 - finger.0, SIZE.1 / 2.0 - finger.1)
+            .centre;
+        for by in [0.4, 1.7, -2.0, 9.0, -9.0] {
+            let zoomed = start.zoomed(SIZE, by, finger);
+            assert!(close(zoomed.position(SIZE, there), finger), "{by}");
+            assert!((FARTHEST..=CLOSEST).contains(&zoomed.zoom));
+        }
+    }
+
+    #[test]
+    fn the_map_starts_close_to_the_nearest_places() {
+        let north = |metres: f64| Location {
+            lat: HERE.lat + metres / 111_320.0,
+            lon: HERE.lon,
+        };
+        let around = |metres: &[f64]| {
+            let places = metres.iter().map(|metres| north(*metres));
+            View::around(HERE, places, SIZE)
+        };
+        let some = around(&[5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 300.0]);
+        let (_, y) = some.position(SIZE, north(40.0));
+        assert!(
+            (40.0..60.0).contains(&y),
+            "{y}: the sixth is close to the edge"
+        );
+        // Neither lost in a door handle nor in the city.
+        assert!(around(&[1.0; 8]).zoom < 20.0 && around(&[]).zoom > 19.0);
+        assert!(around(&[250.0; 8]).zoom > 18.0);
+    }
+
+    #[test]
+    fn a_place_gets_room_for_what_is_shown_above_it() {
+        let room = [40.0, 300.0, 40.0, 60.0];
+        let start = view(19.0);
+        let moved = start.with_room(SIZE, HERE, room);
+        assert!(close(moved.position(SIZE, HERE), (180.0, 300.0)));
+        // It does not move without need.
+        let same = moved.with_room(SIZE, HERE, room);
+        assert!(close(same.position(SIZE, HERE), (180.0, 300.0)));
+        let right = start.dragged(170.0, 400.0).with_room(SIZE, HERE, room);
+        assert!(close(right.position(SIZE, HERE), (320.0, 440.0)));
+    }
+
+    #[test]
+    fn other_squares_stand_in_until_the_right_ones_are_there() {
+        let known: Vec<_> = [16.0, 17.0, 18.0]
+            .iter()
+            .flat_map(|zoom| view(*zoom).tiles(SIZE))
+            .map(|tile| tile.id)
+            .collect();
+        let now = view(18.0);
+        let tiles = now.stand_ins(SIZE, known.iter().copied());
+        assert!(!tiles.is_empty() && tiles.iter().all(|tile| tile.id.z < 18));
+        assert_eq!(
+            (tiles[0].id.z, tiles[0].side),
+            (16, 1024.0),
+            "coarse ones first"
+        );
+        // Four small squares are exactly where the large one is.
+        let parent = tiles[0];
+        let child = now.tile(
+            SIZE,
+            TileId {
+                z: 17,
+                x: parent.id.x * 2 + 1,
+                y: parent.id.y * 2,
+            },
+        );
+        assert!(close((child.x, child.y), (parent.x + 512.0, parent.y)));
     }
 }

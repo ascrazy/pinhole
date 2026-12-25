@@ -1,6 +1,6 @@
 //! The steps about the place itself: which one it is, where a new one goes, and what it is.
 
-use osm_companion_api::{Place, Ticket, kinds};
+use osm_companion_api::{Place, Ticket};
 use rune::{El, Tx, col, el, row, text, tok::Theme};
 
 use super::{
@@ -8,13 +8,11 @@ use super::{
     check::heading,
     field,
     map::{ENTRANCE, map},
-    option, soft,
+    soft,
 };
 use crate::{
     app::{Point, State, Ui},
-    review::{
-        Draft, List, NEW_PLACE, Step, find_kinds, likely, place_details, place_hint, place_name,
-    },
+    review::{Draft, NEW_PLACE, Step, find_kinds, likely, place_details, place_hint, place_name},
 };
 
 /// How many entries of a long list are shown. The rest is found by typing.
@@ -131,13 +129,13 @@ pub fn place(t: &Theme, ticket: &Ticket, draft: &Draft) -> El {
     };
     let id = ticket.id.clone();
     let words = if places.is_empty() {
-        "A place nearby…"
+        "Choose it on the map…"
     } else {
-        "Another place nearby…"
+        "Another place on the map…"
     };
     list.child(
-        answer(t, "all-places".into(), words, Vec::new(), false)
-            .on_press(move |s: &mut State| s.open_list(&id, List::Places)),
+        answer(t, "on-map".into(), words, Vec::new(), false)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Existing, tx)),
     )
 }
 
@@ -150,39 +148,6 @@ fn search(s: &State, t: &Theme, hint: &str) -> El {
         |s| &mut s.filter,
         |_, tx| tx.blur(),
     )
-}
-
-pub fn all_places(s: &State, t: &Theme, ticket: &Ticket) -> El {
-    let id = ticket.id.clone();
-    let mut list =
-        col()
-            .gap(8.0)
-            .child(heading(t, "All places nearby", ""))
-            .child(row().child(
-                option(t, "on-map".into(), "Show on the map", false).on_press(
-                    move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Existing, tx),
-                ),
-            ))
-            .child(search(s, t, "Search by name or type"));
-    let words = s.filter.text.trim().to_lowercase();
-    let fits = |place: &&Place| {
-        let kind = kinds::place_label(&place.tags).unwrap_or_default();
-        place_name(place).to_lowercase().contains(&words) || kind.contains(&words)
-    };
-    let near = s.near.get(&ticket.id);
-    let found: Vec<_> = near.into_iter().flatten().filter(fits).collect();
-    if found.is_empty() {
-        let words = if near.is_some() {
-            "Nothing found."
-        } else {
-            "Loading…"
-        };
-        list = list.child(soft(t, words));
-    }
-    for place in found.iter().take(MOST) {
-        list = list.child(place_answer(t, ticket, place, false));
-    }
-    more(t, list, found.len())
 }
 
 /// What kind of business it is.

@@ -13,8 +13,8 @@ use crate::{
     app::{Look, Point, State, Ui, tab_key},
     facts::Value,
     review::{
-        Ask, Extra, List, Progress, Sorted, Step, check_note, compare_hours, explain, key_title,
-        kind_of, plain, sort, steps, to_check,
+        Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, explain, key_title, kind_of,
+        plain, sort, steps, to_check,
     },
     server::Act,
 };
@@ -87,20 +87,11 @@ pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
         Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
             ("where", choose::location(t), true)
         }
-        Some(step) if step.ask == Ask::Place => {
-            let content = match draft.list {
-                Some(_) => choose::all_places(s, t, ticket),
-                None => choose::place(t, ticket, &draft),
-            };
-            ("place", content, true)
-        }
+        Some(step) if step.ask == Ask::Place => ("place", choose::place(t, ticket, &draft), true),
         Some(step) if step.ask == Ask::Position => {
             ("position", choose::position(s, ui, ticket), false)
         }
-        Some(step)
-            if step.ask == Ask::Kind
-                && (step.changes.is_empty() || draft.list == Some(List::Kinds)) =>
-        {
+        Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
             ("kinds", choose::kinds(s, t, ticket, step), true)
         }
         Some(step) if !s.editing.is_empty() => ("edit", editor(s, t, ticket, step), true),
@@ -581,9 +572,9 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             .child(button(t, "save-edit", "Save").on_press(save))
             .child(row().w_full().child(cancel));
     }
-    if draft.list.is_some() && !(step.ask == Ask::Kind && step.changes.is_empty()) {
+    if draft.all_kinds && !step.changes.is_empty() {
         return area.child(
-            quiet_button(t, "close-list", "Cancel").on_press(|s: &mut State| s.close_list()),
+            quiet_button(t, "close-list", "Cancel").on_press(|s: &mut State| s.close_kinds()),
         );
     }
     let decide = |key: &str, to: Decision| {
@@ -634,7 +625,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             others = if step.ask == Ask::Kind {
                 others.child(
                     half(t, "other-kind", "Choose another")
-                        .on_press(move |s: &mut State| s.open_list(&id, List::Kinds)),
+                        .on_press(move |s: &mut State| s.open_kinds(&id)),
                 )
             } else {
                 let step = step.clone();

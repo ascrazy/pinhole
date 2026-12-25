@@ -675,15 +675,9 @@ pub struct Draft {
     pub new: bool,
     /// The place that was tapped on the map.
     pub object: Option<ObjectId>,
-    pub list: Option<List>,
+    /// Whether the list of all kinds of businesses is open.
+    pub all_kinds: bool,
     pub sent: Option<Sent>,
-}
-
-/// A long list to choose from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum List {
-    Places,
-    Kinds,
 }
 
 /// An answer about the place that is on its way to the server.
@@ -852,6 +846,7 @@ pub mod tests {
             distance_m: 10.0,
             chance: Some(chance),
             same_hours: None,
+            hours: None,
         }
     }
 
