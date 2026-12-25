@@ -1,4 +1,4 @@
-# Incus itself: where disks are, and one network for each machine. They cannot reach each other.
+# Incus itself: where disks are, and the builder's network.
 config: {}
 storage_pools:
   - name: default
@@ -8,11 +8,5 @@ networks:
     type: bridge
     config:
       ipv4.address: 10.87.1.1/24
-      ipv4.nat: "true"
-      ipv6.address: none
-  - name: production
-    type: bridge
-    config:
-      ipv4.address: 10.87.2.1/24
       ipv4.nat: "true"
       ipv6.address: none

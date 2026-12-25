@@ -1,9 +1,12 @@
 #cloud-config
-# The builder: an Ubuntu machine that runs GitHub's jobs. It knows nothing about Pinhole. Which
-# versions of Rust, Java and Android it needs is in the repository, and the jobs install them.
+# The builder: an Ubuntu machine that runs GitHub's jobs. Which versions of Rust, Java and Android they
+# need is in the repository, and the jobs install them.
 #
-# There is nothing on it that has to be kept, and it has no secrets. "infra/apply builder" deletes it
-# and makes a new one.
+# It has two runners, and a Linux user for each. "check" runs what any branch asks for, and has no
+# secrets. "release" has the signing key and the token for Fly.io, and refuses every job except
+# release.yml on main. Neither can read the other's files or become root.
+#
+# Nothing here has to be kept. "infra/apply builder" deletes the machine and makes a new one.
 hostname: builder
 package_update: true
 package_upgrade: true
@@ -11,16 +14,16 @@ packages:
   - build-essential
   - cmake
   - curl
-  - gh
   - git
   - jq
-  - musl-tools
   - pkg-config
   - unattended-upgrades
   - unzip
   - zip
 users:
-  - name: runner
+  - name: check
+    shell: /bin/bash
+  - name: release
     shell: /bin/bash
 swap:
   filename: /swapfile
@@ -31,20 +34,44 @@ write_files:
     content: |
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:30";
-  # Compiled dependencies stay between jobs. A release does not use them.
-  - path: /etc/builder.env
+  # Compiled dependencies stay between jobs. The two runners do not share them.
+  - path: /etc/builder/check.env
     content: |
       CARGO_INCREMENTAL=0
-      CARGO_TARGET_DIR=/home/runner/target
-      MISE_YES=1
+      CARGO_TARGET_DIR=/home/check/target
       LANG=C.UTF-8
+      MISE_YES=1
+  - path: /etc/builder/release.env
+    content: |
+      ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/builder/only-releases.sh
+      CARGO_INCREMENTAL=0
+      LANG=C.UTF-8
+      MISE_YES=1
+  - path: /etc/builder/service.conf
+    content: |
+      [Service]
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+  # GitHub's runner starts this before the first step of a job. What it compares comes from GitHub, so
+  # a workflow cannot change it. If a hook only fails, steps with "if: always()" still run, so this
+  # ends the process that would run them.
+  - path: /usr/local/lib/builder/only-releases.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      allowed="$(cat /etc/builder/repository)/.github/workflows/release.yml@refs/heads/main"
+      [ "$GITHUB_WORKFLOW_REF" = "$allowed" ] && exit 0
+      echo "This runner only runs release.yml on main."
+      sleep 2 # so that the message gets to GitHub
+      kill -KILL "$PPID"
+      exit 1
   - path: /etc/systemd/system/clean-cache.service
     content: |
       [Unit]
       Description=Delete compiled dependencies when the disk fills up
       [Service]
       Type=oneshot
-      ExecStart=/bin/bash -c '[ "$(df --output=pcent / | tail -1 | tr -dc 0-9)" -lt 70 ] || rm -rf /home/runner/target'
+      ExecStart=/bin/bash -c '[ "$(df --output=pcent / | tail -1 | tr -dc 0-9)" -lt 70 ] || rm -rf /home/check/target'
   - path: /etc/systemd/system/clean-cache.timer
     content: |
       [Timer]
@@ -68,23 +95,35 @@ write_files:
       echo "$mise_sha256  mise
       $runner_sha256  runner.tar.gz" | sha256sum --check
       install -m 755 mise /usr/local/bin/mise
-      install -d -o runner -g runner /home/runner/actions-runner
-      tar xzf runner.tar.gz -C /home/runner/actions-runner
-      cp /etc/builder.env /home/runner/actions-runner/.env
-      chown -R runner:runner /home/runner/actions-runner
-      /home/runner/actions-runner/bin/installdependencies.sh
-  # Reads a token from GitHub that is good for one registration.
-  - path: /usr/local/sbin/register-runner
+      for user in check release; do
+        chmod 700 "/home/$user"
+        folder=/home/$user/actions-runner
+        mkdir "$folder"
+        tar xzf runner.tar.gz -C "$folder"
+        cp "/etc/builder/$user.env" "$folder/.env"
+        chown -R "$user:$user" "$folder"
+      done
+      /home/check/actions-runner/bin/installdependencies.sh
+  # Reads a token from GitHub that is good for an hour, and only for this.
+  - path: /usr/local/sbin/register-runners
     permissions: "0755"
     content: |
       #!/usr/bin/env bash
       set -euo pipefail
-      cd /home/runner/actions-runner
       read -r token
-      runuser -u runner -- ./config.sh --unattended --replace --name builder --labels builder \
-        --url "$1" --token "$token"
-      ./svc.sh install runner
-      ./svc.sh start
+      echo "$1" >/etc/builder/repository
+      for user in check release; do
+        cd "/home/$user/actions-runner"
+        runuser -u "$user" -- ./config.sh --unattended --replace --name "builder-$user" \
+          --labels "$user" --url "https://github.com/$1" --token "$token"
+        ./svc.sh install "$user"
+        install -D -m 644 /etc/builder/service.conf "/etc/systemd/system/$(cat .service).d/builder.conf"
+      done
+      systemctl daemon-reload
+      for user in check release; do
+        cd "/home/$user/actions-runner"
+        ./svc.sh start
+      done
 runcmd:
   - [/usr/local/sbin/install-tools]
   - [systemctl, daemon-reload]

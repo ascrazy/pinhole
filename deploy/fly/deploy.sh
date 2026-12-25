@@ -8,6 +8,9 @@ app=${1:?"usage: deploy/fly/deploy.sh <app>"}
 # Debian 13 with little more than the C library and certificates, for amd64.
 base=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
+# Counts commits, so it needs the whole history.
+PINHOLE_VERSION=0.1.$(git rev-list --count HEAD)
+export PINHOLE_VERSION
 cargo build --release --locked
 # The Android tools are in the settings of that folder.
 apk=$(cd phone && mise exec -- env OSM_COMPANION_SERVER="https://$app.fly.dev" ../deploy/build-app.sh)
@@ -32,4 +35,10 @@ crane append --base "$base" --new_layer "$work/phone.tar.gz,$work/server.tar.gz"
 
 # One machine, because the database is on its disk.
 flyctl deploy --app "$app" --config deploy/fly/fly.toml --image "$image" --ha=false --yes
-echo "Running $(git rev-parse --short HEAD), with the app $(basename "$apk" .apk)"
+# This also starts the service if it was asleep. A new address takes a moment to work.
+page=$(curl -fsS --retry 20 --retry-delay 3 --retry-all-errors "https://$app.fly.dev/app/")
+if [[ $page != *"/${apk##*/}\""* ]]; then
+    echo "The service runs, but does not offer ${apk##*/}." >&2
+    exit 1
+fi
+echo "Running $PINHOLE_VERSION ($(git rev-parse --short HEAD)), with the app $(basename "$apk" .apk)"

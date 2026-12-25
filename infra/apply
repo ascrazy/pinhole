@@ -1,47 +1,58 @@
 #!/usr/bin/env bash
-# Makes the machines that the files in this folder describe. See README.md.
+# Makes the machine that the files in this folder describe. See README.md.
 set -euo pipefail
 cd "$(dirname "$0")"
 repository=ascrazy/osm-companion
+settings=~/.config/osm-companion
 
 usage() {
-    echo "Usage: infra/apply host | builder | status" >&2
+    echo "Usage: infra/apply host | builder | keys | status | remove" >&2
     exit 1
 }
 
-# Changing a machine needs your password. The token comes from your own login at GitHub.
+# Changing a machine needs your password. This part runs as you, and collects what only you can read:
+# a token from your own login at GitHub, and what releases need.
 if [ "$EUID" != 0 ]; then
     [ $# = 1 ] || usage
-    if [ "$1" = builder ]; then
-        token=$(mktemp)
-        trap 'rm -f "$token"' EXIT
-        gh api -X POST "repos/$repository/actions/runners/registration-token" --jq .token >"$token"
-        set -- "$1" "$token"
-    fi
+    from=$(mktemp -d)
+    trap 'rm -rf "$from"' EXIT
+    case "$1" in
+        builder | remove)
+            gh api -X POST "repos/$repository/actions/runners/registration-token" --jq .token >"$from/token"
+            ;;&
+        builder | keys)
+            if [ -f "$settings/release.env" ]; then
+                cp "$settings/release.env" "$settings/android.keystore" "$from/"
+            fi
+            ;;
+    esac
     # shellcheck disable=SC2086 # Several options are possible.
-    sudo ${SUDO_OPTIONS:-} "$PWD/apply" "$@"
+    sudo ${SUDO_OPTIONS:-} "$PWD/apply" "$1" "$from"
+    if [ "$1" = remove ]; then
+        gh api "repos/$repository/actions/runners" \
+            --jq '.runners[] | select(.name | startswith("builder-")) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$repository/actions/runners/$id"; done
+    fi
     exit
 fi
+from=${2:-}
+[ -d "$from" ] || { echo "Run this without sudo. It asks for your password." >&2; exit 1; }
 
-exists() { incus info "$1" >/dev/null 2>&1; }
+exists() { incus info builder >/dev/null 2>&1; }
 
-# Installs Incus and sets up its networks. Safe to repeat.
+# Installs Incus and sets up its network. Safe to repeat.
 host() {
     command -v incus >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus
     incus admin init --preseed <incus.yaml
     incus network acl show internet-only >/dev/null 2>&1 || incus network acl create internet-only
     incus network acl edit internet-only <internet-only.yaml
-    for network in builder production; do
-        incus network set "$network" security.acls=internet-only
-    done
+    incus network set builder security.acls=internet-only
     echo "Incus is ready."
 }
 
 # Deletes the builder and makes a new one. A running job is cut off.
 builder() {
-    local token=${1:-}
-    [ -s "$token" ] || { echo "Run this without sudo. It asks for your password." >&2; exit 1; }
-    if exists builder; then incus delete --force builder; fi
+    if exists; then incus delete --force builder; fi
     incus init images:ubuntu/24.04/cloud builder --vm --network builder --storage default \
         --config limits.cpu=8 --config limits.memory=10GiB --config boot.autostart=true \
         --device root,size=80GiB
@@ -50,19 +61,41 @@ builder() {
     echo "Waiting until the builder has installed everything. This takes a few minutes."
     until incus exec builder -- true 2>/dev/null; do sleep 2; done
     incus exec builder -- cloud-init status --wait --long
-    incus exec builder -- /usr/local/sbin/register-runner "https://github.com/$repository" <"$token"
+    keys
+    incus exec builder -- /usr/local/sbin/register-runners "$repository" <"$from/token"
     echo "The builder is ready."
+}
+
+# Gives the builder what releases need. Only its user "release" can read it.
+keys() {
+    if [ ! -f "$from/release.env" ]; then
+        echo "There is no release.env, so the builder can check, but not release. See README.md."
+        return
+    fi
+    local to=/home/release/.config/osm-companion
+    incus exec builder -- install -d -o release -g release -m 700 /home/release/.config "$to"
+    for file in release.env android.keystore; do
+        incus exec builder -- bash -c \
+            "umask 077; cat >$to/$file; chown release:release $to/$file" <"$from/$file"
+    done
+    echo "The builder can release."
 }
 
 status() {
     incus list --columns ns4tS
-    if exists builder; then
+    if exists; then
         incus exec builder -- bash -c 'df -h --output=pcent,avail / | tail -1
             systemctl is-active "actions.runner.*"; systemctl --failed --no-legend'
     fi
 }
 
+# Deletes the builder. Incus stays: "sudo apt purge incus" removes it.
+remove() {
+    if exists; then incus delete --force builder; fi
+    echo "The builder is gone."
+}
+
 case "${1:-}" in
-    host | builder | status) "$@" ;;
+    host | builder | keys | status | remove) "$1" ;;
     *) usage ;;
 esac

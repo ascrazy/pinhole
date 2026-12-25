@@ -1,21 +1,21 @@
+# Runs for every pull request, and before every release.
 name: Check
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
-# Only the newest state of a branch matters.
+# Only the newest state of a pull request matters.
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   check:
-    runs-on: [self-hosted, builder]
+    runs-on: [self-hosted, check]
     timeout-minutes: 60
     defaults:
       run:
@@ -23,23 +23,25 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
+      # Only Rust is needed here.
+      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Migrations
-        run: scripts/check-migrations.sh ${{ github.event_name == 'push' && 'HEAD^' || 'origin/main' }}
+        run: scripts/check-migrations.sh ${{ github.event.before || 'origin/main' }}
       - name: Tools
         run: mise install
       - name: Backend
         run: |
           mise exec -- cargo fmt --all --check
-          mise exec -- cargo clippy --all-targets --locked -- --deny warnings
-          mise exec -- cargo test --locked
+          mise exec -- cargo clippy --workspace --all-targets --locked -- --deny warnings
+          mise exec -- cargo test --workspace --locked
+      # As a program for this computer. Only a release builds it for Android.
       - name: Phone app
-        working-directory: phone
         run: |
-          mise exec -- cargo fmt --check
-          mise exec -- cargo clippy --all-targets --locked -- --deny warnings
-          mise exec -- cargo test --locked
+          mise exec -- cargo fmt --manifest-path phone/Cargo.toml --check
+          mise exec -- cargo clippy --manifest-path phone/Cargo.toml --all-targets --locked -- --deny warnings
+          mise exec -- cargo test --manifest-path phone/Cargo.toml --locked
