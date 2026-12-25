@@ -22,7 +22,7 @@ use crate::{
     map::TileId,
     outbox::{Outbox, Waiting},
     server::{Act, Error, Server},
-    session::{self, Proof, Trouble, read_link},
+    session::{self, Proof, Trouble, read_dev_link, read_link},
     thumbnails,
     uploads::Uploads,
 };
@@ -326,6 +326,23 @@ impl Worker {
         }
     }
 
+    /// For development only, see [`read_dev_link`].
+    fn use_dev_session(&mut self, token: &str) {
+        let answer = Server::new(&self.home.address, Some(token)).walks();
+        let Some(account) = answer.ok().and_then(|walks| walks.account) else {
+            return self.sign_in_failed(Trouble::Failed("the session is not valid".into()));
+        };
+        let session = SignedIn {
+            token: token.to_owned(),
+            osm_id: account.osm_id,
+            name: account.name,
+        };
+        if let Err(error) = session::save(&self.home.credentials, &session) {
+            self.notice(format!("cannot keep the session: {error}"));
+        }
+        self.change_session(Some(session), None);
+    }
+
     fn sign_in_failed(&self, trouble: Trouble) {
         if self.session.is_none() {
             (self.tell)(News::SignedOut(Some(trouble)));
@@ -472,6 +489,9 @@ impl Worker {
     fn obey(&mut self, command: Command) {
         match command {
             Command::SignIn => self.sign_in(),
+            Command::Return(link) if read_dev_link(&self.home.address, &link).is_some() => {
+                self.use_dev_session(&read_dev_link(&self.home.address, &link).unwrap_or_default());
+            }
             // Nobody else can make this app sign in.
             Command::Return(link) if self.proof().secret().is_some() => match read_link(&link) {
                 Some(Ok(code)) => self.code = Some(code),

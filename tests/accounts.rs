@@ -21,12 +21,13 @@ use axum::{
 use common::{BEARER, ME, PLACE, WALK};
 use http_body_util::BodyExt;
 use osm_companion::{
-    accounts::Accounts,
+    accounts::{self, Accounts},
     api::{self, Context},
     app,
     config::Config,
     osm::login::challenge,
     store::{Store, jobs, users},
+    vault::Vault,
 };
 use osm_companion_api::{AddedPhoto, Problem, SignedIn, WalkDetail, Walks};
 use serde_json::{Value, json};
@@ -585,4 +586,55 @@ async fn users_take_turns() {
         order.push(job.ticket_id == hers.ticket_id);
     }
     assert_eq!(order, [false, true, false, false]);
+}
+
+#[tokio::test]
+async fn sessions_without_signing_in_are_only_for_development() {
+    let config = |public, site: Option<&str>| Config {
+        public,
+        osm_url: site.map(Into::into),
+        ..Config::default()
+    };
+    for (public, site, expected) in [
+        (false, None, true),
+        (false, Some("http://127.0.0.1:8798"), true),
+        (false, Some("http://localhost/"), true),
+        (true, None, false),
+        (true, Some("http://127.0.0.1:8798"), false),
+        (false, Some("https://www.openstreetmap.org"), false),
+        (false, Some("http://localhost.evil.example"), false),
+        (
+            false,
+            Some("https://master.apis.dev.openstreetmap.org"),
+            false,
+        ),
+    ] {
+        let is_for_development = accounts::is_for_development(&config(public, site));
+        assert_eq!(is_for_development, expected, "{public} {site:?}");
+    }
+    let service = Service::new().await;
+    service.add(BEARER, WALK, SIGN).await;
+    let mut db = osm_companion::store::connect(service.store.dir())
+        .await
+        .unwrap();
+    let vault = Vault::open(service.store.dir()).unwrap();
+    // In a copy of real data, someone's own walks are there.
+    let session = accounts::dev_session(&mut db, &vault, Some("Mapper"))
+        .await
+        .unwrap();
+    let walks = service.walks(&format!("Bearer {session}")).await;
+    assert!(walks.walks.len() == 1 && walks.account.unwrap().can_send);
+    assert!(
+        accounts::dev_session(&mut db, &vault, Some("Nobody"))
+            .await
+            .is_err()
+    );
+    let session = accounts::dev_session(&mut db, &vault, None).await.unwrap();
+    assert!(
+        service
+            .walks(&format!("Bearer {session}"))
+            .await
+            .walks
+            .is_empty()
+    );
 }

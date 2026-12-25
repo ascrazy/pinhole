@@ -97,6 +97,13 @@ pub async fn get(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<Use
         .await
 }
 
+pub async fn by_name(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT id FROM users WHERE name = ?1")
+        .bind(name)
+        .fetch_optional(db)
+        .await
+}
+
 /// Stores a new token, and lets everything that waited for it go on.
 pub async fn set_token(db: &mut SqliteConnection, id: &str, sealed: &[u8]) -> sqlx::Result<()> {
     sqlx::query("UPDATE users SET osm_token = ?2 WHERE id = ?1")

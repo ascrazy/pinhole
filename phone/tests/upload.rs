@@ -50,7 +50,13 @@ fn serve(listener: TcpListener, folder: &Path) -> tokio::runtime::Runtime {
         let count = "SELECT count(*) FROM sessions";
         let known: i64 = sqlx::query_scalar(count).fetch_one(&mut db).await.unwrap();
         if known == 0 {
-            let token = osm_companion::accounts::dev_session(&mut db).await.unwrap();
+            let token = osm_companion::accounts::dev_session(
+                &mut db,
+                &osm_companion::vault::Vault::open(folder).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
             std::fs::write(folder.join("session"), token).unwrap();
         }
     });
@@ -571,4 +577,25 @@ fn photos_wait_for_the_update_when_the_app_is_too_old() {
     assert!(!news.iter().any(sent), "{news:?}");
     let waiting = companion::outbox::Outbox::new(storage.join("files/user-1/outbox"));
     assert_eq!(waiting.waiting().unwrap().len(), 2);
+}
+
+#[test]
+fn a_session_for_development_needs_no_browser() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = serve(listener, &folder.path().join("server"));
+    let token = std::fs::read_to_string(folder.path().join("server/session")).unwrap();
+    let storage = folder.path().join("phone");
+    let phone = Phone::start_with(address, &storage, Credentials::memory());
+    let open = |session: &str| {
+        let link = format!("app.osmcompanion://signed-in?session={session}");
+        phone.commands.send(Command::Return(link)).unwrap();
+    };
+    open("wrong");
+    phone.until("refusal", |news| {
+        matches!(news, News::SignedOut(Some(Trouble::Failed(_))))
+    });
+    open(&token);
+    phone.until("access", |news| *news == News::SignedIn("Developer".into()));
 }

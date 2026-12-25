@@ -16,6 +16,7 @@ use osm_companion::{
     send::{self, Courier},
     shrink,
     store::{self, Store, backup, database_path, jobs, users},
+    vault::Vault,
     vision::Vision,
 };
 use sqlx::SqliteConnection;
@@ -63,8 +64,13 @@ enum Command {
     Uninvite { name: String },
     /// List who is invited.
     Invites,
-    /// Print a session for the app in a desktop window. Only without `osm_url`, for development.
-    DevSession,
+    /// Print a session for the app, without signing in. Only for development: the server must not be
+    /// public, and `osm_url` must be missing or on this computer.
+    DevSession {
+        /// Someone who has an account in this database, such as in a copy of the real one. By
+        /// default, a made-up mapper.
+        name: Option<String>,
+    },
     /// Look for damage in the database, or in a backup.
     Check {
         /// A backup file. By default, the service's own database.
@@ -111,12 +117,15 @@ async fn main() -> anyhow::Result<ExitCode> {
                 println!("{name}{note}");
             }
         }
-        Command::DevSession => {
-            anyhow::ensure!(config.osm_url.is_none(), "this server has real accounts");
-            println!(
-                "{}",
-                accounts::dev_session(&mut database(&config).await?).await?
+        Command::DevSession { name } => {
+            anyhow::ensure!(
+                accounts::is_for_development(&config),
+                "this server has real accounts"
             );
+            let mut db = database(&config).await?;
+            let vault = Vault::open(&config.data_dir)?;
+            let session = accounts::dev_session(&mut db, &vault, name.as_deref()).await?;
+            println!("{session}");
         }
         Command::Check { file } => {
             let path = file.unwrap_or_else(|| database_path(&config.data_dir));

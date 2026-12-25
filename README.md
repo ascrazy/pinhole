@@ -37,7 +37,16 @@ cd phone && cargo run                   # the app in a desktop window; it cannot
 cd phone && cargo test                  # includes the app against a real backend
 ```
 
-In a desktop window, the browser cannot lead back to the app. Start the backend once without `osm_url`, and give the app a session of a made-up mapper: `OSM_COMPANION_SESSION=$(cargo run -q -- dev-session)`.
+### Without signing in
+
+For development, `osm-companion dev-session` prints a session of a made-up mapper, who also gets all walks without an owner. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
+
+```sh
+OSM_COMPANION_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
+adb shell am start -a android.intent.action.VIEW -d "app.osmcompanion://signed-in?session=<session>" # for a phone or emulator
+```
+
+The second one only works in an app that was built for an address with `http://`, so never in the published one.
 
 ## Run it for real
 

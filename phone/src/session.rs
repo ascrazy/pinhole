@@ -47,6 +47,13 @@ pub fn read_link(link: &str) -> Option<Result<String, Trouble>> {
     Some(Err(trouble))
 }
 
+/// The session in a link for development, such as `app.osmcompanion://signed-in?session=...`. Only
+/// apps for a server without HTTPS know it, and never those that are published.
+pub fn read_dev_link(server: &str, link: &str) -> Option<String> {
+    let session = link.strip_prefix(BACK)?.strip_prefix("session=")?;
+    server.starts_with("http://").then(|| session.to_owned())
+}
+
 fn decode(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
@@ -118,6 +125,18 @@ pub fn forget(credentials: &Credentials) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_development_has_sessions_in_links() {
+        let link = format!("{BACK}session=abc");
+        let local = read_dev_link("http://10.0.2.2:8799", &link);
+        assert_eq!(local.as_deref(), Some("abc"));
+        assert_eq!(read_dev_link("https://pinhole.example", &link), None);
+        assert_eq!(
+            read_dev_link("http://10.0.2.2", &format!("{BACK}code=x")),
+            None
+        );
+    }
 
     #[test]
     fn links_from_the_browser_are_understood() {

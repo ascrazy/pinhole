@@ -84,13 +84,39 @@ fn secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-/// A session of a made-up mapper, who gets the walks without an owner.
-pub async fn dev_session(db: &mut SqliteConnection) -> sqlx::Result<String> {
+/// Whether a server is only for development: not public, and without a site or with a stand-in for it
+/// on this computer.
+pub fn is_for_development(config: &Config) -> bool {
+    let is_local = |site: &String| {
+        let host = site.strip_prefix("http://").unwrap_or_default();
+        let host = host.split(['/', ':']).next().unwrap_or_default();
+        matches!(host, "127.0.0.1" | "localhost")
+    };
+    !config.public && config.osm_url.as_ref().is_none_or(is_local)
+}
+
+/// A session without signing in, for development. Without a name, it belongs to a made-up mapper, who
+/// gets the walks without an owner. The token for OpenStreetMap is a made-up one: `fake`.
+pub async fn dev_session(
+    db: &mut SqliteConnection,
+    vault: &Vault,
+    name: Option<&str>,
+) -> anyhow::Result<String> {
     let (token, now) = (secret(), app::now());
-    users::invite(db, "Developer", now).await?;
-    users::use_invite(db, 1, "Developer").await?;
-    let id = users::put(db, &new_id(), 1, "Developer", now).await?;
-    users::claim_walks(db, &id).await?;
+    let id = match name {
+        Some(name) => {
+            let id = users::by_name(db, name).await?;
+            id.with_context(|| format!("{name} has never signed in here"))?
+        }
+        None => {
+            users::invite(db, "Developer", now).await?;
+            users::use_invite(db, 1, "Developer").await?;
+            let id = users::put(db, &new_id(), 1, "Developer", now).await?;
+            users::claim_walks(db, &id).await?;
+            id
+        }
+    };
+    users::set_token(db, &id, &vault.seal(&id, "fake")?).await?;
     users::add_session(db, &hash(&token), &id, now).await?;
     Ok(token)
 }
