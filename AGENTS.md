@@ -10,4 +10,8 @@ Before making changes, run `git worktree list` to identify where the session sta
 
 ## Releases
 
-Merging to `main` does not release. Production changes only when someone runs `deploy/fly/deploy.sh` for it, and it publishes to OpenStreetMap in the names of real people. So only release when the user asks for it, and only from the primary checkout, on a clean `main` that equals `origin/main`. For tests, use a temporary app on Fly.io and delete it afterwards.
+**Every push to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:
+
+- Only push or merge to `main` what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
+- Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
+- To take a change back, revert it on `main`.

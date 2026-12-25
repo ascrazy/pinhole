@@ -1,0 +1,17 @@
+# systemd user service. See "Releases" in README.md.
+[Unit]
+Description=Deploy the newest release of Pinhole
+
+[Service]
+Type=oneshot
+# FLY_APP and FLY_API_TOKEN
+EnvironmentFile=%h/.config/osm-companion/deploy.env
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+StateDirectory=pinhole-deploy
+ExecStart=%h/.local/share/osm-companion/releases/deploy/auto/deploy-release.sh
+TimeoutStartSec=1h
+Nice=10
+NoNewPrivileges=yes
+# Otherwise the journal gets two lines every minute, even if there is nothing to do.
+SyslogLevel=notice
+LogLevelMax=notice
