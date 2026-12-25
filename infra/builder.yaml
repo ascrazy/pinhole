@@ -2,9 +2,10 @@
 # The builder: an Ubuntu machine that runs GitHub's jobs. Which versions of Rust, Java and Android they
 # need is in the repository, and the jobs install them.
 #
-# It has two runners, and a Linux user for each. "check" runs what any branch asks for, and has no
-# secrets. "release" has the signing key and the token for Fly.io, and refuses every job except
-# release.yml on main. Neither can read the other's files or become root.
+# It has two runners, and a Linux user for each. "check" runs what any branch of the repository asks
+# for, but nothing from forks, and has no secrets. "release" has the signing key and the token for
+# Fly.io, and refuses every job except release.yml on main. Neither can read the other's files or
+# become root.
 #
 # Nothing here has to be kept. "infra/apply builder" deletes the machine and makes a new one.
 hostname: builder
@@ -37,6 +38,7 @@ write_files:
   # Compiled dependencies stay between jobs. The two runners do not share them.
   - path: /etc/builder/check.env
     content: |
+      ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/builder/no-forks.sh
       CARGO_INCREMENTAL=0
       CARGO_TARGET_DIR=/home/check/target
       LANG=C.UTF-8
@@ -52,18 +54,31 @@ write_files:
       [Service]
       NoNewPrivileges=yes
       PrivateTmp=yes
-  # GitHub's runner starts this before the first step of a job. What it compares comes from GitHub, so
-  # a workflow cannot change it. If a hook only fails, steps with "if: always()" still run, so this
-  # ends the process that would run them.
+  # GitHub's runner starts one of these before the first step of a job. What they look at comes from
+  # GitHub, so a workflow cannot change it. If they only failed, steps with "if: always()" would still
+  # run, so they end the process that runs the steps.
   - path: /usr/local/lib/builder/only-releases.sh
     permissions: "0755"
     content: |
       #!/usr/bin/env bash
       allowed="$(cat /etc/builder/repository)/.github/workflows/release.yml@refs/heads/main"
       [ "$GITHUB_WORKFLOW_REF" = "$allowed" ] && exit 0
-      echo "This runner only runs release.yml on main."
+      exec /usr/local/lib/builder/refuse.sh "$PPID" "This runner only runs release.yml on main."
+  - path: /usr/local/lib/builder/no-forks.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      from=$(jq -r 'if .pull_request then .pull_request.head.repo.full_name
+          else .repository.full_name end' "$GITHUB_EVENT_PATH")
+      [ "$from" = "$(cat /etc/builder/repository)" ] && exit 0
+      exec /usr/local/lib/builder/refuse.sh "$PPID" "This runner does not run code from forks."
+  - path: /usr/local/lib/builder/refuse.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      echo "$2"
       sleep 2 # so that the message gets to GitHub
-      kill -KILL "$PPID"
+      kill -KILL "$1"
       exit 1
   - path: /etc/systemd/system/clean-cache.service
     content: |

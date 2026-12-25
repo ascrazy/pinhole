@@ -10,6 +10,7 @@ Its first name was OSM Companion. The code, the folders, the service and the app
 | `api/` | JSON types shared by the backend and the app |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `deploy/` | Scripts that install the backend and publish the app |
+| `infra/` | [The machine](infra/README.md) that checks pull requests and makes releases |
 | `experiments/` | Throwaway tests, with their results |
 
 Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away.
