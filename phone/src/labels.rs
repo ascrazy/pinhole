@@ -1,7 +1,6 @@
 //! Words the screens show.
 
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
-use osm_companion_api::{Ticket, TicketState};
 
 fn taken(local: Option<&str>) -> Option<NaiveDateTime> {
     local?.parse().ok()
@@ -30,31 +29,6 @@ pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String
     match taken(first_captured_local) {
         Some(time) => format!("{}, {count}", time.format("%-d %b")),
         None => count,
-    }
-}
-
-/// "24 Dec, 3 of 15 checked".
-pub fn walk_checked(
-    first_captured_local: Option<&str>,
-    photos: usize,
-    tickets: &[Ticket],
-) -> String {
-    use TicketState::{Ready, Sent, Skipped};
-    let checked = tickets
-        .iter()
-        .filter(|t| matches!(t.state, Ready | Sent | Skipped))
-        .count();
-    let is_sent = checked > 0 && !tickets.iter().any(|ticket| ticket.state == Ready);
-    let all = checked == photos;
-    let words = match checked {
-        _ if photos == 0 => "no photos yet".into(),
-        _ if all && is_sent => format!("{} sent", count(photos, "photo")),
-        _ if all => format!("{} checked", count(photos, "photo")),
-        _ => format!("{checked} of {photos} checked"),
-    };
-    match taken(first_captured_local) {
-        Some(time) => format!("{}, {words}", time.format("%-d %b")),
-        None => words,
     }
 }
 
@@ -97,24 +71,5 @@ mod tests {
             "4 Dec, 15 photos"
         );
         assert_eq!(walk_details(None, 1), "1 photo");
-    }
-
-    #[test]
-    fn an_open_walk_counts_what_is_checked() {
-        use crate::review::tests::ticket;
-        let time = Some("2026-12-04T10:00:00");
-        let walk = |states: &[TicketState]| -> Vec<_> {
-            states.iter().map(|state| ticket("t", *state)).collect()
-        };
-        use TicketState::{NeedsReview, Ready, Sent, Skipped, Working};
-        for (states, words) in [
-            (&[NeedsReview, Working][..], "4 Dec, 0 of 3 checked"),
-            (&[Ready, Skipped, NeedsReview], "4 Dec, 2 of 3 checked"),
-            (&[Ready, Skipped, Sent], "4 Dec, 3 photos checked"),
-            (&[Sent, Skipped, Sent], "4 Dec, 3 photos sent"),
-        ] {
-            assert_eq!(walk_checked(time, 3, &walk(states)), words);
-        }
-        assert_eq!(walk_checked(None, 0, &[]), "no photos yet");
     }
 }

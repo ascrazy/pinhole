@@ -12,7 +12,7 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 
 1. **Add photos** from the gallery. The chosen photos become one walk.
 2. **Wait for nothing.** In the background, the app reads every photo, finds the business, and compares the facts with OSM.
-3. **Open the walk.** Each photo has one result: *needs your choice*, *changes*, or *still correct*.
+3. **Open the walk.** Each photo says how much attention it needs: *choose the place*, *check the changes*, or *just confirm*.
 4. **Check each one** against its photo. "Done" sends it to OSM.
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
@@ -22,15 +22,23 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Screen | Purpose |
 | --- | --- |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
-| Walk | Its photos sorted by result. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
+| Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to say where a photo without a location was taken |
 
 A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
 
+## The walk
+
+A photo is in one of three tabs, each with its number:
+
+- **To do**, by how much attention the photos need: *Choose the place*, *Check the changes*, *Just confirm*. Those that could not be read come last. A walk opens here, and "Done, next photo" goes through them in this order.
+- **Done**: what is on the map. What could not be sent stands above it with the reason, and then the tab has an orange dot, so that nobody misses it.
+- **Skipped**: can be checked after all, which moves a photo back to those to do.
+
 ## New photos
 
-There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in its section of the list and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
+There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in the list of those to do and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
 
 ## Checking a photo
 

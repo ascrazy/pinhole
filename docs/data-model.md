@@ -31,13 +31,13 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 | State | Shown as | Next |
 | --- | --- | --- |
 | `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
-| `needs_choice` | Needs your choice | The mapper answers the place question, or sets a missing location |
-| `needs_review` | Changes, or Still correct | The mapper presses Done |
+| `needs_choice` | Choose the place | The mapper answers the place question, or sets a missing location |
+| `needs_review` | Check the changes, or Just confirm | The mapper presses Done |
 | `ready` | Sending, or Not sent yet | The app sends it, or the mapper reopens it |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
-*Still correct* is not a state. It means that the edit contains nothing but check dates and optional extras. A photo without a location is still read, and then waits in `needs_choice`.
+*Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. A photo without a location is still read, and then waits in `needs_choice`.
 
 Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
 

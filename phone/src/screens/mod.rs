@@ -202,6 +202,11 @@ fn blue() -> Color {
     Color::srgb_u8(0x1a, 0x73, 0xe8)
 }
 
+/// For what has to wait.
+fn orange() -> Color {
+    Color::srgb_u8(0xe6, 0x7e, 0x00)
+}
+
 /// For what cannot be undone.
 fn red() -> Color {
     Color::srgb_u8(0xe0, 0x31, 0x31)
@@ -246,10 +251,7 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         } else {
             "No connection to the server".into()
         };
-        let dot = el()
-            .size(8.0, 8.0)
-            .radius(4.0)
-            .fill(Color::srgb_u8(0xe6, 0x7e, 0x00));
+        let dot = el().size(8.0, 8.0).radius(4.0).fill(orange());
         list = list.child(
             card("offline")
                 .label(words.clone())

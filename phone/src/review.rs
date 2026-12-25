@@ -11,18 +11,41 @@ use crate::{
     viewer::around,
 };
 
-/// The results in the order of the walk screen.
-const GROUPS: [(Outcome, &str); 7] = [
-    (Outcome::Working, "Could not be read"),
-    (Outcome::NeedsChoice, "Needs your choice"),
-    (Outcome::Changes, "Changes"),
-    (Outcome::StillCorrect, "Still correct"),
-    (Outcome::NotSent, "Not sent yet"),
-    (Outcome::Sent, "Sent"),
-    (Outcome::Skipped, "Skipped"),
+/// The lists of a walk's photos.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    ToDo,
+    Done,
+    Skipped,
+}
+
+impl Tab {
+    pub const ALL: [Self; 3] = [Self::ToDo, Self::Done, Self::Skipped];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::ToDo => "To do",
+            Self::Done => "Done",
+            Self::Skipped => "Skipped",
+        }
+    }
+}
+
+/// The results in the order of the walk screen. Those to do are named by how much attention they
+/// need.
+const GROUPS: [(Tab, Outcome, &str); 7] = [
+    (Tab::ToDo, Outcome::NeedsChoice, "Choose the place"),
+    (Tab::ToDo, Outcome::Changes, "Check the changes"),
+    (Tab::ToDo, Outcome::StillCorrect, "Just confirm"),
+    (Tab::ToDo, Outcome::Working, "Could not be read"),
+    (Tab::Done, Outcome::NotSent, "Not sent yet"),
+    (Tab::Done, Outcome::Sent, "Sent"),
+    (Tab::Skipped, Outcome::Skipped, "Skipped"),
 ];
 
 pub struct Group<'a> {
+    pub tab: Tab,
     pub outcome: Outcome,
     pub title: &'static str,
     pub tickets: Vec<&'a Ticket>,
@@ -32,7 +55,8 @@ pub struct Group<'a> {
 /// the app still works on have no result yet.
 pub fn groups(tickets: &[Ticket]) -> Vec<Group<'_>> {
     let has_result = |ticket: &&Ticket| ticket.outcome() != Outcome::Working || ticket.stuck;
-    let group = |(outcome, title)| Group {
+    let group = |(tab, outcome, title)| Group {
+        tab,
         outcome,
         title,
         tickets: tickets
@@ -158,29 +182,39 @@ pub fn reason(ticket: &Ticket) -> String {
             Some(problem) => problem.clone(),
             None => "Still working".into(),
         },
-        Outcome::NeedsChoice => why_choose(ticket),
-        Outcome::Changes => {
-            let changes = sort(ticket).steps.into_iter();
-            let titles: Vec<_> = changes
-                .filter(|step| !step.changes.is_empty())
-                .map(|step| step.title)
-                .collect();
-            match titles.split_first() {
-                // A name in the middle of a sentence is not a title.
-                Some((first, rest)) => rest.iter().fold(first.clone(), |line, title| {
-                    format!("{line}, {}", title.to_lowercase())
-                }),
-                None => "Something changed".into(),
-            }
+        // The section says already that it was skipped.
+        Outcome::NeedsChoice | Outcome::Changes | Outcome::StillCorrect | Outcome::Skipped => {
+            expect(ticket)
         }
-        Outcome::StillCorrect => "Still correct".into(),
         Outcome::Sent if ticket.state == TicketState::Ready => "Sending…".into(),
         Outcome::NotSent | Outcome::Sent => match ticket.place.as_ref().map(|place| place.answer) {
             Some(PlaceAnswer::New) => "New place".into(),
             _ if ticket.changes.iter().any(accepted_news) => "Changed".into(),
             _ => "Still correct".into(),
         },
-        Outcome::Skipped => "Skipped".into(),
+    }
+}
+
+/// What there is to check about a photo.
+fn expect(ticket: &Ticket) -> String {
+    if ticket.place.is_none() {
+        return why_choose(ticket);
+    }
+    let steps = sort(ticket).steps;
+    let changed = steps.iter().filter(|step| !step.changes.is_empty());
+    let changed: Vec<_> = changed.map(|step| step.title.as_str()).collect();
+    if let Some((first, rest)) = changed.split_first() {
+        // A name in the middle of a sentence is not a title.
+        return rest.iter().fold((*first).to_owned(), |line, title| {
+            format!("{line}, {}", title.to_lowercase())
+        });
+    }
+    let same = steps.iter().filter(|step| step.ask == Ask::Nothing);
+    let same: Vec<_> = same.map(|step| step.tab.clone()).collect();
+    match same.as_slice() {
+        [] => "Still correct".into(),
+        [one] if one != "Hours" => format!("{one} matches"),
+        _ => format!("{} match", join(same.into_iter())),
     }
 }
 
@@ -917,9 +951,9 @@ pub mod tests {
         assert_eq!(
             titles,
             [
-                ("Needs your choice", 1),
-                ("Changes", 2),
-                ("Still correct", 1),
+                ("Choose the place", 1),
+                ("Check the changes", 2),
+                ("Just confirm", 1),
                 ("Sent", 1)
             ]
         );
@@ -985,6 +1019,19 @@ pub mod tests {
         let changed = answered("t", PlaceAnswer::Same, changes);
         assert_eq!(reason(&changed), "Opening hours, phone");
         assert_eq!(title(&changed), "Thaim Massage");
+        let agrees = |kinds: &[&str]| {
+            let facts = kinds.iter().map(|kind| fact(kind, kind, "Thaim Massage"));
+            Ticket {
+                facts: facts.collect(),
+                ..answered("t", PlaceAnswer::Same, vec![])
+            }
+        };
+        assert_eq!(reason(&agrees(&[])), "Still correct");
+        assert_eq!(reason(&agrees(&["name"])), "Name matches");
+        let mut both = agrees(&["name", "phone"]);
+        assert_eq!(reason(&both), "Name and phone match");
+        both.state = TicketState::Skipped;
+        assert_eq!(reason(&both), "Name and phone match");
 
         // Done means sent, unless something went wrong.
         let mut done = Ticket {

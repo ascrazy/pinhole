@@ -26,7 +26,9 @@ use crate::{
     cells::{Cell, cells},
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
-    review::{self, Draft, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check},
+    review::{
+        self, Draft, NEW_PLACE, Progress, Sent as SentPlace, Step, Tab, place_name, to_check,
+    },
     screens::{map, photo, walk, walks},
     server::{self, Act},
     worker::{Command, LocalPhoto, News, Status, Worker},
@@ -102,6 +104,8 @@ pub struct State {
     pub progress: f32,
     /// The preview that the panel has scrolled to.
     watched: Option<String>,
+    /// The list on the walk's page.
+    pub tab: Tab,
     /// The open menu, if any.
     pub menu: Option<Menu>,
     /// The order in which the mapper checks the photos.
@@ -157,6 +161,7 @@ impl State {
             batches: HashMap::new(),
             progress: 0.0,
             watched: None,
+            tab: Tab::default(),
             menu: None,
             removed: HashSet::new(),
             leaving: HashMap::new(),
@@ -194,6 +199,7 @@ impl State {
         if *self.pages.top() == Page::Walks {
             self.send(Command::Show(Some(walk_id.clone())));
             self.menu = None;
+            self.tab = Tab::ToDo;
             NavigationStack::push(&mut self.pages, Page::Walk(walk_id), tx);
             self.track(tx);
         }
@@ -606,7 +612,9 @@ impl State {
         }
     }
 
+    /// Checks a finished photo again. It is then in the list of those to do.
     pub fn reopen(&mut self, ticket_id: &str) {
+        self.tab = Tab::ToDo;
         self.act(ticket_id, Act::Reopen);
     }
 
@@ -2073,6 +2081,9 @@ mod tests {
         tell(&mut rt, server(walk));
         tap(&mut rt, "walk-a");
         settle(&mut rt);
+        assert!(rt.find("nothing").is_some(), "there is nothing to do");
+        tap(&mut rt, "list-1");
+        settle(&mut rt);
         assert!(rt.find("group-Not sent yet").is_some() && rt.find("group-Sent").is_some());
 
         reach(&mut rt, "ticket-t2");
@@ -2080,6 +2091,11 @@ mod tests {
         assert!(rt.find("photo-menu").is_none(), "it cannot be taken back");
         tap(&mut rt, "photo-back");
         settle(&mut rt);
+        assert_eq!(
+            rt.state.tab,
+            Tab::Done,
+            "the way back leads to the same list"
+        );
         reach(&mut rt, "ticket-t1");
         assert!(rt.find("reopen").is_none(), "it is on its way");
         tap(&mut rt, "photo-back");
@@ -2092,5 +2108,47 @@ mod tests {
         tap(&mut rt, "remove");
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+        assert!(
+            rt.find("ticket-t1").is_some() && rt.find("group-Sent").is_none(),
+            "with one kind of result, the tab says it already"
+        );
+    }
+
+    #[test]
+    fn every_photo_is_in_one_of_three_lists() {
+        let mut rt = open_checkable();
+        let shown = |rt: &Runtime<State>| {
+            ["ticket-t0", "ticket-t1", "ticket-t2"].map(|key| rt.find(key).is_some())
+        };
+        assert_eq!(shown(&rt), [true; 3]);
+        let place = |rt: &Runtime<State>| rt.presented("list-now").unwrap().0;
+        let start = place(&rt);
+        tap(&mut rt, "list-2");
+        settle(&mut rt);
+        assert_eq!(shown(&rt), [false; 3]);
+        assert!(place(&rt)[0] > start[0] + 150.0, "the mark moves along");
+
+        // A skipped photo changes its list, and comes back when it is checked after all.
+        tap(&mut rt, "list-0");
+        settle(&mut rt);
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        tap(&mut rt, "skip");
+        settle(&mut rt);
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        assert_eq!(shown(&rt), [true, false, true]);
+        tap(&mut rt, "list-2");
+        settle(&mut rt);
+        assert_eq!(shown(&rt), [false, true, false]);
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tap(&mut rt, "reopen");
+        settle(&mut rt);
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.tab, Tab::ToDo);
     }
 }
