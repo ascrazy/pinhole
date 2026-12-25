@@ -537,28 +537,26 @@ fn half(t: &Theme, key: &str, words: &str) -> El {
         .child(text(words.to_owned()).font(BODY).color(t.text))
 }
 
-/// The last row: a menu with everything else about the photo, and what to do next.
-fn last_row(t: &Theme, main: Option<El>) -> El {
-    let main = main.unwrap_or_else(el);
-    let more = dots(t, Menu::Photo)
-        .size(MAIN, MAIN)
-        .radius(14.0)
-        .fill(t.card);
-    // With keys, neither row takes the place of the other when a step has only one.
+/// The last row, with what to do next. Its key keeps it in place while one button follows another.
+fn last_row(main: El) -> El {
     row()
         .key("last-row")
         .w_full()
-        .gap(8.0)
-        .child(more)
         .child(main.grow(1.0).flex_basis(0.0).min_w(0.0))
 }
 
-/// Less common answers, above the last row.
+/// Less common answers, above the main button.
 fn other_row() -> El {
     row().key("other-row").w_full().gap(8.0)
 }
 
-/// The menu of the photo, above its button.
+/// Opens the menu of the photo. It is there as long as something in the menu can be done.
+pub fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
+    let is_open = to_check(ticket) || ticket.state == TicketState::Skipped;
+    is_open.then(|| dots(t, Menu::Photo).size(44.0, 44.0).mt(8.0).radius(22.0))
+}
+
+/// The menu of the photo, below its button.
 pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     if s.menu != Some(Menu::Photo) {
         return Vec::new();
@@ -573,8 +571,8 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     if to_check(ticket) {
         items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));
     }
-    let place = |card: El| card.pin(Some(16.0), None, None, Some(BELOW + MAIN + 8.0));
-    menu(t, place, Vec2::new(0.0, 1.0), items)
+    let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
+    menu(t, place, Vec2::new(1.0, 0.0), items)
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above
@@ -589,13 +587,13 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     let draft = s.draft(&ticket.id);
     if draft.sent.is_some() {
         let main = button(t, "saving", "Saving…").opacity(0.35);
-        return area.child(last_row(t, Some(main)));
+        return area.child(last_row(main));
     }
     let Some(step) = now else {
         let words = if is_last { "Done" } else { "Done, next photo" };
         let main = send_button("done", words)
             .on_press(move |s: &mut State, tx: &mut Tx| s.finish(&id, Act::Done, tx));
-        return area.child(last_row(t, Some(main)));
+        return area.child(last_row(main));
     };
     if !s.editing.is_empty() {
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
@@ -627,20 +625,9 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
                     s.open_map(&id, Point::Photo, tx);
                 },
             );
-            area.child(last_row(t, Some(main)))
+            area.child(last_row(main))
         }
         Ask::Place => {
-            let expand = id.clone();
-            let full = half(t, "on-map", "Full map").on_press(move |s: &mut State, tx: &mut Tx| {
-                s.expand_map(&expand, tx);
-            });
-            let mode = if draft.placing.is_some() {
-                half(t, "cancel-pin", "Choose existing").on_press(|s: &mut State| s.stop_placing())
-            } else {
-                let new = id.clone();
-                half(t, "new-pin", "New pin")
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&new, tx))
-            };
             let main = if draft.placing.is_some() || super::map::selection_visible(s, &id) {
                 let words = if draft.placing.is_some() {
                     "Put it here"
@@ -652,22 +639,20 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             } else {
                 button(t, "pick-pin", "Tap a place on the map").opacity(0.45)
             };
-            area.child(other_row().child(mode).child(full))
-                .child(last_row(t, Some(main)))
+            area.child(last_row(main))
         }
         // Tapping a kind is the answer.
-        Ask::Kind if step.changes.is_empty() => area.child(last_row(t, None)),
+        Ask::Kind if step.changes.is_empty() => area,
         Ask::Nothing => {
             let main = button(t, "accept", "OK").on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx));
-            area.child(last_row(t, Some(main)))
+            area.child(last_row(main))
         }
         Ask::Old => {
             let (yes, remove) = decide("accept", Decision::Accepted);
             let (no, keep) = decide("reject", Decision::Rejected);
             let main = button(t, &yes, "Remove").on_press(remove);
             let keep = half(t, &no, "Keep").on_press(keep);
-            area.child(other_row().child(keep))
-                .child(last_row(t, Some(main)))
+            area.child(other_row().child(keep)).child(last_row(main))
         }
         Ask::Kind | Ask::Fact => {
             let (yes, accept) = decide("accept", Decision::Accepted);
@@ -703,8 +688,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             // A new place needs a type.
             let is_optional = step.ask != Ask::Kind || step.replaces();
             let reject = is_optional.then(|| half(t, &no, words).on_press(reject));
-            area.child(others.children(reject))
-                .child(last_row(t, Some(main)))
+            area.child(others.children(reject)).child(last_row(main))
         }
     }
 }
@@ -733,5 +717,5 @@ fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let main = half(t, "reopen", words)
         .h(MAIN)
         .on_press(move |s: &mut State| s.reopen(&id));
-    Some(last_row(t, Some(main)))
+    Some(last_row(main))
 }

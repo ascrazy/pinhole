@@ -62,7 +62,7 @@ Below the photo is a strip with one tab for each fact, and below that the open f
 - **Back:** tapping a tab opens it again.
 - **At the end:** everything recorded in one list, and the extras on the sign with a button to add them.
 
-The main button stays in the same place through all steps. It is blue only where it sends something to OSM. To its left is a menu with everything else: skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
+The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
 
 ## Done means sent
 
@@ -86,6 +86,8 @@ The app lists the few places that are likely. Every other one is chosen on the m
 
 - **Use this place:** the photo shows this place. Its pin stays, and what the photo shows is changed. This is also for a business with another name.
 - **Replace this place:** another business is there now. The old pin is deleted, and a new one takes its position, with nothing but what the photo shows. Both happen in one upload, so there is never a gap or a pair. Only single pins can be replaced. A building that also is a shop has no such button, because the building would disappear as well.
+
+The map below the photo has a smaller card without buttons: a tap on a pin chooses the place, and the main button accepts it. Two icons at the bottom left of the map start a new pin, and open the map on the whole screen. A tap on the card opens it as well, with everything about the place and the button to replace it.
 
 **One map for old and new places.** "It's not on the map yet" puts a mark in the middle, and "Put it here" sets the new place. The other places stay visible and can still be tapped, which ends placing a new one. So the mapper can look around, start, and change their mind without leaving the map.
 

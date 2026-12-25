@@ -23,6 +23,8 @@ const DOT: f32 = 14.0;
 const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
+/// Size of a button with only an icon.
+const TOOL: f32 = 44.0;
 /// Heights of the card's buttons.
 const USE: f32 = 46.0;
 const REPLACE: f32 = 56.0;
@@ -182,8 +184,45 @@ pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
 }
 
 pub fn preview_room((w, h): (f32, f32)) -> [f32; 4] {
+    const ABOVE: f32 = 128.0;
+    /// The marked pin stays clear of the buttons in the corner.
+    const BELOW: f32 = EDGE + TOOL + MARKED / 2.0 + 4.0;
     let side = (CARD / 2.0 + EDGE).min(w / 2.0);
-    [side, 128.0_f32.min((h - 40.0).max(0.0)), side, 40.0]
+    let below = if h < ABOVE + BELOW { 40.0 } else { BELOW };
+    [side, ABOVE.min((h - below).max(0.0)), side, below]
+}
+
+/// A button with only an icon. `words` say what it does to those who cannot see it.
+fn tool(key: &str, words: &str, sign: &'static Icon, back: Color, front: Color) -> El {
+    el().key(key.to_owned())
+        .label(words.to_owned())
+        .size(TOOL, TOOL)
+        .center()
+        .radius(13.0)
+        .fill(back)
+        .press_scale(0.94)
+        .child(icon(sign, 22.0).color(front))
+}
+
+/// The buttons on the map below a photo: a new pin, and the whole screen. They are at the bottom
+/// left, because cards open above their pins, and the bottom right names the map's authors.
+fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
+    let (new, expand) = (ticket_id.to_owned(), ticket_id.to_owned());
+    // In the other colours as long as a new place is being put on the map. Another tap ends that.
+    let pin = if s.draft(ticket_id).placing.is_some() {
+        tool("cancel-pin", "Choose existing", &NEW_PIN, t.text, t.bg)
+            .on_press(|s: &mut State| s.stop_placing())
+    } else {
+        tool("new-pin", "New pin", &NEW_PIN, t.card, t.text)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&new, tx))
+    };
+    let full = tool("on-map", "Full map", &EXPAND, t.card, t.text)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
+    row()
+        .pin(Some(EDGE), None, None, Some(EDGE))
+        .gap(8.0)
+        .child(floating(pin))
+        .child(floating(full))
 }
 
 /// The map itself, as large as there is room.
@@ -245,6 +284,9 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         }
     } else if let Some(place) = marked(s, ticket_id) {
         map = map.children(card(s, ui, ticket_id, ticket, place, inline));
+    }
+    if inline {
+        map = map.child(tools(s, &ui.theme, ticket_id));
     }
     map.child(
         // Asked for by everyone who shows this map.
@@ -493,6 +535,7 @@ fn card(
         return Vec::new();
     };
     if inline {
+        let expand = ticket_id.to_owned();
         let line = |words: String| {
             text(words)
                 .font(SMALL)
@@ -532,7 +575,9 @@ fn card(
                 .filter(|_| size.1 >= 165.0)
                 .map(|hint| line(hint.to_owned())),
         )
-        .on_press(|_: &mut State| {});
+        .key("preview")
+        .label(format!("{}: more on the full map", place_name(place)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
         return popup(t, size, (x, y), place, preview);
     }
     let small = |words: String| {
@@ -699,6 +744,16 @@ static BACK: Icon = Icon {
     name: "back",
     view: 16.0,
     body: r#"<path d="M10 3L5 8L10 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static NEW_PIN: Icon = Icon {
+    name: "new-pin",
+    view: 16.0,
+    body: r#"<path d="M8 14.4C8 14.4 3 10.2 3 6.6A5 5 0 0 1 13 6.6C13 10.2 8 14.4 8 14.4ZM8 4.5V8.7M5.9 6.6H10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static EXPAND: Icon = Icon {
+    name: "expand",
+    view: 16.0,
+    body: r#"<path d="M9.5 2.8H13.2V6.5M13.2 2.8L9.2 6.8M6.5 13.2H2.8V9.5M2.8 13.2L6.8 9.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 static SHOP: Icon = Icon {
     name: "shop",
