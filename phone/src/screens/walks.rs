@@ -80,11 +80,30 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
                 .shrink()
                 .truncate(),
         );
-    let unread = walk.map_or(0, |walk| walk.unread_count);
-    match (s.left_to_upload(id), unread) {
-        (0, 0) => {}
-        (0, _) => heading = heading.child(pill(t, format!("{unread} to read"))),
-        (left, _) => heading = heading.child(pill(t, format!("{left} to upload"))),
+    let status = match (s.left_to_upload(id), walk) {
+        (0, None) => None,
+        (0, Some(walk)) => match walk {
+            Walk {
+                unread_count: n @ 1..,
+                ..
+            } => Some(format!("{n} in progress")),
+            Walk {
+                to_check_count: n @ 1..,
+                ..
+            } => Some(format!("{n} to check")),
+            Walk {
+                ready_count: n @ 1..,
+                ..
+            } => Some(format!("{n} ready")),
+            Walk {
+                sent_count: 1.., ..
+            } => Some("sent".into()),
+            _ => None,
+        },
+        (left, _) => Some(format!("{left} to upload")),
+    };
+    if let Some(status) = status {
+        heading = heading.child(pill(t, status));
     }
     let on_server = walk.map_or(0, |walk| walk.photo_count as usize);
     let total = on_server + s.local(id).count() + s.picked.get(id).copied().unwrap_or(0);

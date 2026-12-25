@@ -1,6 +1,6 @@
 //! Words the screens show.
 
-use chrono::{NaiveDateTime, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
 fn taken(local: Option<&str>) -> Option<NaiveDateTime> {
     local?.parse().ok()
@@ -30,6 +30,14 @@ pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String
         Some(time) => format!("{}, {count}", time.format("%-d %b")),
         None => count,
     }
+}
+
+/// "24 Dec" for "2026-12-24".
+pub fn day(date: &str) -> String {
+    date.parse::<NaiveDate>().map_or_else(
+        |_| date.to_owned(),
+        |date| date.format("%-d %b").to_string(),
+    )
 }
 
 /// "1 photo", "2 photos".

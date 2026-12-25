@@ -85,7 +85,7 @@ async fn main() -> anyhow::Result<ExitCode> {
 
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
-    let context = Arc::new(api::Context::new(Arc::clone(&store), config));
+    let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
     let mut work = start_work(&store, &context, config).await?;
     if config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");

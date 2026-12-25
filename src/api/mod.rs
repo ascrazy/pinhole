@@ -2,6 +2,7 @@
 
 mod download;
 mod error;
+mod map;
 mod tickets;
 mod walks;
 
@@ -29,6 +30,7 @@ use crate::{
         Store, backup,
         jobs::{self, QueueStatus},
     },
+    tiles::Tiles,
 };
 use error::Problem;
 
@@ -36,6 +38,7 @@ pub struct Context {
     pub store: Arc<Store>,
     /// Tells the reader about new jobs.
     pub wake: Arc<Notify>,
+    tiles: Tiles,
     /// Held while a photo is decoded.
     images: Semaphore,
     allowed_clients: Vec<IpAddr>,
@@ -45,18 +48,20 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(store: Arc<Store>, config: &Config) -> Self {
+    pub fn new(store: Arc<Store>, config: &Config) -> anyhow::Result<Self> {
         let local = ["localhost", "127.0.0.1", "[::1]"].map(str::to_owned);
         let lower = |names: &[String]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
-        Self {
+        let tiles = Tiles::new(&config.tiles_url, store.dir().join("tiles"))?;
+        Ok(Self {
             store,
+            tiles,
             wake: Arc::default(),
             images: Semaphore::new(1),
             allowed_clients: config.allowed_clients.clone(),
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
-        }
+        })
     }
 }
 
@@ -67,7 +72,12 @@ pub fn router(context: Shared) -> Router {
     Router::new()
         .route("/healthz", get(health))
         .merge(app.unwrap_or_default())
-        .nest("/api/v1", walks::routes().merge(tickets::routes()))
+        .nest(
+            "/api/v1",
+            walks::routes()
+                .merge(tickets::routes())
+                .merge(map::routes()),
+        )
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {
             Problem::new(

@@ -28,6 +28,8 @@ pub struct Config {
     pub decision_model: String,
     /// The Overpass server that knows what is around a photo.
     pub overpass_url: String,
+    /// Draws the map, with `{z}`, `{x}` and `{y}` in place of the numbers.
+    pub tiles_url: String,
     /// Stops reading more photos after this many in 24 hours.
     pub max_readings_per_day: u32,
     /// Holds versions of the phone app, which are then offered under `/app/`.
@@ -48,6 +50,7 @@ impl Default for Config {
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),
+            tiles_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
             max_readings_per_day: 300,
         }
     }
@@ -85,6 +88,7 @@ mod tests {
         assert_eq!(example.vision_model, defaults.vision_model);
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);
+        assert_eq!(example.tiles_url, defaults.tiles_url);
         assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
         assert!(
             defaults

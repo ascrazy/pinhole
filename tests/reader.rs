@@ -115,7 +115,7 @@ impl Service {
 
         let (dir, store) = common::store().await;
         let store = Arc::new(store);
-        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()));
+        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()).unwrap());
         app::put_walk(&store, WALK, None, app::now()).await.unwrap();
         Self {
             _dir: dir,

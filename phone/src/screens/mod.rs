@@ -1,10 +1,16 @@
 //! The screens, and what they share.
 
+mod choose;
+pub mod map;
 pub mod photo;
+mod review;
 pub mod walk;
 pub mod walks;
 
-use rune::{El, SurfaceFit, TextStyle, Tx, col, el, row, text, tok::Theme};
+use rune::{
+    Autocapitalize, El, EnterKeyHint, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text,
+    text_input, tok::Theme,
+};
 
 use crate::{
     app::{State, Ui},
@@ -37,6 +43,111 @@ fn button(t: &Theme, key: &str, words: &str) -> El {
         .child(text(words.to_owned()).font(NAME).color(t.bg))
 }
 
+/// A line to write in. The element itself has the given key, so that it can be focused.
+fn field(
+    t: &Theme,
+    key: &str,
+    hint: &str,
+    edit: &TextEdit,
+    lens: fn(&mut State) -> &mut TextEdit,
+    submit: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let input = text_input(edit, TextStyle::new(17.0, 400.0))
+        .key(key.to_owned())
+        .label(hint.to_owned())
+        .color(t.text)
+        .placeholder(hint.to_owned(), t.text_secondary)
+        .autocorrect(false)
+        .autocapitalize(Autocapitalize::None)
+        .w_full()
+        .single_line()
+        .enter_key_hint(EnterKeyHint::Done)
+        .on_edit(lens)
+        .on_submit(submit);
+    row()
+        .w_full()
+        .min_h(48.0)
+        .px(12.0)
+        .py(10.0)
+        .items_center()
+        .radius(12.0)
+        .fill(t.bg)
+        .border(1.5, t.text_secondary)
+        .child(input)
+}
+
+/// A less prominent action.
+fn quiet_button(t: &Theme, key: &str, words: &str) -> El {
+    el().key(key.to_owned())
+        .label(words.to_owned())
+        .w_full()
+        .h(44.0)
+        .center()
+        .press_scale(0.98)
+        .child(text(words.to_owned()).font(BODY).color(t.text_secondary))
+}
+
+/// One of several answers next to each other.
+fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
+    let (back, front) = if chosen {
+        (t.text, t.bg)
+    } else {
+        (t.control_track, t.text)
+    };
+    el().key(key)
+        .label(words.to_owned())
+        .h(40.0)
+        .px(14.0)
+        .center()
+        .radius(10.0)
+        .fill(back)
+        .press_scale(0.97)
+        .child(text(words.to_owned()).font(SMALL).color(front))
+}
+
+/// One of several answers below each other, with a mark if it is chosen.
+fn choice(t: &Theme, key: String, words: &str, more: Option<String>, chosen: bool) -> El {
+    let mark = el().size(20.0, 20.0).radius(10.0).border(
+        if chosen { 6.0 } else { 1.5 },
+        if chosen { t.text } else { t.text_secondary },
+    );
+    let mut lines = col().grow(1.0).min_w(0.0).child(
+        text(words.to_owned())
+            .font(BODY)
+            .color(t.text)
+            .w_full()
+            .wrap(),
+    );
+    if let Some(more) = more {
+        lines = lines.child(
+            text(more)
+                .font(SMALL)
+                .color(t.text_secondary)
+                .w_full()
+                .wrap(),
+        );
+    }
+    row()
+        .key(key)
+        .label(words.to_owned())
+        .w_full()
+        .min_h(48.0)
+        .px(12.0)
+        .py(8.0)
+        .gap(12.0)
+        .items_center()
+        .radius(12.0)
+        .fill(t.card)
+        .press_scale(0.99)
+        .child(mark)
+        .child(lines)
+}
+
+/// Part of a page that belongs together.
+fn heading(t: &Theme, words: &str) -> El {
+    text(words.to_owned()).font(NAME).color(t.text).pt(8.0)
+}
+
 /// A small dark label.
 fn pill(t: &Theme, words: impl Into<String>) -> El {
     el().px(9.0)
@@ -48,7 +159,7 @@ fn pill(t: &Theme, words: impl Into<String>) -> El {
 
 /// The way back, with the name of the page it leads to.
 fn back(t: &Theme, page: &str, to: &str) -> El {
-    row().w_full().px(8.0).pt(8.0).child(
+    row().px(8.0).pt(8.0).child(
         el().key(format!("{page}-back"))
             .label(format!("Back to {to}"))
             .h(44.0)

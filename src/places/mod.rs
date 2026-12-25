@@ -21,13 +21,14 @@ pub struct Element {
 }
 
 /// Things on the street that have the same keys as businesses.
-const STREET: [&str; 52] = [
+const STREET: [&str; 53] = [
     "artwork",
     "atm",
     "bbq",
     "bench",
     "bicycle_parking",
     "bicycle_rental",
+    "bicycle_repair_station",
     "car_sharing",
     "charging_station",
     "clock",

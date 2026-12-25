@@ -85,7 +85,7 @@ impl Api {
             allowed_origins: vec!["https://app.example".into()],
             ..Config::default()
         };
-        let context = Arc::new(Context::new(Arc::new(store), &config));
+        let context = Arc::new(Context::new(Arc::new(store), &config).unwrap());
         Self {
             _dir: dir,
             router: api::router(context.clone()),
@@ -448,7 +448,7 @@ async fn the_newest_app_is_offered() {
         app_dir: Some(folder.path().to_owned()),
         ..Config::default()
     };
-    let router = api::router(Arc::new(Context::new(Arc::new(store), &config)));
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &config).unwrap()));
     let get = async |path: &str, range: Option<&str>| {
         let mut request = request("GET", path, "");
         if let Some(range) = range {

@@ -6,6 +6,10 @@ use crate::viewer::around;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
+    /// As in [`Fact`].
+    pub kind: String,
+    /// The facts that it stands for.
+    pub ids: Vec<String>,
     pub label: &'static str,
     pub value: Value,
     pub certain: bool,
@@ -67,6 +71,8 @@ pub fn rows(facts: &[Fact]) -> Rows {
             (None, None) => continue,
         };
         let row = Row {
+            kind: fact.kind.clone(),
+            ids: vec![fact.id.clone()],
             label,
             value,
             certain: fact.certain,
@@ -95,6 +101,7 @@ fn join(last: &mut Row, row: Row) {
     if let (Value::Text(all), Value::Text(more)) = (&mut last.value, &row.value) {
         *all += &format!(", {more}");
     }
+    last.ids.extend(row.ids);
     last.certain &= row.certain;
     last.area = around(last.area.into_iter().chain(row.area));
 }

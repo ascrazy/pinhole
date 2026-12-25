@@ -2,9 +2,14 @@
 
 use std::time::Duration;
 
-use osm_companion_api::{AddedPhoto, Problem, PutWalk, WalkDetail, Walks};
-use serde::de::DeserializeOwned;
+use osm_companion_api::{
+    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SetLocation, Ticket,
+    WalkDetail, Walks,
+};
+use serde::{Serialize, de::DeserializeOwned};
 use ureq::{Agent, Body, http::Response};
+
+use crate::map::TileId;
 
 /// Set when the app is built, for example `http://100.64.0.1:8700`.
 pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
@@ -23,6 +28,17 @@ pub enum Error {
     /// Anything else the server refused.
     #[error("{0}")]
     Refused(String),
+}
+
+/// Something the mapper decided about a ticket. The revision is filled in when it is sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    Place(AnswerPlace),
+    Decide(Decide),
+    Locate(SetLocation),
+    Done,
+    Skip,
+    Reopen,
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -86,6 +102,65 @@ impl Server {
     pub fn large(&self, photo_id: &str) -> Result<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/large", self.address);
         bytes(self.agent.get(url).call())
+    }
+
+    /// Carries out what the mapper decided, and returns the ticket as it is then.
+    pub fn act(&self, ticket_id: &str, expected_revision: i64, act: &Act) -> Result<Ticket> {
+        let plain = AtRevision { expected_revision };
+        match act {
+            Act::Place(place) => {
+                let mut place = place.clone();
+                place.expected_revision = expected_revision;
+                self.command(ticket_id, "place", &place)
+            }
+            Act::Decide(decide) => {
+                let mut decide = decide.clone();
+                decide.expected_revision = expected_revision;
+                self.command(ticket_id, "decision", &decide)
+            }
+            Act::Locate(place) => {
+                let mut place = *place;
+                place.expected_revision = expected_revision;
+                let body = serde_json::to_vec(&place).map_err(unreadable)?;
+                let url = format!("{}/tickets/{ticket_id}/location", self.address);
+                let request = self.agent.put(url);
+                json(
+                    request
+                        .header("content-type", "application/json")
+                        .send(body),
+                )
+            }
+            Act::Done => self.command(ticket_id, "done", &plain),
+            Act::Skip => self.command(ticket_id, "skip", &plain),
+            Act::Reopen => self.command(ticket_id, "reopen", &plain),
+        }
+    }
+
+    fn command(&self, ticket_id: &str, name: &str, body: &impl Serialize) -> Result<Ticket> {
+        let body = serde_json::to_vec(body).map_err(unreadable)?;
+        let url = format!("{}/tickets/{ticket_id}/{name}", self.address);
+        let request = self.agent.post(url);
+        json(
+            request
+                .header("content-type", "application/json")
+                .send(body),
+        )
+    }
+
+    /// Everything on the map around a ticket's photo.
+    pub fn places(&self, ticket_id: &str) -> Result<Places> {
+        let url = format!("{}/tickets/{ticket_id}/places", self.address);
+        json(self.agent.get(url).call())
+    }
+
+    /// A square piece of the map, as an image.
+    pub fn tile(&self, tile: TileId) -> Result<Vec<u8>> {
+        let TileId { z, x, y } = tile;
+        bytes(
+            self.agent
+                .get(format!("{}/map/{z}/{x}/{y}", self.address))
+                .call(),
+        )
     }
 
     /// Reads the photos of a ticket again after a failure.

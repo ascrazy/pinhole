@@ -2,7 +2,7 @@
 //! walks and thumbnails. It does one small step at a time, so new commands never wait long.
 
 use std::{
-    collections::{BTreeSet, HashSet, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     path::PathBuf,
     sync::{
@@ -12,14 +12,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{Walk, WalkDetail, Walks};
+use osm_companion_api::{Place, Ticket, Walk, WalkDetail, Walks};
 use rune::FileHandle;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     cache,
+    map::TileId,
     outbox::{Outbox, Waiting},
-    server::{Error, Server},
+    server::{Act, Error, Server},
     thumbnails,
 };
 
@@ -36,6 +37,16 @@ pub enum Command {
     Show(Option<String>),
     /// Fetch a large copy of a photo, by its hash and ID.
     Enlarge { sha256: String, photo_id: String },
+    /// Something the mapper decided about a ticket, which they saw at this revision.
+    Act {
+        ticket_id: String,
+        revision: i64,
+        act: Act,
+    },
+    /// List all places around a ticket's photo.
+    Places(String),
+    /// Fetch pieces of the map.
+    Tiles(Vec<TileId>),
     /// Read the photos of a ticket again after a failure.
     Retry(String),
     /// Whether the app is on the screen.
@@ -77,6 +88,13 @@ pub enum News {
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too.
     Large(String, Vec<u8>),
+    /// A ticket after a decision of the mapper was carried out.
+    Saved(Ticket),
+    /// The server refused a decision about this ticket. The next answer has its real state.
+    NotSaved(String),
+    /// All places around a ticket's photo.
+    Places(String, Vec<Place>),
+    Tile(TileId, Vec<u8>),
     /// Why the server cannot be reached, or None once it can.
     Offline(Option<String>),
     /// Something the mapper should know.
@@ -98,8 +116,15 @@ pub struct Worker {
     visible: bool,
     /// When to ask again while the server is still reading photos.
     ask_again: Option<Instant>,
-    /// The large photo to fetch, as hash and photo ID.
-    enlarge: Option<(String, String)>,
+    /// Large photos to fetch, as hash and photo ID.
+    enlarge: VecDeque<(String, String)>,
+    /// Decisions to send, in this order, with the ticket and the revision that the mapper saw.
+    acts: VecDeque<(String, i64, Act)>,
+    /// The latest revision of tickets that this phone changed.
+    revisions: HashMap<String, i64>,
+    /// Tickets whose surroundings to list.
+    places: VecDeque<String>,
+    tiles: VecDeque<TileId>,
     /// Thumbnails to fetch from the server, as hash and photo ID.
     wanted: VecDeque<(String, String)>,
     /// Hashes of thumbnails that were asked for, here or on the server.
@@ -128,7 +153,11 @@ impl Worker {
             refresh: true,
             visible: true,
             ask_again: None,
-            enlarge: None,
+            enlarge: VecDeque::new(),
+            acts: VecDeque::new(),
+            revisions: HashMap::new(),
+            places: VecDeque::new(),
+            tiles: VecDeque::new(),
             wanted: VecDeque::new(),
             asked: HashSet::new(),
             duplicates: 0,
@@ -186,7 +215,10 @@ impl Worker {
 
     fn has_work(&self) -> bool {
         self.refresh
-            || self.enlarge.is_some()
+            || !self.enlarge.is_empty()
+            || !self.acts.is_empty()
+            || !self.places.is_empty()
+            || !self.tiles.is_empty()
             || !self.wanted.is_empty()
             || !self.waiting.is_empty()
     }
@@ -219,7 +251,15 @@ impl Worker {
                 }
                 self.shown = walk;
             }
-            Command::Enlarge { sha256, photo_id } => self.enlarge = Some((sha256, photo_id)),
+            Command::Enlarge { sha256, photo_id } => self.enlarge.push_back((sha256, photo_id)),
+            Command::Act {
+                ticket_id,
+                revision,
+                act,
+            } => self.acts.push_back((ticket_id, revision, act)),
+            Command::Places(ticket_id) => self.places.push_back(ticket_id),
+            // Those of an earlier view are not needed any more.
+            Command::Tiles(tiles) => self.tiles = tiles.into(),
             Command::Retry(ticket_id) => {
                 if let Err(error) = self.server.retry(&ticket_id) {
                     self.notice(error.to_string());
@@ -281,8 +321,14 @@ impl Worker {
     }
 
     fn step(&mut self) {
-        let done = if let Some((sha256, photo_id)) = self.enlarge.clone() {
+        let done = if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
+            self.act(ticket_id, revision, &act)
+        } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
+        } else if let Some(ticket_id) = self.places.front().cloned() {
+            self.fetch_places(ticket_id)
+        } else if let Some(tile) = self.tiles.front().copied() {
+            self.fetch_tile(tile)
         } else if self.refresh {
             self.ask_server()
         } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
@@ -407,9 +453,58 @@ impl Worker {
                 Err(_) => Vec::new(),
             },
         };
-        self.enlarge = None;
+        self.enlarge.pop_front();
         if !bytes.is_empty() {
             (self.tell)(News::Large(sha256, bytes));
+        }
+        Ok(())
+    }
+
+    fn act(&mut self, ticket_id: String, seen: i64, act: &Act) -> Result<(), Error> {
+        // Several quick decisions were all made at the first one's revision.
+        let revision = self
+            .revisions
+            .get(&ticket_id)
+            .map_or(seen, |own| seen.max(*own));
+        let answer = match self.server.act(&ticket_id, revision, act) {
+            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            answer => answer,
+        };
+        self.acts.pop_front();
+        match answer {
+            Ok(ticket) => {
+                self.revisions.insert(ticket_id, ticket.revision);
+                (self.tell)(News::Saved(ticket));
+            }
+            Err(error) => {
+                self.notice(format!("Not saved: {error}"));
+                (self.tell)(News::NotSaved(ticket_id));
+                self.refresh = true;
+            }
+        }
+        // The numbers on the other screens changed too.
+        self.refresh |= self.acts.is_empty();
+        Ok(())
+    }
+
+    fn fetch_places(&mut self, ticket_id: String) -> Result<(), Error> {
+        let found = match self.server.places(&ticket_id) {
+            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            found => found.unwrap_or_default(),
+        };
+        self.places.pop_front();
+        (self.tell)(News::Places(ticket_id, found.places));
+        Ok(())
+    }
+
+    fn fetch_tile(&mut self, tile: TileId) -> Result<(), Error> {
+        let bytes = match self.server.tile(tile) {
+            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            bytes => bytes.unwrap_or_default(),
+        };
+        self.tiles.pop_front();
+        if !bytes.is_empty() {
+            (self.tell)(News::Tile(tile, bytes));
         }
         Ok(())
     }

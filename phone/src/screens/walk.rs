@@ -1,17 +1,20 @@
-//! One walk: a grid of its photos. A photo never moves in the grid, whatever happens to it.
+//! One walk. While the app works on it, a grid in which no photo ever moves. Afterwards, the
+//! photos by result.
 
 use std::collections::HashMap;
 
-use osm_companion_api::{ReadingState, Ticket};
+use osm_companion_api::{Ticket, TicketState};
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{HEADING, SMALL, back, button, first_time, messages, soft, thumbnail};
+use super::{
+    HEADING, NAME, SMALL, back, button, first_time, messages, pill, quiet_button, soft, thumbnail,
+};
 use crate::{
     app::{State, Ui, pick},
     cells::{Cell, cells},
-    facts,
     labels::{count, walk_details, walk_name},
+    review::{groups, reason, title, to_check},
     worker::Status,
 };
 
@@ -24,14 +27,14 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let captured = first_time(&photos);
     let title = detail.and_then(|detail| detail.walk.title.as_deref());
 
-    let tickets: Vec<&Ticket> = detail.iter().flat_map(|detail| &detail.tickets).collect();
+    let tickets = s.tickets(id);
     let by_photo: HashMap<&str, &Ticket> = tickets
         .iter()
         .flat_map(|ticket| {
             ticket
                 .photos
                 .iter()
-                .map(|photo| (photo.sha256.as_str(), *ticket))
+                .map(move |photo| (photo.sha256.as_str(), ticket))
         })
         .collect();
     let mut grid = row().w_full().gap(6.0).equal_columns(3);
@@ -44,14 +47,19 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         let empty = el().key(format!("picked-{n}")).w_full().aspect_ratio(1.0);
         grid = grid.child(empty.radius(10.0).fill(t.control_track));
     }
-    let list = col()
+    let sorted = s.sorted.contains(id);
+    let mut list = col()
         .w_full()
         .px(16.0)
         .pb(16.0)
         .gap(12.0)
         // Always one line, so that nothing below it moves.
-        .child(soft(t, progress(total, s.left_to_upload(id), &tickets)))
-        .child(grid);
+        .child(soft(t, progress(total, s.left_to_upload(id), tickets)));
+    list = if sorted {
+        list.child(results(s, ui, tickets))
+    } else {
+        list.child(grid)
+    };
     let more = id.to_owned();
     col()
         .w_full()
@@ -75,7 +83,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         .child(messages(s, ui, "walk"))
         .child(
             col()
-                .key(format!("photos-{id}"))
+                .key(format!("photos-{id}-{sorted}"))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -83,33 +91,134 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .child(list),
         )
         .child(
-            col().w_full().px(16.0).pb(16.0).child(
-                button(t, "add-more", "Add more photos")
-                    .on_press(move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone()))),
-            ),
+            col()
+                .w_full()
+                .px(16.0)
+                .pb(8.0)
+                .children(main_action(s, ui, id))
+                .child(
+                    quiet_button(t, "add-more", "Add more photos")
+                        .on_press(move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone()))),
+                ),
         )
 }
 
-fn progress(total: usize, left: usize, tickets: &[&Ticket]) -> String {
-    let in_state = |state| tickets.iter().filter(|t| t.reading == state).count();
-    let (done, failed) = (in_state(ReadingState::Done), in_state(ReadingState::Failed));
-    let lost = tickets
-        .iter()
-        .filter(|ticket| ticket.location.is_none())
-        .count();
+/// What to do next with the walk, if there is something.
+fn main_action(s: &State, ui: &Ui, id: &str) -> Option<El> {
+    let t = &ui.theme;
+    let left = s.tickets(id).iter().filter(|t| to_check(t)).count();
+    if left == 0 || !s.is_ready(id) {
+        return None;
+    }
+    let words = format!("Check {}", count(left, "photo"));
+    let id = id.to_owned();
+    // The photos are sorted only when asked, and never while someone looks at them.
+    Some(
+        button(t, "check", &words).on_press(move |s: &mut State, tx: &mut Tx| {
+            s.sorted.insert(id.clone());
+            s.next_photo(tx);
+        }),
+    )
+}
+
+/// The photos by result, each with what to expect.
+fn results(s: &State, ui: &Ui, tickets: &[Ticket]) -> El {
+    let t = &ui.theme;
+    let mut list = col().w_full().gap(8.0);
+    for group in groups(tickets) {
+        list = list.child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .pt(8.0)
+                .child(text(group.title).font(NAME).color(t.text))
+                .child(
+                    text(group.tickets.len().to_string())
+                        .font(SMALL)
+                        .color(t.text_secondary),
+                ),
+        );
+        for ticket in group.tickets {
+            list = list.child(line(s, ui, ticket));
+        }
+    }
+    list
+}
+
+fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
+    let t = &ui.theme;
+    let name = title(ticket);
+    let mut line = row()
+        .key(format!("ticket-{}", ticket.id))
+        .label(name.clone())
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .padding(8.0)
+        .radius(14.0)
+        .fill(t.card)
+        .press_scale(0.99);
+    if let Some(photo) = ticket.photos.first() {
+        let cell = Cell {
+            sha256: photo.sha256.clone(),
+            captured_local: photo.captured_local.clone(),
+            status: Status::Uploaded,
+        };
+        line = line.child(
+            el().size(56.0, 56.0)
+                .child(thumbnail(s, t, "small", &cell, ROUND)),
+        );
+    }
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(name).font(NAME).color(t.text).w_full().truncate());
+    words = words.child(
+        text(reason(ticket))
+            .font(SMALL)
+            .color(t.text_secondary)
+            .w_full()
+            .truncate(),
+    );
+    line = line.child(words);
+    let pending = ticket.pending();
+    if to_check(ticket) && pending > 0 {
+        line = line.child(pill(t, format!("{pending} to decide")));
+    }
+    let id = ticket.id.clone();
+    line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+}
+
+fn progress(total: usize, left: usize, tickets: &[Ticket]) -> String {
+    let count_if = |wanted: fn(&Ticket) -> bool| tickets.iter().filter(|t| wanted(t)).count();
     if total == 0 {
         return "These photos are already in another walk.".into();
     }
     if left > 0 {
         return format!("{} of {} uploaded", total - left, count(total, "photo"));
     }
-    if done + failed < total {
-        return format!("{} of {} read", done + failed, count(total, "photo"));
+    let stuck = count_if(|ticket| ticket.stuck);
+    let working = count_if(|ticket| ticket.state == TicketState::Working && !ticket.stuck);
+    if working > 0 || tickets.is_empty() {
+        let done = total - working.min(total);
+        return format!("{done} of {} looked up", count(total, "photo"));
     }
-    match (failed, lost) {
-        (0, 0) => "All photos are read.".into(),
-        (0, _) => format!("{} without a location", count(lost, "photo")),
-        _ => format!("{} could not be read", count(failed, "photo")),
+    if stuck > 0 {
+        return format!("{} could not be looked up", count(stuck, "photo"));
+    }
+    match (
+        count_if(to_check),
+        count_if(|t| t.state == TicketState::Ready),
+    ) {
+        (0, 0) => "Nothing left to do.".into(),
+        (0, ready) => format!("All checked, {} ready", count(ready, "photo")),
+        (left, _) => format!(
+            "{} of {} checked",
+            total - left.min(total),
+            count(total, "photo")
+        ),
     }
 }
 
@@ -121,23 +230,18 @@ fn square(s: &State, ui: &Ui, cell: &Cell, ticket: Option<&Ticket>) -> El {
         return photo.child(sign);
     }
     let Some(ticket) = ticket else { return photo };
-    let photo = match ticket.reading {
-        ReadingState::Waiting | ReadingState::Reading => {
-            let spinner = Spinner::new().size(14.0).color(Color::WHITE).build(&ui.kit);
-            photo.child(chip(cell).child(spinner))
-        }
-        ReadingState::Failed => {
-            let mark = text("!")
-                .font(TextStyle::new(15.0, 700.0))
-                .color(Color::WHITE);
-            photo.child(chip(cell).child(mark))
-        }
-        ReadingState::Done => photo.child(caption(cell, facts::name(&ticket.facts))),
+    let photo = if ticket.stuck {
+        let mark = text("!")
+            .font(TextStyle::new(15.0, 700.0))
+            .color(Color::WHITE);
+        photo.child(chip(cell).child(mark))
+    } else if ticket.state == TicketState::Working {
+        let spinner = Spinner::new().size(14.0).color(Color::WHITE).build(&ui.kit);
+        photo.child(chip(cell).child(spinner))
+    } else {
+        photo.child(caption(cell, &title(ticket)))
     };
-    let (label, id) = (
-        facts::name(&ticket.facts).unwrap_or("Photo").to_owned(),
-        ticket.id.clone(),
-    );
+    let (label, id) = (title(ticket), ticket.id.clone());
     photo
         .label(label)
         .press_scale(0.97)
@@ -174,10 +278,8 @@ fn chip(cell: &Cell) -> El {
 }
 
 /// The business's name along the lower edge.
-fn caption(cell: &Cell, name: Option<&str>) -> El {
-    let words = text(name.unwrap_or("No name").to_owned())
-        .font(SMALL)
-        .color(Color::WHITE);
+fn caption(cell: &Cell, name: &str) -> El {
+    let words = text(name.to_owned()).font(SMALL).color(Color::WHITE);
     row()
         .key(format!("caption-{}", cell.sha256))
         .pin(Some(0.0), None, Some(0.0), Some(0.0))

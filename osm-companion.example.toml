@@ -27,6 +27,9 @@ decision_model = "typesafe/jev-1.14.0"
 # places where its photos were taken, rounded to about 10 metres.
 overpass_url = "https://overpass-api.de/api/interpreter"
 
+# Draws the map on which new places are put. Pieces are kept for 30 days.
+tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
 # A safety net against endless requests. One reading costs about $0.001.
 max_readings_per_day = 300
 

@@ -13,4 +13,5 @@ pub mod remote;
 pub mod review;
 pub mod rules;
 pub mod store;
+pub mod tiles;
 pub mod vision;
