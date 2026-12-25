@@ -11,15 +11,33 @@ use osm_companion_api::{
     WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use ureq::{Agent, Body, SendBody, http::Response};
+use ureq::{
+    Agent, Body, SendBody,
+    http::{HeaderValue, Request, Response, header::AUTHORIZATION},
+    middleware::MiddlewareNext,
+};
 
 use crate::map::TileId;
 
-/// Set when the app is built, for example `http://100.64.0.1:8700`.
-pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
-    Some(address) => address,
-    None => "http://127.0.0.1:8700",
-};
+/// Where the backend is, and what it takes to get in.
+#[derive(Clone)]
+pub struct Backend {
+    /// For example `http://100.64.0.1:8700`.
+    pub address: String,
+    /// Needed by a backend that the internet can reach.
+    pub token: Option<String>,
+}
+
+impl Backend {
+    /// The one that was set when the app was built.
+    pub fn built_in() -> Self {
+        let address = option_env!("OSM_COMPANION_SERVER").unwrap_or("http://127.0.0.1:8700");
+        Self {
+            address: address.into(),
+            token: option_env!("OSM_COMPANION_TOKEN").map(Into::into),
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -56,25 +74,34 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(address: &str) -> Self {
-        Self::with_timeout(address, Duration::from_secs(60))
+    pub fn new(backend: &Backend) -> Self {
+        Self::with_timeout(backend, Duration::from_secs(60))
     }
 
     /// Photos have several megabytes, and the network is slow in some streets.
-    pub fn for_uploads(address: &str) -> Self {
-        Self::with_timeout(address, Duration::from_secs(300))
+    pub fn for_uploads(backend: &Backend) -> Self {
+        Self::with_timeout(backend, Duration::from_secs(300))
     }
 
-    fn with_timeout(address: &str, timeout: Duration) -> Self {
+    fn with_timeout(backend: &Backend, timeout: Duration) -> Self {
+        let token = backend.token.as_ref();
+        let token = token.and_then(|token| HeaderValue::from_str(&format!("Bearer {token}")).ok());
+        let authorize = move |mut request: Request<SendBody>, next: MiddlewareNext| {
+            if let Some(token) = &token {
+                request.headers_mut().insert(AUTHORIZATION, token.clone());
+            }
+            next.handle(request)
+        };
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(timeout))
+            .middleware(authorize)
             .build()
             .into();
         Self {
             agent,
-            address: format!("{}/api/v1", address.trim_end_matches('/')),
+            address: format!("{}/api/v1", backend.address.trim_end_matches('/')),
         }
     }
 

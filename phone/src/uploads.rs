@@ -16,7 +16,7 @@ use osm_companion_api::AddedPhoto;
 
 use crate::{
     outbox::Waiting,
-    server::{Error, Server},
+    server::{Backend, Error, Server},
 };
 
 pub type Uploaded = (Waiting, Result<AddedPhoto, Error>);
@@ -33,8 +33,8 @@ pub struct Uploads {
 
 impl Uploads {
     /// The thread ends when this is dropped, after the photo that is on its way.
-    pub fn start(address: &str) -> Self {
-        let server = Server::for_uploads(address);
+    pub fn start(backend: &Backend) -> Self {
+        let server = Server::for_uploads(backend);
         let sent = Arc::new(AtomicU64::new(0));
         let (photos, jobs) = channel::<Waiting>();
         let (tell, results) = channel();

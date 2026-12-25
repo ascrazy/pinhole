@@ -15,7 +15,7 @@ use std::{
 
 use companion::{
     outbox::new_id,
-    server::Act,
+    server::{Act, Backend, Error, Server},
     worker::{Command, News, Status, Worker},
 };
 use osm_companion::{
@@ -41,13 +41,22 @@ fn photos(shades: impl IntoIterator<Item = u8>) -> Vec<FileHandle> {
 
 /// Serves until the runtime is dropped.
 fn serve(listener: TcpListener, folder: &Path) -> tokio::runtime::Runtime {
+    serve_with(listener, folder, &Config::default(), None)
+}
+
+fn serve_with(
+    listener: TcpListener,
+    folder: &Path,
+    config: &Config,
+    token: Option<&str>,
+) -> tokio::runtime::Runtime {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     let store = runtime.block_on(Store::open(folder)).unwrap();
     let router = api::router(Arc::new(
-        Context::new(Arc::new(store), &Config::default()).unwrap(),
+        Context::new(Arc::new(store), config, token).unwrap(),
     ));
     listener.set_nonblocking(true).unwrap();
     runtime.spawn(async move {
@@ -68,8 +77,12 @@ impl Phone {
         let (commands, receiver) = channel();
         let (tell, news) = channel();
         let tell = Arc::new(move |item| drop(tell.send(item)));
+        let backend = Backend {
+            address: format!("http://{address}"),
+            token: None,
+        };
         let (files, cache) = (storage.join("files"), storage.join("cache"));
-        let worker = Worker::new(&format!("http://{address}"), files, cache, tell);
+        let worker = Worker::new(&backend, files, cache, tell);
         std::thread::spawn(move || worker.run(&receiver));
         Self { commands, news }
     }
@@ -325,4 +338,32 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
         .unwrap();
     let phone = Phone::start(nowhere, &storage);
     phone.until("thumbnail", |news| matches!(news, News::Thumbnail(..)));
+}
+
+#[test]
+fn a_public_server_wants_the_token() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (token, config) = (
+        "0123456789abcdef0123456789abcdef",
+        Config {
+            public: true,
+            ..Config::default()
+        },
+    );
+    let _server = serve_with(listener, folder.path(), &config, Some(token));
+    let server = |token: Option<&str>| {
+        Server::new(&Backend {
+            address: address.clone(),
+            token: token.map(Into::into),
+        })
+    };
+    for wrong in [None, Some("something else")] {
+        assert!(matches!(server(wrong).walks(), Err(Error::Refused(_))));
+    }
+    let server = server(Some(token));
+    assert!(server.walks().unwrap().walks.is_empty());
+    let id = new_id();
+    assert_eq!(server.create_walk(&id).unwrap().walk.id, id);
 }
