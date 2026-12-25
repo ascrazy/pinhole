@@ -17,7 +17,7 @@ use crate::{
 static LOGO: Icon = Icon {
     name: "logo",
     view: 100.0,
-    body: include_str!("../../android/logo.svg"),
+    body: include_str!("../../../favicon.svg"),
 };
 
 pub fn screen(s: &State, ui: &Ui) -> El {

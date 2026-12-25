@@ -1,4 +1,4 @@
-# <img src="phone/android/logo.svg" width="32" alt=""> Pinhole
+# <img src="favicon.svg" width="32" alt=""> Pinhole
 
 Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md).
 

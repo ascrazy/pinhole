@@ -14,7 +14,7 @@ use tower_http::services::ServeDir;
 use super::{Shared, error::Problem};
 
 const NAME: &str = "osm-companion-";
-const LOGO: &str = include_str!("../../phone/android/logo.svg");
+const LOGO: &str = include_str!("../../favicon.svg");
 
 /// `/app/` is the page, and the files are next to it.
 pub fn routes(folder: &Path) -> Router<Shared> {
