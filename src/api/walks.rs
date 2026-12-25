@@ -19,7 +19,7 @@ use super::{
 use crate::{
     app, images,
     store::{
-        photos::{self, Size},
+        photos::{self, ImageData, MimeType, Size},
         walks,
     },
 };
@@ -136,12 +136,15 @@ async fn original(context: State<Shared>, id: Path<String>) -> Result<Response, 
 
 /// Made when asked for. The phone keeps its copy.
 async fn large(State(context): State<Shared>, Path(id): Path<String>) -> Result<Response, Problem> {
-    let original = load(&context, &id, Size::Original).await?.1;
+    let (image, bytes) = load(&context, &id, Size::Original).await?;
+    if image.shrunk {
+        return Ok(serve(image.mime_type, bytes));
+    }
     let _turn = context.images.acquire().await;
-    let bytes = tokio::task::spawn_blocking(move || images::large(&original))
+    let bytes = tokio::task::spawn_blocking(move || images::large(&bytes))
         .await
         .map_err(|error| Problem::internal(&error))??;
-    Ok(serve("image/jpeg", bytes))
+    Ok(serve(MimeType::Jpeg, bytes))
 }
 
 async fn image(
@@ -149,24 +152,25 @@ async fn image(
     Path(id): Path<String>,
     size: Size,
 ) -> Result<Response, Problem> {
-    let (mime_type, bytes) = load(&context, &id, size).await?;
-    Ok(serve(mime_type, bytes))
+    let (image, bytes) = load(&context, &id, size).await?;
+    Ok(serve(image.mime_type, bytes))
 }
 
-async fn load(context: &Shared, id: &str, size: Size) -> Result<(&'static str, Vec<u8>), Problem> {
+async fn load(context: &Shared, id: &str, size: Size) -> Result<(ImageData, Vec<u8>), Problem> {
     let mut tx = context.store.read().await?;
-    let image = photos::image(&mut tx, id, size)
+    let mut image = photos::image(&mut tx, id, size)
         .await?
         .ok_or_else(|| Problem::not_found("no such photo"))?;
     let bytes = image
         .bytes
+        .take()
         .ok_or_else(|| Problem::new(StatusCode::GONE, "photo_purged", "the image was deleted"))?;
-    Ok((image.mime_type.as_str(), bytes))
+    Ok((image, bytes))
 }
 
-fn serve(mime_type: &'static str, bytes: Vec<u8>) -> Response {
+fn serve(mime_type: MimeType, bytes: Vec<u8>) -> Response {
     let headers = [
-        (header::CONTENT_TYPE, mime_type),
+        (header::CONTENT_TYPE, mime_type.as_str()),
         // A photo never changes, so clients can keep it.
         (
             header::CACHE_CONTROL,

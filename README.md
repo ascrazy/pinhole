@@ -94,7 +94,11 @@ flyctl secrets import --app <app> --stage < ~/.config/osm-companion/fly.env
 
 `mise exec -- deploy/fly/deploy.sh <app>` builds the backend, uploads it and starts it. Run it again for every update. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
-The phone app cannot send the token yet.
+To read photos, it needs the three `CLOUDFLARE_` values below as secrets as well.
+
+The phone app gets the address and the token when it is built, as `OSM_COMPANION_SERVER` and `OSM_COMPANION_TOKEN`. Whoever has that app file can use the service, so don't pass it on.
+
+Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
 
 ### Backup
 

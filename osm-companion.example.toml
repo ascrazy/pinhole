@@ -47,6 +47,11 @@ max_readings_per_day = 300
 # its own accounts, and its map does not know your places.
 # osm_url = "https://www.openstreetmap.org"
 
+# Whether to keep the original of a photo after its places are on the map. With false, a copy of at
+# most 2000 pixels replaces it, about 0.5 instead of 2.7 MB. That cannot be undone here, but the
+# original is still on the phone.
+keep_originals = true
+
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/osm-companion/app.
 # app_dir = "/home/me/.local/share/osm-companion/app"

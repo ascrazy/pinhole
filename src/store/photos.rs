@@ -85,7 +85,7 @@ pub async fn restore_images(
     photo: &NewPhoto,
 ) -> sqlx::Result<()> {
     insert_images(db, id, photo).await?;
-    sqlx::query("UPDATE photos SET purged_at = NULL WHERE id = ?1")
+    sqlx::query("UPDATE photos SET purged_at = NULL, shrunk_at = NULL WHERE id = ?1")
         .bind(id)
         .execute(db)
         .await?;
@@ -151,6 +151,8 @@ pub struct ImageData {
     pub mime_type: MimeType,
     /// None once the photo was purged.
     pub bytes: Option<Vec<u8>>,
+    /// Whether a smaller copy took the place of the original.
+    pub shrunk: bool,
 }
 
 pub async fn image(
@@ -160,15 +162,50 @@ pub async fn image(
 ) -> sqlx::Result<Option<ImageData>> {
     let sql = match size {
         Size::Thumbnail => {
-            "SELECT 'image/jpeg' AS mime_type, b.thumbnail AS bytes
+            "SELECT 'image/jpeg' AS mime_type, b.thumbnail AS bytes, p.shrunk_at IS NOT NULL AS shrunk
              FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
         }
         Size::Original => {
-            "SELECT p.mime_type, b.original AS bytes
+            "SELECT p.mime_type, b.original AS bytes, p.shrunk_at IS NOT NULL AS shrunk
              FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
         }
     };
     sqlx::query_as(sql).bind(id).fetch_optional(db).await
+}
+
+/// Photos whose original is still here, although everything on them is on the map.
+pub async fn to_shrink(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT id FROM photos p WHERE shrunk_at IS NULL AND purged_at IS NULL
+           AND EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
+                           WHERE tp.photo_id = p.id AND t.state <> 'sent')
+         ORDER BY id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Puts a smaller copy, a JPEG, in the place of the original.
+pub async fn shrink(
+    db: &mut SqliteConnection,
+    id: &str,
+    copy: &[u8],
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE photo_blobs SET original = ?2 WHERE photo_id = ?1")
+        .bind(id)
+        .bind(copy)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("UPDATE photos SET mime_type = ?2, byte_size = ?3, shrunk_at = ?4 WHERE id = ?1")
+        .bind(id)
+        .bind(MimeType::Jpeg)
+        .bind(i64::try_from(copy.len()).unwrap_or(i64::MAX))
+        .bind(now)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Deletes photos of a deleted ticket that no other ticket uses.

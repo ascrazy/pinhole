@@ -3,3 +3,4 @@ data_dir = "/data/pinhole"
 bind = ["0.0.0.0:8700"]
 public = true
 stop_when_unused_for_minutes = 5
+keep_originals = false

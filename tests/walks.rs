@@ -17,9 +17,11 @@ use osm_companion::{
     activity::{self, Works},
     api::{self, Context},
     config::Config,
+    shrink,
 };
 use osm_companion_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
+use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -549,4 +551,55 @@ async fn an_unused_service_stops_only_after_its_work() {
     api.add(WALK, SIGN).await;
     assert!(!stops(true).await, "a photo waits to be read");
     assert!(stops(false).await, "nobody will read it");
+}
+
+#[tokio::test]
+async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let added = api.add(WALK, SIGN).await.json::<AddedPhoto>();
+    let other = api.add(WALK, png(1)).await.json::<AddedPhoto>();
+    let run = async |sql: String| {
+        let mut tx = api.context.store.write().await.unwrap();
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let sent = async |ticket: &str| {
+        run(format!(
+            "UPDATE tickets SET state = 'sent', place_answer = 'same', place_answered_by = 'user',
+                 target_type = 'node', target_id = 1 WHERE id = '{ticket}'"
+        ))
+        .await;
+    };
+    // A second business on the first photo.
+    run(format!(
+        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1)",
+        other.ticket_id, added.photo_id
+    ))
+    .await;
+    let image = async |size: &str| {
+        let path = format!("/photos/{}/{size}", added.photo_id);
+        api.call("GET", &path, "").await
+    };
+    let shown = image("large").await.body;
+    sent(&added.ticket_id).await;
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    assert_eq!(image("original").await.body, SIGN);
+
+    sent(&other.ticket_id).await;
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 2);
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    let copy = image("original").await;
+    assert_eq!(copy.headers["content-type"], "image/jpeg");
+    assert!(copy.body == shown && image("large").await.body == shown);
+    assert!(SIGN.windows(4).any(|part| part == b"Exif"));
+    assert!(!shown.windows(4).any(|part| part == b"Exif"));
+
+    // The photo is still known, by the hash of its original.
+    let again = api.add(WALK, SIGN).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json::<AddedPhoto>().photo_id, added.photo_id);
 }

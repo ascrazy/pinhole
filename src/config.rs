@@ -40,6 +40,9 @@ pub struct Config {
     pub max_readings_per_day: u32,
     /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
     pub osm_url: Option<String>,
+    /// Whether the original of a photo stays after its places are on the map. Otherwise, a smaller
+    /// copy replaces it.
+    pub keep_originals: bool,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,
     /// Web origins that may call the API, for example `https://example.org`.
@@ -57,6 +60,7 @@ impl Default for Config {
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             app_dir: None,
+            keep_originals: true,
             osm_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
@@ -97,6 +101,7 @@ mod tests {
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
         assert_eq!(example.public, defaults.public);
+        assert_eq!(example.keep_originals, defaults.keep_originals);
         assert_eq!(example.vision_model, defaults.vision_model);
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);

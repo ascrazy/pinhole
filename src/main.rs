@@ -14,6 +14,7 @@ use osm_companion::{
     reader::Reader,
     review,
     send::{self, Courier},
+    shrink,
     store::{Store, backup, database_path, jobs},
     vision::Vision,
 };
@@ -199,6 +200,9 @@ async fn start_work(
             pause: send::PAUSE,
         };
         tasks.spawn(courier.run());
+    }
+    if !config.keep_originals {
+        tasks.spawn(shrink::run(Arc::clone(store)));
     }
     match gateway {
         Some(gateway) => {
