@@ -33,6 +33,10 @@ tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 # A safety net against endless requests. One reading costs about $0.001.
 max_readings_per_day = 300
 
+# Where checked places are sent, after `osm-companion login`. Nothing is sent without it.
+# For tests, use "https://master.apis.dev.openstreetmap.org", which has its own accounts.
+# osm_url = "https://www.openstreetmap.org"
+
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/osm-companion/app.
 # app_dir = "/home/me/.local/share/osm-companion/app"

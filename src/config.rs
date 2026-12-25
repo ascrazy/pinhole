@@ -32,6 +32,8 @@ pub struct Config {
     pub tiles_url: String,
     /// Stops reading more photos after this many in 24 hours.
     pub max_readings_per_day: u32,
+    /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
+    pub osm_url: Option<String>,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,
     /// Web origins that may call the API, for example `https://example.org`.
@@ -47,6 +49,7 @@ impl Default for Config {
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             app_dir: None,
+            osm_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),

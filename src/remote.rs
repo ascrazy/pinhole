@@ -13,6 +13,8 @@ pub struct RemoteError {
     pub retry: Retry,
     /// For the log. Never contains a photo or an answer.
     pub detail: String,
+    /// What the service answered, or None if there was no complete answer.
+    pub status: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,7 @@ impl RemoteError {
             code,
             retry,
             detail: detail.to_string(),
+            status: None,
         }
     }
 
@@ -44,12 +47,16 @@ impl RemoteError {
     fn refused(status: StatusCode, wait: Option<Duration>, body: &[u8]) -> Self {
         let body = String::from_utf8_lossy(&body[..body.len().min(300)]);
         let detail = format!("{status}: {body}");
-        match status.as_u16() {
+        let (code, retry) = match status.as_u16() {
             // Also Cloudflare's answers for a spending limit or missing credits.
-            401..=403 => Self::new("not_allowed", Retry::Later(wait), detail),
-            429 => Self::new("limit", Retry::Later(wait), detail),
-            408 | 500.. => Self::new("unavailable", Retry::Later(wait), detail),
-            _ => Self::new("rejected", Retry::Never, detail),
+            401..=403 => ("not_allowed", Retry::Later(wait)),
+            429 => ("limit", Retry::Later(wait)),
+            408 | 500.. => ("unavailable", Retry::Later(wait)),
+            _ => ("rejected", Retry::Never),
+        };
+        Self {
+            status: Some(status.as_u16()),
+            ..Self::new(code, retry, detail)
         }
     }
 }

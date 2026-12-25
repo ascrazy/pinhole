@@ -97,27 +97,64 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .pb(8.0)
                 .children(main_action(s, ui, id))
                 .child(
-                    quiet_button(t, "add-more", "Add more photos")
-                        .on_press(move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone()))),
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .children(send_ready(s, ui, id))
+                        .child(quiet_button(t, "add-more", "Add more photos").on_press(
+                            move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone())),
+                        )),
                 ),
         )
 }
 
+/// How many photos wait for the mapper, and how many places can be sent.
+fn left_and_ready(s: &State, id: &str) -> (usize, usize) {
+    let tickets = s.tickets(id);
+    let count_if = |wanted: fn(&Ticket) -> bool| tickets.iter().filter(|t| wanted(t)).count();
+    (
+        count_if(to_check),
+        count_if(|ticket| ticket.state == TicketState::Ready),
+    )
+}
+
 /// What to do next with the walk, if there is something.
 fn main_action(s: &State, ui: &Ui, id: &str) -> Option<El> {
-    let t = &ui.theme;
-    let left = s.tickets(id).iter().filter(|t| to_check(t)).count();
-    if left == 0 || !s.is_ready(id) {
+    if !s.is_ready(id) {
         return None;
     }
-    let words = format!("Check {}", count(left, "photo"));
-    let id = id.to_owned();
-    // The photos are sorted only when asked, and never while someone looks at them.
+    let t = &ui.theme;
+    let walk_id = id.to_owned();
+    match left_and_ready(s, id) {
+        (0, 0) => None,
+        (0, ready) => {
+            let words = format!("Send {} to OpenStreetMap", count(ready, "place"));
+            Some(
+                button(t, "send", &words)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
+            )
+        }
+        // The photos are sorted only when asked, and never while someone looks at them.
+        (left, _) => Some(
+            button(t, "check", &format!("Check {}", count(left, "photo"))).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.sorted.insert(walk_id.clone());
+                    s.next_photo(tx);
+                },
+            ),
+        ),
+    }
+}
+
+/// Lets the mapper send what is ready before everything is checked.
+fn send_ready(s: &State, ui: &Ui, id: &str) -> Option<El> {
+    let (1.., ready @ 1..) = left_and_ready(s, id) else {
+        return None;
+    };
+    let walk_id = id.to_owned();
     Some(
-        button(t, "check", &words).on_press(move |s: &mut State, tx: &mut Tx| {
-            s.sorted.insert(id.clone());
-            s.next_photo(tx);
-        }),
+        quiet_button(&ui.theme, "send", &format!("Send {ready} ready"))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
     )
 }
 

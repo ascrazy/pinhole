@@ -248,6 +248,22 @@ pub async fn set_location(
     Ok(())
 }
 
+/// Asks the place question again.
+pub async fn forget_place(db: &mut SqliteConnection, id: &str, now: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tickets SET place_answer = NULL, place_answered_by = NULL, target_type = NULL,
+             target_id = NULL, new_lat = NULL, new_lon = NULL, new_kind = NULL,
+             current_snapshot_id = NULL, state = 'needs_choice', revision = revision + 1,
+             updated_at = ?2
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// The day of the ticket's first photo, as the camera saw it.
 pub async fn capture_day(
     db: &mut SqliteConnection,

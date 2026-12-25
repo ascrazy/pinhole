@@ -72,8 +72,13 @@ pub fn next<'a>(
         .find(|ticket| to_check(ticket))
 }
 
-/// The business's name on the map if it is known, and the one on the sign otherwise.
+/// The business's name as it will be on the map if that is known, and as on the sign otherwise.
 pub fn title(ticket: &Ticket) -> String {
+    let new = ticket
+        .changes
+        .iter()
+        .filter(|change| change.key == "name" && change.decision != Decision::Rejected)
+        .find_map(|change| change.value.as_deref());
     let mapped = ticket
         .place
         .as_ref()
@@ -84,7 +89,7 @@ pub fn title(ticket: &Ticket) -> String {
         let fact = ticket.facts.iter().find(|fact| fact.kind == "category")?;
         fact.text.as_deref()
     };
-    mapped
+    new.or(mapped)
         .or_else(|| facts::name(&ticket.facts))
         .or_else(kind)
         .unwrap_or("No name")
@@ -188,6 +193,25 @@ pub fn guess(ticket: &Ticket) -> Option<String> {
         (_, Some(name)) => format!("This looks like {name}, but the app is not sure."),
         (_, None) => return None,
     })
+}
+
+/// Everything about a ticket that would change on the map, one line each.
+pub fn summary(ticket: &Ticket) -> Vec<String> {
+    let accepted = |change: &&Change| change.decision == Decision::Accepted;
+    let mut lines: Vec<String> = ticket
+        .changes
+        .iter()
+        .filter(accepted)
+        .filter(|change| change.source != "check_date")
+        .map(|change| match &change.value {
+            Some(value) => format!("{}: {value}", key_title(&change.key)),
+            None => format!("{}: removed", key_title(&change.key)),
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push("Still correct".into());
+    }
+    lines
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

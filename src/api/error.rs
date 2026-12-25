@@ -14,7 +14,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::{app, images::ImageError};
+use crate::{app, images::ImageError, send::SendError};
 
 #[derive(Debug)]
 pub struct Problem {
@@ -95,6 +95,32 @@ impl From<app::Error> for Problem {
             app::Error::UnknownPlace => Self::new(StatusCode::CONFLICT, "unknown_place", detail),
             app::Error::Database(error) => error.into(),
         }
+    }
+}
+
+impl From<SendError> for Problem {
+    fn from(error: SendError) -> Self {
+        let detail = error.to_string();
+        let remote = match error {
+            SendError::NothingReady => {
+                return Self::new(StatusCode::CONFLICT, "nothing_ready", detail);
+            }
+            SendError::Database(error) => return error.into(),
+            SendError::Uncertain(remote) => {
+                tracing::error!(detail = remote.detail, "an upload has no known end");
+                let detail = format!("{detail}; send again to find out");
+                return Self::new(StatusCode::BAD_GATEWAY, "uncertain", detail);
+            }
+            SendError::Remote(remote) => remote,
+        };
+        tracing::error!(detail = remote.detail, "could not send a walk");
+        let why = match remote.code {
+            "not_allowed" => "OpenStreetMap refused your account; connect it again",
+            "limit" => "OpenStreetMap wants you to wait a while",
+            "unavailable" => "OpenStreetMap did not answer; nothing was sent",
+            _ => "OpenStreetMap did not accept it; see the service log",
+        };
+        Self::new(StatusCode::BAD_GATEWAY, "not_sent", why)
     }
 }
 

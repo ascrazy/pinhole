@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SetLocation, Ticket,
-    WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SendWalk, Sent,
+    SetLocation, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{Agent, Body, http::Response};
@@ -140,6 +140,20 @@ impl Server {
         let body = serde_json::to_vec(body).map_err(unreadable)?;
         let url = format!("{}/tickets/{ticket_id}/{name}", self.address);
         let request = self.agent.post(url);
+        json(
+            request
+                .header("content-type", "application/json")
+                .send(body),
+        )
+    }
+
+    /// Sends what is ready in a walk to OpenStreetMap.
+    pub fn send_walk(&self, walk_id: &str, comment: &str) -> Result<Sent> {
+        let comment = comment.to_owned();
+        let body = serde_json::to_vec(&SendWalk { comment }).map_err(unreadable)?;
+        let request = self
+            .agent
+            .post(format!("{}/walks/{walk_id}/send", self.address));
         json(
             request
                 .header("content-type", "application/json")

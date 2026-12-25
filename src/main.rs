@@ -7,6 +7,7 @@ use osm_companion::{
     config::Config,
     finder::Finder,
     gateway::Gateway,
+    osm::login::Login,
     places::{matcher::Matcher, overpass::Overpass},
     queue::{self, Queue, Work},
     reader::Reader,
@@ -48,6 +49,12 @@ enum Command {
         #[arg(long)]
         keep: Option<usize>,
     },
+    /// Connect your OpenStreetMap account, so that checked places can be sent.
+    Login {
+        /// The client ID of the application that you registered on the site, under "My settings",
+        /// "OAuth 2 applications".
+        client_id: String,
+    },
     /// Look for damage in the database, or in a backup.
     Check {
         /// A backup file. By default, the service's own database.
@@ -65,6 +72,21 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Backup { dir, keep } => {
             let copy = backup::run(&config.data_dir, &dir, keep).await?;
             println!("{}", copy.display());
+        }
+        Command::Login { client_id } => {
+            let site = config
+                .osm_url
+                .as_deref()
+                .context("set osm_url in the settings file first")?;
+            let login = Login::new(site, &client_id);
+            println!(
+                "Open this page, allow access, and paste the code here:\n\n{}\n",
+                login.page()
+            );
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            let name = login.finish(&code, &config.data_dir).await?;
+            println!("Connected as {name}.");
         }
         Command::Check { file } => {
             let path = file.unwrap_or_else(|| database_path(&config.data_dir));

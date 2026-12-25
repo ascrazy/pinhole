@@ -1,0 +1,222 @@
+//! The XML that the editing API speaks.
+
+use std::{collections::BTreeMap, fmt::Write};
+
+use osm_companion_api::{ObjectId, ObjectType, Tags};
+use roxmltree::{Document, Node};
+
+use super::Object;
+use crate::remote::RemoteError;
+
+/// What became of one uploaded object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uploaded {
+    /// The placeholder, for a new object.
+    pub old_id: i64,
+    pub object: ObjectId,
+    pub version: i64,
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // Otherwise a line break in an attribute becomes a space.
+            '\n' | '\r' | '\t' => {
+                let _ = write!(out, "&#{};", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn tag(key: &str, value: &str) -> String {
+    format!("<tag k=\"{}\" v=\"{}\"/>", escape(key), escape(value))
+}
+
+pub fn changeset(tags: &BTreeMap<&str, String>) -> String {
+    let tags: String = tags.iter().map(|(key, value)| tag(key, value)).collect();
+    format!("<osm><changeset>{tags}</changeset></osm>")
+}
+
+fn element(object: &Object, changeset: i64) -> String {
+    let kind = object.kind.as_str();
+    let mut out = format!(
+        "<{kind} id=\"{}\" version=\"{}\" changeset=\"{changeset}\"",
+        object.id, object.version
+    );
+    if let Some((lat, lon)) = object.lat.zip(object.lon) {
+        // OpenStreetMap keeps seven decimals.
+        let _ = write!(out, " lat=\"{lat:.7}\" lon=\"{lon:.7}\"");
+    }
+    out.push('>');
+    for node in &object.nodes {
+        let _ = write!(out, "<nd ref=\"{node}\"/>");
+    }
+    for member in &object.members {
+        let _ = write!(
+            out,
+            "<member type=\"{}\" ref=\"{}\" role=\"{}\"/>",
+            member.kind.as_str(),
+            member.id,
+            escape(&member.role)
+        );
+    }
+    for (key, value) in &object.tags {
+        out.push_str(&tag(key, value));
+    }
+    let _ = write!(out, "</{kind}>");
+    out
+}
+
+/// New objects have a negative ID.
+pub fn change_document(objects: &[Object], changeset: i64) -> String {
+    let block = |name: &str, new: bool| {
+        let elements: String = objects
+            .iter()
+            .filter(|object| (object.id < 0) == new)
+            .map(|object| element(object, changeset))
+            .collect();
+        if elements.is_empty() {
+            elements
+        } else {
+            format!("<{name}>{elements}</{name}>")
+        }
+    };
+    format!(
+        "<osmChange version=\"0.6\" generator=\"OSM Companion\">{}{}</osmChange>",
+        block("create", true),
+        block("modify", false)
+    )
+}
+
+fn read(body: &[u8]) -> Result<&str, RemoteError> {
+    std::str::from_utf8(body).map_err(|error| RemoteError::unavailable(format!("not XML: {error}")))
+}
+
+fn parse(text: &str) -> Result<Document<'_>, RemoteError> {
+    Document::parse(text).map_err(|error| RemoteError::unavailable(format!("not XML: {error}")))
+}
+
+fn number(node: Node, name: &str) -> Option<i64> {
+    node.attribute(name)?.parse().ok()
+}
+
+fn kind(node: Node) -> Option<ObjectType> {
+    ObjectType::try_from(node.tag_name().name().to_owned()).ok()
+}
+
+pub fn uploaded(body: &[u8]) -> Result<Vec<Uploaded>, RemoteError> {
+    let text = read(body)?;
+    let document = parse(text)?;
+    let results = document.root_element().children().filter(Node::is_element);
+    results
+        .map(|node| {
+            Some(Uploaded {
+                old_id: number(node, "old_id")?,
+                object: ObjectId {
+                    kind: kind(node)?,
+                    id: number(node, "new_id")?,
+                },
+                version: number(node, "new_version")?,
+            })
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| RemoteError::unavailable("unusable upload result"))
+}
+
+pub fn contents(body: &[u8]) -> Result<Vec<Object>, RemoteError> {
+    let text = read(body)?;
+    let document = parse(text)?;
+    let object = |node: Node| {
+        let tags: Tags = node
+            .children()
+            .filter(|child| child.has_tag_name("tag"))
+            .filter_map(|tag| Some((tag.attribute("k")?.into(), tag.attribute("v")?.into())))
+            .collect();
+        Some(Object {
+            kind: kind(node)?,
+            id: number(node, "id")?,
+            version: number(node, "version")?,
+            lat: node.attribute("lat").and_then(|lat| lat.parse().ok()),
+            lon: node.attribute("lon").and_then(|lon| lon.parse().ok()),
+            tags,
+            nodes: Vec::new(),
+            members: Vec::new(),
+        })
+    };
+    Ok(document
+        .root_element()
+        .children()
+        .flat_map(|block| block.children())
+        .filter_map(object)
+        .collect())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::osm::Member;
+
+    #[test]
+    fn everything_of_an_object_is_sent_back() {
+        let tags = Tags::from([("name".into(), "Tea & \"Co\" <3".into())]);
+        let node = Object::new_node(-1, (52.123_456_789, 21.0), tags.clone());
+        let way = Object {
+            kind: ObjectType::Way,
+            id: 5,
+            version: 2,
+            lat: None,
+            lon: None,
+            nodes: vec![7, 8, 7],
+            ..node.clone()
+        };
+        let relation = Object {
+            kind: ObjectType::Relation,
+            nodes: vec![],
+            members: vec![Member {
+                kind: ObjectType::Way,
+                id: 9,
+                role: "outer".into(),
+            }],
+            tags: Tags::new(),
+            ..way.clone()
+        };
+        let document = change_document(&[node, way, relation], 42);
+        assert_eq!(
+            document,
+            "<osmChange version=\"0.6\" generator=\"OSM Companion\">\
+             <create><node id=\"-1\" version=\"0\" changeset=\"42\" lat=\"52.1234568\" lon=\"21.0000000\">\
+             <tag k=\"name\" v=\"Tea &amp; &quot;Co&quot; &lt;3\"/></node></create>\
+             <modify><way id=\"5\" version=\"2\" changeset=\"42\"><nd ref=\"7\"/><nd ref=\"8\"/><nd ref=\"7\"/>\
+             <tag k=\"name\" v=\"Tea &amp; &quot;Co&quot; &lt;3\"/></way>\
+             <relation id=\"5\" version=\"2\" changeset=\"42\"><member type=\"way\" ref=\"9\" role=\"outer\"/>\
+             </relation></modify></osmChange>"
+        );
+        let read = contents(document.as_bytes()).unwrap();
+        assert_eq!((read.len(), &read[0].tags), (3, &tags));
+    }
+
+    #[test]
+    fn upload_results_are_understood() {
+        let answer = br#"<?xml version="1.0"?><diffResult version="0.6">
+            <node old_id="-1" new_id="77" new_version="1"/>
+            <way old_id="5" new_id="5" new_version="3"/></diffResult>"#;
+        let results = uploaded(answer).unwrap();
+        assert_eq!(results[0].old_id, -1);
+        assert_eq!(results[0].object.to_string(), "node/77");
+        assert_eq!(
+            (results[1].object.to_string().as_str(), results[1].version),
+            ("way/5", 3)
+        );
+        assert!(uploaded(b"<diffResult><node/></diffResult>").is_err());
+        assert!(uploaded(b"no").is_err());
+    }
+}

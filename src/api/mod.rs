@@ -22,10 +22,11 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Mutex, Notify, Semaphore};
 
 use crate::{
     config::Config,
+    osm::Osm,
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
@@ -45,6 +46,9 @@ pub struct Context {
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
+    osm_url: Option<String>,
+    /// Held while a walk is being sent.
+    sending: Arc<Mutex<()>>,
 }
 
 impl Context {
@@ -61,7 +65,16 @@ impl Context {
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
+            osm_url: config.osm_url.clone(),
+            sending: Arc::default(),
         })
+    }
+}
+
+impl Context {
+    /// None until an OpenStreetMap account is connected.
+    fn osm(&self) -> anyhow::Result<Option<Osm>> {
+        Osm::open(self.osm_url.as_deref(), self.store.dir())
     }
 }
 

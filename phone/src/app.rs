@@ -10,7 +10,7 @@ use std::{
 };
 
 use osm_companion_api::{
-    AnswerPlace, Change, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
+    AnswerPlace, Change, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, Sent,
     SetLocation, Ticket, TicketState, Walk, WalkDetail,
 };
 use rune::{
@@ -23,7 +23,7 @@ use crate::{
     map::{FARTHEST, TileId, View},
     outbox::new_id,
     review::{self, Draft},
-    screens::{map, photo, walk, walks},
+    screens::{map, photo, send, walk, walks},
     server::{self, Act},
     worker::{Command, LocalPhoto, News, Status, Worker},
 };
@@ -34,6 +34,18 @@ pub enum Page {
     Walk(String),
     Photo { walk_id: String, ticket_id: String },
     Map { ticket_id: String, what: Point },
+    Send(String),
+}
+
+/// How far sending a walk has come.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Sending {
+    /// The mapper looks at what would be sent.
+    #[default]
+    Preview,
+    OnTheWay,
+    Done(Sent),
+    Failed(String),
 }
 
 /// What the mapper shows on the map.
@@ -94,6 +106,8 @@ pub struct State {
     /// Size of the map on the screen.
     pub map_size: (f32, f32),
     pub tiles: HashMap<TileId, Image>,
+    pub sending: Sending,
+    pub comment: TextEdit,
     pub walks: Vec<Walk>,
     pub details: HashMap<String, WalkDetail>,
     pub local: Vec<LocalPhoto>,
@@ -128,6 +142,8 @@ impl State {
             grabbed: View::default(),
             map_size: (0.0, 0.0),
             tiles: HashMap::new(),
+            sending: Sending::default(),
+            comment: TextEdit::default(),
             walks: Vec::new(),
             details: HashMap::new(),
             local: Vec::new(),
@@ -493,6 +509,29 @@ impl State {
         self.send(Command::Tiles(missing));
     }
 
+    /// Shows what would be sent.
+    pub fn open_send(&mut self, walk_id: &str, tx: &mut Tx) {
+        let detail = self.details.get(walk_id);
+        let comment = detail.and_then(|detail| detail.comment.clone());
+        self.comment = TextEdit::new(comment.unwrap_or_default());
+        self.sending = Sending::Preview;
+        NavigationStack::push(&mut self.pages, Page::Send(walk_id.to_owned()), tx);
+    }
+
+    pub fn send_walk(&mut self, walk_id: &str) {
+        // Line breaks are not allowed in a comment.
+        let words: Vec<_> = self.comment.text.split_whitespace().collect();
+        let comment = words.join(" ");
+        if self.sending == Sending::OnTheWay || comment.is_empty() {
+            return;
+        }
+        self.sending = Sending::OnTheWay;
+        self.send(Command::Send {
+            walk_id: walk_id.to_owned(),
+            comment,
+        });
+    }
+
     /// Uses the middle of the map.
     pub fn use_position(&mut self, tx: &mut Tx) {
         let Page::Map { ticket_id, what } = self.pages.top().clone() else {
@@ -588,6 +627,12 @@ impl State {
             News::NotSaved(ticket_id) => {
                 self.answering.take_if(|sent| *sent == ticket_id);
                 self.acted(&ticket_id);
+            }
+            News::Sent(result) => {
+                self.sending = match result {
+                    Ok(sent) => Sending::Done(sent),
+                    Err(why) => Sending::Failed(why),
+                };
             }
             News::Places(ticket_id, places) => {
                 self.near.insert(ticket_id, places);
@@ -686,6 +731,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Photo",
                     photo::screen(s, &ui, walk_id, ticket_id),
                 ),
+                Page::Send(id) => (format!("send-page-{id}"), "Send", send::screen(s, &ui, id)),
                 Page::Map { ticket_id, what } => (
                     format!("map-page-{ticket_id}"),
                     "Map",
@@ -805,6 +851,8 @@ mod tests {
         };
         WalkDetail {
             walk: walk(id, photos),
+            can_send: true,
+            comment: Some("Survey".into()),
             tickets: (0..photos).map(ticket).collect(),
         }
     }
@@ -1304,5 +1352,48 @@ mod tests {
         assert_eq!((place.answer, place.object), (PlaceAnswer::New, None));
         assert_eq!(place.kind.as_deref(), Some("amenity=cafe"));
         assert!(place.location.unwrap().lon < start.lon);
+    }
+
+    #[test]
+    fn a_checked_walk_is_sent_after_a_last_look() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        for ticket in &mut walk.tickets {
+            ticket.state = TicketState::Ready;
+        }
+        tell(&mut rt, server(walk.clone()));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        tap(&mut rt, "send");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Send("a".into()));
+        tap(&mut rt, "confirm-send");
+        assert!(rt.find("confirm-send").is_none(), "one tap is enough");
+        let commands: Vec<_> = rt.state.start.as_ref().unwrap().0.try_iter().collect();
+        assert!(matches!(
+            commands.last(),
+            Some(Command::Send { walk_id, comment }) if walk_id == "a" && comment == "Survey"
+        ));
+        tell(&mut rt, News::Sent(Err("no answer".into())));
+        settle(&mut rt);
+        tap(&mut rt, "confirm-send");
+        let sent = Sent {
+            sent: 2,
+            check_again: 1,
+            changeset_url: Some("https://example.org/changeset/1".into()),
+        };
+        tell(&mut rt, News::Sent(Ok(sent)));
+        settle(&mut rt);
+        assert!(rt.find("open-changeset").is_some());
+        tap(&mut rt, "back-to-walk");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+
+        // Without an account, there is nothing to press.
+        walk.can_send = false;
+        tell(&mut rt, server(walk));
+        tap(&mut rt, "send");
+        settle(&mut rt);
+        assert!(rt.find("confirm-send").is_none());
     }
 }

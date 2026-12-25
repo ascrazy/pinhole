@@ -4,6 +4,7 @@ mod choose;
 pub mod map;
 pub mod photo;
 mod review;
+pub mod send;
 pub mod walk;
 pub mod walks;
 
@@ -52,6 +53,20 @@ fn field(
     lens: fn(&mut State) -> &mut TextEdit,
     submit: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    writing(t, key, hint, edit, lens, |input| {
+        input.single_line().on_submit(submit)
+    })
+}
+
+/// Like [`field`], with room for several lines.
+fn writing(
+    t: &Theme,
+    key: &str,
+    hint: &str,
+    edit: &TextEdit,
+    lens: fn(&mut State) -> &mut TextEdit,
+    finish: impl FnOnce(El) -> El,
+) -> El {
     let input = text_input(edit, TextStyle::new(17.0, 400.0))
         .key(key.to_owned())
         .label(hint.to_owned())
@@ -60,10 +75,8 @@ fn field(
         .autocorrect(false)
         .autocapitalize(Autocapitalize::None)
         .w_full()
-        .single_line()
         .enter_key_hint(EnterKeyHint::Done)
-        .on_edit(lens)
-        .on_submit(submit);
+        .on_edit(lens);
     row()
         .w_full()
         .min_h(48.0)
@@ -73,7 +86,7 @@ fn field(
         .radius(12.0)
         .fill(t.bg)
         .border(1.5, t.text_secondary)
-        .child(input)
+        .child(finish(input))
 }
 
 /// A less prominent action.

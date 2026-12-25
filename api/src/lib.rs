@@ -145,6 +145,12 @@ pub struct Cover {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkDetail {
     pub walk: Walk,
+    /// Whether an OpenStreetMap account is connected.
+    #[serde(default)]
+    pub can_send: bool,
+    /// A changeset comment for what is ready to be sent.
+    #[serde(default)]
+    pub comment: Option<String>,
     /// In the order the photos were taken.
     pub tickets: Vec<Ticket>,
 }
@@ -317,6 +323,24 @@ pub struct Decide {
 pub struct SetLocation {
     pub expected_revision: i64,
     pub location: Location,
+}
+
+/// `POST /walks/{id}/send`: everything that is ready, as one changeset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendWalk {
+    /// What other mappers read about it.
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// How many tickets are now on the map.
+    pub sent: usize,
+    /// How many need another look, because the map changed since.
+    pub check_again: usize,
+    /// The changeset's page, if one was needed.
+    pub changeset_url: Option<String>,
 }
 
 /// `POST /tickets/{id}/done`, `/reopen` and `/skip`.

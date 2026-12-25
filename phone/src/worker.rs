@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{Place, Ticket, Walk, WalkDetail, Walks};
+use osm_companion_api::{Place, Sent, Ticket, Walk, WalkDetail, Walks};
 use rune::FileHandle;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -43,6 +43,8 @@ pub enum Command {
         revision: i64,
         act: Act,
     },
+    /// Send what is ready in a walk to OpenStreetMap, with this comment.
+    Send { walk_id: String, comment: String },
     /// List all places around a ticket's photo.
     Places(String),
     /// Fetch pieces of the map.
@@ -92,6 +94,8 @@ pub enum News {
     Saved(Ticket),
     /// The server refused a decision about this ticket. The next answer has its real state.
     NotSaved(String),
+    /// How sending a walk ended.
+    Sent(Result<Sent, String>),
     /// All places around a ticket's photo.
     Places(String, Vec<Place>),
     Tile(TileId, Vec<u8>),
@@ -122,6 +126,8 @@ pub struct Worker {
     acts: VecDeque<(String, i64, Act)>,
     /// The latest revision of tickets that this phone changed.
     revisions: HashMap<String, i64>,
+    /// The walk to send, with its comment.
+    send: Option<(String, String)>,
     /// Tickets whose surroundings to list.
     places: VecDeque<String>,
     tiles: VecDeque<TileId>,
@@ -156,6 +162,7 @@ impl Worker {
             enlarge: VecDeque::new(),
             acts: VecDeque::new(),
             revisions: HashMap::new(),
+            send: None,
             places: VecDeque::new(),
             tiles: VecDeque::new(),
             wanted: VecDeque::new(),
@@ -217,6 +224,7 @@ impl Worker {
         self.refresh
             || !self.enlarge.is_empty()
             || !self.acts.is_empty()
+            || self.send.is_some()
             || !self.places.is_empty()
             || !self.tiles.is_empty()
             || !self.wanted.is_empty()
@@ -257,6 +265,7 @@ impl Worker {
                 revision,
                 act,
             } => self.acts.push_back((ticket_id, revision, act)),
+            Command::Send { walk_id, comment } => self.send = Some((walk_id, comment)),
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
             // Those of an earlier view are not needed any more.
             Command::Tiles(tiles) => self.tiles = tiles.into(),
@@ -323,6 +332,13 @@ impl Worker {
     fn step(&mut self) {
         let done = if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
             self.act(ticket_id, revision, &act)
+        } else if let Some((walk_id, comment)) = self.send.take() {
+            // Every decision has reached the server by now. This is never repeated by itself: the
+            // mapper sees the result, and the server finds out what became of a lost attempt.
+            let sent = self.server.send_walk(&walk_id, &comment);
+            (self.tell)(News::Sent(sent.map_err(|error| error.to_string())));
+            self.refresh = true;
+            Ok(())
         } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
         } else if let Some(ticket_id) = self.places.front().cloned() {

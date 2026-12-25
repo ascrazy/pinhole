@@ -6,6 +6,7 @@ pub mod jobs;
 pub mod photos;
 pub mod places;
 pub mod readings;
+pub mod sending;
 pub mod tickets;
 pub mod walks;
 

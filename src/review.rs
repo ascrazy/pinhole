@@ -1,18 +1,20 @@
 //! What the mapper decides: which place a photo shows, and what to change about it.
 
 use osm_companion_api::{
-    Action, Change, Decision, ObjectId, PlaceAnswer, Tags, TicketState, kinds,
+    Action, Change, Decision, Location, ObjectId, PlaceAnswer, Tags, TicketState, kinds,
 };
 use serde_json::json;
 
 use crate::{
     app::{Error, Result, new_id},
+    osm::Object,
     places::{self, Element, Point},
     rules::{edit, hours},
     store::{
         Store, Tx, edits,
         jobs::{self, JobKind},
         places as stored, readings,
+        sending::{ApprovedChange, Payload},
         tickets::{self, Actor, Placed, Ticket},
     },
 };
@@ -306,25 +308,71 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     {
         return Err(Error::Undecided);
     }
-    let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
-    let accepted: Vec<_> = changes
-        .iter()
+    let changes: Vec<_> = changes
+        .into_iter()
         .filter(|(change, _)| change.decision == Decision::Accepted)
-        .map(|(change, _)| json!({ "key": change.key, "old": change.old, "new": change.value }))
+        .map(|(change, _)| ApprovedChange {
+            key: change.key,
+            old: change.old,
+            new: change.value,
+        })
         .collect();
-    let payload = json!({
-        "format": 1,
-        "answer": place.answer,
-        "object": place.object,
-        "version": snapshot.map(|snapshot| snapshot.version),
-        "location": place.new_location.map(|(lat, lon)| json!({ "lat": lat, "lon": lon })),
-        "changes": accepted,
-    });
+    let says_what = |change: &ApprovedChange| kinds::KEYS.contains(&change.key.as_str());
+    if place.answer == PlaceAnswer::New && !changes.iter().any(says_what) {
+        return Err(Error::InvalidValue("choose what kind of business it is"));
+    }
+    let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
+    let payload = Payload {
+        format: 1,
+        answer: place.answer,
+        object: place.object,
+        version: snapshot.map(|snapshot| snapshot.version),
+        location: place.new_location.map(|(lat, lon)| Location { lat, lon }),
+        changes,
+    };
     edits::approve(&mut tx, id, &edit, &payload, now).await?;
     tickets::set_state(&mut tx, id, TicketState::Ready, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// The object changed on the map after the mapper was done. Decisions about details that are still
+/// the same are kept. Without an object, it is gone, and the mapper has to choose again.
+pub async fn check_again(
+    tx: &mut Tx,
+    ticket_id: &str,
+    object: Option<&Object>,
+    now: i64,
+) -> sqlx::Result<()> {
+    let Some(ticket) = tickets::get(tx, ticket_id).await? else {
+        return Ok(());
+    };
+    edits::withdraw(tx, ticket_id, now).await?;
+    let position = stored::snapshot_of_ticket(tx, ticket_id)
+        .await?
+        .and_then(|snapshot| snapshot.location);
+    match (object, &ticket.place) {
+        (Some(object), Some(placed)) => {
+            let position = position.or(ticket.location).unwrap_or_default();
+            let element = object.element(position);
+            stored::update_area(tx, &ticket.walk_id, &element).await?;
+            place(tx, ticket_id, placed, Some(&element), now).await?;
+        }
+        _ => {
+            edits::supersede(tx, ticket_id, now).await?;
+            tickets::forget_place(tx, ticket_id, now).await?;
+        }
+    }
+    tickets::add_event(
+        tx,
+        ticket_id,
+        Actor::Worker,
+        "changed_on_map",
+        &json!({}),
+        now,
+    )
+    .await
 }
 
 /// The mapper leaves a photo out.

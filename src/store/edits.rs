@@ -1,10 +1,9 @@
 //! What would be sent to OpenStreetMap for a ticket, and what the mapper decided about it.
 
 use osm_companion_api::{Action, Change, Decision};
-use serde_json::Value;
 use sqlx::{FromRow, SqliteConnection};
 
-use super::{Text, from_json, to_json};
+use super::{Text, from_json, sending::Payload, to_json};
 use crate::app::new_id;
 
 /// The ticket's edit that is open or approved.
@@ -190,7 +189,7 @@ pub async fn approve(
     db: &mut SqliteConnection,
     ticket_id: &str,
     edit_id: &str,
-    payload: &Value,
+    payload: &Payload,
     now: i64,
 ) -> sqlx::Result<()> {
     sqlx::query("UPDATE edits SET status = 'approved', updated_at = ?2 WHERE id = ?1")
@@ -205,7 +204,7 @@ pub async fn approve(
     .bind(new_id())
     .bind(ticket_id)
     .bind(edit_id)
-    .bind(payload.to_string())
+    .bind(to_json(payload)?)
     .bind(now)
     .execute(db)
     .await?;

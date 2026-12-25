@@ -74,6 +74,38 @@ pub async fn set_area(
     Ok(())
 }
 
+/// Puts an object's current state into the walk's surroundings, if it is part of them.
+pub async fn update_area(
+    db: &mut SqliteConnection,
+    walk_id: &str,
+    element: &Element,
+) -> sqlx::Result<()> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT id, places_json FROM osm_areas WHERE walk_id = ?1
+         ORDER BY fetched_at DESC, id DESC LIMIT 1",
+    )
+    .bind(walk_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((id, places)) = row else {
+        return Ok(());
+    };
+    let mut places: Vec<Element> = from_json(&places)?;
+    let mut same = places
+        .iter_mut()
+        .filter(|place| place.object == element.object);
+    let Some(known) = same.next() else {
+        return Ok(());
+    };
+    known.clone_from(element);
+    sqlx::query("UPDATE osm_areas SET places_json = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(to_json(&places)?)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub struct NewSearch<'a> {
     pub id: &'a str,
     pub ticket_id: &'a str,
