@@ -65,11 +65,8 @@ pub fn client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
-        .user_agent(concat!(
-            "osm-companion/",
-            env!("CARGO_PKG_VERSION"),
-            " (github.com/ascrazy/osm-companion)"
-        ))
+        // Names the app, but not its author.
+        .user_agent(concat!("osm-companion/", env!("CARGO_PKG_VERSION")))
         // A redirect could carry a photo or a token elsewhere.
         .redirect(reqwest::redirect::Policy::none())
         .build()
