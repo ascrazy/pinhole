@@ -96,7 +96,7 @@ jobs:
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
   server:
     name: Build backend
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.head_ref == 'release-artifacts'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -124,7 +124,7 @@ jobs:
 
   app:
     name: Build app
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.head_ref == 'release-artifacts'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -176,7 +176,7 @@ jobs:
   # Only this job may write to the repository, and it runs nothing that was built.
   release:
     name: Draft release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.head_ref == 'release-artifacts'
     needs: [backend, phone, server, app]
     runs-on: ubuntu-latest
     timeout-minutes: 10
