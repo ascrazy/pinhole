@@ -106,6 +106,10 @@ Each user gets `max_readings_per_user` photos read in 24 hours, and all together
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
+### Whom OpenStreetMap can contact
+
+The service gets the map and the places from servers that volunteers run. They want to know [whom to contact](https://operations.osmfoundation.org/policies/tiles/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap and Overpass then get it with every request, and nobody else does. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
+
 ### On Fly.io
 
 Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
@@ -120,7 +124,7 @@ flyctl apps create <app> --org personal
 
 `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) can do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
-To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
+To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`). `PINHOLE_CONTACT` [belongs there](#whom-openstreetmap-can-contact) as well.
 
 The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it, and only invited people can sign in. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `OLDEST_APP` in `src/api/mod.rs`, and older ones ask for the update.
 
@@ -178,3 +182,7 @@ The token needs only the *Individual AI Gateway Run* permission. Don't name it `
 After `mise install`, run `mise exec -- lefthook install` once per clone. With mise active, Lefthook runs TruffleHog offline on staged changes before committing and on outgoing commits before pushing. New branches scan their full history.
 
 If blocked, review the added lines locally with `git diff --cached` or `git log -p` for outgoing commits. The hook hides scanner output because it may contain secrets. Move secrets to the ignored local file, then restage or rewrite the affected commits. Revoke and replace any leaked token immediately. Removing it from Git alone is insufficient.
+
+## OpenStreetMap
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. OpenStreetMap is a trademark of the OpenStreetMap Foundation, and is used with their permission. Pinhole is not endorsed by or affiliated with the OpenStreetMap Foundation. [How Pinhole follows OpenStreetMap's rules](docs/openstreetmap.md).

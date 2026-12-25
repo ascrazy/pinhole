@@ -67,7 +67,7 @@ fn unusable(error: &serde_json::Error) -> RemoteError {
 
 /// Whose token this is.
 pub async fn owner(site: &str, token: &str) -> Result<Mapper, RemoteError> {
-    let client = remote::client(Duration::from_secs(30)).map_err(RemoteError::unavailable)?;
+    let client = remote::osm_client(Duration::from_secs(30)).map_err(RemoteError::unavailable)?;
     let site = site.trim_end_matches('/');
     let request = client
         .get(format!("{}/user/details.json", api(site)))
@@ -80,7 +80,7 @@ pub async fn owner(site: &str, token: &str) -> Result<Mapper, RemoteError> {
 impl Login {
     pub fn new(site: &str, client_id: &str, redirect: String) -> reqwest::Result<Self> {
         Ok(Self {
-            client: remote::client(Duration::from_secs(30))?,
+            client: remote::osm_client(Duration::from_secs(30))?,
             site: site.trim_end_matches('/').to_owned(),
             client_id: client_id.trim().to_owned(),
             redirect,

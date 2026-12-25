@@ -17,7 +17,7 @@ use super::{
     error::{Body, Params, Problem},
 };
 use crate::{
-    app,
+    app, finder,
     places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
@@ -27,9 +27,6 @@ use crate::{
         users,
     },
 };
-
-/// How far away the places are that the mapper can choose from.
-const REACH: f64 = 300.0;
 
 pub fn routes() -> Router<Shared> {
     Router::new()
@@ -226,7 +223,7 @@ async fn places_near(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Places>, Problem> {
-    let found = review::places_near(&context.store, &id, REACH).await?;
+    let found = review::places_near(&context.store, &id, finder::REACH).await?;
     let facts = {
         let mut tx = context.store.read().await?;
         readings::facts_of_ticket(&mut tx, &id).await?

@@ -24,7 +24,9 @@ use crate::{
 };
 
 /// Phones often reuse an old position, so look much further than a street is wide.
-const RADIUS: u32 = 300;
+pub const REACH: f64 = 300.0;
+/// What is read around each photo. The rest is for the doors next to it, which then need no request.
+const RADIUS: u32 = 340;
 /// What the model gets to choose from.
 const NEAR: f64 = 250.0;
 const MOST: usize = 120;
@@ -150,21 +152,20 @@ impl Work for Finder {
 }
 
 impl Finder {
-    /// The walk's surroundings: the stored ones if they include this point, or new ones.
+    /// The walk's surroundings: the stored ones if they include this point. Otherwise, only what is
+    /// around the new photos is read, because a walk often arrives one photo after the other.
     async fn area(&self, ticket: &Ticket, point: Point) -> Result<Area, Failure> {
+        let since = now() - millis(FRESH);
         let points = {
             let mut tx = self.store.read().await?;
-            let since = now() - millis(FRESH);
-            if let Some(area) = stored::area(&mut tx, &ticket.walk_id, since).await?
-                && area.radius >= RADIUS
-                && area
-                    .points
-                    .iter()
-                    .any(|known| places::distance(*known, point) < 1.0)
-            {
-                return Ok(area);
+            let mut points = stored::points_of_walk(&mut tx, &ticket.walk_id).await?;
+            if let Some(area) = stored::area(&mut tx, &ticket.walk_id, since).await? {
+                if area.covers(point, REACH) {
+                    return Ok(area);
+                }
+                points.retain(|point| !area.covers(*point, REACH));
             }
-            stored::points_of_walk(&mut tx, &ticket.walk_id).await?
+            points
         };
         let started = std::time::Instant::now();
         let area = self.overpass.area(&points, RADIUS).await?;
@@ -175,7 +176,18 @@ impl Finder {
             "read the map around a walk"
         );
         let mut tx = self.store.write().await?;
-        stored::set_area(&mut tx, &new_id(), &ticket.walk_id, &area, now()).await?;
+        // Read again, because a place may have been sent in the meantime.
+        let area = match stored::area(&mut tx, &ticket.walk_id, since).await? {
+            Some(mut known) => {
+                known.add(area);
+                stored::extend_area(&mut tx, &ticket.walk_id, &known).await?;
+                known
+            }
+            None => {
+                stored::set_area(&mut tx, &new_id(), &ticket.walk_id, &area, now()).await?;
+                area
+            }
+        };
         tx.commit().await?;
         Ok(area)
     }

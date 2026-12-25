@@ -76,6 +76,21 @@ pub async fn set_area(
     Ok(())
 }
 
+/// Stores the walk's surroundings with more points. They stay as old as their oldest part.
+pub async fn extend_area(
+    db: &mut SqliteConnection,
+    walk_id: &str,
+    area: &Area,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE osm_areas SET points_json = ?2, places_json = ?3 WHERE walk_id = ?1")
+        .bind(walk_id)
+        .bind(to_json(&area.points)?)
+        .bind(to_json(&area.places)?)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Puts what has changed on the map into all stored surroundings, so that nobody has to wait for
 /// the next query.
 pub async fn update_areas(
