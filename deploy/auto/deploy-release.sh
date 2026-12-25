@@ -1,8 +1,54 @@
 #!/usr/bin/env bash
-# Puts the newest release on Fly.io, if it is not there yet. A timer starts this every minute, in a
-# clone that is only for this. Needs FLY_APP and FLY_API_TOKEN, and keeps notes in STATE_DIRECTORY.
+# Finishes the newest release on GitHub and puts it on Fly.io. A timer starts this every minute.
+#
+# GitHub builds a release as a draft, with an app that is not signed. This signs it, publishes the
+# release, and then deploys what was published. It only handles files: nothing in a release runs on
+# this computer. Needs FLY_APP, FLY_API_TOKEN and GH_REPO, and keeps notes in STATE_DIRECTORY.
 # See "Releases" in README.md.
 set -euo pipefail
+
+# Whether one commit comes after another, or is the same: identical, ahead, behind or diverged.
+compare() { gh api "repos/{owner}/{repo}/compare/$1...$2" --jq .status; }
+
+finish() {
+    local unsigned signed
+    # A workflow on a branch could make a draft as well.
+    case $(compare main "$(jq -r .commit "$work/release.json")") in
+        identical | behind) ;;
+        *) echo "$tag was not made from main."; return 1 ;;
+    esac
+    # It is missing if an earlier try got this far.
+    unsigned=$(gh release view "$tag" --json assets \
+        --jq '.assets[].name | select(endswith("-unsigned.apk"))') || return 1
+    if [ -n "$unsigned" ]; then
+        signed=${unsigned%-unsigned.apk}.apk
+        gh release download "$tag" --dir "$work/unsigned" --pattern "$unsigned" &&
+            "$here/sign-app.sh" "$work/unsigned/$unsigned" "$work/$signed" &&
+            gh release upload "$tag" "$work/$signed" --clobber &&
+            gh release delete-asset "$tag" "$unsigned" --yes || return 1
+    fi
+    gh release edit "$tag" --draft=false >/dev/null && echo "Published $tag"
+}
+
+deploy() {
+    local commit schema volume
+    gh release download "$tag" --dir "$work/release" || return 1
+    commit=$(jq -er .commit "$work/release/release.json") &&
+        schema=$(jq -er .schema "$work/release/release.json") || return 1
+    if [ -f "$deployed" ]; then
+        # The database only moves forward, so older code must not come back.
+        if [ "$(compare "$(jq -r .commit "$deployed")" "$commit")" != ahead ]; then
+            echo "$tag does not contain $(jq -r .version "$deployed"), which is running."
+            return 1
+        fi
+        # The service also makes a copy before it changes the schema, but on the same disk.
+        if [ "$schema" != "$(jq -r .schema "$deployed")" ]; then
+            volume=$(flyctl volumes list --app "$FLY_APP" --json | jq -er '.[0].id') &&
+                flyctl volumes snapshots create "$volume" --app "$FLY_APP" || return 1
+        fi
+    fi
+    "$here/upload.sh" "$FLY_APP" "$work/release"
+}
 
 # Shows on GitHub how it went. Deploying also works without that.
 report() {
@@ -14,58 +60,58 @@ report() {
     fi
 }
 
-deploy() {
-    # The database only moves forward, so older code must not come back.
-    if [ -n "$deployed" ] && ! git merge-base --is-ancestor "$deployed" "$tag"; then
-        echo "$tag does not contain $deployed, which is running."
-        return 1
-    fi
-    # The service also makes a copy before it changes the schema, but on the same disk.
-    if [ -n "$deployed" ] && ! git diff --quiet "$deployed" "$tag" -- migrations; then
-        local volume
-        volume=$(mise exec -- flyctl volumes list --app "$FLY_APP" --json | jq -er '.[0].id') &&
-            mise exec -- flyctl volumes snapshots create "$volume" --app "$FLY_APP" || return 1
-    fi
-    # A new version of Rust comes without it.
-    (cd phone && mise exec -- rustup target add aarch64-linux-android) &&
-        mise exec -- deploy/fly/deploy.sh "$FLY_APP"
-}
-
-main() {
-    : "${FLY_APP:?is missing}" "${FLY_API_TOKEN:?is missing}" "${STATE_DIRECTORY:?is missing}"
-    cd "$(dirname "$0")/../.."
-    export MISE_TRUSTED_CONFIG_PATHS=$PWD MISE_YES=1
-    git fetch --quiet --force --tags origin main || { echo "Cannot reach GitHub."; return; }
-    # Publishing a release makes its tag.
-    tag=$(git for-each-ref --merged=origin/main --sort=-version:refname --count=1 \
-        --format='%(refname:short)' 'refs/tags/v*')
-    deployed=$(cat "$STATE_DIRECTORY/deployed" 2>/dev/null || true)
-    if [ -z "$tag" ] || [ "$tag" = "$deployed" ]; then return; fi
-
-    # The network can fail, but a mistake in the code does not go away.
-    local tries=$STATE_DIRECTORY/tries-$tag
-    if [ "$(wc -l 2>/dev/null <"$tries" || echo 0)" -ge 3 ]; then return; fi
-    date >>"$tries"
-    echo "Deploying $tag"
-    git checkout --quiet --force --detach "$tag"
-    report start
-    report in_progress
-    if deploy; then
-        echo "$tag" >"$STATE_DIRECTORY/deployed"
-        rm -f "$STATE_DIRECTORY"/tries-*
-        report success
-        echo "Deployed $tag"
-        return
-    fi
-    report failure
-    echo "Could not deploy $tag, try $(wc -l <"$tries") of 3."
-    if [ "$(wc -l <"$tries")" -ge 3 ]; then
+failed() {
+    local count
+    count=$(wc -l <"$tries")
+    echo "Could not $1 $tag, try $count of 3."
+    if [ "$count" -ge 3 ]; then
         notify-send --urgency=critical "Pinhole $tag was not deployed" \
             "journalctl --user -u pinhole-deploy says why." || true
     fi
-    return 1
+    exit 1
 }
 
-# All of it is read before the checkout replaces this file.
-main
-exit
+: "${FLY_APP:?is missing}" "${FLY_API_TOKEN:?is missing}" "${GH_REPO:?is missing}" "${STATE_DIRECTORY:?is missing}"
+here=$(cd "$(dirname "$0")" && pwd)
+deployed=$STATE_DIRECTORY/deployed.json
+# Before the login on this computer, gh has no access either.
+releases=$(gh api "repos/{owner}/{repo}/releases?per_page=50") || { echo "Cannot ask GitHub."; exit 0; }
+# GitHub attaches release.json last, so a draft without it is not complete yet.
+newest=$(jq -r 'def number: .tag_name | ltrimstr("v") | split(".") | map(tonumber);
+    map(select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$")))
+    | map(select(any(.assets[]; .name == "release.json" and .state == "uploaded")))
+    | max_by(number) // empty | "\(.tag_name) \(.draft)"' <<<"$releases")
+[ -n "$newest" ] || exit 0
+read -r tag draft <<<"$newest"
+if [ -f "$deployed" ] && [ "$tag" = "v$(jq -r .version "$deployed")" ]; then exit 0; fi
+
+# The network can fail, but a mistake in the code does not go away.
+tries=$STATE_DIRECTORY/tries-$tag
+if [ -f "$tries" ] && [ "$(wc -l <"$tries")" -ge 3 ]; then exit 0; fi
+date >>"$tries"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [ "$draft" = true ]; then
+    echo "Finishing $tag"
+    if ! gh release download "$tag" --dir "$work" --pattern release.json || ! finish; then
+        failed finish
+    fi
+fi
+echo "Deploying $tag"
+report start
+report in_progress
+if ! deploy; then
+    report failure
+    failed deploy
+fi
+report success
+cp "$work/release/release.json" "$deployed"
+rm -f "$STATE_DIRECTORY"/tries-*
+echo "Deployed $tag"
+
+# Drafts from while this computer was off. This release contains what they have.
+jq -r --arg tag "$tag" 'def number: ltrimstr("v") | split(".") | map(tonumber);
+    .[] | select(.draft and .author.login == "github-actions[bot]" and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$")))
+    | .tag_name | select(number < ($tag | number))' <<<"$releases" |
+    while read -r old; do gh release delete "$old" --yes && echo "Deleted the draft $old"; done || true
