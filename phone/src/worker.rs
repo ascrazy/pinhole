@@ -13,16 +13,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{AddedPhoto, Place, Ticket, Walk, WalkDetail, Walks};
+use osm_companion_api::{Account, AddedPhoto, Place, SignedIn, Ticket, Walk, WalkDetail, Walks};
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    access::{self, Lock},
     cache,
     map::TileId,
     outbox::{Outbox, Waiting},
-    server::{Act, Backend, Error, Server},
+    server::{Act, Error, Server},
+    session::{self, Proof, Trouble, read_link},
     thumbnails,
     uploads::Uploads,
 };
@@ -39,7 +39,10 @@ pub enum Command {
     /// The walk on the screen, if any.
     Show(Option<String>),
     /// Fetch a large copy of a photo, by its hash and ID.
-    Enlarge { sha256: String, photo_id: String },
+    Enlarge {
+        sha256: String,
+        photo_id: String,
+    },
     /// Something the mapper decided about a ticket, which they saw at this revision.
     Act {
         ticket_id: String,
@@ -54,8 +57,11 @@ pub enum Command {
     Retry(String),
     /// Whether the app is on the screen.
     Visible(bool),
-    /// Use this token from now on, if the server accepts it.
-    Token(String),
+    SignIn,
+    /// The browser opened the app with this address.
+    Return(String),
+    SignOut,
+    DeleteAccount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +84,8 @@ pub struct LocalPhoto {
 pub enum News {
     /// What the server has, and what it does not have yet, at the same moment.
     Server {
+        /// None if this is what the phone remembers.
+        account: Option<Account>,
         walks: Vec<Walk>,
         details: Vec<WalkDetail>,
         local: Vec<LocalPhoto>,
@@ -108,17 +116,41 @@ pub enum News {
     Offline(Option<String>),
     /// Something the mapper should know.
     Notice(String),
-    /// Nothing works before the mapper has done something about this. None once it is over.
-    Locked(Option<Lock>),
+    /// The page on which signing in goes on.
+    Browse(String),
+    /// The server only works with newer versions of the app. Photos wait until the update.
+    TooOld,
+    /// Who is signed in now.
+    SignedIn(String),
+    /// Nobody is, perhaps because something went wrong.
+    SignedOut(Option<Trouble>),
+}
+
+/// Whether the server reads no more photos of this mapper for now.
+pub fn is_at_limit(account: &Account) -> bool {
+    account.photos_read >= account.photos_limit
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
 
+/// What stays the same whoever is signed in.
+#[derive(Clone)]
+pub struct Home {
+    pub address: String,
+    /// Private folders for what has to last, and for what can be made again.
+    pub files: PathBuf,
+    pub cache: PathBuf,
+    pub credentials: Credentials,
+    pub tell: Tell,
+}
+
 pub struct Worker {
-    backend: Backend,
-    credentials: Credentials,
-    /// Whether to leave the server alone until the mapper has done something.
-    locked: bool,
+    home: Home,
+    session: Option<SignedIn>,
+    /// Whether only an update of the app helps. The server is left alone until then.
+    too_old: bool,
+    /// The code from the browser, until there is a session for it.
+    code: Option<String>,
     server: Server,
     outbox: Outbox,
     cache: PathBuf,
@@ -165,32 +197,27 @@ const SOON: Duration = Duration::from_millis(2500);
 const TICK: Duration = Duration::from_millis(150);
 
 impl Worker {
-    /// Looks up the token, unless the backend comes with one.
-    pub fn new(
-        mut backend: Backend,
-        credentials: Credentials,
-        files: PathBuf,
-        cache: PathBuf,
-        tell: Tell,
-    ) -> Self {
-        if backend.token.is_none() {
-            backend.token = access::load(&credentials).unwrap_or_else(|error| {
-                tell(News::Notice(format!("cannot read the token: {error}")));
-                None
-            });
-        }
+    /// Everyone who signs in on this phone has folders of their own.
+    pub fn new(home: Home, session: Option<SignedIn>) -> Self {
+        let token = session.as_ref().map(|session| session.token.as_str());
+        let own = session
+            .as_ref()
+            .map(|session| format!("user-{}", session.osm_id));
+        let own = own.unwrap_or_else(|| "nobody".into());
         Self {
-            server: Server::new(&backend),
-            outbox: Outbox::new(files.join("outbox")),
-            cache,
-            tell,
+            server: Server::new(&home.address, token),
+            outbox: Outbox::new(home.files.join(&own).join("outbox")),
+            cache: home.cache.join(own),
+            tell: Arc::clone(&home.tell),
+            code: None,
+            too_old: false,
             waiting: VecDeque::new(),
             local: Vec::new(),
-            uploads: Uploads::start(&backend),
+            uploads: Uploads::start(&home.address, token),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,
-            refresh: true,
+            refresh: session.is_some(),
             visible: true,
             ask_again: None,
             enlarge: VecDeque::new(),
@@ -205,22 +232,167 @@ impl Worker {
             offline: false,
             pause: FIRST_PAUSE,
             retry_at: None,
-            locked: false,
-            backend,
-            credentials,
+            home,
+            session,
         }
     }
 
     /// Runs until the app drops its end of the channel.
-    pub fn run(mut self, commands: &Receiver<Command>) {
-        if self.backend.lacks_token() {
-            self.lock(Lock::Token(None));
-        }
+    pub fn run(home: Home, commands: &Receiver<Command>) {
+        let session = session::load(&home.credentials).unwrap_or_else(|error| {
+            (home.tell)(News::Notice(format!(
+                "cannot read who is signed in: {error}"
+            )));
+            None
+        });
+        let mut worker = Self::new(home, session);
+        worker.enter(None);
+        worker.work(commands);
+    }
+
+    /// Tells who is signed in, and shows what we knew last time while the server is asked.
+    fn enter(&mut self, trouble: Option<Trouble>) {
+        let Some(session) = &self.session else {
+            (self.tell)(News::SignedOut(trouble));
+            return;
+        };
+        (self.tell)(News::SignedIn(session.name.clone()));
+        self.move_in();
         self.look_in_outbox(None);
-        // Show what we knew last time while the server is asked.
-        if let Some(Walks { walks }) = self.recall("walks") {
-            self.show(walks, Vec::new());
+        if let Some(Walks { walks, .. }) = self.recall("walks") {
+            self.show(None, walks, Vec::new());
         }
+    }
+
+    /// Before there were accounts, everything was in the folders themselves. It belongs to the
+    /// first one who signs in, and what can be fetched again is deleted.
+    fn move_in(&self) {
+        let old = self.home.files.join("outbox");
+        let new = self.outbox.folder();
+        if old.exists() && !new.exists() {
+            let moved = new
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::rename(&old, new));
+            if let Err(error) = moved {
+                self.notice(format!("cannot move waiting photos: {error}"));
+            }
+        }
+        // Apps before 0.1.50 had one token for everyone.
+        let _ = self.home.credentials.delete("app.osmcompanion.token");
+        for entry in fs::read_dir(&self.home.cache)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_ours = ["thumbnail-", "large-", "walk"]
+                .iter()
+                .any(|start| name.starts_with(start));
+            if is_ours && entry.path().is_file() {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Starts over with someone else, or nobody. Photos that wait stay in their owner's folder.
+    fn change_session(&mut self, session: Option<SignedIn>, trouble: Option<Trouble>) {
+        let visible = self.visible;
+        *self = Self::new(self.home.clone(), session);
+        self.visible = visible;
+        self.enter(trouble);
+    }
+
+    /// Everything that is left to do waits for a newer app. Photos are safe.
+    fn wait_for_update(&mut self) {
+        self.too_old = true;
+        self.ask_again = None;
+        (self.tell)(News::TooOld);
+    }
+
+    fn signed_out(&mut self) {
+        session::forget(&self.home.credentials);
+        self.change_session(None, None);
+    }
+
+    fn proof(&self) -> Proof {
+        Proof::new(&self.home.files)
+    }
+
+    fn sign_in(&self) {
+        match self.proof().start() {
+            Ok(challenge) => (self.tell)(News::Browse(self.server.sign_in_page(&challenge))),
+            Err(error) => self.notice(format!("cannot start signing in: {error}")),
+        }
+    }
+
+    fn sign_in_failed(&self, trouble: Trouble) {
+        if self.session.is_none() {
+            (self.tell)(News::SignedOut(Some(trouble)));
+        } else if let Trouble::NotInvited(name) = trouble {
+            self.notice(format!("{name} is not invited"));
+        } else {
+            self.notice("You were not signed in again".into());
+        }
+    }
+
+    /// Exchanges the code from the browser for a session.
+    fn finish_sign_in(&mut self, code: &str) -> Result<(), Error> {
+        let secret = self.proof().secret().unwrap_or_default();
+        let answer = match self.server.finish_sign_in(code, &secret) {
+            Err(error) if error.is_general() => return Err(error),
+            answer => answer,
+        };
+        self.code = None;
+        self.proof().end();
+        let session = match answer {
+            Ok(session) => session,
+            Err(_) => {
+                self.sign_in_failed(Trouble::Expired);
+                return Ok(());
+            }
+        };
+        if self.session.is_some() {
+            self.send_acts();
+            // Nobody will use the old one again.
+            let _ = self.server.sign_out();
+        }
+        if let Err(error) = session::save(&self.home.credentials, &session) {
+            self.notice(format!("You have to sign in again next time: {error}"));
+        }
+        self.change_session(Some(session), None);
+        Ok(())
+    }
+
+    /// What the mapper decided a moment ago still counts when they leave.
+    fn send_acts(&mut self) {
+        while let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
+            if self.act(ticket_id, revision, &act).is_err() {
+                break;
+            }
+        }
+    }
+
+    fn sign_out(&mut self) {
+        self.send_acts();
+        // Without a connection, the session ends by itself some day.
+        let _ = self.server.sign_out();
+        self.signed_out();
+    }
+
+    fn delete_account(&mut self) {
+        match self.server.delete_account() {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(self.outbox.folder());
+                let _ = fs::remove_dir_all(&self.cache);
+                self.signed_out();
+            }
+            Err(Error::SignedOut) => self.signed_out(),
+            Err(error) => self.notice(format!("Nothing was deleted: {error}")),
+        }
+    }
+
+    fn work(&mut self, commands: &Receiver<Command>) {
         loop {
             self.look_after_uploads();
             let command = match self.wait() {
@@ -262,7 +434,7 @@ impl Worker {
         let upload = if self.uploads.current.is_some() {
             Some(TICK)
         } else {
-            (!self.locked && !self.waiting.is_empty()).then(|| until(self.upload_at))
+            (!self.too_old && !self.waiting.is_empty()).then(|| until(self.upload_at))
         };
         work.into_iter().chain(upload).min()
     }
@@ -276,7 +448,7 @@ impl Worker {
         }
         let is_due = self.upload_at.is_none_or(|at| at <= Instant::now());
         if self.uploads.current.is_none()
-            && !self.locked
+            && !self.too_old
             && is_due
             && let Some(photo) = self.waiting.front().cloned()
         {
@@ -287,8 +459,9 @@ impl Worker {
     }
 
     fn has_work(&self) -> bool {
-        !self.locked
+        !self.too_old
             && (self.refresh
+                || self.code.is_some()
                 || !self.enlarge.is_empty()
                 || !self.acts.is_empty()
                 || !self.places.is_empty()
@@ -296,54 +469,26 @@ impl Worker {
                 || !self.wanted.is_empty())
     }
 
-    /// Everything that is left to do waits until the mapper has done something. Photos are safe.
-    fn lock(&mut self, lock: Lock) {
-        self.locked = true;
-        self.refresh = true;
-        self.ask_again = None;
-        (self.tell)(News::Locked(Some(lock)));
-    }
-
-    /// Locks the app if no other request would work either.
-    fn is_locked_by(&mut self, error: &Error) -> bool {
-        let lock = match error.lock() {
-            // There was none that could be wrong.
-            Some(Lock::Token(_)) if self.backend.token.is_none() => Lock::Token(None),
-            Some(lock) => lock,
-            None => return false,
-        };
-        self.lock(lock);
-        true
-    }
-
-    /// Goes on with this token, if the server accepts it.
-    fn use_token(&mut self, token: String) {
-        let backend = Backend {
-            token: Some(token.clone()),
-            ..self.backend.clone()
-        };
-        let server = Server::new(&backend);
-        if let Err(error) = server.walks() {
-            let lock = error.lock().unwrap_or_else(|| {
-                let why = "The server could not be reached. Try again in a moment.";
-                Lock::Token(Some(why.into()))
-            });
-            return self.lock(lock);
-        }
-        if let Err(error) = access::save(&self.credentials, &token) {
-            self.notice(format!(
-                "You have to paste the token again next time: {error}"
-            ));
-        }
-        self.uploads = Uploads::start(&backend);
-        self.server = server;
-        self.backend = backend;
-        self.locked = false;
-        (self.tell)(News::Locked(None));
-    }
-
     fn obey(&mut self, command: Command) {
         match command {
+            Command::SignIn => self.sign_in(),
+            // Nobody else can make this app sign in.
+            Command::Return(link) if self.proof().secret().is_some() => match read_link(&link) {
+                Some(Ok(code)) => self.code = Some(code),
+                Some(Err(trouble)) => {
+                    self.proof().end();
+                    self.sign_in_failed(trouble);
+                }
+                None => {}
+            },
+            Command::Return(_) if self.session.is_none() => {
+                (self.tell)(News::SignedOut(None));
+            }
+            Command::Return(_) => {}
+            Command::Visible(visible) if self.session.is_none() => self.visible = visible,
+            _ if self.session.is_none() => return,
+            Command::SignOut => return self.sign_out(),
+            Command::DeleteAccount => return self.delete_account(),
             Command::Add { walk_id, photos } => {
                 let mut failed = 0;
                 for photo in &photos {
@@ -383,8 +528,10 @@ impl Worker {
             // Those of an earlier view are not needed any more.
             Command::Tiles(tiles) => self.tiles = tiles.into(),
             Command::Retry(ticket_id) => {
-                if let Err(error) = self.server.retry(&ticket_id) {
-                    self.notice(error.to_string());
+                match self.server.retry(&ticket_id) {
+                    Err(Error::SignedOut) => return self.signed_out(),
+                    Err(error) => self.notice(error.to_string()),
+                    Ok(()) => {}
                 }
                 self.refresh = true;
             }
@@ -393,7 +540,6 @@ impl Worker {
                 self.refresh |= visible;
                 self.ask_again = None;
             }
-            Command::Token(token) => self.use_token(token),
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
@@ -446,7 +592,9 @@ impl Worker {
     }
 
     fn step(&mut self) {
-        let done = if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
+        let done = if let Some(code) = self.code.clone() {
+            self.finish_sign_in(&code)
+        } else if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
             self.act(ticket_id, revision, &act)
         } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
@@ -467,10 +615,9 @@ impl Worker {
                 self.retry_at = None;
                 self.is_reachable();
             }
+            Err(Error::SignedOut) => self.signed_out(),
+            Err(Error::TooOld) => self.wait_for_update(),
             Err(error) => {
-                if self.is_locked_by(&error) {
-                    return;
-                }
                 self.is_failing(&error);
                 self.retry_at = Some(Instant::now() + self.pause);
                 self.pause = (self.pause * 2).min(LONGEST_PAUSE);
@@ -516,10 +663,14 @@ impl Worker {
         }
         self.refresh = false;
         let any = |has: fn(&Walk) -> bool| walks.walks.iter().any(has);
-        let pause = if any(|walk| walk.unread_count + walk.sending_count > 0) {
+        // The server waits until tomorrow, so there is no hurry.
+        let at_limit = walks.account.as_ref().is_some_and(is_at_limit);
+        let pause = if any(|walk| walk.sending_count > 0)
+            || !at_limit && any(|walk| walk.unread_count > 0)
+        {
             Some(WHILE_BUSY)
         } else {
-            any(|walk| walk.ready_count > 0).then_some(WHILE_STUCK)
+            any(|walk| walk.ready_count + walk.unread_count > 0).then_some(WHILE_STUCK)
         };
         self.ask_again = pause
             .filter(|_| self.visible)
@@ -529,11 +680,11 @@ impl Worker {
         for detail in &details {
             self.remember(&format!("walk-{}", detail.walk.id), detail);
         }
-        self.show(walks.walks, details);
+        self.show(walks.account, walks.walks, details);
         Ok(())
     }
 
-    fn show(&mut self, walks: Vec<Walk>, details: Vec<WalkDetail>) {
+    fn show(&mut self, account: Option<Account>, walks: Vec<Walk>, details: Vec<WalkDetail>) {
         for walk in walks
             .iter()
             .filter(|walk| walk.photo_count > 0)
@@ -545,6 +696,7 @@ impl Worker {
         }
         self.want_thumbnails(&details);
         (self.tell)(News::Server {
+            account,
             walks,
             details,
             local: self.local.clone(),
@@ -679,10 +831,11 @@ impl Worker {
                 self.local.retain(|known| known.sha256 != photo.sha256);
                 self.tell_local(None);
             }
+            Err(Error::SignedOut) => return self.signed_out(),
             Err(error) => {
                 self.set_status(photo, Status::Waiting);
-                if self.is_locked_by(&error) {
-                    return;
+                if matches!(error, Error::TooOld) {
+                    return self.wait_for_update();
                 }
                 self.is_failing(&error);
                 self.upload_at = Some(Instant::now() + self.upload_pause);

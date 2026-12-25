@@ -62,7 +62,9 @@ async fn a_failed_upload_leaves_nothing_behind() {
     let (_dir, store) = common::store().await;
     // The database rejects the location after the photo was already written.
     let bad = photo(1, Some((200.0, 0.0)));
-    app::put_walk(&store, WALK, None, 1000).await.unwrap();
+    app::put_walk(&store, common::ME, WALK, None, 1000)
+        .await
+        .unwrap();
     assert!(app::add_photo(&store, WALK, &bad, 1000).await.is_err());
     for table in ["photos", "photo_blobs", "tickets", "jobs", "ticket_events"] {
         assert_eq!(count(&store, table).await, 0, "{table}");
@@ -229,7 +231,9 @@ async fn an_older_database_is_backed_up_and_updated() {
 #[ignore = "writes about 1 GB"]
 async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
     let (_dir, store) = common::store().await;
-    app::put_walk(&store, WALK, None, 1000).await.unwrap();
+    app::put_walk(&store, common::ME, WALK, None, 1000)
+        .await
+        .unwrap();
     for n in 0..1000 {
         let mut large = photo(n, Some(PLACE));
         large.original = vec![n as u8; 1_000_000];
@@ -237,7 +241,9 @@ async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
     }
     let started = std::time::Instant::now();
     let mut tx = store.read().await.unwrap();
-    let walks = osm_companion::store::walks::list(&mut tx).await.unwrap();
+    let walks = osm_companion::store::walks::list(&mut tx, common::ME)
+        .await
+        .unwrap();
     let tickets = osm_companion::store::tickets::of_walk(&mut tx, WALK)
         .await
         .unwrap();

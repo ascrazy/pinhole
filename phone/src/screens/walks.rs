@@ -4,7 +4,9 @@ use osm_companion_api::{Cover, Walk};
 use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text, tok::Theme};
 
 use super::{
-    BODY, COVERS, HEADING, NAME, button, countdown, first_time, messages, pill, soft, thumbnail,
+    BODY, COVERS, HEADING, NAME,
+    account::{opener, refused},
+    button, countdown, first_time, messages, pill, soft, thumbnail,
 };
 use crate::{
     app::{APP_NAME, State, Ui, pick},
@@ -23,6 +25,7 @@ pub static LOGO: Icon = Icon {
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(10.0).px(16.0).pb(16.0);
+    list = list.children(refused(s, t));
     let mut shown = 0;
     // Walks that only exist on this phone so far come first.
     let mut new: Vec<_> = s
@@ -51,11 +54,15 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .h_full()
         .gap(12.0)
         .child(
-            col()
-                .w_full()
-                .px(16.0)
-                .pt(16.0)
-                .child(text("Walks").font(HEADING).color(t.text)),
+            col().w_full().px(16.0).pt(16.0).child(
+                row()
+                    .w_full()
+                    .h(44.0)
+                    .items_center()
+                    .justify_between()
+                    .child(text("Walks").font(HEADING).color(t.text))
+                    .children(opener(s)),
+            ),
         )
         .child(
             col()

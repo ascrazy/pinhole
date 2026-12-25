@@ -14,16 +14,17 @@ use std::{
 };
 
 use companion::{
-    access::Lock,
     outbox::new_id,
-    server::{Act, Backend, Error, Server},
-    worker::{Command, News, Status, Worker},
+    server::Act,
+    session::{self, Trouble},
+    worker::{Command, Home, News, Status, Worker},
 };
 use osm_companion::{
     api::{self, Context},
     config::Config,
-    store::Store,
+    store::{self, Store, users},
 };
+use osm_companion_api::SignedIn;
 use rune::{FileHandle, credentials::Credentials};
 use tempfile::TempDir;
 
@@ -42,23 +43,27 @@ fn photos(shades: impl IntoIterator<Item = u8>) -> Vec<FileHandle> {
 
 /// Serves until the runtime is dropped.
 fn serve(listener: TcpListener, folder: &Path) -> tokio::runtime::Runtime {
-    serve_with(listener, folder, &Config::default(), None)
+    let server = serve_with(listener, folder, &Config::default());
+    // Everyone in these tests has the same session.
+    server.block_on(async {
+        let mut db = store::connect(folder).await.unwrap();
+        let count = "SELECT count(*) FROM sessions";
+        let known: i64 = sqlx::query_scalar(count).fetch_one(&mut db).await.unwrap();
+        if known == 0 {
+            let token = osm_companion::accounts::dev_session(&mut db).await.unwrap();
+            std::fs::write(folder.join("session"), token).unwrap();
+        }
+    });
+    server
 }
 
-fn serve_with(
-    listener: TcpListener,
-    folder: &Path,
-    config: &Config,
-    token: Option<&str>,
-) -> tokio::runtime::Runtime {
+fn serve_with(listener: TcpListener, folder: &Path, config: &Config) -> tokio::runtime::Runtime {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     let store = runtime.block_on(Store::open(folder)).unwrap();
-    let router = api::router(Arc::new(
-        Context::new(Arc::new(store), config, token).unwrap(),
-    ));
+    let router = api::router(Arc::new(Context::new(Arc::new(store), config).unwrap()));
     listener.set_nonblocking(true).unwrap();
     runtime.spawn(async move {
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
@@ -74,21 +79,31 @@ struct Phone {
 }
 
 impl Phone {
+    /// Signed in, if the server was started before.
     fn start(address: SocketAddr, storage: &Path) -> Self {
-        Self::start_with(address, storage, Credentials::memory())
+        let credentials = Credentials::memory();
+        let token = storage.parent().unwrap().join("server/session");
+        let session = SignedIn {
+            token: std::fs::read_to_string(token).unwrap_or_default(),
+            osm_id: 1,
+            name: "Developer".into(),
+        };
+        session::save(&credentials, &session).unwrap();
+        Self::start_with(address, storage, credentials)
     }
 
     fn start_with(address: SocketAddr, storage: &Path, credentials: Credentials) -> Self {
         let (commands, receiver) = channel();
         let (tell, news) = channel();
         let tell = Arc::new(move |item| drop(tell.send(item)));
-        let backend = Backend {
+        let home = Home {
             address: format!("http://{address}"),
-            token: None,
+            files: storage.join("files"),
+            cache: storage.join("cache"),
+            credentials,
+            tell,
         };
-        let (files, cache) = (storage.join("files"), storage.join("cache"));
-        let worker = Worker::new(backend, credentials, files, cache, tell);
-        std::thread::spawn(move || worker.run(&receiver));
+        std::thread::spawn(move || Worker::run(home, &receiver));
         Self { commands, news }
     }
 
@@ -345,32 +360,154 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
     phone.until("thumbnail", |news| matches!(news, News::Thumbnail(..)));
 }
 
+/// A site on which "Anna" is logged in and allows everything.
+fn fake_osm() -> (String, tokio::runtime::Runtime) {
+    use axum::{Json, Router, routing};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let site = format!("http://{}", listener.local_addr().unwrap());
+    let json = |text: &'static str| Json(serde_json::from_str::<serde_json::Value>(text).unwrap());
+    let token = move || async move { json(r#"{"access_token":"t0ken"}"#) };
+    let anna = move || async move { json(r#"{"user":{"id":42,"display_name":"Anna"}}"#) };
+    let routes = Router::new()
+        .route("/oauth2/token", routing::post(token))
+        .route("/oauth2/revoke", routing::post(|| async {}))
+        .route("/api/0.6/user/details.json", routing::get(anna));
+    runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    (site, runtime)
+}
+
+/// Does what the browser does, up to the address that opens the app.
+fn browse(news: &[News], address: SocketAddr) -> String {
+    let Some(News::Browse(page)) = news.last() else {
+        panic!("{news:?}")
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .build()
+        .into();
+    let reply = agent.get(page).call().unwrap();
+    let next = reply.headers()["location"].to_str().unwrap().to_owned();
+    let state = next
+        .split_once("state=")
+        .unwrap()
+        .1
+        .split('&')
+        .next()
+        .unwrap();
+    let callback = format!("http://{address}/auth/callback?code=x&state={state}");
+    let mut reply = agent.get(callback).call().unwrap();
+    let page = reply.body_mut().read_to_string().unwrap();
+    let link = page.split_once("<a href=\"").unwrap().1;
+    link.split_once('"').unwrap().0.replace("&amp;", "&")
+}
+
 #[test]
-fn a_public_server_wants_the_token() {
+fn a_mapper_signs_in_and_out_and_leaves_nothing_to_others() {
+    let folder = TempDir::new().unwrap();
+    let storage = folder.path().join("phone");
+    // A photo from before there were accounts waits on the phone.
+    let old = companion::outbox::Outbox::new(storage.join("files/outbox"));
+    let walk_id = new_id();
+    old.add(&walk_id, &png(1)).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (site, _osm) = fake_osm();
+    let config = Config {
+        osm_url: Some(site),
+        osm_client_id: Some("client".into()),
+        public_url: Some(format!("http://{address}")),
+        ..Config::default()
+    };
+    let server = serve_with(listener, &folder.path().join("server"), &config);
+    let credentials = Credentials::memory();
+    let phone = Phone::start_with(address, &storage, credentials.clone());
+    let out = |news: &News| matches!(news, News::SignedOut(_));
+    phone.until("nobody", out);
+    // A link that nobody asked for does nothing.
+    let link = "app.osmcompanion://signed-in?code=x".to_owned();
+    phone.commands.send(Command::Return(link)).unwrap();
+    assert_eq!(
+        phone.until("nobody", out).last(),
+        Some(&News::SignedOut(None))
+    );
+
+    let sign_in = |phone: &Phone| {
+        phone.commands.send(Command::SignIn).unwrap();
+        let news = phone.until("page", |news| matches!(news, News::Browse(_)));
+        let link = browse(&news, address);
+        phone.commands.send(Command::Return(link)).unwrap();
+    };
+    sign_in(&phone);
+    let tom = News::SignedOut(Some(Trouble::NotInvited("Anna".into())));
+    assert_eq!(phone.until("refusal", out).last(), Some(&tom));
+    server.block_on(async {
+        let mut db = store::connect(&folder.path().join("server")).await.unwrap();
+        users::invite(&mut db, "Anna", 1).await.unwrap();
+    });
+    sign_in(&phone);
+    phone.until("Anna", |news| *news == News::SignedIn("Anna".into()));
+    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
+    let news = phone.until("the old photo", walk_with(1));
+    let Some(News::Server { account, .. }) = news.last() else {
+        unreachable!()
+    };
+    assert!(account.as_ref().unwrap().can_send);
+    drop(phone);
+
+    // After a restart, she is still signed in.
+    let phone = Phone::start_with(address, &storage, credentials.clone());
+    phone.until("Anna", |news| *news == News::SignedIn("Anna".into()));
+    phone.commands.send(Command::SignOut).unwrap();
+    phone.until("nobody", out);
+    assert!(session::load(&credentials).unwrap().is_none());
+    // Nothing of hers is shown any more.
+    phone.commands.send(Command::Visible(true)).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(phone.news.try_iter().collect::<Vec<_>>(), []);
+
+    // Deleting the account takes everything along, here and there.
+    sign_in(&phone);
+    phone.until(
+        "walks",
+        |news| matches!(news, News::Server { account: Some(_), walks, .. } if walks.len() == 1),
+    );
+    phone.commands.send(Command::DeleteAccount).unwrap();
+    phone.until("nobody", out);
+    assert!(!storage.join("cache/user-42").exists());
+    sign_in(&phone);
+    phone.until(
+        "no walks",
+        |news| matches!(news, News::Server { account: Some(_), walks, .. } if walks.is_empty()),
+    );
+}
+
+#[test]
+fn a_session_that_ended_leads_back_to_the_start() {
     let folder = TempDir::new().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let (token, config) = (
-        "0123456789abcdef0123456789abcdef",
-        Config {
-            public: true,
-            ..Config::default()
-        },
-    );
-    let _server = serve_with(listener, folder.path(), &config, Some(token));
-    let server = |token: Option<&str>| {
-        Server::new(&Backend {
-            address: address.clone(),
-            token: token.map(Into::into),
-        })
+    let address = listener.local_addr().unwrap();
+    let server = serve(listener, &folder.path().join("server"));
+    let phone = Phone::start(address, &folder.path().join("phone"));
+    let here = |news: &News| {
+        matches!(
+            news,
+            News::Server {
+                account: Some(_),
+                ..
+            }
+        )
     };
-    for wrong in [None, Some("something else")] {
-        assert!(matches!(server(wrong).walks(), Err(Error::WrongToken)));
-    }
-    let server = server(Some(token));
-    assert!(server.walks().unwrap().walks.is_empty());
-    let id = new_id();
-    assert_eq!(server.create_walk(&id).unwrap().walk.id, id);
+    phone.until("answer", here);
+    server.block_on(async {
+        let mut db = store::connect(&folder.path().join("server")).await.unwrap();
+        assert!(users::uninvite(&mut db, "Developer").await.unwrap());
+    });
+    phone.commands.send(Command::Visible(true)).unwrap();
+    phone.until("nobody", |news| *news == News::SignedOut(None));
 }
 
 #[test]
@@ -383,7 +520,7 @@ fn photos_wait_while_the_server_has_moved() {
         moved: true,
         ..Config::default()
     };
-    let _old = serve_with(listener, &folder.path().join("old"), &config, None);
+    let _old = serve_with(listener, &folder.path().join("old"), &config);
     let phone = Phone::start(old, &storage);
     let walk_id = new_id();
     phone
@@ -399,60 +536,39 @@ fn photos_wait_while_the_server_has_moved() {
     // The updated app knows the new address.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let new = listener.local_addr().unwrap();
-    let _new = serve(listener, &folder.path().join("new"));
+    let _new = serve(listener, &folder.path().join("server"));
     let phone = Phone::start(new, &storage);
     phone.commands.send(Command::Show(Some(walk_id))).unwrap();
     phone.until("both photos", walk_with(2));
 }
 
 #[test]
-fn the_token_is_asked_for_once_and_photos_wait_for_it() {
+fn photos_wait_for_the_update_when_the_app_is_too_old() {
+    use axum::{Router, http::StatusCode};
     let folder = TempDir::new().unwrap();
-    let storage = folder.path().join("phone");
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let address = listener.local_addr().unwrap();
-    let token = "0123456789abcdef0123456789abcdef";
-    let config = Config {
-        public: true,
-        ..Config::default()
-    };
-    let _server = serve_with(
-        listener,
-        &folder.path().join("server"),
-        &config,
-        Some(token),
-    );
-    let credentials = Credentials::memory();
-    let phone = Phone::start_with(address, &storage, credentials.clone());
-    let asks = |news: &News| matches!(news, News::Locked(Some(Lock::Token(None))));
-    phone.until("the question", asks);
-
+    let routes = Router::new().fallback(async || StatusCode::UPGRADE_REQUIRED);
+    runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let storage = folder.path().join("phone");
+    let phone = Phone::start(address, &storage);
+    phone.until("the update", |news| *news == News::TooOld);
     let walk_id = new_id();
     let add = Command::Add {
-        walk_id: walk_id.clone(),
+        walk_id,
         photos: photos(0..2),
     };
     phone.commands.send(add).unwrap();
-    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
-    let wrong = Command::Token(token.replace('0', "x"));
-    phone.commands.send(wrong).unwrap();
-    let refused = |news: &News| matches!(news, News::Locked(Some(Lock::Token(Some(_)))));
-    let news = phone.until("the refusal", refused);
+    std::thread::sleep(Duration::from_millis(500));
+    let news: Vec<_> = phone.news.try_iter().collect();
     let sent = |news: &News| {
         matches!(news, News::Local { photos, .. }
             if photos.iter().any(|photo| photo.status != Status::Waiting))
     };
-    assert!(!news.iter().any(sent), "nothing is tried without a token");
-
-    phone.commands.send(Command::Token(token.into())).unwrap();
-    phone.until("access", |news| *news == News::Locked(None));
-    phone.until("both photos", walk_with(2));
-    drop(phone);
-
-    let phone = Phone::start_with(address, &storage, credentials);
-    phone.commands.send(Command::Visible(true)).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    let news: Vec<_> = phone.news.try_iter().collect();
-    assert!(news.iter().any(|news| matches!(news, News::Server { .. })));
-    assert!(!news.iter().any(|news| matches!(news, News::Locked(_))));
+    assert!(!news.iter().any(sent), "{news:?}");
+    let waiting = companion::outbox::Outbox::new(storage.join("files/user-1/outbox"));
+    assert_eq!(waiting.waiting().unwrap().len(), 2);
 }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{delete, get, post, put},
 };
@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use super::{
     Shared,
+    auth::OwnTicket,
     error::{Body, Params, Problem},
 };
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
     store::{
         Tx, edits, jobs, photos, places, readings, sending,
         tickets::{self, Ticket},
+        users,
     },
 };
 
@@ -113,7 +115,7 @@ pub async fn of_walk(
     let mut replaced: HashMap<_, _> = replaced.into_iter().collect();
     let sent = sending::objects_of_walk(tx, walk_id).await?;
     let sent: HashMap<_, _> = sent.into_iter().collect();
-    let is_connected = context.is_connected();
+    let is_connected = users::owner_can_send(tx, walk_id).await?;
     for change in changes.values_mut().flatten() {
         if change.key == "opening_hours" {
             change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
@@ -188,14 +190,14 @@ fn explain(code: &str) -> &'static str {
     }
 }
 
-const NOT_CONNECTED: &str = "Your OpenStreetMap account is not connected yet.";
+const NOT_CONNECTED: &str = "Sign in with OpenStreetMap again to send this.";
 
 /// Why a place is not sent yet, or why it has to be checked again.
 fn why_not_sent(code: &str) -> &'static str {
     match code {
         "changed" => "The map changed, so check it again.",
         "in_use" => "That pin is part of a building, so it can't be replaced.",
-        "not_allowed" => "OpenStreetMap refused your account. Connect it again.",
+        "not_allowed" => "OpenStreetMap refused your account. Sign in again.",
         "limit" => "OpenStreetMap wants a break. The app goes on later.",
         "unavailable" => "OpenStreetMap did not answer. The app keeps trying.",
         "uncertain" => "The connection was lost. The app is finding out whether it arrived.",
@@ -215,14 +217,14 @@ async fn view(context: &Shared, id: &str) -> Result<Json<json::Ticket>, Problem>
 
 async fn show(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Ticket>, Problem> {
     view(&context, &id).await
 }
 
 async fn places_near(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Places>, Problem> {
     let found = review::places_near(&context.store, &id, REACH).await?;
     let facts = {
@@ -248,7 +250,7 @@ async fn places_near(
 
 async fn answer_place(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::AnswerPlace>,
 ) -> Result<Json<json::Ticket>, Problem> {
     let answer = review::Answer {
@@ -265,7 +267,7 @@ async fn answer_place(
 
 async fn set_location(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::SetLocation>,
 ) -> Result<Json<json::Ticket>, Problem> {
     let point = (body.location.lat, body.location.lon);
@@ -283,7 +285,7 @@ async fn set_location(
 
 async fn decide(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::Decide>,
 ) -> Result<Json<json::Ticket>, Problem> {
     review::decide(
@@ -301,7 +303,7 @@ async fn decide(
 
 async fn done(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::AtRevision>,
 ) -> Result<Json<json::Ticket>, Problem> {
     review::done(&context.store, &id, body.expected_revision, app::now()).await?;
@@ -311,7 +313,7 @@ async fn done(
 
 async fn skip(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::AtRevision>,
 ) -> Result<Json<json::Ticket>, Problem> {
     review::skip(&context.store, &id, body.expected_revision, app::now()).await?;
@@ -320,7 +322,7 @@ async fn skip(
 
 async fn reopen(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Body(body): Body<json::AtRevision>,
 ) -> Result<Json<json::Ticket>, Problem> {
     review::reopen(&context.store, &id, body.expected_revision, app::now()).await?;
@@ -329,7 +331,7 @@ async fn reopen(
 
 async fn retry(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
 ) -> Result<StatusCode, Problem> {
     app::retry(&context.store, &id, app::now()).await?;
     context.wake.notify_waiters();
@@ -344,7 +346,7 @@ struct Revision {
 
 async fn remove(
     State(context): State<Shared>,
-    Path(id): Path<String>,
+    OwnTicket(id): OwnTicket,
     Params(params): Params<Revision>,
 ) -> Result<StatusCode, Problem> {
     app::delete_ticket(&context.store, &id, params.expected_revision).await?;

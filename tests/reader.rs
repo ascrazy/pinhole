@@ -97,6 +97,7 @@ struct Service {
     url: String,
     reading: JoinSet<()>,
     _server: JoinSet<()>,
+    max_per_user: u32,
 }
 
 impl Service {
@@ -115,8 +116,10 @@ impl Service {
 
         let (dir, store) = common::store().await;
         let store = Arc::new(store);
-        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default(), None).unwrap());
-        app::put_walk(&store, WALK, None, app::now()).await.unwrap();
+        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()).unwrap());
+        app::put_walk(&store, common::ME, WALK, None, app::now())
+            .await
+            .unwrap();
         Self {
             _dir: dir,
             wake: Arc::clone(&context.wake),
@@ -126,6 +129,7 @@ impl Service {
             url,
             reading: JoinSet::new(),
             _server: server,
+            max_per_user: 100,
         }
     }
 
@@ -137,6 +141,7 @@ impl Service {
                 store: Arc::clone(&self.store),
                 vision: Vision::new(gateway, model),
                 max_per_day,
+                max_per_user: self.max_per_user,
             },
             wake: Arc::clone(&self.wake),
             pauses: vec![Duration::from_millis(20); 3],
@@ -153,6 +158,7 @@ impl Service {
             .method(method)
             .uri(format!("/api/v1{path}"))
             .header("host", "localhost")
+            .header("authorization", common::BEARER)
             .body(body.into())
             .unwrap();
         let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
@@ -472,4 +478,49 @@ async fn the_daily_limit_stops_new_readings() {
         (count(ReadingState::Done), count(ReadingState::Waiting)),
         (2, 2)
     );
+}
+
+#[tokio::test]
+async fn a_user_at_their_limit_does_not_hold_up_the_others() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    app::put_walk(&service.store, "anna", HERS, None, 1)
+        .await
+        .unwrap();
+    let mut photos: Vec<_> = (0..4)
+        .map(|shade| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            images::prepare(bytes.into_inner(), None).unwrap()
+        })
+        .collect();
+    let last = photos.pop().unwrap();
+    for photo in &photos {
+        app::add_photo(&service.store, WALK, photo, app::now())
+            .await
+            .unwrap();
+    }
+    app::add_photo(&service.store, HERS, &last, app::now())
+        .await
+        .unwrap();
+    service.max_per_user = 2;
+    service.start();
+    let read = "SELECT w.user_id, count(*) FROM readings r JOIN ticket_photos USING (photo_id)
+                JOIN tickets t ON t.id = ticket_id JOIN walks w ON w.id = t.walk_id
+                WHERE r.status = 'succeeded' GROUP BY w.user_id ORDER BY w.user_id";
+    let expected = [("anna".to_owned(), 1), (common::ME.to_owned(), 2)];
+    for _ in 0..200 {
+        if service.rows(read).await == expected {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(service.rows(read).await, expected);
+    // The rest waits, without an error.
+    let left = "SELECT status, attempts FROM jobs WHERE kind = 'read_photos' AND status = 'queued'";
+    assert_eq!(service.rows(left).await, [("queued".to_owned(), 0)]);
 }

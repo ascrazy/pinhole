@@ -8,6 +8,7 @@ pub mod places;
 pub mod readings;
 pub mod sending;
 pub mod tickets;
+pub mod users;
 pub mod walks;
 
 use std::{
@@ -19,7 +20,7 @@ use std::{
 };
 
 use sqlx::{
-    Sqlite, SqlitePool, Transaction,
+    ConnectOptions, Sqlite, SqliteConnection, SqlitePool, Transaction,
     migrate::Migrator,
     sqlite::{
         SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions,
@@ -154,6 +155,11 @@ impl Store {
         self.reader.close().await;
         self.writer.close().await;
     }
+}
+
+/// Opens the database next to a running service, for a command that changes little.
+pub async fn connect(dir: &Path) -> sqlx::Result<SqliteConnection> {
+    options(&database_path(dir)).connect().await
 }
 
 /// The current schema version, if the database has data and there is a newer schema.

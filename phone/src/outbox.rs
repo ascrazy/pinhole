@@ -49,6 +49,10 @@ impl Outbox {
         Self { folder }
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Stores a photo. It counts as waiting only once it is complete.
     pub fn add(&self, walk_id: &str, photo: &[u8]) -> io::Result<()> {
         let folder = self.folder.join(walk_id);

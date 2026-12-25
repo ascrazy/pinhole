@@ -21,12 +21,25 @@ Reading comes before choosing the place, because the name, type and hours on the
 
 | Screen | Purpose |
 | --- | --- |
+| Sign in | The first page, until someone is signed in with OpenStreetMap |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
+| Account | Behind the circle on the home screen: who is signed in, how many photos were read in 24 hours, signing out and deleting the account |
 | Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |
 
 A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
+
+## Signing in
+
+The app opens OpenStreetMap in the browser, where the mapper allows it to edit in their name, and comes back signed in. That one permission is both the account and the way to send edits, so there is nothing to connect later. ([Screens](../phone/docs/accounts/screens.png))
+
+- **By invitation:** someone who is not invited sees that, with their name, and can check again.
+- **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
+- **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
+- **Daily limit:** the panel with the new photos says that the rest are read later.
+- **Signing out** asks only if photos are not uploaded yet. They stay on the phone until the same mapper signs in again.
+- **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap.
 
 ## The walk
 
@@ -61,7 +74,7 @@ There is no list of finished places to send later, and no question about a comme
 
 The mapper only hears of sending if it did not work:
 
-- **Not sent yet:** no account, no connection, or trouble at OSM. The section says why, and the app keeps trying.
+- **Not sent yet:** a refused account, no connection, or trouble at OSM. The section says why, and the app keeps trying.
 - **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.
 - **Not accepted:** OSM refuses this one place. Its photo is back among those to check as well, since it would wait forever.
 

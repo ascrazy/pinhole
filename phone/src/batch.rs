@@ -139,6 +139,12 @@ impl View<'_> {
         )
     }
 
+    /// On the server, and not looked at yet.
+    pub fn queued(&self) -> usize {
+        self.uploaded
+            .saturating_sub(self.finished + self.reading + self.finding)
+    }
+
     pub fn title(&self, is_offline: bool) -> String {
         let Self {
             total,
@@ -163,7 +169,7 @@ impl View<'_> {
         } else if finding > 0 {
             parts.push("Finding places".into());
         }
-        let queued = uploaded - self.finished - reading - finding;
+        let queued = self.queued();
         if uploaded == total && queued > 0 {
             parts.push(format!("{queued} queued"));
         }

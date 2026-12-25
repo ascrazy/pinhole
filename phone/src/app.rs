@@ -11,8 +11,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, SetLocation,
-    Ticket, TicketState, Walk, WalkDetail,
+    Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
+    SetLocation, Ticket, TicketState, Walk, WalkDetail,
 };
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
@@ -23,7 +23,6 @@ use rune::{
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
-    access::{Lock, find_token},
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
     map::{FARTHEST, Tile, TileId, View},
@@ -32,14 +31,16 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{locked, map, photo, walk, walks},
-    server::{Act, Backend},
-    worker::{Command, LocalPhoto, News, Status, Worker},
+    screens::{account, locked, map, photo, walk, walks},
+    server::{self, Act},
+    session::Trouble,
+    worker::{Command, Home, LocalPhoto, News, Status, Worker},
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     Walks,
+    Account,
     Walk(String),
     Photo { walk_id: String, ticket_id: String },
     Map { ticket_id: String, what: Point },
@@ -50,6 +51,27 @@ pub enum Page {
 pub enum Menu {
     Walk,
     Photo,
+}
+
+/// Who uses the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Me {
+    /// For a moment after the start.
+    Unknown,
+    /// Nobody yet, perhaps because something went wrong.
+    Out(Option<Trouble>),
+    /// They came back from the browser.
+    Arriving,
+    /// By their name on OpenStreetMap.
+    In(String),
+}
+
+/// What the mapper has to confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// While photos wait to be uploaded.
+    SignOut,
+    Delete,
 }
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
@@ -109,6 +131,12 @@ pub enum Look {
 }
 
 pub struct State {
+    pub me: Me,
+    /// None until the server has answered.
+    pub account: Option<Account>,
+    pub ask: Option<Ask>,
+    /// Whether the server needs a newer app. Then this is shown instead of the pages.
+    pub is_too_old: bool,
     pub pages: NavigationStackState<Page>,
     commands: Sender<Command>,
     /// Taken by the worker when the app starts.
@@ -170,19 +198,26 @@ pub struct State {
     /// Whether the reason is shown too.
     pub offline_details: bool,
     pub notice: Option<String>,
-    /// What keeps the app from using the server. Then this is shown instead of the pages.
-    pub lock: Option<Lock>,
-    /// Whether the server is being asked about a token.
-    pub is_checking_token: bool,
 }
 
 impl State {
     pub fn new(handle: AppHandle<State>) -> Self {
         let (commands, receiver) = channel();
         Self {
+            start: Some((receiver, handle)),
+            ..Self::empty(commands)
+        }
+    }
+
+    fn empty(commands: Sender<Command>) -> Self {
+        Self {
+            me: Me::Unknown,
+            account: None,
+            ask: None,
+            is_too_old: false,
             pages: NavigationStackState::new(Page::Walks),
             commands,
-            start: Some((receiver, handle)),
+            start: None,
             images: None,
             thumbnails: HashMap::new(),
             large: Vec::new(),
@@ -217,38 +252,83 @@ impl State {
             offline: None,
             offline_details: false,
             notice: None,
-            lock: None,
-            is_checking_token: false,
-        }
-    }
-
-    /// Tries the token that the mapper has copied.
-    pub fn use_copied(&mut self, copied: &rune::ClipboardContent, _: &mut Tx) {
-        match find_token(copied.text()) {
-            Some(token) => {
-                self.is_checking_token = true;
-                self.send(Command::Token(token));
-            }
-            None => self.lock = Some(Lock::Token(Some("You have not copied a token yet.".into()))),
-        }
-    }
-
-    /// Opens the page with the newest version of the app.
-    pub fn get_update(&mut self, tx: &mut Tx) {
-        let page = Backend::built_in().download_page();
-        let opened = tx.open_url_redacted_then(&page, |s: &mut Self, result, _| {
-            if result.is_err() {
-                s.notice = Some("No browser could be opened".into());
-            }
-        });
-        if opened.is_err() {
-            self.notice = Some("No browser could be opened".into());
         }
     }
 
     pub fn send(&self, command: Command) {
         // Fails only while the app is closing.
         let _ = self.commands.send(command);
+    }
+
+    /// Forgets everything about whoever was signed in.
+    fn start_over(&mut self, me: Me) {
+        let (images, start) = (self.images.take(), self.start.take());
+        *self = Self {
+            me,
+            images,
+            start,
+            is_too_old: self.is_too_old,
+            ..Self::empty(self.commands.clone())
+        };
+    }
+
+    pub fn sign_in(&mut self) {
+        self.notice = None;
+        self.send(Command::SignIn);
+    }
+
+    /// The browser opened the app.
+    fn returned(&mut self, link: &str) {
+        if matches!(self.me, Me::Out(_)) {
+            self.me = Me::Arriving;
+        }
+        self.send(Command::Return(link.to_owned()));
+    }
+
+    /// Opens a page in the browser. Its address can be a secret.
+    pub fn browse(&mut self, address: &str, tx: &mut Tx) {
+        let opened = tx.open_url_redacted_then(address, |s: &mut Self, result, _| {
+            if result.is_err() {
+                s.notice = Some("No browser could be opened".into());
+            }
+        });
+        if opened.is_err() {
+            self.notice = Some("This page cannot be opened".into());
+        }
+    }
+
+    pub fn open_account(&mut self, tx: &mut Tx) {
+        if *self.pages.top() == Page::Walks {
+            self.notice = None;
+            NavigationStack::push(&mut self.pages, Page::Account, tx);
+        }
+    }
+
+    /// Photos of all walks that the server does not have yet.
+    pub fn waiting_photos(&self) -> usize {
+        let is_left = |photo: &&LocalPhoto| photo.status != Status::Uploaded;
+        self.local.iter().filter(is_left).count() + self.picked.values().sum::<usize>()
+    }
+
+    /// Signs out, but asks first if photos would be left behind.
+    pub fn leave(&mut self, _: &mut Tx) {
+        if self.waiting_photos() > 0 {
+            self.ask = Some(Ask::SignOut);
+        } else {
+            self.confirm(Ask::SignOut);
+        }
+    }
+
+    pub fn confirm(&mut self, ask: Ask) {
+        self.ask = None;
+        self.notice = None;
+        match ask {
+            Ask::SignOut => {
+                self.release();
+                self.send(Command::SignOut);
+            }
+            Ask::Delete => self.send(Command::DeleteAccount),
+        }
     }
 
     pub fn open_walk(&mut self, walk_id: String, tx: &mut Tx) {
@@ -264,6 +344,9 @@ impl State {
 
     /// Takes in news from the worker.
     fn hear(&mut self, news: News, tx: &mut Tx) {
+        if let News::Browse(address) = &news {
+            return self.browse(address, tx);
+        }
         self.apply(news);
         self.track(tx);
         self.follow(tx);
@@ -1238,10 +1321,12 @@ impl State {
     pub fn apply(&mut self, news: News) {
         match news {
             News::Server {
+                account,
                 walks,
                 details,
                 local,
             } => {
+                self.account = account.or(self.account.take());
                 self.walks = walks;
                 self.knows_walks = true;
                 self.local = local;
@@ -1322,10 +1407,11 @@ impl State {
             News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::Notice(text) => self.notice = Some(text),
-            News::Locked(lock) => {
-                self.lock = lock;
-                self.is_checking_token = false;
-            }
+            News::TooOld => self.is_too_old = true,
+            News::SignedIn(name) => self.start_over(Me::In(name)),
+            News::SignedOut(trouble) => self.start_over(Me::Out(trouble)),
+            // Needs the window, see `hear`.
+            News::Browse(_) => {}
         }
     }
 
@@ -1409,15 +1495,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             _ => cx.keyboard_inset_target(),
         },
     };
-    if let Some(lock) = &s.lock {
+    if s.is_too_old {
         // The other pages get this space from their container.
-        return locked::screen(s, &ui, lock).pb(cx.safe_area()[2] + 16.0);
+        return locked::screen(s, &ui).pb(cx.safe_area()[2] + 16.0);
     }
     NavigationStack::new("pages", &s.pages)
         .with_cx(cx)
         .page(|page| {
             let (key, title, content) = match page {
-                Page::Walks => ("walks".to_owned(), "Walks", walks::screen(s, &ui)),
+                Page::Walks => {
+                    let content = match &s.me {
+                        Me::Unknown => rune::el().w_full().h_full(),
+                        Me::Out(trouble) => account::sign_in(s, &ui, trouble.as_ref()),
+                        Me::Arriving => account::arriving(&ui),
+                        Me::In(_) => walks::screen(s, &ui),
+                    };
+                    ("walks".to_owned(), "Walks", content)
+                }
+                Page::Account => (
+                    "account-page".to_owned(),
+                    "Account",
+                    account::screen(s, &ui),
+                ),
                 Page::Walk(id) => (format!("walk-page-{id}"), "Walk", walk::screen(s, &ui, id)),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
@@ -1466,15 +1565,21 @@ pub fn start() {
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
-            let (backend, credentials) = (Backend::built_in(), Credentials::system());
-            let worker = Worker::new(backend, credentials, files, cache, tell);
-            std::thread::spawn(move || worker.run(&commands));
+            let home = Home {
+                address: server::ADDRESS.into(),
+                files,
+                cache,
+                credentials: Credentials::system(),
+                tell,
+            };
+            std::thread::spawn(move || Worker::run(home, &commands));
         }
     });
     spec.poll = Some(|s: &mut State, _, tx: &mut Tx| s.poll(tx.clock(), tx));
     let app = App::new(spec);
     let handle = app.handle();
     app.init(move || State::new(handle))
+        .on_open_url(|s: &mut State, link, _| s.returned(link))
         .on_visibility(|s: &mut State, visible, _| {
             if !visible {
                 s.release();
@@ -1497,6 +1602,11 @@ mod tests {
 
     const EVENING: &str = "2026-12-24T19:58:03";
 
+    fn signed_in(mut state: State) -> State {
+        state.me = Me::In("anna".into());
+        state
+    }
+
     fn runtime() -> Runtime<State> {
         let app = App::new(AppSpec::new(
             "test",
@@ -1508,7 +1618,12 @@ mod tests {
             system_dark: false,
             scale: 2.0,
         };
-        let mut rt = Runtime::new(State::new(app.handle()), view, (390.0, 844.0), env);
+        let mut rt = Runtime::new(
+            signed_in(State::new(app.handle())),
+            view,
+            (390.0, 844.0),
+            env,
+        );
         rt.frame(0.0);
         rt
     }
@@ -1616,6 +1731,7 @@ mod tests {
         let mut rt = runtime();
         assert!(rt.find("welcome").is_none(), "there may be walks");
         let server = |walks| News::Server {
+            account: None,
             walks,
             details: vec![],
             local: vec![],
@@ -1633,6 +1749,136 @@ mod tests {
         assert!(rt.find("welcome").is_some());
     }
 
+    fn account(photos_read: u32, can_send: bool) -> Account {
+        Account {
+            osm_id: 42,
+            name: "anna".into(),
+            profile_url: Some("https://osm.example/user/anna".into()),
+            photos_read,
+            photos_limit: 100,
+            can_send,
+        }
+    }
+
+    fn commands(rt: &Runtime<State>) -> Vec<Command> {
+        let (receiver, _) = rt.state.start.as_ref().unwrap();
+        receiver.try_iter().collect()
+    }
+
+    #[test]
+    fn nobody_sees_anything_before_signing_in() {
+        let mut rt = runtime();
+        tell(&mut rt, News::SignedOut(None));
+        settle(&mut rt);
+        assert!(rt.find("sign-in-page").is_some() && rt.find("add").is_none());
+        tap(&mut rt, "sign-in");
+        rt.update(|s, _| s.returned("app.osmcompanion://signed-in?code=x"));
+        settle(&mut rt);
+        assert!(rt.find("arriving").is_some());
+        for (trouble, key) in [
+            (Trouble::Denied, "sign-in-problem"),
+            (Trouble::NotInvited("tom".into()), "not-invited"),
+        ] {
+            tell(&mut rt, News::SignedOut(Some(trouble)));
+            settle(&mut rt);
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        tell(&mut rt, News::SignedIn("anna".into()));
+        settle(&mut rt);
+        assert!(rt.find("sign-in").is_none() && rt.find("add").is_some());
+    }
+
+    #[test]
+    fn an_old_app_leads_to_the_new_one() {
+        let mut rt = runtime();
+        tell(&mut rt, News::TooOld);
+        assert!(rt.find("add").is_none());
+        tap(&mut rt, "get-update");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains("/app/"), "{asked}");
+    }
+
+    #[test]
+    fn signing_out_asks_only_if_photos_are_left() {
+        let mut rt = runtime();
+        let server = |local| News::Server {
+            account: Some(account(42, true)),
+            walks: vec![walk("a", 3)],
+            details: vec![],
+            local,
+        };
+        let is_out = |command: &Command| matches!(command, Command::SignOut);
+        tell(&mut rt, server(vec![local("a", 1, Status::Waiting)]));
+        settle(&mut rt);
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        assert!(rt.find("photos-read").is_some() && rt.find("refused").is_none());
+        tap(&mut rt, "sign-out");
+        settle(&mut rt);
+        assert!(!commands(&rt).iter().any(is_out));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        assert!(rt.find("ask").is_none());
+        tell(&mut rt, server(vec![]));
+        tap(&mut rt, "sign-out");
+        assert!(commands(&rt).iter().any(is_out));
+
+        // Deleting always asks.
+        tap(&mut rt, "delete-account");
+        settle(&mut rt);
+        assert!(commands(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        assert!(matches!(commands(&rt)[..], [Command::DeleteAccount]));
+
+        // The next one finds nothing of hers.
+        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, News::SignedIn("tom".into()));
+        settle(&mut rt);
+        assert!(rt.find("walk-a").is_none() && *rt.state.pages.top() == Page::Walks);
+    }
+
+    #[test]
+    fn a_refused_account_can_sign_in_again() {
+        let mut rt = runtime();
+        let mut unsent = walk("a", 3);
+        unsent.ready_count = 2;
+        let mut server = |can_send| {
+            let news = News::Server {
+                account: Some(account(1, can_send)),
+                walks: vec![unsent.clone()],
+                details: vec![],
+                local: vec![],
+            };
+            tell(&mut rt, news);
+            settle(&mut rt);
+            rt.find("refused").is_some()
+        };
+        assert!(!server(true) && server(false));
+        tap(&mut rt, "sign-in-again");
+        assert!(matches!(commands(&rt)[..], [Command::SignIn]));
+    }
+
+    #[test]
+    fn the_panel_explains_the_daily_limit() {
+        let mut rt = runtime();
+        let server = |read, rt: &mut Runtime<State>| {
+            let news = News::Server {
+                account: Some(account(read, true)),
+                walks: vec![walk("a", 3)],
+                details: vec![detail("a", 3)],
+                local: vec![],
+            };
+            tell(rt, news);
+            settle(rt);
+        };
+        server(99, &mut rt);
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
+        server(100, &mut rt);
+        assert!(rt.find("limit").is_some());
+    }
+
     #[test]
     fn a_walk_slides_in_from_the_right_and_back_out() {
         let mut rt = runtime();
@@ -1640,6 +1886,7 @@ mod tests {
         tell(
             &mut rt,
             News::Server {
+                account: None,
                 walks,
                 details: vec![],
                 local: vec![local("b", 0, Status::Waiting)],
@@ -1712,6 +1959,7 @@ mod tests {
         let mut some = read(detail("w", 1));
         some.walk.id = "w".into();
         let news = |detail: WalkDetail, local: &[LocalPhoto]| News::Server {
+            account: None,
             walks: vec![detail.walk.clone()],
             details: vec![detail],
             local: local.to_vec(),
@@ -1801,6 +2049,7 @@ mod tests {
     fn a_photo_opens_over_its_walk_and_a_fact_zooms_in() {
         let mut rt = runtime();
         let server = |detail| News::Server {
+            account: None,
             walks: vec![walk("a", 4)],
             details: vec![detail],
             local: vec![],
@@ -1861,6 +2110,7 @@ mod tests {
         tell(
             &mut rt,
             News::Server {
+                account: None,
                 walks: vec![walk("a", 1)],
                 details: vec![failed],
                 local: vec![],
@@ -1942,6 +2192,7 @@ mod tests {
 
     fn server(detail: WalkDetail) -> News {
         News::Server {
+            account: None,
             walks: vec![detail.walk.clone()],
             details: vec![detail],
             local: vec![],
@@ -2755,38 +3006,5 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(rt.state.tab, Tab::ToDo);
-    }
-
-    #[test]
-    fn without_a_token_only_the_question_is_shown() {
-        let mut rt = runtime();
-        tell(&mut rt, News::Locked(Some(Lock::Token(None))));
-        assert!(rt.find("paste-token").is_some() && rt.find("add").is_none());
-        let height = rt.find("paste-token");
-
-        // Something else was copied.
-        rt.update(|s, tx| s.use_copied(&rune::ClipboardContent::new("milk"), tx));
-        rt.frame(1.0 / 60.0);
-        assert_eq!(
-            rt.state.lock,
-            Some(Lock::Token(Some("You have not copied a token yet.".into())))
-        );
-        assert_eq!(rt.find("paste-token"), height, "the button stays in place");
-
-        let token = "0123456789abcdef0123456789abcdef";
-        rt.update(|s, tx| s.use_copied(&rune::ClipboardContent::new(token), tx));
-        rt.frame(1.0 / 60.0);
-        assert_eq!(rt.find("checking-token"), height);
-        tell(&mut rt, News::Locked(None));
-        assert!(rt.find("add").is_some() && rt.find("checking-token").is_none());
-    }
-
-    #[test]
-    fn an_old_app_leads_to_the_new_one() {
-        let mut rt = runtime();
-        tell(&mut rt, News::Locked(Some(Lock::Update)));
-        tap(&mut rt, "get-update");
-        let asked = format!("{:?}", rt.take_url_requests());
-        assert!(asked.contains("/app/"), "{asked}");
     }
 }

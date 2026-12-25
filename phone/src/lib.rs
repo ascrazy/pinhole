@@ -1,6 +1,5 @@
 //! Phone app of Pinhole. See docs/flow.md.
 
-pub mod access;
 pub mod app;
 pub mod batch;
 pub mod cache;
@@ -12,6 +11,7 @@ pub mod outbox;
 pub mod review;
 pub mod screens;
 pub mod server;
+pub mod session;
 pub mod thumbnails;
 pub mod uploads;
 pub mod viewer;

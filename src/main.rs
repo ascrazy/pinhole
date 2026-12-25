@@ -1,23 +1,24 @@
-use std::{env, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use osm_companion::{
+    accounts,
     activity::{self, Works},
     api, app,
     config::Config,
     finder::Finder,
     gateway::Gateway,
-    osm::login::Login,
     places::{matcher::Matcher, overpass::Overpass},
     queue::{self, Queue, Work},
     reader::Reader,
     review,
     send::{self, Courier},
     shrink,
-    store::{Store, backup, database_path, jobs},
+    store::{self, Store, backup, database_path, jobs, users},
     vision::Vision,
 };
+use sqlx::SqliteConnection;
 use tokio::{
     net::TcpListener,
     signal::unix::SignalKind,
@@ -53,12 +54,17 @@ enum Command {
         #[arg(long)]
         keep: Option<usize>,
     },
-    /// Connect your OpenStreetMap account, so that checked places can be sent.
-    Login {
-        /// The client ID of the application that you registered on the site, under "My settings",
-        /// "OAuth 2 applications".
-        client_id: String,
+    /// Let someone sign in with their OpenStreetMap account. Safe while the service runs.
+    Invite {
+        /// The name on their OpenStreetMap profile.
+        name: String,
     },
+    /// Take an invitation back. It signs them out, but keeps their walks and photos.
+    Uninvite { name: String },
+    /// List who is invited.
+    Invites,
+    /// Print a session for the app in a desktop window. Only without `osm_url`, for development.
+    DevSession,
     /// Look for damage in the database, or in a backup.
     Check {
         /// A backup file. By default, the service's own database.
@@ -77,20 +83,40 @@ async fn main() -> anyhow::Result<ExitCode> {
             let copy = backup::run(&config.data_dir, &dir, keep).await?;
             println!("{}", copy.display());
         }
-        Command::Login { client_id } => {
-            let site = config
-                .osm_url
-                .as_deref()
-                .context("set osm_url in the settings file first")?;
-            let login = Login::new(site, &client_id);
+        Command::Invite { name } => {
+            let mut db = database(&config).await?;
+            let name = name.trim();
+            if users::invite(&mut db, name, app::now()).await? {
+                println!("{name} can sign in now.");
+            } else {
+                println!("{name} was invited before.");
+            }
+        }
+        Command::Uninvite { name } => {
+            let mut db = database(&config).await?;
+            if !users::uninvite(&mut db, name.trim()).await? {
+                eprintln!("{name} is not invited");
+                return Ok(ExitCode::FAILURE);
+            }
+            println!("{name} cannot sign in any more.");
+        }
+        Command::Invites => {
+            let mut db = database(&config).await?;
+            for (name, has_signed_in) in users::invites(&mut db).await? {
+                let note = if has_signed_in {
+                    ""
+                } else {
+                    " (not signed in yet)"
+                };
+                println!("{name}{note}");
+            }
+        }
+        Command::DevSession => {
+            anyhow::ensure!(config.osm_url.is_none(), "this server has real accounts");
             println!(
-                "Open this page, allow access, and paste the code here:\n\n{}\n",
-                login.page()
+                "{}",
+                accounts::dev_session(&mut database(&config).await?).await?
             );
-            let mut code = String::new();
-            std::io::stdin().read_line(&mut code)?;
-            let name = login.finish(&code, &config.data_dir).await?;
-            println!("Connected as {name}. Everything that is done is sent from now on.");
         }
         Command::Check { file } => {
             let path = file.unwrap_or_else(|| database_path(&config.data_dir));
@@ -109,23 +135,30 @@ async fn main() -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+async fn database(config: &Config) -> anyhow::Result<SqliteConnection> {
+    store::connect(&config.data_dir)
+        .await
+        .context("cannot open the database; start the service once first")
+}
+
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
     let refreshed = review::refresh(&store, app::now()).await?;
     if refreshed > 0 {
         tracing::info!(refreshed, "suggestions of older rules were made again");
     }
-    let token = env::var(api::TOKEN).ok();
-    let context = api::Context::new(Arc::clone(&store), config, token.as_deref())?;
-    let context = Arc::new(context);
+    let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
     let gateway = Gateway::from_env()?;
     let works = Works {
         reads: gateway.is_some(),
-        site: config.osm_url.clone(),
+        sends: config.osm_url.is_some(),
     };
     let mut work = start_work(&store, &context, config, gateway).await?;
     if !config.public && config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");
+    }
+    if !config.moved && !context.accounts.is_set_up() {
+        tracing::warn!("nobody can sign in: set osm_url, osm_client_id and public_url");
     }
     let (stop, stopped) = watch::channel(false);
     let mut servers = JoinSet::new();
@@ -194,12 +227,14 @@ async fn start_work(
     if let Some(site) = &config.osm_url {
         let courier = Courier {
             store: Arc::clone(store),
+            accounts: Arc::clone(&context.accounts),
             site: site.clone(),
             wake: Arc::clone(&context.send),
-            look: send::LOOK,
             pause: send::PAUSE,
         };
         tasks.spawn(courier.run());
+        let accounts = Arc::clone(&context.accounts);
+        tasks.spawn(accounts.adopt_soon(site.clone(), Arc::clone(&context.send)));
     }
     if !config.keep_originals {
         tasks.spawn(shrink::run(Arc::clone(store)));
@@ -210,6 +245,7 @@ async fn start_work(
                 store: Arc::clone(store),
                 vision: Vision::new(gateway.clone(), &config.vision_model),
                 max_per_day: config.max_readings_per_day,
+                max_per_user: config.max_readings_per_user,
             };
             let finder = Finder {
                 store: Arc::clone(store),

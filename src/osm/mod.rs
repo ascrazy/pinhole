@@ -3,7 +3,7 @@
 pub mod login;
 mod xml;
 
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use osm_companion_api::{ObjectId, ObjectType, Tags};
 use serde::Deserialize;
@@ -16,7 +16,7 @@ pub use xml::{Uploaded, change_document};
 
 /// The site on which people edit, and whose accounts count.
 const LIVE: &str = "https://www.openstreetmap.org";
-/// In the data folder. Backups do not contain it.
+/// In the data folder, from before there were accounts.
 pub const TOKEN_FILE: &str = "osm-token";
 
 #[derive(Clone)]
@@ -110,20 +110,6 @@ fn api(site: &str) -> String {
 }
 
 impl Osm {
-    /// None until the mapper has connected their account.
-    pub fn open(site: Option<&str>, data_dir: &Path) -> anyhow::Result<Option<Self>> {
-        let Some(site) = site else { return Ok(None) };
-        let Ok(token) = fs::read_to_string(data_dir.join(TOKEN_FILE)) else {
-            return Ok(None);
-        };
-        Self::new(site, &token).map(Some)
-    }
-
-    /// Whether the mapper has connected their account.
-    pub fn is_connected(site: Option<&str>, data_dir: &Path) -> bool {
-        site.is_some() && data_dir.join(TOKEN_FILE).exists()
-    }
-
     pub fn new(site: &str, token: &str) -> anyhow::Result<Self> {
         let site = site.trim_end_matches('/');
         Ok(Self {

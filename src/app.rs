@@ -10,7 +10,7 @@ use crate::store::{
     photos::{self, NewPhoto},
     sending,
     tickets::{self, Actor},
-    walks,
+    users, walks,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +33,8 @@ pub enum Error {
     UnknownPlace,
     #[error("{0}")]
     InvalidValue(&'static str),
+    #[error("a place is on its way to the map; try again in a moment")]
+    Sending,
     #[error("database error")]
     Database(#[from] sqlx::Error),
 }
@@ -49,7 +51,13 @@ pub fn new_id() -> String {
 }
 
 /// Creates a walk under an ID chosen by the phone, or changes its title. Safe to repeat.
-pub async fn put_walk(store: &Store, id: &str, title: Option<&str>, now: i64) -> Result<()> {
+pub async fn put_walk(
+    store: &Store,
+    user_id: &str,
+    id: &str,
+    title: Option<&str>,
+    now: i64,
+) -> Result<()> {
     // One spelling per ID, so the same walk cannot exist twice.
     if Uuid::parse_str(id).map(|uuid| uuid.to_string()).as_deref() != Ok(id) {
         return Err(Error::InvalidValue("the walk ID must be a lowercase UUID"));
@@ -61,7 +69,9 @@ pub async fn put_walk(store: &Store, id: &str, title: Option<&str>, now: i64) ->
         ));
     }
     let mut tx = store.write().await?;
-    walks::put(&mut tx, id, title, now).await?;
+    if !walks::put(&mut tx, user_id, id, title, now).await? {
+        return Err(Error::NoWalk);
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -74,19 +84,18 @@ pub struct Added {
     pub duplicate: bool,
 }
 
-/// Adds a photo to a walk as a new ticket, or finds the ticket that already has it.
+/// Adds a photo to a walk as a new ticket, or finds the ticket of the same user that already has it.
+/// If someone else added the same picture before, it is stored and read only once.
 pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64) -> Result<Added> {
     // Writes run one at a time, so two identical uploads cannot both find nothing here.
     let mut tx = store.write().await?;
-    if !walks::exists(&mut tx, walk_id).await? {
-        return Err(Error::NoWalk);
-    }
+    let user_id = walks::owner(&mut tx, walk_id).await?.ok_or(Error::NoWalk)?;
     let known = photos::find_by_hash(&mut tx, &photo.sha256).await?;
     if let Some((id, purged)) = &known {
         if *purged {
             photos::restore_images(&mut tx, id, photo).await?;
         }
-        if let Some(ticket) = tickets::latest_with_photo(&mut tx, id).await? {
+        if let Some(ticket) = tickets::latest_with_photo(&mut tx, &user_id, id).await? {
             tx.commit().await?;
             return Ok(Added {
                 photo_id: id.clone(),
@@ -158,6 +167,18 @@ pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> R
     sending::forget(&mut tx, id).await?;
     tickets::delete(&mut tx, id).await?;
     photos::delete_unused(&mut tx, &photo_ids).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Deletes an account with its walks and photos, and signs it out everywhere.
+pub async fn delete_account(store: &Store, user_id: &str) -> Result<()> {
+    let mut tx = store.write().await?;
+    // Otherwise, nobody would find out what became of it.
+    if users::is_sending(&mut tx, user_id).await? {
+        return Err(Error::Sending);
+    }
+    users::delete(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(())
 }

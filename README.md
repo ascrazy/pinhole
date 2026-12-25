@@ -37,9 +37,11 @@ cd phone && cargo run                   # the app in a desktop window; it cannot
 cd phone && cargo test                  # includes the app against a real backend
 ```
 
+In a desktop window, the browser cannot lead back to the app. Start the backend once without `osm_url`, and give the app a session of a made-up mapper: `OSM_COMPANION_SESSION=$(cargo run -q -- dev-session)`.
+
 ## Run it for real
 
-The backend has no login. Instead it only accepts devices listed in `allowed_clients`, by their Tailscale addresses.
+The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses them also has to [sign in](#accounts).
 
 1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` and `app_dir` to `~/.local/share/osm-companion/app`, both as full paths.
 2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/osm-companion/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
@@ -70,19 +72,32 @@ keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepas
 
 `cd phone && mise exec -- ../deploy/publish-app.sh` builds the app and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
 
-### Sending to OpenStreetMap
+### Accounts
 
-Off until you connect an account. Until then, places that are done wait. **Once it is connected, all of them are sent**, and after that each one five seconds after you tap "Done". What is done cannot be changed in the app any more.
+People sign in with their OpenStreetMap account, and only those you invite get in. Each sees only their own walks and photos, and what they finish is sent in their name. Without the three settings below, nobody can sign in.
 
-1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application. Redirect URI: `urn:ietf:wg:oauth:2.0:oob`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
-2. Set `osm_url = "https://www.openstreetmap.org"` in the settings file, and run `deploy/install.sh`.
-3. Run `osm-companion login <client ID>` with the same `--config`, as below for backups. The token is stored in the data folder as `osm-token`, and not in backups. Delete that file to turn sending off.
+1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://osm-companion.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
+2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, `osm_client_id` to the application's client ID, and `public_url` to the address that phones use, without a slash at the end.
+3. Run `deploy/install.sh`.
+4. Invite people by the name on their OpenStreetMap profile. This works while the service runs, with the same `--config` as below for backups:
+
+```sh
+osm-companion invite "Some Mapper"
+osm-companion invites
+osm-companion uninvite "Some Mapper"   # signs them out; their walks and photos stay
+```
+
+An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
+
+**Updating from a version without accounts:** if the data folder has an `osm-token`, the service asks OpenStreetMap whose it is, invites that mapper and gives them all existing walks. The file is then deleted. A backup is made before the schema changes. Publish the new phone app as well: the old one cannot sign in.
+
+Each user gets `max_readings_per_user` photos read in 24 hours, and all together `max_readings_per_day`. OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
 ### On Fly.io
 
-Instead of the computer at home. The service then has a public address, so [its settings](deploy/fly/pinhole.toml) make every request need a token: `Authorization: Bearer <token>`. It does not start without one. It stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
 
 To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 
@@ -90,15 +105,15 @@ Put an organization token as `FLY_API_TOKEN` in `mise.local.toml`. Then, once pe
 
 ```sh
 flyctl apps create <app> --org personal
-(umask 077 && echo "OSM_COMPANION_TOKEN=$(openssl rand -hex 32)" > ~/.config/osm-companion/fly.env)
-flyctl secrets import --app <app> --stage < ~/.config/osm-companion/fly.env
 ```
 
 `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Run it again for every update. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
-To read photos, it needs the three `CLOUDFLARE_` values below as secrets as well.
+To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
 
-The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it: it asks for the token when it starts for the first time, and keeps it in Android's safe place for secrets. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `OLDEST_APP` in `src/api/mod.rs`, and older ones ask for the update.
+The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it, and only invited people can sign in. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `OLDEST_APP` in `src/api/mod.rs`, and older ones ask for the update.
+
+Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
 
 Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
 

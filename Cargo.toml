@@ -30,6 +30,7 @@ tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1.45"
 tracing-subscriber = "0.3.24"
 uuid = { version = "1.30", features = ["v4", "v7"] }
+chacha20poly1305 = "0.11.0"
 
 [lints]
 workspace = true
@@ -48,6 +49,7 @@ todo = "warn"
 unwrap_used = "warn"
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["form"] }
 http-body-util = "0.1.5"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
