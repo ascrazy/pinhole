@@ -31,7 +31,7 @@ use crate::{
         to_check,
     },
     screens::{map, photo, walk, walks},
-    server::{self, Act},
+    server::{Act, Backend},
     worker::{Command, LocalPhoto, News, Status, Worker},
 };
 
@@ -1426,7 +1426,7 @@ pub fn start() {
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
-            let worker = Worker::new(server::ADDRESS, files, cache, tell);
+            let worker = Worker::new(&Backend::built_in(), files, cache, tell);
             std::thread::spawn(move || worker.run(&commands));
         }
     });

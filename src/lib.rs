@@ -1,5 +1,6 @@
 //! Backend of Pinhole. See docs/flow.md and docs/data-model.md.
 
+pub mod activity;
 pub mod api;
 pub mod app;
 pub mod config;
@@ -14,6 +15,7 @@ pub mod remote;
 pub mod review;
 pub mod rules;
 pub mod send;
+pub mod shrink;
 pub mod store;
 pub mod tiles;
 pub mod vision;

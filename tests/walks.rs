@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::{io::Cursor, net::SocketAddr, sync::Arc};
+use std::{io::Cursor, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -14,11 +14,14 @@ use axum::{
 use common::WALK;
 use http_body_util::BodyExt;
 use osm_companion::{
+    activity::{self, Works},
     api::{self, Context},
     config::Config,
+    shrink,
 };
 use osm_companion_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
+use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -85,7 +88,7 @@ impl Api {
             allowed_origins: vec!["https://app.example".into()],
             ..Config::default()
         };
-        let context = Arc::new(Context::new(Arc::new(store), &config).unwrap());
+        let context = Arc::new(Context::new(Arc::new(store), &config, None).unwrap());
         Self {
             _dir: dir,
             router: api::router(context.clone()),
@@ -448,7 +451,9 @@ async fn the_newest_app_is_offered() {
         app_dir: Some(folder.path().to_owned()),
         ..Config::default()
     };
-    let router = api::router(Arc::new(Context::new(Arc::new(store), &config).unwrap()));
+    let router = api::router(Arc::new(
+        Context::new(Arc::new(store), &config, None).unwrap(),
+    ));
     let get = async |path: &str, range: Option<&str>| {
         let mut request = request("GET", path, "");
         if let Some(range) = range {
@@ -480,4 +485,142 @@ async fn the_newest_app_is_offered() {
     assert_eq!((parts.status.as_u16(), &body[..]), (206, &b"new"[..]));
     let (parts, _) = get("/app/files/../../data/osm-companion.db", None).await;
     assert_eq!(parts.status, 404);
+}
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn a_public_service_wants_its_token_for_everything() {
+    let (dir, store) = common::store().await;
+    let store = Arc::new(store);
+    let config = Config {
+        public: true,
+        app_dir: Some(dir.path().to_owned()),
+        // These say nothing about who comes from the internet.
+        allowed_clients: vec!["100.64.0.2".parse().unwrap()],
+        ..Config::default()
+    };
+    // Better no service than one that is open to everyone.
+    for token in [None, Some(""), Some("too short")] {
+        assert!(Context::new(store.clone(), &config, token).is_err());
+    }
+    let router = api::router(Arc::new(Context::new(store, &config, Some(TOKEN)).unwrap()));
+    let status = async |path: &str, authorization: Option<String>| {
+        let mut request = request("GET", path, "");
+        let headers = request.headers_mut();
+        headers.insert("host", "pinhole.example".parse().unwrap());
+        if let Some(value) = authorization {
+            headers.insert("authorization", value.parse().unwrap());
+        }
+        router.clone().oneshot(request).await.unwrap().status()
+    };
+    for path in ["/api/v1/walks", "/healthz", "/app/", "/nothing"] {
+        for wrong in [
+            None,
+            Some(TOKEN.to_owned()),
+            Some("Bearer ".to_owned()),
+            Some(format!("Basic {TOKEN}")),
+            Some(format!("Bearer {TOKEN}0")),
+            Some(format!("Bearer {}", TOKEN.to_uppercase())),
+        ] {
+            let text = format!("{path} {wrong:?}");
+            assert_eq!(status(path, wrong).await, 401, "{text}");
+        }
+    }
+    let right = Some(format!("Bearer {TOKEN}"));
+    assert_eq!(status("/api/v1/walks", right.clone()).await, 200);
+    assert_eq!(status("/nothing", right).await, 404);
+}
+
+#[tokio::test]
+async fn an_unused_service_stops_only_after_its_work() {
+    const AFTER: Duration = Duration::from_millis(40);
+    let api = Api::new().await;
+    let stops = async |reads: bool| {
+        let works = Works { reads, site: None };
+        let unused = activity::unused(&api.context.activity, &api.context.store, &works, AFTER);
+        tokio::time::timeout(AFTER * 10, unused).await.is_ok()
+    };
+    assert!(stops(true).await);
+    let running = api.context.activity.request();
+    assert!(!stops(true).await, "a request is still running");
+    drop(running);
+    assert!(stops(true).await);
+
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    api.add(WALK, SIGN).await;
+    assert!(!stops(true).await, "a photo waits to be read");
+    assert!(stops(false).await, "nobody will read it");
+}
+
+#[tokio::test]
+async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let added = api.add(WALK, SIGN).await.json::<AddedPhoto>();
+    let other = api.add(WALK, png(1)).await.json::<AddedPhoto>();
+    let run = async |sql: String| {
+        let mut tx = api.context.store.write().await.unwrap();
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let sent = async |ticket: &str| {
+        run(format!(
+            "UPDATE tickets SET state = 'sent', place_answer = 'same', place_answered_by = 'user',
+                 target_type = 'node', target_id = 1 WHERE id = '{ticket}'"
+        ))
+        .await;
+    };
+    // A second business on the first photo.
+    run(format!(
+        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1)",
+        other.ticket_id, added.photo_id
+    ))
+    .await;
+    let image = async |size: &str| {
+        let path = format!("/photos/{}/{size}", added.photo_id);
+        api.call("GET", &path, "").await
+    };
+    let shown = image("large").await.body;
+    sent(&added.ticket_id).await;
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    assert_eq!(image("original").await.body, SIGN);
+
+    sent(&other.ticket_id).await;
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 2);
+    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    let copy = image("original").await;
+    assert_eq!(copy.headers["content-type"], "image/jpeg");
+    assert!(copy.body == shown && image("large").await.body == shown);
+    assert!(SIGN.windows(4).any(|part| part == b"Exif"));
+    assert!(!shown.windows(4).any(|part| part == b"Exif"));
+
+    // The photo is still known, by the hash of its original.
+    let again = api.add(WALK, SIGN).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json::<AddedPhoto>().photo_id, added.photo_id);
+}
+
+#[tokio::test]
+async fn a_service_that_moved_only_offers_the_app() {
+    let (dir, store) = common::store().await;
+    let config = Config {
+        moved: true,
+        app_dir: Some(dir.path().to_owned()),
+        ..Config::default()
+    };
+    let context = Context::new(Arc::new(store), &config, None).unwrap();
+    let router = api::router(Arc::new(context));
+    for (method, path, expected) in [
+        ("GET", "/app/", 200),
+        ("GET", "/api/v1/walks", 503),
+        ("PUT", &format!("/api/v1/walks/{WALK}"), 503),
+        ("POST", &format!("/api/v1/walks/{WALK}/photos"), 503),
+    ] {
+        let response = router.clone().oneshot(request(method, path, "{}")).await;
+        assert_eq!(response.unwrap().status(), expected, "{method} {path}");
+    }
 }

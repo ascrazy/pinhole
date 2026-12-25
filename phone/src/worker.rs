@@ -21,7 +21,7 @@ use crate::{
     cache,
     map::TileId,
     outbox::{Outbox, Waiting},
-    server::{Act, Error, Server},
+    server::{Act, Backend, Error, Server},
     thumbnails,
     uploads::Uploads,
 };
@@ -156,15 +156,15 @@ const SOON: Duration = Duration::from_millis(2500);
 const TICK: Duration = Duration::from_millis(150);
 
 impl Worker {
-    pub fn new(address: &str, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
+    pub fn new(backend: &Backend, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
         Self {
-            server: Server::new(address),
+            server: Server::new(backend),
             outbox: Outbox::new(files.join("outbox")),
             cache,
             tell,
             waiting: VecDeque::new(),
             local: Vec::new(),
-            uploads: Uploads::start(address),
+            uploads: Uploads::start(backend),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,

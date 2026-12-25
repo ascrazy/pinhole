@@ -3,9 +3,18 @@
 # Holds the database, with all photos. Relative to where the service starts.
 data_dir = "data"
 
-# The service has no login. Keep it on this machine and let `tailscale serve` forward to it, or
-# add a private network address such as Tailscale's. Never expose it to the internet.
+# Keep the service on this machine and let `tailscale serve` forward to it, or add a private network
+# address such as Tailscale's. Never expose it to the internet, unless it is public, as below.
 bind = ["127.0.0.1:8700"]
+
+# Whether the internet can reach the service. Then every request needs the token that is in the
+# environment as OSM_COMPANION_TOKEN, and allowed_clients and allowed_hosts do not matter. It needs
+# something in front that adds HTTPS.
+public = false
+
+# Stops the service after this many minutes without a request, once all photos are read and all
+# places are sent. Only for hosts that start it again for the next request, such as Fly.io.
+# stop_when_unused_for_minutes = 5
 
 # Devices that may connect, besides this machine: the phone's Tailscale address.
 # Everyone else on the network is refused, also behind `tailscale serve`.
@@ -38,9 +47,18 @@ max_readings_per_day = 300
 # its own accounts, and its map does not know your places.
 # osm_url = "https://www.openstreetmap.org"
 
+# Whether to keep the original of a photo after its places are on the map. With false, a copy of at
+# most 2000 pixels replaces it, about 0.5 instead of 2.7 MB. That cannot be undone here, but the
+# original is still on the phone.
+keep_originals = true
+
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/osm-companion/app.
 # app_dir = "/home/me/.local/share/osm-companion/app"
+
+# After the service has moved to another computer: only offers the app here, for the update that knows
+# the new address. Use an empty data folder, and no osm_url.
+# moved = true
 
 # Web pages that may call the API. The mobile app does not need this.
 # allowed_origins = ["https://example.org"]

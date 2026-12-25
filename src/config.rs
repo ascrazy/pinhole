@@ -18,6 +18,12 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// The addresses to listen on.
     pub bind: Vec<SocketAddr>,
+    /// Whether the internet can reach the service. Then every request needs the token from the
+    /// environment, whichever device or name it comes with.
+    pub public: bool,
+    /// Stops the service after this many minutes without a request, once no work is left. For
+    /// hosts that start it again for the next request.
+    pub stop_when_unused_for_minutes: Option<u32>,
     /// Addresses of the devices that may connect, besides this machine.
     pub allowed_clients: Vec<IpAddr>,
     /// Host names clients may use, besides localhost. Without port.
@@ -34,8 +40,14 @@ pub struct Config {
     pub max_readings_per_day: u32,
     /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
     pub osm_url: Option<String>,
+    /// Whether the original of a photo stays after its places are on the map. Otherwise, a smaller
+    /// copy replaces it.
+    pub keep_originals: bool,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,
+    /// Whether the service runs somewhere else now, and this one only offers the phone app. Apps
+    /// that do not know it yet are told to try again later, so they keep their photos.
+    pub moved: bool,
     /// Web origins that may call the API, for example `https://example.org`.
     pub allowed_origins: Vec<String>,
 }
@@ -45,10 +57,14 @@ impl Default for Config {
         Self {
             data_dir: "data".into(),
             bind: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700)],
+            public: false,
+            stop_when_unused_for_minutes: None,
             allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             app_dir: None,
+            keep_originals: true,
+            moved: false,
             osm_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
@@ -88,6 +104,8 @@ mod tests {
         let defaults = Config::default();
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
+        assert_eq!(example.public, defaults.public);
+        assert_eq!(example.keep_originals, defaults.keep_originals);
         assert_eq!(example.vision_model, defaults.vision_model);
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);

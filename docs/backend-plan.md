@@ -492,7 +492,7 @@ The payload holds the edit, not a full copy of the object. Publishing must alway
 
 Anyone who can reach the port can read the photos and change tickets, so the network is the access control.
 
-- Bind to `127.0.0.1` by default. Reach it from the phone through a private overlay such as Tailscale or WireGuard. Never expose it publicly.
+- Bind to `127.0.0.1` by default. Reach it from the phone through a private overlay such as Tailscale or WireGuard. Only expose it publicly with `public = true`, which makes every request need a token.
 - Browsers on the same network are a separate risk. Check `Host` against a configured list to stop DNS rebinding, reject any request whose `Origin` is not listed, and send no CORS headers.
 - Serve images with their stored type and `X-Content-Type-Options: nosniff`.
 

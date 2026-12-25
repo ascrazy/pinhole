@@ -93,7 +93,7 @@ impl Service {
 
         let (dir, store) = common::store().await;
         let store = Arc::new(store);
-        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()).unwrap());
+        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default(), None).unwrap());
         let wake = Arc::clone(&context.wake);
         let gateway = Gateway::new(&url, "gw", "secret").unwrap();
         let queue = Queue {

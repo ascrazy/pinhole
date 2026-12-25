@@ -80,6 +80,28 @@ Off until you connect an account. Until then, places that are done wait. **Once 
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
+### On Fly.io
+
+Instead of the computer at home. The service then has a public address, so [its settings](deploy/fly/pinhole.toml) make every request need a token: `Authorization: Bearer <token>`. It does not start without one. It stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
+
+To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
+
+Put an organization token as `FLY_API_TOKEN` in `mise.local.toml`. Then, once per app:
+
+```sh
+flyctl apps create <app> --org personal
+(umask 077 && echo "OSM_COMPANION_TOKEN=$(openssl rand -hex 32)" > ~/.config/osm-companion/fly.env)
+flyctl secrets import --app <app> --stage < ~/.config/osm-companion/fly.env
+```
+
+`mise exec -- deploy/fly/deploy.sh <app>` builds the backend, uploads it and starts it. Run it again for every update. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+
+To read photos, it needs the three `CLOUDFLARE_` values below as secrets as well.
+
+The phone app gets the address and the token when it is built, as `OSM_COMPANION_SERVER` and `OSM_COMPANION_TOKEN`. Whoever has that app file can use the service, so don't pass it on.
+
+Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
+
 ### Backup
 
 ```sh
