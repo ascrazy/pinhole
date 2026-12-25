@@ -17,11 +17,13 @@ use crate::{
     cells::{Cell, cells},
     labels::{count, walk_details, walk_name},
     review::{Group, Tab, groups, reason, title, to_check},
-    worker::Status,
+    worker::{Status, is_at_limit},
 };
 
 /// Room below the list, so that the panel hides nothing for good.
 const PANEL: f32 = 148.0;
+/// The panel is higher while it explains the daily limit.
+const LIMIT: f32 = 72.0;
 const PREVIEW: f32 = 40.0;
 /// The name of the open list.
 const CHOSEN: TextStyle = TextStyle::new(15.0, 600.0);
@@ -54,11 +56,11 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         }
     });
 
-    let mut list = col()
-        .w_full()
-        .px(16.0)
-        .gap(12.0)
-        .pb(if panel.is_some() { PANEL } else { 24.0 });
+    let mut list = col().w_full().px(16.0).gap(12.0).pb(match &panel {
+        Some(_) if s.account.as_ref().is_some_and(is_at_limit) => PANEL + LIMIT,
+        Some(_) => PANEL,
+        None => 24.0,
+    });
     let is_coming = detail.is_none() && listed.is_some();
     list = if is_coming {
         list.child(soft(
@@ -358,13 +360,17 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
                 .fill(t.control_track),
         );
     }
-    let mut heading = row().w_full().px(14.0).justify_between().gap(8.0).child(
-        text(view.title(s.offline.is_some()))
-            .font(BODY)
-            .color(t.text)
-            .shrink()
-            .truncate(),
-    );
+    let limit = resting(s, view);
+    let words = match limit {
+        Some(_) => format!("{} for now", waiting(view.queued())),
+        None => view.title(s.offline.is_some()),
+    };
+    let mut heading = row()
+        .w_full()
+        .px(14.0)
+        .justify_between()
+        .gap(8.0)
+        .child(text(words).font(BODY).color(t.text).shrink().truncate());
     let ready = view.finished - view.failed;
     if ready > 0 {
         heading = heading.child(
@@ -384,6 +390,13 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
     )
     .transition(rising())
     .child(heading)
+    .children(limit.map(|limit| {
+        let words = format!(
+            "You reached the limit of {limit} photos in 24 hours. The rest are read by themselves, \
+             also with the app closed."
+        );
+        col().w_full().px(14.0).key("limit").child(soft(t, words))
+    }))
     .child(col().w_full().px(14.0).child(bar))
     .child(
         el().key("uploads-photos")
@@ -391,6 +404,21 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
             .scroll_x()
             .scroll_margin(60.0)
             .child(previews),
+    )
+}
+
+/// The daily limit, if the photos wait for nothing else.
+fn resting(s: &State, view: &View) -> Option<u32> {
+    let account = s.account.as_ref().filter(|account| is_at_limit(account))?;
+    let is_all_there = view.uploaded == view.total && view.reading + view.finding == 0;
+    (is_all_there && view.queued() > 0).then_some(account.photos_limit)
+}
+
+fn waiting(photos: usize) -> String {
+    format!(
+        "{} wait{}",
+        count(photos, "photo"),
+        if photos == 1 { "s" } else { "" }
     )
 }
 

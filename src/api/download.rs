@@ -16,11 +16,6 @@ use super::{Shared, error::Problem};
 const NAME: &str = "osm-companion-";
 const LOGO: &str = include_str!("../../favicon.svg");
 
-/// Whether a path can only lead to the routes below.
-pub fn is_part(path: &str) -> bool {
-    path == "/app" || path.starts_with("/app/")
-}
-
 /// `/app/` is the page, and the files are next to it.
 pub fn routes(folder: &Path) -> Router<Shared> {
     // Without the slash, the links on the page would lead nowhere.
@@ -31,7 +26,7 @@ pub fn routes(folder: &Path) -> Router<Shared> {
         .nest_service("/app/files", ServeDir::new(folder))
 }
 
-async fn logo() -> impl IntoResponse {
+pub async fn logo() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO)
 }
 

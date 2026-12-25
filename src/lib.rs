@@ -6,6 +6,7 @@ pub const VERSION: &str = match option_env!("PINHOLE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+pub mod accounts;
 pub mod activity;
 pub mod api;
 pub mod app;
@@ -24,4 +25,5 @@ pub mod send;
 pub mod shrink;
 pub mod store;
 pub mod tiles;
+pub mod vault;
 pub mod vision;

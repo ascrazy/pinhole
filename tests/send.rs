@@ -18,17 +18,19 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use common::{PLACE, WALK};
+use common::{ME, PLACE, WALK};
 use http_body_util::BodyExt;
 use osm_companion::{
+    accounts::Accounts,
     api::{self, Context},
     app,
     config::Config,
-    osm::{self, Osm},
+    osm::Osm,
     places::Element,
     review::{self, Answer},
     send::{Courier, Outcome, SendError, send},
-    store::{Store, places, readings, tickets},
+    store::{Store, places, readings, tickets, users},
+    vault::Vault,
     vision,
 };
 use osm_companion_api::{Decision, PlaceAnswer, TicketState, WalkDetail};
@@ -220,6 +222,7 @@ struct Service {
     site: String,
     osm: Osm,
     fake: Fake,
+    accounts: Arc<Accounts>,
 }
 
 fn shop(id: i64, name: &str) -> Value {
@@ -245,10 +248,15 @@ impl Service {
         let site = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
         let (dir, store) = common::store().await;
-        app::put_walk(&store, WALK, None, 1).await.unwrap();
+        app::put_walk(&store, common::ME, WALK, None, 1)
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let accounts = Accounts::new(Arc::clone(&store), &Config::default()).unwrap();
         Self {
             _dir: dir,
-            store: Arc::new(store),
+            accounts: Arc::new(accounts),
+            store,
             osm: Osm::new(&site, "t0ken").unwrap(),
             site,
             fake,
@@ -385,16 +393,25 @@ impl Service {
     fn courier(&self, wake: &Arc<Notify>) -> JoinHandle<()> {
         let courier = Courier {
             store: Arc::clone(&self.store),
+            accounts: Arc::clone(&self.accounts),
             site: self.site.clone(),
             wake: Arc::clone(wake),
-            look: Duration::from_millis(10),
             pause: Duration::from_millis(10),
         };
         tokio::spawn(courier.run())
     }
 
-    fn connect(&self) {
-        std::fs::write(self.store.dir().join(osm::TOKEN_FILE), "t0ken").unwrap();
+    /// The mapper signed in again.
+    async fn connect(&self) {
+        self.connect_as(ME).await;
+    }
+
+    async fn connect_as(&self, user: &str) {
+        let vault = Vault::open(self.store.dir()).unwrap();
+        let sealed = vault.seal(user, "t0ken").unwrap();
+        let mut tx = self.store.write().await.unwrap();
+        users::set_token(&mut tx, user, &sealed).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// Waits until a ticket has this state and this problem.
@@ -768,7 +785,7 @@ async fn what_is_not_accepted_comes_back_and_the_rest_is_sent() {
     let bad = service.done(1, "Tea", Same, Some("node/1")).await;
     let good = service.done(2, "Lira", Same, Some("node/2")).await;
     service.trouble(Trouble::Rejected);
-    service.connect();
+    service.connect().await;
     let courier = service.courier(&Arc::default());
     service.wait_for(&good, TicketState::Sent, None).await;
     service
@@ -796,8 +813,9 @@ async fn what_is_done_is_sent_as_soon_as_possible() {
     sleep(Duration::from_millis(50)).await;
     service.wait_for(&first, TicketState::Ready, None).await;
 
-    // It goes out once the account is connected.
-    service.connect();
+    // It goes out once the mapper has signed in.
+    service.connect().await;
+    wake.notify_one();
     service.wait_for(&first, TicketState::Sent, None).await;
 
     let second = service.done(2, "Lira", Same, Some("node/2")).await;
@@ -816,19 +834,61 @@ async fn what_is_done_is_sent_as_soon_as_possible() {
 }
 
 #[tokio::test]
+async fn a_refused_account_does_not_hold_up_the_others() {
+    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira"), shop(3, "Coffee")]).await;
+    let refused = service.done(1, "Tea", Same, Some("node/1")).await;
+    let behind = service.done(2, "Lira", Same, Some("node/2")).await;
+    let hers = service.done(3, "Coffee", Same, Some("node/3")).await;
+    // The third place is in someone else's walk.
+    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    app::put_walk(&service.store, "anna", HERS, None, 1)
+        .await
+        .unwrap();
+    let mut tx = service.store.write().await.unwrap();
+    sqlx::query("UPDATE tickets SET walk_id = ?1 WHERE id = ?2")
+        .bind(HERS)
+        .bind(&hers)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    service.connect().await;
+    service.connect_as("anna").await;
+    service.trouble(Trouble::Refused);
+    let wake = Arc::default();
+    let courier = service.courier(&wake);
+    service.wait_for(&hers, TicketState::Sent, None).await;
+    let ready = TicketState::Ready;
+    service.wait_for(&refused, ready, Some("not_allowed")).await;
+    service.wait_for(&behind, ready, Some("not_allowed")).await;
+    // Nobody asks OpenStreetMap again before the mapper has signed in.
+    let uploads = service.uploads();
+    wake.notify_one();
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(service.uploads(), uploads);
+    service.connect().await;
+    wake.notify_one();
+    service.wait_for(&refused, TicketState::Sent, None).await;
+    service.wait_for(&behind, TicketState::Sent, None).await;
+    courier.abort();
+}
+
+#[tokio::test]
 async fn done_on_the_phone_sends_a_place() {
     let service = Service::new(&[shop(1, "Tea")]).await;
     let config = Config {
         osm_url: Some(service.site.clone()),
         ..Config::default()
     };
-    let context = Arc::new(Context::new(Arc::clone(&service.store), &config, None).unwrap());
+    let context = Arc::new(Context::new(Arc::clone(&service.store), &config).unwrap());
     let router = api::router(Arc::clone(&context));
     let call = async |method: &str, path: String, body: Value| {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("/api/v1{path}"))
             .header("host", "localhost")
+            .header("authorization", common::BEARER)
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();
@@ -848,10 +908,10 @@ async fn done_on_the_phone_sends_a_place() {
     let problem = detail.tickets[0].problem.as_deref();
     assert_eq!(
         problem,
-        Some("Your OpenStreetMap account is not connected yet.")
+        Some("Sign in with OpenStreetMap again to send this.")
     );
 
-    service.connect();
+    service.connect().await;
     let detail = walk().await;
     assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 1));
     assert_eq!(detail.tickets[0].problem, None);

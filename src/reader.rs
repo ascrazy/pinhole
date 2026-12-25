@@ -20,12 +20,13 @@ use crate::{
     vision::Vision,
 };
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Reader {
     pub store: Arc<Store>,
     pub vision: Vision,
     pub max_per_day: u32,
+    pub max_per_user: u32,
 }
 
 impl Work for Reader {
@@ -37,6 +38,17 @@ impl Work for Reader {
         let used = readings::count_since(tx, now() - millis(DAY)).await?
             + jobs::running(tx, JobKind::ReadPhotos).await?;
         Ok(used < self.max_per_day)
+    }
+
+    async fn resting(&self, tx: &mut Tx) -> sqlx::Result<Vec<String>> {
+        let mut resting = Vec::new();
+        for (user_id, running) in jobs::users_waiting(tx, JobKind::ReadPhotos).await? {
+            let read = readings::count_of_user(tx, &user_id, now() - millis(DAY)).await?;
+            if read + running >= self.max_per_user {
+                resting.push(user_id);
+            }
+        }
+        Ok(resting)
     }
 
     async fn work(&self, job: &Job) -> Result<(), Failure> {

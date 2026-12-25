@@ -7,49 +7,30 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SetLocation, Ticket,
-    WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, Places, Problem, PutWalk,
+    SetLocation, SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{
     Agent, Body, SendBody,
-    http::{HeaderValue, Request, Response, header::AUTHORIZATION},
+    http::{HeaderValue, Request, Response},
     middleware::MiddlewareNext,
 };
 
-use crate::{access::Lock, map::TileId};
-
-/// Where the backend is, and what it takes to get in.
-#[derive(Clone)]
-pub struct Backend {
-    /// For example `http://100.64.0.1:8700`.
-    pub address: String,
-    /// Needed by a backend that the internet can reach.
-    pub token: Option<String>,
-}
+use crate::map::TileId;
 
 /// Such as `0.1.50`, for the server. Unknown in builds for development.
 const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
 
-impl Backend {
-    /// The address that was set when the app was built. The token is not in the app.
-    pub fn built_in() -> Self {
-        let address = option_env!("OSM_COMPANION_SERVER").unwrap_or("http://127.0.0.1:8700");
-        Self {
-            address: address.into(),
-            token: None,
-        }
-    }
+/// Set when the app is built, for example `http://100.64.0.1:8700`.
+pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
+    Some(address) => address,
+    None => "http://127.0.0.1:8700",
+};
 
-    /// Whether it is clear without asking the server that a token is missing.
-    pub fn lacks_token(&self) -> bool {
-        self.token.is_none() && self.address.starts_with("https://")
-    }
-
-    /// Where a newer app is.
-    pub fn download_page(&self) -> String {
-        format!("{}/app/", self.address.trim_end_matches('/'))
-    }
+/// Where a newer app is.
+pub fn download_page() -> String {
+    format!("{}/app/", ADDRESS.trim_end_matches('/'))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -60,31 +41,14 @@ pub enum Error {
     /// The server will never accept this photo.
     #[error("{0}")]
     BadPhoto(String),
-    #[error("the server does not accept the token")]
-    WrongToken,
     #[error("this version of the app is too old for the server")]
     TooOld,
+    /// The session is over.
+    #[error("signed out")]
+    SignedOut,
     /// Anything else the server refused.
     #[error("{0}")]
     Refused(String),
-}
-
-impl Error {
-    /// Whether it is not about this request, so that all others would fail as well.
-    pub fn is_general(&self) -> bool {
-        matches!(self, Self::Unavailable(_)) || self.lock().is_some()
-    }
-
-    /// What the mapper has to do before anything works again.
-    pub fn lock(&self) -> Option<Lock> {
-        match self {
-            Self::WrongToken => Some(Lock::Token(Some(
-                "The server does not accept this token.".into(),
-            ))),
-            Self::TooOld => Some(Lock::Update),
-            _ => None,
-        }
-    }
 }
 
 /// Something the mapper decided about a ticket. The revision is filled in when it is sent.
@@ -101,47 +65,99 @@ pub enum Act {
     Remove,
 }
 
+impl Error {
+    /// Whether it is not about this request, so that others would fail as well.
+    pub fn is_general(&self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::SignedOut | Self::TooOld)
+    }
+}
+
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct Server {
     agent: Agent,
+    /// Without the path of the API.
+    root: String,
     address: String,
 }
 
 impl Server {
-    pub fn new(backend: &Backend) -> Self {
-        Self::with_timeout(backend, Duration::from_secs(60))
+    /// With the token of a session, if there is one.
+    pub fn new(address: &str, session: Option<&str>) -> Self {
+        Self::with_timeout(address, session, Duration::from_secs(60))
     }
 
     /// Photos have several megabytes, and the network is slow in some streets.
-    pub fn for_uploads(backend: &Backend) -> Self {
-        Self::with_timeout(backend, Duration::from_secs(300))
+    pub fn for_uploads(address: &str, session: Option<&str>) -> Self {
+        Self::with_timeout(address, session, Duration::from_secs(300))
     }
 
-    fn with_timeout(backend: &Backend, timeout: Duration) -> Self {
-        let token = backend.token.as_ref();
-        let token = token.and_then(|token| HeaderValue::from_str(&format!("Bearer {token}")).ok());
-        let authorize = move |mut request: Request<SendBody>, next: MiddlewareNext| {
-            if let Some(token) = &token {
-                request.headers_mut().insert(AUTHORIZATION, token.clone());
-            }
-            if let Some(version) = VERSION {
-                let version = HeaderValue::from_static(version);
-                request.headers_mut().insert("x-app-version", version);
-            }
-            next.handle(request)
-        };
+    fn with_timeout(address: &str, session: Option<&str>, timeout: Duration) -> Self {
+        let bearer = session.and_then(|token| format!("Bearer {token}").parse().ok());
         let agent = Agent::config_builder()
+            .middleware(
+                move |mut request: Request<SendBody>, next: MiddlewareNext| {
+                    if let Some(bearer) = &bearer {
+                        let bearer: &HeaderValue = bearer;
+                        request
+                            .headers_mut()
+                            .insert("authorization", bearer.clone());
+                    }
+                    if let Some(version) = VERSION {
+                        let version = HeaderValue::from_static(version);
+                        request.headers_mut().insert("x-app-version", version);
+                    }
+                    next.handle(request)
+                },
+            )
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(timeout))
-            .middleware(authorize)
             .build()
             .into();
+        let root = address.trim_end_matches('/').to_owned();
         Self {
             agent,
-            address: format!("{}/api/v1", backend.address.trim_end_matches('/')),
+            address: format!("{root}/api/v1"),
+            root,
         }
+    }
+
+    /// The page on which signing in starts, for the browser.
+    pub fn sign_in_page(&self, challenge: &str) -> String {
+        format!("{}/auth/start?challenge={challenge}", self.root)
+    }
+
+    /// Exchanges the code from the browser for a session.
+    pub fn finish_sign_in(&self, code: &str, verifier: &str) -> Result<SignedIn> {
+        let body = serde_json::to_vec(&FinishSignIn {
+            code: code.to_owned(),
+            verifier: verifier.to_owned(),
+        });
+        let request = self
+            .agent
+            .post(format!("{}/auth/session", self.root))
+            .header("content-type", "application/json");
+        json(request.send(body.map_err(unreadable)?))
+    }
+
+    pub fn sign_out(&self) -> Result<()> {
+        bytes(
+            self.agent
+                .delete(format!("{}/session", self.address))
+                .call(),
+        )
+        .map(drop)
+    }
+
+    /// Deletes everything about whoever is signed in.
+    pub fn delete_account(&self) -> Result<()> {
+        bytes(
+            self.agent
+                .delete(format!("{}/account", self.address))
+                .call(),
+        )
+        .map(drop)
     }
 
     pub fn walks(&self) -> Result<Walks> {
@@ -312,7 +328,7 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         Err(_) => format!("the server answered {status}"),
     };
     Err(match status {
-        401 => Error::WrongToken,
+        401 => Error::SignedOut,
         426 => Error::TooOld,
         413 | 415 | 422 => Error::BadPhoto(detail),
         500.. => Error::Unavailable(detail),

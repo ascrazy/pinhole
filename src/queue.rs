@@ -27,6 +27,11 @@ pub trait Work: Send + Sync + 'static {
         async { Ok(true) }
     }
 
+    /// Users whose jobs have to wait, for example for their own daily limit.
+    fn resting(&self, _: &mut Tx) -> impl Future<Output = sqlx::Result<Vec<String>>> + Send {
+        async { Ok(Vec::new()) }
+    }
+
     /// Does one job and marks it as succeeded. Stopping in the middle must be safe.
     fn work(&self, job: &Job) -> impl Future<Output = Result<(), Failure>> + Send;
 }
@@ -116,8 +121,9 @@ impl<W: Work> Queue<W> {
             tracing::warn!(kind = W::KIND.as_str(), "a daily limit is reached");
             return Ok(Some(NAP * 10));
         }
-        let Some(job) = jobs::claim(&mut tx, W::KIND, time).await? else {
-            let due = jobs::next_due(&mut tx, W::KIND).await?;
+        let resting = self.work.resting(&mut tx).await?;
+        let Some(job) = jobs::claim(&mut tx, W::KIND, &resting, time).await? else {
+            let due = jobs::next_due(&mut tx, W::KIND, &resting).await?;
             let wait = due.map_or(NAP, |due| {
                 Duration::from_millis(u64::try_from(due - time).unwrap_or(0))
             });

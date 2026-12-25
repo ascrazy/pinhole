@@ -93,7 +93,7 @@ impl Service {
 
         let (dir, store) = common::store().await;
         let store = Arc::new(store);
-        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default(), None).unwrap());
+        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()).unwrap());
         let wake = Arc::clone(&context.wake);
         let gateway = Gateway::new(&url, "gw", "secret").unwrap();
         let queue = Queue {
@@ -119,7 +119,9 @@ impl Service {
 
     /// Adds photo `n`, taken a bit further north each time, that has already been read.
     async fn add(&self, n: usize, sign: &Value) -> String {
-        app::put_walk(&self.store, WALK, None, 1).await.unwrap();
+        app::put_walk(&self.store, common::ME, WALK, None, 1)
+            .await
+            .unwrap();
         let photo = common::photo(n, Some((PLACE.0 + n as f64 * 0.001, PLACE.1)));
         let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
         let facts = vision::facts(&sign.to_string()).unwrap();
@@ -142,7 +144,7 @@ impl Service {
                 .unwrap();
         }
         // As the reader does when it is done.
-        let job = jobs::claim(&mut tx, jobs::JobKind::ReadPhotos, 1)
+        let job = jobs::claim(&mut tx, jobs::JobKind::ReadPhotos, &[], 1)
             .await
             .unwrap()
             .unwrap();
@@ -171,6 +173,7 @@ impl Service {
             .method(method)
             .uri(format!("/api/v1{path}"))
             .header("host", "localhost")
+            .header("authorization", common::BEARER)
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();

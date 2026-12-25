@@ -50,11 +50,15 @@ fn approved((approval_id, ticket_id, walk_id, payload): Row) -> sqlx::Result<App
     })
 }
 
-/// Every ticket that is done but not sent, oldest first.
-pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT t.id
+/// Every ticket that is done but not sent, with its owner, oldest first. Those whose owner has to
+/// sign in again are left out, and those of people who are not invited any more.
+pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT w.user_id, t.id
          FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         JOIN walks w ON w.id = t.walk_id
+         JOIN users u ON u.id = w.user_id AND u.osm_token IS NOT NULL
+         JOIN invites i ON i.osm_id = u.osm_id
          WHERE t.state = 'ready' ORDER BY a.approved_at, a.id",
     )
     .fetch_all(db)

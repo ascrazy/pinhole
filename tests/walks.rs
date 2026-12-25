@@ -58,6 +58,7 @@ fn request(method: &str, path: &str, body: impl Into<Body>) -> Request<Body> {
         .method(method)
         .uri(path)
         .header("host", "localhost:8700")
+        .header("authorization", common::BEARER)
         .header("content-type", "application/json")
         .body(body.into())
         .unwrap();
@@ -88,7 +89,7 @@ impl Api {
             allowed_origins: vec!["https://app.example".into()],
             ..Config::default()
         };
-        let context = Arc::new(Context::new(Arc::new(store), &config, None).unwrap());
+        let context = Arc::new(Context::new(Arc::new(store), &config).unwrap());
         Self {
             _dir: dir,
             router: api::router(context.clone()),
@@ -451,9 +452,7 @@ async fn the_newest_app_is_offered() {
         app_dir: Some(folder.path().to_owned()),
         ..Config::default()
     };
-    let router = api::router(Arc::new(
-        Context::new(Arc::new(store), &config, None).unwrap(),
-    ));
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &config).unwrap()));
     let get = async |path: &str, range: Option<&str>| {
         let mut request = request("GET", path, "");
         if let Some(range) = range {
@@ -487,12 +486,9 @@ async fn the_newest_app_is_offered() {
     assert_eq!(parts.status, 404);
 }
 
-const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-
 #[tokio::test]
-async fn a_public_service_wants_its_token_for_everything() {
+async fn a_public_service_wants_a_session_for_all_but_the_app() {
     let (dir, store) = common::store().await;
-    let store = Arc::new(store);
     let config = Config {
         public: true,
         app_dir: Some(dir.path().to_owned()),
@@ -500,16 +496,15 @@ async fn a_public_service_wants_its_token_for_everything() {
         allowed_clients: vec!["100.64.0.2".parse().unwrap()],
         ..Config::default()
     };
-    // Better no service than one that is open to everyone.
-    for token in [None, Some(""), Some("too short")] {
-        assert!(Context::new(store.clone(), &config, token).is_err());
-    }
-    let router = api::router(Arc::new(Context::new(store, &config, Some(TOKEN)).unwrap()));
-    let status = async |path: &str, authorization: Option<String>| {
+    let context = Arc::new(Context::new(Arc::new(store), &config).unwrap());
+    let router = api::router(Arc::clone(&context));
+    let status = async |path: &str, bearer: Option<&str>| {
         let mut request = request("GET", path, "");
+        from(&mut request, "203.0.113.5");
         let headers = request.headers_mut();
         headers.insert("host", "pinhole.example".parse().unwrap());
-        if let Some(value) = authorization {
+        headers.remove("authorization");
+        if let Some(value) = bearer {
             headers.insert("authorization", value.parse().unwrap());
         }
         router.clone().oneshot(request).await.unwrap().status()
@@ -522,28 +517,13 @@ async fn a_public_service_wants_its_token_for_everything() {
     ] {
         assert_eq!(status(path, None).await, 200, "{path} is for everyone");
     }
-    for path in [
-        "/api/v1/walks",
-        "/healthz",
-        "/nothing",
-        "/apps",
-        "//app/../healthz",
-    ] {
-        for wrong in [
-            None,
-            Some(TOKEN.to_owned()),
-            Some("Bearer ".to_owned()),
-            Some(format!("Basic {TOKEN}")),
-            Some(format!("Bearer {TOKEN}0")),
-            Some(format!("Bearer {}", TOKEN.to_uppercase())),
-        ] {
-            let text = format!("{path} {wrong:?}");
-            assert_eq!(status(path, wrong).await, 401, "{text}");
+    for path in ["/api/v1/walks", "/api/v1/account", "/healthz"] {
+        for wrong in [None, Some("my-session"), Some("Bearer "), Some("Bearer x")] {
+            assert_eq!(status(path, wrong).await, 401, "{path} {wrong:?}");
         }
+        assert_eq!(status(path, Some(common::BEARER)).await, 200, "{path}");
     }
-    let right = Some(format!("Bearer {TOKEN}"));
-    assert_eq!(status("/api/v1/walks", right.clone()).await, 200);
-    assert_eq!(status("/nothing", right).await, 404);
+    assert_eq!(status("/nothing", None).await, 404);
 }
 
 #[tokio::test]
@@ -551,7 +531,10 @@ async fn an_unused_service_stops_only_after_its_work() {
     const AFTER: Duration = Duration::from_millis(40);
     let api = Api::new().await;
     let stops = async |reads: bool| {
-        let works = Works { reads, site: None };
+        let works = Works {
+            reads,
+            sends: false,
+        };
         let unused = activity::unused(&api.context.activity, &api.context.store, &works, AFTER);
         tokio::time::timeout(AFTER * 10, unused).await.is_ok()
     };
@@ -626,7 +609,7 @@ async fn a_service_that_moved_only_offers_the_app() {
         app_dir: Some(dir.path().to_owned()),
         ..Config::default()
     };
-    let context = Context::new(Arc::new(store), &config, None).unwrap();
+    let context = Context::new(Arc::new(store), &config).unwrap();
     let router = api::router(Arc::new(context));
     for (method, path, expected) in [
         ("GET", "/app/", 200),

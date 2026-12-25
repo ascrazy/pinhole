@@ -42,7 +42,11 @@ const NONE: &str = "NULL, NULL, NULL, NULL, NULL, NULL";
 /// Two tickets, the first with a photo, a reading, a fact, a snapshot and an edit.
 async fn seeded(store: &Store) -> Tx {
     let mut tx = store.write().await.unwrap();
-    accepts(&mut tx, "INSERT INTO walks VALUES ('w', NULL, 1)").await;
+    accepts(
+        &mut tx,
+        "INSERT INTO walks (id, created_at) VALUES ('w', 1)",
+    )
+    .await;
     accepts(&mut tx, &ticket("t1", "needs_review", HERE, SAME)).await;
     accepts(&mut tx, &ticket("t2", "working", HERE, NONE)).await;
     for sql in [
@@ -98,7 +102,11 @@ async fn settings_from_the_plan_are_active() {
 async fn a_ticket_must_match_its_place_answer() {
     let (_dir, store) = common::store().await;
     let mut tx = store.write().await.unwrap();
-    accepts(&mut tx, "INSERT INTO walks VALUES ('w', NULL, 1)").await;
+    accepts(
+        &mut tx,
+        "INSERT INTO walks (id, created_at) VALUES ('w', 1)",
+    )
+    .await;
     accepts(&mut tx, &ticket("a", "needs_choice", NOWHERE, NONE)).await;
     accepts(&mut tx, &ticket("b", "needs_review", HERE, NEW)).await;
     for (state, location, place) in [

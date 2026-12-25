@@ -6,5 +6,8 @@ public = true
 app_dir = "/app"
 stop_when_unused_for_minutes = 5
 keep_originals = false
-# Nothing is sent before the data folder has the token of an account.
 osm_url = "https://www.openstreetmap.org"
+# An OAuth 2 application registered there, with <public_url>/auth/callback as a redirect URI. This is
+# no secret.
+osm_client_id = "ugHFBvqABJYSV-Sj7eFpGZ4OUaJMGgLNPTq3VojmScE"
+# deploy.sh adds public_url, with the app's name.

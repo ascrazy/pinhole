@@ -146,17 +146,20 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
         .await
 }
 
-/// The most recently updated ticket that uses a photo.
+/// Someone's most recently updated ticket that uses a photo.
 pub async fn latest_with_photo(
     db: &mut SqliteConnection,
+    user_id: &str,
     photo_id: &str,
 ) -> sqlx::Result<Option<Ticket>> {
     let sql = format!(
         "SELECT {COLUMNS} FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
-         WHERE tp.photo_id = ?1 ORDER BY t.updated_at DESC, t.id DESC LIMIT 1"
+         JOIN walks w ON w.id = t.walk_id
+         WHERE tp.photo_id = ?1 AND w.user_id = ?2 ORDER BY t.updated_at DESC, t.id DESC LIMIT 1"
     );
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(photo_id)
+        .bind(user_id)
         .fetch_optional(db)
         .await
 }

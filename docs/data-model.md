@@ -26,6 +26,20 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 
 Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
 
+## Accounts
+
+`users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
+
+A picture is stored and read once, even if two users add it. Each of them has a ticket with it, and it is deleted with the last one.
+
+| Table | Contents |
+| --- | --- |
+| `invites` | Who may come in: by name at first, and by number from the first sign-in on |
+| `sessions` | One per phone, as a hash. Over after 180 days without use, or at once when the invitation is taken back |
+| `logins`, `login_codes` | People who are signing in right now |
+
+The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted. If OpenStreetMap refuses it, it is deleted, and that user's places wait until they sign in again.
+
 ## Ticket states
 
 | State | Shown as | Next |
@@ -206,7 +220,7 @@ The backend sends every `ready` ticket by itself, one after the other, each in a
 - If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused if the walk has added it before.
 - OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then downloaded to see whether it has contents. The ticket is not sent again until that is known.
 - If someone changes an object between reading and uploading, it is read again, up to three times.
-- If the service or the account does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses one place, its ticket goes back to `needs_review`, and the others still go out.
+- If the service does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses the account, that user's places wait until they sign in again. If it refuses one place, its ticket goes back to `needs_review`, and the others still go out.
 - A ticket that is `ready` or `sent` can be neither reopened nor deleted, so nothing changes while it is on its way.
 
 ## Open questions

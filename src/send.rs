@@ -15,6 +15,7 @@ use serde_json::json;
 use tokio::{sync::Notify, time::sleep};
 
 use crate::{
+    accounts::Accounts,
     app::{new_id, now},
     osm::{Object, Osm, Uploaded, change_document},
     remote::{RemoteError, Retry},
@@ -30,8 +31,6 @@ use crate::{
 const ATTEMPTS: usize = 3;
 /// OpenStreetMap accepts no longer comment.
 const LONGEST: usize = 255;
-/// How often to look whether an account is connected now.
-pub const LOOK: Duration = Duration::from_secs(5);
 /// How long to wait after the first failure.
 pub const PAUSE: Duration = Duration::from_secs(15);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10 * 60);
@@ -96,13 +95,13 @@ pub enum Outcome {
     Nothing,
 }
 
-/// Sends whatever is done, one place after the other.
+/// Sends whatever is done, one place after the other, each in the name of its owner.
 pub struct Courier {
     pub store: Arc<Store>,
+    pub accounts: Arc<Accounts>,
     pub site: String,
-    /// Signalled when the mapper is done with a place.
+    /// Signalled when a mapper is done with a place, or signed in again.
     pub wake: Arc<Notify>,
-    pub look: Duration,
     pub pause: Duration,
 }
 
@@ -111,19 +110,7 @@ impl Courier {
     pub async fn run(self) {
         let mut pause = self.pause;
         loop {
-            // The account can be connected at any time, by another process.
-            let osm = match Osm::open(Some(&self.site), self.store.dir()) {
-                Ok(Some(osm)) => osm,
-                Ok(None) => {
-                    sleep(self.look).await;
-                    continue;
-                }
-                Err(error) => {
-                    tracing::error!(%error, "cannot send anything");
-                    return;
-                }
-            };
-            let wait = match self.send_all(&osm).await {
+            let wait = match self.send_all().await {
                 Ok(()) => {
                     pause = self.pause;
                     LONGEST_PAUSE
@@ -141,15 +128,36 @@ impl Courier {
         }
     }
 
-    /// Stops at the first problem that the other places would have as well.
-    async fn send_all(&self, osm: &Osm) -> Result<(), SendError> {
+    /// Goes on with the next user if one has trouble, and returns the last trouble.
+    async fn send_all(&self) -> Result<(), SendError> {
         let waiting = {
             let mut tx = self.store.read().await?;
             sending::waiting(&mut tx).await?
         };
-        let mut left = VecDeque::from(waiting);
+        let mut users: Vec<(String, VecDeque<String>)> = Vec::new();
+        for (user_id, ticket_id) in waiting {
+            match users.iter_mut().find(|(known, _)| *known == user_id) {
+                Some((_, tickets)) => tickets.push_back(ticket_id),
+                None => users.push((user_id, VecDeque::from([ticket_id]))),
+            }
+        }
+        let mut result = Ok(());
+        for (user_id, tickets) in users {
+            if let Err(error) = self.send_of(&user_id, tickets).await {
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    /// Stops at the first problem that the user's other places would have as well.
+    async fn send_of(&self, user_id: &str, mut left: VecDeque<String>) -> Result<(), SendError> {
+        let Some((token, sealed)) = self.accounts.token(user_id).await? else {
+            return Ok(());
+        };
+        let osm = Osm::new(&self.site, &token).map_err(RemoteError::unavailable)?;
         while let Some(ticket_id) = left.pop_front() {
-            let Err(error) = send(&self.store, osm, &ticket_id).await else {
+            let Err(error) = send(&self.store, &osm, &ticket_id).await else {
                 continue;
             };
             tracing::warn!(
@@ -174,6 +182,11 @@ impl Courier {
                 tickets::set_send_problem(&mut tx, ticket_id, Some(code)).await?;
             }
             tx.commit().await?;
+            if error.code() == "not_allowed" {
+                // Only the mapper can change that, by signing in again.
+                self.accounts.refused(user_id, &sealed).await?;
+                return Ok(());
+            }
             return Err(error);
         }
         Ok(())
