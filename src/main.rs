@@ -1,8 +1,9 @@
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{env, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use osm_companion::{
+    activity::{self, Works},
     api, app,
     config::Config,
     finder::Finder,
@@ -113,9 +114,16 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     if refreshed > 0 {
         tracing::info!(refreshed, "suggestions of older rules were made again");
     }
-    let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
-    let mut work = start_work(&store, &context, config).await?;
-    if config.allowed_clients.is_empty() {
+    let token = env::var(api::TOKEN).ok();
+    let context = api::Context::new(Arc::clone(&store), config, token.as_deref())?;
+    let context = Arc::new(context);
+    let gateway = Gateway::from_env()?;
+    let works = Works {
+        reads: gateway.is_some(),
+        site: config.osm_url.clone(),
+    };
+    let mut work = start_work(&store, &context, config, gateway).await?;
+    if !config.public && config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");
     }
     let (stop, stopped) = watch::channel(false);
@@ -137,8 +145,19 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
                 .into_future(),
         );
     }
-    stop_signal().await;
-    tracing::info!("stopping");
+    let unused = async {
+        match config.stop_when_unused_for_minutes {
+            Some(minutes) => {
+                let after = Duration::from_secs(60 * u64::from(minutes));
+                activity::unused(&context.activity, &store, &works, after).await;
+            }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = stop_signal() => tracing::info!("stopping"),
+        () = unused => tracing::info!("stopping until the next request"),
+    }
     stop.send_replace(true);
     if tokio::time::timeout(SHUTDOWN, async {
         while servers.join_next().await.is_some() {}
@@ -162,6 +181,7 @@ async fn start_work(
     store: &Arc<Store>,
     context: &api::Context,
     config: &Config,
+    gateway: Option<Gateway>,
 ) -> anyhow::Result<JoinSet<()>> {
     let mut tx = store.write().await?;
     let interrupted = jobs::recover(&mut tx, app::now()).await?;
@@ -180,7 +200,7 @@ async fn start_work(
         };
         tasks.spawn(courier.run());
     }
-    match Gateway::from_env()? {
+    match gateway {
         Some(gateway) => {
             let reader = Reader {
                 store: Arc::clone(store),

@@ -1,0 +1,5 @@
+# The service's settings on Fly.io. Secrets are in the environment: see README.md.
+data_dir = "/data/pinhole"
+bind = ["0.0.0.0:8700"]
+public = true
+stop_when_unused_for_minutes = 5

@@ -13,6 +13,7 @@ use std::{
     time::Instant,
 };
 
+use anyhow::ensure;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, Request, State},
@@ -23,9 +24,11 @@ use axum::{
 };
 use osm_companion_api::ObjectId;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::{
+    activity::Activity,
     config::Config,
     osm::{self, Osm},
     store::{
@@ -45,17 +48,55 @@ pub struct Context {
     tiles: Tiles,
     /// Held while a photo is decoded.
     images: Semaphore,
-    allowed_clients: Vec<IpAddr>,
-    allowed_hosts: Vec<String>,
+    /// The requests that were let in.
+    pub activity: Activity,
+    access: Access,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
     osm_url: Option<String>,
 }
 
-impl Context {
-    pub fn new(store: Arc<Store>, config: &Config) -> anyhow::Result<Self> {
+/// Who may use the service.
+enum Access {
+    /// Only listed devices, which Tailscale addresses make reliable, and under known names.
+    Devices {
+        clients: Vec<IpAddr>,
+        hosts: Vec<String>,
+    },
+    /// Whoever knows the token with this SHA-256.
+    Token([u8; 32]),
+}
+
+/// Shorter tokens could be guessed.
+const SHORTEST_TOKEN: usize = 32;
+
+impl Access {
+    fn new(config: &Config, token: Option<&str>) -> anyhow::Result<Self> {
+        if config.public {
+            let token = token.unwrap_or_default();
+            ensure!(
+                token.len() >= SHORTEST_TOKEN,
+                "a public service needs {TOKEN} with at least {SHORTEST_TOKEN} characters"
+            );
+            return Ok(Self::Token(Sha256::digest(token).into()));
+        }
         let local = ["localhost", "127.0.0.1", "[::1]"].map(str::to_owned);
-        let lower = |names: &[String]| names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>();
+        Ok(Self::Devices {
+            clients: config.allowed_clients.clone(),
+            hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
+        })
+    }
+}
+
+/// The environment variable with the token of a public service.
+pub const TOKEN: &str = "OSM_COMPANION_TOKEN";
+
+fn lower(names: &[String]) -> Vec<String> {
+    names.iter().map(|name| name.to_lowercase()).collect()
+}
+
+impl Context {
+    pub fn new(store: Arc<Store>, config: &Config, token: Option<&str>) -> anyhow::Result<Self> {
         let tiles = Tiles::new(&config.tiles_url, store.dir().join("tiles"))?;
         Ok(Self {
             store,
@@ -63,8 +104,8 @@ impl Context {
             wake: Arc::default(),
             send: Arc::default(),
             images: Semaphore::new(1),
-            allowed_clients: config.allowed_clients.clone(),
-            allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
+            activity: Activity::default(),
+            access: Access::new(config, token)?,
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             osm_url: config.osm_url.clone(),
@@ -109,52 +150,79 @@ pub fn router(context: Shared) -> Router {
         .with_state(context)
 }
 
-/// There is no login. Only listed devices may connect, which Tailscale addresses make reliable.
-/// Web pages on those devices are the other risk: checking `Host` stops DNS rebinding, and
-/// checking `Origin` stops cross-site requests.
+/// Lets a request in, or answers it with a refusal.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
-    let known = |ip: IpAddr| ip.is_loopback() || context.allowed_clients.contains(&ip);
+    let access = match &context.access {
+        Access::Devices { clients, hosts } => from_known_device(&request, clients, hosts),
+        Access::Token(token) => has_token(request.headers(), token),
+    };
+    if let Err(problem) = access.and_then(|()| from_known_origin(&context, request.headers())) {
+        return problem.into_response();
+    }
+    // Others do not keep the service awake.
+    let _running = context.activity.request();
+    next.run(request).await
+}
+
+fn has_token(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), Problem> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "));
+    // Comparing the hashes takes a different time for each guess, but says nothing about the token.
+    if token.is_some_and(|token| <[u8; 32]>::from(Sha256::digest(token)) == *expected) {
+        return Ok(());
+    }
+    Err(Problem::new(
+        StatusCode::UNAUTHORIZED,
+        "token_needed",
+        "this service needs its token",
+    ))
+}
+
+/// Without a token, web pages on a listed device are the other risk: checking `Host` stops DNS
+/// rebinding, and checking `Origin` stops cross-site requests.
+fn from_known_device(
+    request: &Request,
+    clients: &[IpAddr],
+    hosts: &[String],
+) -> Result<(), Problem> {
+    let known = |ip: IpAddr| ip.is_loopback() || clients.contains(&ip);
     let client = request.extensions().get::<ConnectInfo<SocketAddr>>();
     if !client.is_some_and(|info| known(info.0.ip().to_canonical()))
         || !forwarded_for(request.headers()).is_none_or(|all| all.into_iter().all(known))
     {
-        return Problem::new(
+        return Err(Problem::new(
             StatusCode::FORBIDDEN,
             "client_not_allowed",
             "add this device's address to allowed_clients to use it",
-        )
-        .into_response();
+        ));
     }
-    let headers = request.headers();
-    let text = |name| {
-        headers
-            .get(name)
-            .map(|value: &header::HeaderValue| value.to_str().unwrap_or_default().to_lowercase())
-    };
-    let host = text(header::HOST).unwrap_or_default();
-    if !context
-        .allowed_hosts
-        .iter()
-        .any(|h| h == without_port(&host))
-    {
-        return Problem::new(
+    let host = text(request.headers(), header::HOST).unwrap_or_default();
+    if !hosts.iter().any(|h| h == without_port(&host)) {
+        return Err(Problem::new(
             StatusCode::FORBIDDEN,
             "host_not_allowed",
             "add this host name to allowed_hosts to use it",
-        )
-        .into_response();
+        ));
     }
-    if let Some(origin) = text(header::ORIGIN)
-        && !context.allowed_origins.contains(&origin)
-    {
-        return Problem::new(
+    Ok(())
+}
+
+fn from_known_origin(context: &Context, headers: &HeaderMap) -> Result<(), Problem> {
+    match text(headers, header::ORIGIN) {
+        Some(origin) if !context.allowed_origins.contains(&origin) => Err(Problem::new(
             StatusCode::FORBIDDEN,
             "origin_not_allowed",
             "web pages from this origin may not use the API",
-        )
-        .into_response();
+        )),
+        _ => Ok(()),
     }
-    next.run(request).await
+}
+
+/// A header in lower case. One that is not text counts as empty.
+fn text(headers: &HeaderMap, name: header::HeaderName) -> Option<String> {
+    let value = headers.get(name)?;
+    Some(value.to_str().unwrap_or_default().to_lowercase())
 }
 
 /// The devices for which a proxy on this machine, such as `tailscale serve`, made the request.

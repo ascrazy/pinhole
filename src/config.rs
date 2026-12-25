@@ -18,6 +18,12 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// The addresses to listen on.
     pub bind: Vec<SocketAddr>,
+    /// Whether the internet can reach the service. Then every request needs the token from the
+    /// environment, whichever device or name it comes with.
+    pub public: bool,
+    /// Stops the service after this many minutes without a request, once no work is left. For
+    /// hosts that start it again for the next request.
+    pub stop_when_unused_for_minutes: Option<u32>,
     /// Addresses of the devices that may connect, besides this machine.
     pub allowed_clients: Vec<IpAddr>,
     /// Host names clients may use, besides localhost. Without port.
@@ -45,6 +51,8 @@ impl Default for Config {
         Self {
             data_dir: "data".into(),
             bind: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8700)],
+            public: false,
+            stop_when_unused_for_minutes: None,
             allowed_clients: Vec::new(),
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
@@ -88,6 +96,7 @@ mod tests {
         let defaults = Config::default();
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
+        assert_eq!(example.public, defaults.public);
         assert_eq!(example.vision_model, defaults.vision_model);
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);

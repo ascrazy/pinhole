@@ -822,7 +822,7 @@ async fn done_on_the_phone_sends_a_place() {
         osm_url: Some(service.site.clone()),
         ..Config::default()
     };
-    let context = Arc::new(Context::new(Arc::clone(&service.store), &config).unwrap());
+    let context = Arc::new(Context::new(Arc::clone(&service.store), &config, None).unwrap());
     let router = api::router(Arc::clone(&context));
     let call = async |method: &str, path: String, body: Value| {
         let mut request = Request::builder()

@@ -1,0 +1,106 @@
+//! Notices when nobody uses the service and no work is left, so that it can stop until the next
+//! request. A host such as Fly.io starts it again then, and costs almost nothing in between.
+
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use tokio::time::sleep;
+
+use crate::{
+    osm::Osm,
+    store::{Store, jobs, sending},
+};
+
+/// The requests of clients that may use the service.
+#[derive(Debug)]
+pub struct Activity(Mutex<Requests>);
+
+#[derive(Debug)]
+struct Requests {
+    running: usize,
+    last: Instant,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self(Mutex::new(Requests {
+            running: 0,
+            last: Instant::now(),
+        }))
+    }
+}
+
+impl Activity {
+    /// Counts a request until the result is dropped.
+    pub fn request(&self) -> Running<'_> {
+        self.lock().running += 1;
+        Running(self)
+    }
+
+    /// How long ago the last request ended, or zero while one runs.
+    fn quiet_for(&self) -> Duration {
+        let requests = self.lock();
+        if requests.running > 0 {
+            return Duration::ZERO;
+        }
+        requests.last.elapsed()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Requests> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub struct Running<'a>(&'a Activity);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut requests = self.0.lock();
+        requests.running -= 1;
+        requests.last = Instant::now();
+    }
+}
+
+/// The background work that this service can do. Work that it cannot do must not keep it awake.
+#[derive(Debug, Clone)]
+pub struct Works {
+    pub reads: bool,
+    /// Where places are sent, if an account is connected there.
+    pub site: Option<String>,
+}
+
+impl Works {
+    /// Whether something is left to do, also if it has to wait for another attempt.
+    async fn left(&self, store: &Store) -> sqlx::Result<bool> {
+        let mut tx = store.read().await?;
+        if self.reads {
+            let jobs = jobs::status(&mut tx).await?;
+            if jobs.queued + jobs.running > 0 {
+                return Ok(true);
+            }
+        }
+        // The account can be connected at any time, by another process.
+        Ok(Osm::is_connected(self.site.as_deref(), store.dir())
+            && !sending::waiting(&mut tx).await?.is_empty())
+    }
+}
+
+/// Returns once there was no request for that long and no work is left.
+pub async fn unused(activity: &Activity, store: &Store, works: &Works, after: Duration) {
+    loop {
+        let quiet = activity.quiet_for();
+        if quiet < after {
+            sleep(after - quiet).await;
+            continue;
+        }
+        match works.left(store).await {
+            // A request may have come in while the database was asked.
+            Ok(false) if activity.quiet_for() >= after => return,
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "cannot tell whether work is left"),
+        }
+        sleep(after.min(Duration::from_secs(15))).await;
+    }
+}
