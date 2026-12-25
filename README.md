@@ -9,7 +9,7 @@ Its first name was OSM Companion. The code, the folders, the service and the app
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
-| `deploy/` | Scripts that install the backend and publish the app |
+| `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
 Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away.
@@ -37,7 +37,7 @@ cd phone && cargo run                   # the app in a desktop window; it cannot
 cd phone && cargo test                  # includes the app against a real backend
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app, so a mistake that only shows there comes up when you release. Merging does not release anything; see [On Fly.io](#on-flyio).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app, so a mistake that only shows there comes up when it is deployed. **Every push to `main` goes to production**; see [Releases](#releases).
 
 ### Without signing in
 
@@ -114,17 +114,16 @@ Instead of the computer at home. The service then has a public address, so only 
 
 To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 
-Once per app, with a token that is only good for that app:
+Once per app:
 
 ```sh
 flyctl auth login
 flyctl apps create <app> --org personal
-flyctl tokens create deploy --app <app> --name release --expiry 8760h
 ```
 
-Put it in `~/.config/osm-companion/fly.env`, readable only by you (`chmod 600`), as `export FLY_API_TOKEN="FlyV1 ..."`. Don't put it in `mise.local.toml`: then every command in this folder would have it, and not only releases.
+Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put it in `~/.config/osm-companion/deploy.env`, as described under [releases](#releases). It is only good for that app. Don't put it in `mise.local.toml`: every command in this folder would then have it, and not only releases.
 
-`. ~/.config/osm-companion/fly.env; mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Run it again for every update, from an up-to-date `main`: the version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) can do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
 
@@ -133,6 +132,28 @@ The same image has the phone app, built from the same commit. Everyone can downl
 Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
 
 Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
+
+### Releases
+
+1. A push to `main` starts the checks. If they pass, GitHub publishes a release, such as `v0.1.60`.
+2. A computer that has the keys looks for a new release every minute, builds it and deploys it to Fly.io. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer.
+
+If several releases came in the meantime, for example while the computer was off, it only deploys the newest. If a migration is new, it copies the disk on Fly.io first. After three failed tries it shows a notification and waits for the next release. The repository's page on GitHub lists each try under *Deployments*.
+
+To set up such a computer, it needs what `deploy/fly/deploy.sh` needs, `gh` logged in, and access to the repository over SSH without a passphrase. Create a deploy token on the app's page on Fly.io, under *Tokens*. Put it in `~/.config/osm-companion/deploy.env`, readable only by you (`chmod 600`), and run `deploy/auto/install.sh`:
+
+```sh
+FLY_APP=<app>
+FLY_API_TOKEN="FlyV1 ..."
+```
+
+```sh
+journalctl --user -u pinhole-deploy -f                     # what it does
+rm ~/.local/state/pinhole-deploy/tries-*                   # try the same release again
+systemctl --user disable --now pinhole-deploy.timer        # stop deploying
+```
+
+To take a change back, revert it on `main`. An older release is never deployed again, because the database only moves forward. A migration that ran cannot be reverted, only followed by another one.
 
 ### Backup
 
