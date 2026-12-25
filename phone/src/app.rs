@@ -7,6 +7,7 @@ use std::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
+    time::Duration,
 };
 
 use osm_companion_api::{
@@ -21,6 +22,8 @@ use rune::{
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
+    batch::{self, Batch, Stage},
+    cells::{Cell, cells},
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
     review::{self, Draft, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check},
@@ -54,6 +57,11 @@ const MOMENT: f64 = 0.25;
 
 /// About the size of a phone's screen, in points.
 const SCREEN: (f32, f32) = (411.0, 880.0);
+
+/// The key of a small photo in the panel.
+pub fn preview_key(sha256: &str) -> String {
+    format!("preview-{sha256}")
+}
 
 /// The key of a step's tab.
 pub fn tab_key(ticket_id: &str, step: &str) -> String {
@@ -93,9 +101,14 @@ pub struct State {
     /// The last few photos on the photo screen, by hash.
     pub large: Vec<(String, Image)>,
     pub look: Look,
-    /// Walks shown by result. The others are in the order of their photos, so that nothing moves
-    /// while the app works on them.
-    pub sorted: HashSet<String>,
+    /// Photos on their way, by walk.
+    pub batches: HashMap<String, Batch>,
+    /// How much of the photo that is being uploaded has been sent, from 0 to 1.
+    pub progress: f32,
+    /// The preview that the panel has scrolled to.
+    watched: Option<String>,
+    /// Whether the walk's menu is open.
+    pub menu: bool,
     /// The order in which the mapper checks the photos.
     order: Vec<String>,
     /// How many decisions about a ticket are on their way to the server.
@@ -105,7 +118,7 @@ pub struct State {
     /// The step that the mapper opened again. Otherwise, the first open one is shown.
     step: Option<String>,
     /// The step on the screen, and since when.
-    shown: (String, f64),
+    shown: (String, Option<f64>),
     /// The keys of the changes that are being written, each with a line in `edits`.
     pub editing: Vec<String>,
     pub edits: [TextEdit; 3],
@@ -128,6 +141,8 @@ pub struct State {
     /// Photos picked a moment ago that the worker is still copying, by walk.
     pub picked: HashMap<String, usize>,
     pub offline: Option<String>,
+    /// Whether the reason is shown too.
+    pub offline_details: bool,
     pub notice: Option<String>,
 }
 
@@ -142,12 +157,15 @@ impl State {
             thumbnails: HashMap::new(),
             large: Vec::new(),
             look: Look::default(),
-            sorted: HashSet::new(),
+            batches: HashMap::new(),
+            progress: 0.0,
+            watched: None,
+            menu: false,
             order: Vec::new(),
             unsaved: HashMap::new(),
             draft: Draft::default(),
             step: None,
-            shown: (String::new(), 0.0),
+            shown: (String::new(), None),
             editing: Vec::new(),
             edits: Default::default(),
             filter: TextEdit::default(),
@@ -164,6 +182,7 @@ impl State {
             local: Vec::new(),
             picked: HashMap::new(),
             offline: None,
+            offline_details: false,
             notice: None,
         }
     }
@@ -177,25 +196,58 @@ impl State {
         // A second tap while the page slides in must not open it twice.
         if *self.pages.top() == Page::Walks {
             self.send(Command::Show(Some(walk_id.clone())));
-            self.sorted.remove(&walk_id);
-            self.sort_if_ready(&walk_id);
+            self.menu = false;
             NavigationStack::push(&mut self.pages, Page::Walk(walk_id), tx);
+            self.track(tx);
         }
     }
 
-    /// Whether the app is done with every photo of a walk.
-    pub fn is_ready(&self, walk_id: &str) -> bool {
-        let tickets = self.tickets(walk_id);
-        !tickets.is_empty()
-            && self.left_to_upload(walk_id) == 0
-            && tickets
-                .iter()
-                .all(|t| t.state != TicketState::Working || t.stuck)
+    /// Takes in news from the worker.
+    fn hear(&mut self, news: News, tx: &mut Tx) {
+        self.apply(news);
+        self.track(tx);
+        self.follow(tx);
+        if matches!(self.pages.top(), Page::Walk(_)) {
+            // Rows move to their new places instead of jumping there.
+            tx.animated();
+        }
     }
 
-    fn sort_if_ready(&mut self, walk_id: &str) {
-        if self.is_ready(walk_id) {
-            self.sorted.insert(walk_id.to_owned());
+    /// Every photo of a walk and how far it has come.
+    pub fn stages(&self, walk_id: &str) -> Vec<(Cell, Stage)> {
+        let cells = cells(self.photos(walk_id), self.local(walk_id));
+        batch::stages(cells, self.tickets(walk_id))
+    }
+
+    /// Follows the photos of the open walk on their way.
+    fn track(&mut self, tx: &mut Tx) {
+        let open = self.pages.entries().iter().find_map(|page| match page {
+            Page::Walk(id) => Some(id.clone()),
+            _ => None,
+        });
+        let Some(id) = open else { return };
+        let stages = self.stages(&id);
+        let copying = self.picked.get(&id).copied().unwrap_or(0);
+        let batch = self.batches.entry(id).or_default();
+        batch.update(&stages, copying);
+        // The panel follows the first photo that is not finished.
+        let next = stages.iter().find(|(_, stage)| stage.is_pending());
+        let next = next.map(|(cell, _)| cell.sha256.clone());
+        if next.is_some() && next != self.watched {
+            tx.scroll_into_view(preview_key(next.as_deref().unwrap_or_default()));
+        }
+        self.watched = next;
+    }
+
+    /// Opens a photo from the panel, if the server has it.
+    pub fn open_preview(&mut self, sha256: &str, tx: &mut Tx) {
+        let Page::Walk(walk_id) = self.pages.top() else {
+            return;
+        };
+        let has = |ticket: &&Ticket| ticket.photos.iter().any(|photo| photo.sha256 == sha256);
+        let ticket = self.tickets(walk_id).iter().find(has);
+        if let Some(id) = ticket.map(|ticket| ticket.id.clone()) {
+            self.open_photo(id, tx);
         }
     }
 
@@ -285,14 +337,15 @@ impl State {
             if step.is_some() {
                 tx.scroll_into_view(tab.clone());
             }
-            self.shown = (tab, tx.clock());
+            self.shown = (tab, None);
         }
     }
 
     /// False for a moment after a step appeared, so that tapping twice cannot accept something
     /// that nobody has seen.
     fn has_been_seen(&self, tx: &Tx) -> bool {
-        tx.clock() - self.shown.1 >= MOMENT
+        let since = self.shown.1;
+        since.is_some_and(|since| tx.clock() - since >= MOMENT)
     }
 
     pub fn open_step(&mut self, ticket_id: &str, step: &str, tx: &mut Tx) {
@@ -315,27 +368,36 @@ impl State {
 
     /// Opens the photo that is to be checked next, or goes back to the walk after the last one.
     pub fn next_photo(&mut self, tx: &mut Tx) {
-        let (walk_id, current) = match self.pages.top().clone() {
-            Page::Photo { walk_id, ticket_id } => (walk_id, Some(ticket_id)),
-            Page::Walk(walk_id) => {
-                self.order = review::order(self.tickets(&walk_id));
-                (walk_id, None)
-            }
-            _ => return,
+        let Page::Photo { walk_id, ticket_id } = self.pages.top().clone() else {
+            return;
         };
-        let next = review::next(self.tickets(&walk_id), &self.order, current.as_deref());
+        let next = review::next(self.tickets(&walk_id), &self.order, Some(&ticket_id));
         match next.map(|ticket| ticket.id.clone()) {
             Some(ticket_id) => self.show_photo(walk_id, ticket_id, tx),
-            None if current.is_some() => self.back(tx),
-            None => {}
+            None => self.back(tx),
         }
     }
 
-    /// Ends the slide between pages. True if something changed.
-    fn poll(&mut self, now: f64) -> bool {
+    /// Ends what lasts for some time only. True if something changed.
+    ///
+    /// Only this knows the time. News from the worker comes with the clock of the last frame,
+    /// which may be long ago.
+    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let changed = self.pages.poll(now);
         self.tidy_pages();
-        changed
+        self.shown.1.get_or_insert(now);
+        let before = self.batches.len();
+        self.batches.retain(|_, batch| {
+            if !batch.is_done {
+                return true;
+            }
+            let left = *batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
+            if left > 0.0 {
+                tx.wake_after(Duration::from_secs_f64(left));
+            }
+            left > 0.0
+        });
+        changed || self.batches.len() < before
     }
 
     /// Once the next photo has slid over the last one, the way back leads to the walk again.
@@ -936,6 +998,7 @@ impl State {
                     self.tiles.insert(tile, images.load(bytes));
                 }
             }
+            News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::Notice(text) => self.notice = Some(text),
         }
@@ -951,10 +1014,7 @@ impl State {
                 *ticket = known.clone();
             }
         }
-        let first = self.details.insert(id.clone(), detail).is_none();
-        if first && matches!(self.pages.top(), Page::Walk(top) if *top == id) {
-            self.sort_if_ready(&id);
-        }
+        self.details.insert(id, detail);
     }
 
     pub fn local<'a>(&'a self, walk_id: &str) -> impl Iterator<Item = &'a LocalPhoto> + use<'a> {
@@ -981,13 +1041,13 @@ pub fn pick(tx: &mut Tx, walk_id: Option<String>) {
             Ok(Some(photos)) => {
                 let walk_id = walk_id.unwrap_or_else(new_id);
                 s.notice = None;
-                s.sorted.remove(&walk_id);
                 *s.picked.entry(walk_id.clone()).or_default() += photos.len();
                 s.send(Command::Add {
                     walk_id: walk_id.clone(),
                     photos,
                 });
                 s.open_walk(walk_id, tx);
+                s.track(tx);
             }
             Ok(None) => {}
             Err(error) => s.notice = Some(format!("The photo picker failed: {error}")),
@@ -1073,16 +1133,13 @@ pub fn start() {
         if let Some((commands, handle)) = s.start.take() {
             let (files, cache) = folders();
             let tell = Arc::new(move |news| {
-                handle.update(move |s, tx| {
-                    s.apply(news);
-                    s.follow(tx);
-                });
+                handle.update(move |s, tx| s.hear(news, tx));
             });
             let worker = Worker::new(server::ADDRESS, files, cache, tell);
             std::thread::spawn(move || worker.run(&commands));
         }
     });
-    spec.poll = Some(|s: &mut State, _, tx: &mut Tx| s.poll(tx.clock()));
+    spec.poll = Some(|s: &mut State, _, tx: &mut Tx| s.poll(tx.clock(), tx));
     let app = App::new(spec);
     let handle = app.handle();
     app.init(move || State::new(handle))
@@ -1179,7 +1236,7 @@ mod tests {
     }
 
     fn tell(rt: &mut Runtime<State>, news: News) {
-        rt.update(|s, _| s.apply(news));
+        rt.update(|s, tx| s.hear(news, tx));
         rt.frame(1.0 / 60.0);
     }
 
@@ -1192,7 +1249,9 @@ mod tests {
 
     fn settle(rt: &mut Runtime<State>) {
         rt.update(|s, tx| {
-            s.poll(tx.clock() + 10.0);
+            let now = tx.clock();
+            s.poll(now, tx);
+            s.poll(now + 10.0, tx);
         });
         rt.settle_all();
         // People look before they tap.
@@ -1220,84 +1279,97 @@ mod tests {
         assert!(rt.find("walk-a").is_some() && rt.find("walk-b").is_some());
         settle(&mut rt);
         tap(&mut rt, "walk-a");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("menu").is_some(), "before anything else is known");
         tell(&mut rt, News::Remembered(detail("a", 4)));
-        let start = left_edge(&rt, "add-more");
+        let start = left_edge(&rt, "menu");
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        let middle = left_edge(&rt, "add-more");
+        let middle = left_edge(&rt, "menu");
         settle(&mut rt);
-        let end = left_edge(&rt, "add-more");
+        let end = left_edge(&rt, "menu");
         assert!(start > middle && middle > end, "{start} → {middle} → {end}");
-        assert!((end - 16.0).abs() < 0.5);
         assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
-        assert!(rt.find("photo-a3").is_some());
+        assert!(rt.find("preview-a3").is_some());
 
         tap(&mut rt, "walk-back");
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(
-            left_edge(&rt, "add-more") > 16.0,
-            "it leaves the way it came"
-        );
+        assert!(left_edge(&rt, "menu") > end, "it leaves the way it came");
         settle(&mut rt);
-        assert!(rt.find("add-more").is_none() && rt.find("walk-a").is_some());
+        assert!(rt.find("menu").is_none() && rt.find("walk-a").is_some());
     }
 
     #[test]
-    fn photos_do_not_move_while_they_are_uploaded() {
+    fn a_panel_follows_photos_until_they_are_in_the_list() {
         let mut rt = runtime();
         rt.update(|s, tx| {
-            s.picked.insert("w".into(), 5);
+            s.picked.insert("w".into(), 3);
             s.open_walk("w".into(), tx);
         });
         settle(&mut rt);
+        assert!(rt.find("uploads").is_some() && rt.find("copying-2").is_some());
         let place = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
-        let empty: Vec<_> = (0..5).map(|n| place(&rt, &format!("picked-{n}"))).collect();
-        let places = |rt: &Runtime<State>| -> Vec<_> {
-            (0..5).map(|n| place(rt, &format!("photo-w{n}"))).collect()
+        let empty: Vec<_> = (0..3)
+            .map(|n| place(&rt, &format!("copying-{n}")))
+            .collect();
+        let previews = |rt: &Runtime<State>| -> Vec<_> {
+            (0..3)
+                .map(|n| place(rt, &format!("preview-w{n}")))
+                .collect()
         };
-        let mut photos: Vec<_> = (0..5).map(|n| local("w", n, Status::Waiting)).collect();
-        tell(
-            &mut rt,
-            News::Local {
-                photos: photos.clone(),
-                added_to: Some("w".into()),
-            },
-        );
+        let mut photos: Vec<_> = (0..3).map(|n| local("w", n, Status::Waiting)).collect();
+        let on_phone = |photos: &[LocalPhoto], added: bool| News::Local {
+            photos: photos.to_vec(),
+            added_to: added.then(|| "w".into()),
+        };
+        tell(&mut rt, on_phone(&photos, true));
         settle(&mut rt);
-        assert_eq!(places(&rt), empty, "photos take the places held for them");
-        assert!(rt.find("overlay-w4").is_some());
-        for n in 0..5 {
-            photos[n].status = Status::Sending;
-            tell(
-                &mut rt,
-                News::Local {
-                    photos: photos.clone(),
-                    added_to: None,
-                },
-            );
-            assert_eq!(places(&rt), empty);
-            photos[n].status = Status::Uploaded;
-            tell(
-                &mut rt,
-                News::Local {
-                    photos: photos.clone(),
-                    added_to: None,
-                },
-            );
-            assert_eq!(places(&rt), empty);
+        assert_eq!(previews(&rt), empty, "photos take the places held for them");
+        photos[0].status = Status::Sending;
+        tell(&mut rt, on_phone(&photos, false));
+        tell(&mut rt, News::Progress(0.5));
+        assert!(rt.find("ticket-t0").is_none());
+
+        // The first one has a result while the others are on their way.
+        let mut some = read(detail("w", 1));
+        some.walk.id = "w".into();
+        let news = |detail: WalkDetail, local: &[LocalPhoto]| News::Server {
+            walks: vec![detail.walk.clone()],
+            details: vec![detail],
+            local: local.to_vec(),
+        };
+        tell(&mut rt, news(some, &photos[1..]));
+        settle(&mut rt);
+        assert!(rt.find("ticket-t0").is_some(), "it is in the list");
+        assert_eq!(previews(&rt), empty, "and still in the panel");
+        assert!(rt.find("uploads-done").is_none());
+
+        // The good news goes away by itself.
+        tell(&mut rt, news(read(detail("w", 3)), &[]));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
         }
-        let news = News::Server {
-            walks: vec![walk("w", 5)],
-            details: vec![detail("w", 5)],
-            local: vec![],
-        };
-        tell(&mut rt, news);
-        assert_eq!(places(&rt), empty, "nor when the server takes over");
+        assert!(rt.find("uploads-done").is_some() && rt.find("ticket-t2").is_some());
         settle(&mut rt);
-        assert!(rt.find("overlay-w4").is_none());
+        assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
+    }
+
+    #[test]
+    fn more_photos_are_added_from_the_menu() {
+        let mut rt = open_checkable();
+        assert!(rt.find("add-more").is_none());
+        tap(&mut rt, "menu");
+        settle(&mut rt);
+        assert!(rt.find("add-more").is_some());
+        // A tap elsewhere only closes it.
+        rt.pointer_down(100.0, 500.0);
+        rt.pointer_up(100.0, 500.0);
+        settle(&mut rt);
+        assert!(rt.find("add-more").is_none());
+        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
     }
 
     #[test]
@@ -1360,19 +1432,16 @@ mod tests {
         tell(&mut rt, server(detail("a", 4)));
         tap(&mut rt, "walk-a");
         settle(&mut rt);
-        let place = rt.presented("photo-a2").unwrap().0;
-        assert!(rt.find("chip-a2").is_some(), "it is being read");
+        assert!(rt.find("ticket-t2").is_none(), "it is being read");
+        // What is known so far can be looked at.
+        tap(&mut rt, "preview-a2");
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t2"));
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
         tell(&mut rt, server(read(detail("a", 4))));
         settle(&mut rt);
-        assert_eq!(
-            rt.presented("photo-a2").unwrap().0,
-            place,
-            "it stays where it was"
-        );
-        assert!(rt.find("chip-a2").is_none() && rt.find("caption-a2").is_some());
-
-        tap(&mut rt, "photo-a2");
-        settle(&mut rt);
+        reach(&mut rt, "ticket-t2");
         let page = Page::Photo {
             walk_id: "a".into(),
             ticket_id: "t2".into(),
@@ -1537,7 +1606,7 @@ mod tests {
         let top = |rt: &Runtime<State>, n: u32| rt.presented(&format!("ticket-t{n}")).unwrap().0[1];
         assert!(top(&rt, 1) < top(&rt, 0) && top(&rt, 0) < top(&rt, 2));
 
-        tap(&mut rt, "check");
+        tap(&mut rt, "ticket-t1");
         settle(&mut rt);
         let on = |rt: &Runtime<State>| match rt.state.pages.top() {
             Page::Photo { ticket_id, .. } => ticket_id.clone(),
@@ -1586,7 +1655,6 @@ mod tests {
             Page::Walk("a".into()),
             "after the last one"
         );
-        assert!(rt.find("check").is_none());
         let sent = sent(&rt);
         let keys: Vec<_> = sent
             .iter()

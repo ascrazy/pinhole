@@ -7,7 +7,7 @@ use rune::{
     Transition, Tx, Vec2, col, el, icon, row, text, tok::Theme,
 };
 
-use super::{BODY, NAME, SMALL, button};
+use super::{BODY, NAME, SMALL, button, floating};
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -85,11 +85,6 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         );
     }
     page
-}
-
-/// Something that lies on the map.
-fn floating(element: El) -> El {
-    element.shadow(2.0, 10.0, Color::BLACK.alpha(0.25))
 }
 
 /// The way back, and what to do here.

@@ -9,8 +9,8 @@ pub mod walk;
 pub mod walks;
 
 use rune::{
-    Autocapitalize, El, EnterKeyHint, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text,
-    text_input, tok::Theme,
+    Autocapitalize, Color, El, EnterKeyHint, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row,
+    text, text_input, tok::Theme,
 };
 
 use crate::{
@@ -145,45 +145,54 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
     )
 }
 
-/// What went wrong, if anything. Tapping a notice hides it.
-fn messages(s: &State, ui: &Ui, page: &str) -> El {
+/// Something that floats above the page.
+fn floating(element: El) -> El {
+    element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))
+}
+
+/// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
+/// connection says why.
+fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
     let t = &ui.theme;
-    let mut list = col().w_full().px(16.0).gap(8.0);
+    let mut list = col().w_full().gap(8.0).items_center();
     let card = |key: &str| {
-        col()
-            .key(format!("{page}-{key}"))
-            .w_full()
-            .padding(12.0)
-            .gap(2.0)
-            .radius(12.0)
-            .fill(t.card)
+        floating(
+            row()
+                .key(format!("{page}-{key}"))
+                .max_w_full()
+                .px(16.0)
+                .py(11.0)
+                .gap(9.0)
+                .items_center()
+                .radius(20.0)
+                .fill(t.card),
+        )
     };
-    if let Some(why) = &s.offline {
-        let detail = format!("Photos wait on this phone until it's back. ({why})");
-        list = list.child(
-            card("offline")
-                .child(text("Can't reach the server").font(SMALL).color(t.text))
-                .child(
-                    text(detail)
-                        .font(SMALL)
-                        .color(t.text_secondary)
-                        .w_full()
-                        .wrap(),
-                ),
-        );
-    }
+    let small = |words: String| text(words).font(SMALL).color(t.text).shrink().wrap();
     if let Some(notice) = &s.notice {
         list = list.child(
             card("notice")
                 .label(format!("Hide: {notice}"))
-                .child(
-                    text(notice.clone())
-                        .font(SMALL)
-                        .color(t.text)
-                        .w_full()
-                        .wrap(),
-                )
+                .child(small(notice.clone()))
                 .on_press(|s: &mut State| s.notice = None),
+        );
+    }
+    if let Some(why) = s.offline.as_ref().filter(|_| with_offline) {
+        let words = if s.offline_details {
+            format!("No connection to the server: {why}")
+        } else {
+            "No connection to the server".into()
+        };
+        let dot = el()
+            .size(8.0, 8.0)
+            .radius(4.0)
+            .fill(Color::srgb_u8(0xe6, 0x7e, 0x00));
+        list = list.child(
+            card("offline")
+                .label(words.clone())
+                .child(dot)
+                .child(small(words))
+                .on_press(|s: &mut State| s.offline_details = !s.offline_details),
         );
     }
     list

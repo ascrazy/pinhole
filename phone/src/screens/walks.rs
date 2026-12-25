@@ -1,7 +1,7 @@
 //! Home: all walks.
 
 use osm_companion_api::{Cover, Walk};
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{COVERS, HEADING, NAME, button, first_time, messages, pill, soft, thumbnail};
 use crate::{
@@ -36,7 +36,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     if shown == 0 {
         list = list.child(soft(t, "Add the photos from a walk to start."));
     }
-    col()
+    let page = col()
         .w_full()
         .h_full()
         .gap(12.0)
@@ -47,7 +47,6 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .pt(16.0)
                 .child(text("Walks").font(HEADING).color(t.text)),
         )
-        .child(messages(s, ui, "walks"))
         .child(
             col()
                 .key("walks-list")
@@ -59,7 +58,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .child(col().w_full().px(16.0).pb(16.0).child(
             button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
-        ))
+        ));
+    el().w_full().h_full().child(page).child(
+        el().pin(Some(16.0), None, Some(16.0), Some(82.0))
+            .child(messages(s, ui, "walks", true)),
+    )
 }
 
 fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) -> El {

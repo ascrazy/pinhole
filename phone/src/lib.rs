@@ -1,6 +1,7 @@
 //! Phone app of OSM Companion. See docs/flow.md.
 
 pub mod app;
+pub mod batch;
 pub mod cache;
 pub mod cells;
 pub mod facts;
@@ -11,6 +12,7 @@ pub mod review;
 pub mod screens;
 pub mod server;
 pub mod thumbnails;
+pub mod uploads;
 pub mod viewer;
 pub mod worker;
 

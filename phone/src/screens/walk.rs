@@ -1,72 +1,99 @@
-//! One walk. While the app works on it, a grid in which no photo ever moves. Afterwards, the
-//! photos by result.
-
-use std::collections::HashMap;
+//! One walk: its photos by result. While photos are on their way, a panel floats above them.
 
 use osm_companion_api::{Ticket, TicketState};
-use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{Color, El, Icon, ScrollSpec, Transition, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    HEADING, NAME, SMALL, back, button, first_time, messages, quiet_button, soft, thumbnail,
+    BODY, HEADING, NAME, SMALL, back, button, first_time, floating, messages, soft, thumbnail,
 };
 use crate::{
-    app::{State, Ui, pick},
+    app::{State, Ui, pick, preview_key},
+    batch::{Stage, View},
     cells::{Cell, cells},
-    labels::{count, walk_details, walk_name},
+    labels::{count, walk_checked, walk_details, walk_name},
     review::{groups, reason, title, to_check},
     worker::Status,
 };
 
+/// Room below the list, so that the panel hides nothing for good.
+const PANEL: f32 = 148.0;
+const PREVIEW: f32 = 40.0;
+const ROUND: f32 = 10.0;
+
 pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let t = &ui.theme;
     let detail = s.details.get(id);
+    // Until its photos are here, what the list of walks says about it.
+    let listed = s.walks.iter().find(|walk| walk.id == id);
+    let walk = detail.map(|detail| &detail.walk).or(listed);
     let photos = cells(s.photos(id), s.local(id));
-    let picked = s.picked.get(id).copied().unwrap_or(0);
-    let total = photos.len() + picked;
-    let captured = first_time(&photos);
-    let title = detail.and_then(|detail| detail.walk.title.as_deref());
-
+    let total = photos.len() + s.picked.get(id).copied().unwrap_or(0);
+    let captured =
+        first_time(&photos).or_else(|| walk.and_then(|walk| walk.first_captured_local.as_deref()));
+    let title = walk.and_then(|walk| walk.title.as_deref());
     let tickets = s.tickets(id);
-    let by_photo: HashMap<&str, &Ticket> = tickets
-        .iter()
-        .flat_map(|ticket| {
-            ticket
-                .photos
-                .iter()
-                .map(move |photo| (photo.sha256.as_str(), ticket))
-        })
-        .collect();
-    let mut grid = row().w_full().gap(6.0).equal_columns(3);
-    for cell in &photos {
-        let ticket = by_photo.get(cell.sha256.as_str()).copied();
-        grid = grid.child(square(s, ui, cell, ticket));
-    }
-    // Photos that are still being copied from the gallery.
-    for n in 0..picked {
-        let empty = el().key(format!("picked-{n}")).w_full().aspect_ratio(1.0);
-        grid = grid.child(empty.radius(10.0).fill(t.control_track));
-    }
-    let sorted = s.sorted.contains(id);
+
+    let stages = s.stages(id);
+    let batch = s.batches.get(id);
+    let has_panel = batch.is_some_and(|batch| !batch.is_empty() || s.picked.contains_key(id));
+    let panel = batch.filter(|_| has_panel).map(|batch| {
+        let copying = s.picked.get(id).copied().unwrap_or(0);
+        let view = batch.view(&stages, copying, s.progress);
+        if batch.is_done {
+            good_news(&view)
+        } else {
+            panel(s, ui, &view)
+        }
+    });
+
     let mut list = col()
         .w_full()
         .px(16.0)
-        .pb(16.0)
         .gap(12.0)
-        // Always one line, so that nothing below it moves.
-        .child(soft(t, progress(total, s.left_to_upload(id), tickets)));
-    list = if sorted {
-        list.child(results(s, ui, tickets))
+        .pb(if panel.is_some() { PANEL } else { 24.0 });
+    let is_coming = detail.is_none() && listed.is_some();
+    list = if is_coming {
+        list.child(soft(
+            t,
+            if s.offline.is_some() {
+                "Its photos appear here once there is a connection."
+            } else {
+                "Loading…"
+            },
+        ))
+    } else if total == 0 && detail.is_some() {
+        list.child(soft(t, "These photos are already in another walk."))
     } else {
-        list.child(grid)
+        list.child(results(s, ui, id, tickets))
     };
-    let more = id.to_owned();
-    let can_send = matches!(left_and_ready(s, id), (1.., 1..));
-    col()
+    let details = match listed.filter(|_| is_coming) {
+        Some(walk) => walk_details(captured, walk.photo_count as usize + total),
+        None => walk_checked(captured, total, tickets),
+    };
+    let page = col()
         .w_full()
         .h_full()
         .gap(10.0)
-        .child(back(t, "walk", "Walks"))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .pr(8.0)
+                .child(back(t, "walk", "Walks"))
+                .child(
+                    el().key("menu")
+                        .label("More")
+                        .size(44.0, 44.0)
+                        .mt(8.0)
+                        .center()
+                        .radius(22.0)
+                        .press_scale(0.94)
+                        .child(icon(&DOTS, 22.0).color(t.text_secondary))
+                        .on_press(|s: &mut State| s.menu = !s.menu),
+                ),
+        )
         .child(
             col()
                 .w_full()
@@ -79,105 +106,66 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                         .w_full()
                         .wrap(),
                 )
-                .child(soft(t, walk_details(captured, total))),
+                .child(soft(t, details)),
         )
-        .child(messages(s, ui, "walk"))
         .child(
             col()
-                .key(format!("photos-{id}-{sorted}"))
+                .key(format!("photos-{id}"))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                // What is on the screen stays there when photos appear above it.
                 .scroll(ScrollSpec::default())
+                .scroll_anchor()
                 .child(list),
-        )
+        );
+    // The panel says it itself while photos wait.
+    let says_offline = has_panel && s.left_to_upload(id) > 0;
+    el().w_full()
+        .h_full()
+        .child(page)
         .child(
             col()
-                .w_full()
-                .px(16.0)
-                .pb(8.0)
-                .children(main_action(s, ui, id))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .equal_columns(if can_send { 2 } else { 1 })
-                        .children(send_ready(s, ui, id))
-                        .child(quiet_button(t, "add-more", "Add more photos").on_press(
-                            move |_: &mut State, tx: &mut Tx| pick(tx, Some(more.clone())),
-                        )),
-                ),
+                .pin(Some(12.0), None, Some(12.0), Some(14.0))
+                .gap(8.0)
+                .child(messages(s, ui, "walk", !says_offline))
+                .children(panel),
         )
-}
-
-/// How many photos wait for the mapper, and how many places can be sent.
-fn left_and_ready(s: &State, id: &str) -> (usize, usize) {
-    let tickets = s.tickets(id);
-    let count_if = |wanted: fn(&Ticket) -> bool| tickets.iter().filter(|t| wanted(t)).count();
-    (
-        count_if(to_check),
-        count_if(|ticket| ticket.state == TicketState::Ready),
-    )
-}
-
-/// What to do next with the walk, if there is something.
-fn main_action(s: &State, ui: &Ui, id: &str) -> Option<El> {
-    if !s.is_ready(id) {
-        return None;
-    }
-    let t = &ui.theme;
-    let walk_id = id.to_owned();
-    match left_and_ready(s, id) {
-        (0, 0) => None,
-        (0, ready) => {
-            let words = format!("Send {} to OpenStreetMap", count(ready, "place"));
-            Some(
-                button(t, "send", &words)
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
-            )
-        }
-        // The photos are sorted only when asked, and never while someone looks at them.
-        (left, _) => Some(
-            button(t, "check", &format!("Check {}", count(left, "photo"))).on_press(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.sorted.insert(walk_id.clone());
-                    s.next_photo(tx);
-                },
-            ),
-        ),
-    }
-}
-
-/// Lets the mapper send what is ready before everything is checked.
-fn send_ready(s: &State, ui: &Ui, id: &str) -> Option<El> {
-    let (1.., ready @ 1..) = left_and_ready(s, id) else {
-        return None;
-    };
-    let walk_id = id.to_owned();
-    Some(
-        quiet_button(&ui.theme, "send", &format!("Send {ready} ready"))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
-    )
+        .children(s.menu.then(|| menu(ui, id)).into_iter().flatten())
 }
 
 /// The photos by result, each with what to expect.
-fn results(s: &State, ui: &Ui, tickets: &[Ticket]) -> El {
+fn results(s: &State, ui: &Ui, id: &str, tickets: &[Ticket]) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(8.0);
     for group in groups(tickets) {
+        let name = group.title;
         list = list.child(
             row()
+                .key(format!("group-{name}"))
                 .w_full()
                 .justify_between()
                 .items_center()
                 .pt(8.0)
-                .child(text(group.title).font(NAME).color(t.text))
+                .child(text(name).font(NAME).color(t.text))
                 .child(
                     text(group.tickets.len().to_string())
                         .font(SMALL)
                         .color(t.text_secondary),
                 ),
         );
+        // It belongs to the photos that it sends.
+        if group.tickets[0].state == TicketState::Ready {
+            let words = format!(
+                "Send {} to OpenStreetMap",
+                count(group.tickets.len(), "place")
+            );
+            let walk_id = id.to_owned();
+            list = list.child(
+                button(t, "send", &words)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
+            );
+        }
         for ticket in group.tickets {
             list = list.child(line(s, ui, ticket));
         }
@@ -222,104 +210,181 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
             .truncate(),
     );
     line = line.child(words);
+    if to_check(ticket) {
+        line = line.child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6));
+    }
     let id = ticket.id.clone();
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
 
-fn progress(total: usize, left: usize, tickets: &[Ticket]) -> String {
-    let count_if = |wanted: fn(&Ticket) -> bool| tickets.iter().filter(|t| wanted(t)).count();
-    if total == 0 {
-        return "These photos are already in another walk.".into();
-    }
-    if left > 0 {
-        return format!("{} of {} uploaded", total - left, count(total, "photo"));
-    }
-    let stuck = count_if(|ticket| ticket.stuck);
-    let working = count_if(|ticket| ticket.state == TicketState::Working && !ticket.stuck);
-    if working > 0 || tickets.is_empty() {
-        let done = total - working.min(total);
-        return format!("{done} of {} looked up", count(total, "photo"));
-    }
-    if stuck > 0 {
-        return format!("{} could not be looked up", count(stuck, "photo"));
-    }
-    match (
-        count_if(to_check),
-        count_if(|t| t.state == TicketState::Ready),
-    ) {
-        (0, 0) => "Nothing left to do.".into(),
-        (0, ready) => format!("All checked, {} ready", count(ready, "photo")),
-        (left, _) => format!(
-            "{} of {} checked",
-            total - left.min(total),
-            count(total, "photo")
-        ),
-    }
+fn green() -> Color {
+    Color::srgb_u8(0x2b, 0x8a, 0x3e)
 }
 
-const ROUND: f32 = 10.0;
-
-fn square(s: &State, ui: &Ui, cell: &Cell, ticket: Option<&Ticket>) -> El {
-    let photo = thumbnail(s, &ui.theme, "photo", cell, ROUND).clip_rounded(ROUND);
-    if let Some(sign) = on_the_way(ui, cell) {
-        return photo.child(sign);
-    }
-    let Some(ticket) = ticket else { return photo };
-    let photo = if ticket.stuck {
-        let mark = text("!")
-            .font(TextStyle::new(15.0, 700.0))
-            .color(Color::WHITE);
-        photo.child(chip(cell).child(mark))
-    } else if ticket.state == TicketState::Working {
-        let spinner = Spinner::new().size(14.0).color(Color::WHITE).build(&ui.kit);
-        photo.child(chip(cell).child(spinner))
-    } else {
-        photo.child(caption(cell, &title(ticket)))
-    };
-    let (label, id) = (title(ticket), ticket.id.clone());
-    photo
-        .label(label)
-        .press_scale(0.97)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+/// Slides in from below, and leaves the same way.
+fn rising() -> Transition {
+    Transition::offset(0.0, 60.0).combined(Transition::opacity())
 }
 
-/// Covers a photo until it has reached the server.
-fn on_the_way(ui: &Ui, cell: &Cell) -> Option<El> {
-    let sign = match cell.status {
-        Status::Uploaded => return None,
-        Status::Waiting => text("↑")
-            .font(TextStyle::new(20.0, 600.0))
-            .color(Color::WHITE),
-        Status::Sending => Spinner::new().size(22.0).color(Color::WHITE).build(&ui.kit),
+/// How far the photos on their way have come.
+fn panel(s: &State, ui: &Ui, view: &View) -> El {
+    let t = &ui.theme;
+    let (uploaded, finished) = view.progress();
+    let part = |share: f32, color: Color| {
+        el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share), Some(0.0))
+            .radius(3.0)
+            .fill(color)
     };
-    let cover = el().key(format!("overlay-{}", cell.sha256));
-    Some(
-        cover
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.5))
-            .center()
-            .child(sign),
+    let bar = el()
+        .key("uploads-bar")
+        .w_full()
+        .h(6.0)
+        .radius(3.0)
+        .clip_rounded(3.0)
+        .fill(t.control_track)
+        .child(part(uploaded, t.text_secondary.alpha(0.55)))
+        .child(part(finished, green()));
+    let mut previews = row().px(14.0).gap(6.0);
+    for (cell, stage) in &view.photos {
+        previews = previews.child(preview(s, ui, cell, *stage, view.sending));
+    }
+    for n in 0..view.copying {
+        previews = previews.child(
+            el().key(format!("copying-{n}"))
+                .size(PREVIEW, PREVIEW)
+                .radius(8.0)
+                .fill(t.control_track),
+        );
+    }
+    let mut heading = row().w_full().px(14.0).justify_between().gap(8.0).child(
+        text(view.title(s.offline.is_some()))
+            .font(BODY)
+            .color(t.text)
+            .shrink()
+            .truncate(),
+    );
+    if view.finished > 0 {
+        heading = heading.child(
+            text(format!("{} ready", view.finished))
+                .font(BODY)
+                .color(t.text_secondary),
+        );
+    }
+    floating(
+        col()
+            .key("uploads")
+            .w_full()
+            .py(13.0)
+            .gap(10.0)
+            .radius(18.0)
+            .fill(t.card),
+    )
+    .transition(rising())
+    .child(heading)
+    .child(col().w_full().px(14.0).child(bar))
+    .child(
+        el().key("uploads-photos")
+            .w_full()
+            .scroll_x()
+            .scroll_margin(60.0)
+            .child(previews),
     )
 }
 
-/// A small mark in the corner, while a photo is being read or after that failed.
-fn chip(cell: &Cell) -> El {
-    el().key(format!("chip-{}", cell.sha256))
-        .pin(None, None, Some(6.0), Some(6.0))
-        .size(26.0, 26.0)
-        .radius(13.0)
-        .fill(Color::BLACK.alpha(0.6))
-        .center()
+/// A small photo, dark until it is on the server, and with a tick once its result is known.
+fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
+    let photo = thumbnail(s, &ui.theme, "up", cell, 8.0).clip_rounded(8.0);
+    let cover = |top: f32, alpha: f32| {
+        el().pin_frac(Some(0.0), Some(top), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(alpha))
+    };
+    let badge = |color: Color, words: &str| {
+        el().pin(None, None, Some(2.0), Some(2.0))
+            .size(16.0, 16.0)
+            .radius(8.0)
+            .center()
+            .fill(color)
+            .child(text(words.to_owned()).font(SMALL).color(Color::WHITE))
+    };
+    let photo = match stage {
+        Stage::Waiting => photo.child(cover(0.0, 0.55)),
+        // The photo appears from the top while it is sent.
+        Stage::Sending => photo.child(cover(sending, 0.55)),
+        Stage::Reading => {
+            let spinner = Spinner::new().size(16.0).color(Color::WHITE).build(&ui.kit);
+            photo.child(cover(0.0, 0.25).center().child(spinner))
+        }
+        Stage::Done => photo.child(badge(green(), "✓")),
+        Stage::Failed => photo.child(badge(Color::srgb_u8(0xc9, 0x2a, 0x2a), "!")),
+    };
+    let sha256 = cell.sha256.clone();
+    el().key(preview_key(&cell.sha256))
+        .size(PREVIEW, PREVIEW)
+        .child(photo)
+        .press_scale(0.95)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_preview(&sha256, tx))
 }
 
-/// The business's name along the lower edge.
-fn caption(cell: &Cell, name: &str) -> El {
-    let words = text(name.to_owned()).font(SMALL).color(Color::WHITE);
-    row()
-        .key(format!("caption-{}", cell.sha256))
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .px(8.0)
-        .py(5.0)
-        .fill(Color::BLACK.alpha(0.6))
-        .child(words.shrink().truncate())
+/// Takes the panel's place for a moment.
+fn good_news(view: &View) -> El {
+    let words = format!("✓ {}", view.result());
+    floating(
+        row()
+            .key("uploads-done")
+            .w_full()
+            .h(52.0)
+            .center()
+            .radius(18.0)
+            .fill(green()),
+    )
+    .transition(rising())
+    .child(text(words).font(NAME).color(Color::WHITE))
 }
+
+/// The menu below its button. A tap elsewhere closes it.
+fn menu(ui: &Ui, id: &str) -> Vec<El> {
+    let t = &ui.theme;
+    let id = id.to_owned();
+    let item = |key: &str, words: &str| {
+        row()
+            .key(key.to_owned())
+            .label(words.to_owned())
+            .w_full()
+            .h(52.0)
+            .px(18.0)
+            .items_center()
+            .child(text(words.to_owned()).font(BODY).color(t.text))
+    };
+    vec![
+        el().key("menu-away")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .on_press(|s: &mut State| s.menu = false),
+        floating(
+            col()
+                .key("menu-card")
+                .pin(None, Some(ui.top + 54.0), Some(12.0), None)
+                .w(230.0)
+                .radius(16.0)
+                .clip_rounded(16.0)
+                .fill(t.card),
+        )
+        .transition(Transition::scale_anchor(0.9, rune::Vec2::new(1.0, 0.0)))
+        .child(
+            item("add-more", "Add more photos").on_press(move |s: &mut State, tx: &mut Tx| {
+                s.menu = false;
+                pick(tx, Some(id.clone()));
+            }),
+        ),
+    ]
+}
+
+static DOTS: Icon = Icon {
+    name: "dots",
+    view: 16.0,
+    body: r#"<circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/>"#,
+};
+static NEXT: Icon = Icon {
+    name: "next",
+    view: 16.0,
+    body: r#"<path d="M6 3L11 8L6 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

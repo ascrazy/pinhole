@@ -13,7 +13,7 @@ use crate::{
 
 /// The results in the order of the walk screen.
 const GROUPS: [(Outcome, &str); 7] = [
-    (Outcome::Working, "Not ready yet"),
+    (Outcome::Working, "Could not be read"),
     (Outcome::NeedsChoice, "Needs your choice"),
     (Outcome::Changes, "Changes"),
     (Outcome::StillCorrect, "Still correct"),
@@ -28,12 +28,18 @@ pub struct Group<'a> {
     pub tickets: Vec<&'a Ticket>,
 }
 
-/// The tickets sorted by result. Within a result, they stay in the order of the walk.
+/// The tickets sorted by result. Within a result, they stay in the order of the walk. Those that
+/// the app still works on have no result yet.
 pub fn groups(tickets: &[Ticket]) -> Vec<Group<'_>> {
+    let has_result = |ticket: &&Ticket| ticket.outcome() != Outcome::Working || ticket.stuck;
     let group = |(outcome, title)| Group {
         outcome,
         title,
-        tickets: tickets.iter().filter(|t| t.outcome() == outcome).collect(),
+        tickets: tickets
+            .iter()
+            .filter(|ticket| ticket.outcome() == outcome)
+            .filter(has_result)
+            .collect(),
     };
     let mut groups: Vec<_> = GROUPS.into_iter().map(group).collect();
     groups.retain(|group| !group.tickets.is_empty());
@@ -56,7 +62,7 @@ pub fn order(tickets: &[Ticket]) -> Vec<String> {
 
 /// The ticket to check after this one. The order stays as it was when the mapper started, although
 /// tickets move to other groups on the way. After the last one, it continues with those that were
-/// left out.
+/// left out, and then with those that got their result in the meantime.
 pub fn next<'a>(
     tickets: &'a [Ticket],
     order: &[String],
@@ -64,11 +70,12 @@ pub fn next<'a>(
 ) -> Option<&'a Ticket> {
     let at = current.and_then(|current| order.iter().position(|id| id == current));
     let (before, after) = order.split_at(at.map_or(0, |at| at + 1));
-    after
-        .iter()
-        .chain(before)
-        .filter(|id| Some(id.as_str()) != current)
-        .filter_map(|id| tickets.iter().find(|ticket| ticket.id == *id))
+    let known = after.iter().chain(before);
+    let known = known.filter_map(|id| tickets.iter().find(|ticket| ticket.id == *id));
+    let new = tickets.iter().filter(|ticket| !order.contains(&ticket.id));
+    known
+        .chain(new)
+        .filter(|ticket| Some(ticket.id.as_str()) != current)
         .find(|ticket| to_check(ticket))
 }
 
@@ -940,11 +947,16 @@ pub mod tests {
         assert_eq!(after(&all, Some("choose")).as_deref(), Some("changed-1"));
         assert_eq!(after(&all, Some("changed-1")).as_deref(), Some("changed-2"));
         assert_eq!(after(&all, Some("correct")).as_deref(), Some("changed-1"));
+        // One that got its result later comes at the end.
+        all.push(answered("late", PlaceAnswer::Same, news()));
+        assert_eq!(after(&all, Some("choose")).as_deref(), Some("changed-1"));
         for ticket in &mut all {
-            if ticket.id != "correct" {
+            if !["correct", "late"].contains(&ticket.id.as_str()) {
                 ticket.state = TicketState::Ready;
             }
         }
+        assert_eq!(after(&all, Some("correct")).as_deref(), Some("late"));
+        all.pop();
         assert_eq!(
             after(&all, Some("correct")),
             None,

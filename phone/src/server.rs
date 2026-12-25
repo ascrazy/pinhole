@@ -1,13 +1,17 @@
 //! Requests to the backend.
 
-use std::time::Duration;
+use std::{
+    io::{self, Read},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use osm_companion_api::{
     AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SendWalk, Sent,
     SetLocation, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use ureq::{Agent, Body, http::Response};
+use ureq::{Agent, Body, SendBody, http::Response};
 
 use crate::map::TileId;
 
@@ -50,10 +54,19 @@ pub struct Server {
 
 impl Server {
     pub fn new(address: &str) -> Self {
+        Self::with_timeout(address, Duration::from_secs(60))
+    }
+
+    /// Photos have several megabytes, and the network is slow in some streets.
+    pub fn for_uploads(address: &str) -> Self {
+        Self::with_timeout(address, Duration::from_secs(300))
+    }
+
+    fn with_timeout(address: &str, timeout: Duration) -> Self {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_global(Some(timeout))
             .build()
             .into();
         Self {
@@ -84,13 +97,15 @@ impl Server {
         json(request.send(body))
     }
 
-    /// Adds a photo to a walk. Safe to repeat.
-    pub fn add_photo(&self, walk_id: &str, photo: &[u8]) -> Result<AddedPhoto> {
+    /// Adds a photo to a walk, and counts the bytes that were sent. Safe to repeat.
+    pub fn add_photo(&self, walk_id: &str, photo: &[u8], sent: &AtomicU64) -> Result<AddedPhoto> {
         let request = self
             .agent
             .post(format!("{}/walks/{walk_id}/photos", self.address))
-            .header("content-type", "application/octet-stream");
-        json(request.send(photo))
+            .header("content-type", "application/octet-stream")
+            .header("content-length", photo.len().to_string());
+        let mut photo = Counted { photo, sent };
+        json(request.send(SendBody::from_reader(&mut photo)))
     }
 
     pub fn thumbnail(&self, photo_id: &str) -> Result<Vec<u8>> {
@@ -181,6 +196,20 @@ impl Server {
     pub fn retry(&self, ticket_id: &str) -> Result<()> {
         let url = format!("{}/tickets/{ticket_id}/retry", self.address);
         bytes(self.agent.post(url).send_empty()).map(drop)
+    }
+}
+
+/// Counts what is read from a photo.
+struct Counted<'a> {
+    photo: &'a [u8],
+    sent: &'a AtomicU64,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let length = self.photo.read(buffer)?;
+        self.sent.fetch_add(length as u64, Ordering::Relaxed);
+        Ok(length)
     }
 }
 

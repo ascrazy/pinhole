@@ -20,7 +20,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         .h_full()
         .gap(10.0)
         .child(back(t, "send", "Walk"))
-        .child(messages(s, ui, "send"));
+        .child(col().w_full().px(16.0).child(messages(s, ui, "send", true)));
     let (content, footer) = match &s.sending {
         Sending::Done(sent) => (result(t, sent), done(t, sent)),
         _ => (preview(s, ui, id), confirm(s, ui, id)),

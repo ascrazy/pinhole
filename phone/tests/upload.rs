@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
+    collections::HashSet,
     io::Cursor,
     net::{SocketAddr, TcpListener},
     path::Path,
@@ -92,8 +93,9 @@ impl Phone {
     }
 }
 
+/// The server has all photos of a walk, and the phone knows it.
 fn walk_with(n: usize) -> impl Fn(&News) -> bool {
-    move |news| matches!(news, News::Server { details, .. } if details.iter().any(|d| d.tickets.len() == n))
+    move |news| matches!(news, News::Server { details, local, .. } if local.is_empty() && details.iter().any(|d| d.tickets.len() == n))
 }
 
 /// Asks for the walk on the screen again.
@@ -106,13 +108,27 @@ fn phone_with_walk(phone: &Phone) -> osm_companion_api::WalkDetail {
     }
 }
 
-/// How many photos are on the way, uploaded or not, whenever the phone says so.
-fn on_the_way(news: &[News]) -> Vec<usize> {
-    let count = |news: &News| match news {
-        News::Local { photos, .. } => Some(photos.len()),
-        _ => None,
-    };
-    news.iter().filter_map(count).collect()
+/// How many different photos the phone and the server have together, whenever that changes.
+fn known(news: &[News]) -> Vec<usize> {
+    let (mut on_server, mut counts) = (HashSet::new(), Vec::new());
+    for news in news {
+        let local = match news {
+            News::Local { photos, .. } => photos,
+            News::Server { details, local, .. } => {
+                let photos = details
+                    .iter()
+                    .flat_map(|d| &d.tickets)
+                    .flat_map(|t| &t.photos);
+                on_server = photos.map(|photo| photo.sha256.clone()).collect();
+                local
+            }
+            _ => continue,
+        };
+        let mut all = on_server.clone();
+        all.extend(local.iter().map(|photo| photo.sha256.clone()));
+        counts.push(all.len());
+    }
+    counts
 }
 
 #[test]
@@ -135,14 +151,16 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         .send(Command::Show(Some(walk_id.clone())))
         .unwrap();
     let news = phone.until("full walk", walk_with(3));
-    assert!(matches!(&news[news.len() - 1], News::Server { local, .. } if local.is_empty()));
     let added = news
         .iter()
         .position(|n| matches!(n, News::Local { added_to: Some(id), .. } if *id == walk_id))
         .unwrap();
-    // From then on, all three are there until the server has them.
-    let counts = on_the_way(&news[added..]);
+    // From then on, none of the three is ever missing.
+    let counts = known(&news[added..]);
     assert!(counts.iter().all(|n| *n == 3), "{counts:?}");
+    // Nobody has to wait for the last one to see the first.
+    let part = |n: &News| matches!(n, News::Server { details, local, .. } if !local.is_empty() && details.iter().any(|d| !d.tickets.is_empty()));
+    assert!(news.iter().any(part));
     let sending = |n: &&News| matches!(n, News::Local { photos, .. } if photos.iter().any(|p| p.status == Status::Sending));
     assert!(news.iter().filter(sending).count() >= 3);
     assert!(
@@ -266,7 +284,7 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
     let phone = Phone::start(address, &storage);
     phone.commands.send(Command::Show(Some(walk_id))).unwrap();
     let news = phone.until("walk", walk_with(2));
-    assert_eq!(on_the_way(&news)[0], 2, "they are shown at once");
+    assert_eq!(known(&news)[0], 2, "they are shown at once");
     drop(phone);
 
     // The next start shows the last known walks at once.
@@ -275,4 +293,13 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
     assert!(
         matches!(&news[news.len() - 1], News::Server { walks, .. } if walks[0].photo_count == 2)
     );
+    drop(phone);
+
+    // Without a connection, it still has the small photos.
+    let nowhere = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let phone = Phone::start(nowhere, &storage);
+    phone.until("thumbnail", |news| matches!(news, News::Thumbnail(..)));
 }

@@ -23,12 +23,16 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Screen | Purpose |
 | --- | --- |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
-| Walk | Its photos sorted by result, filling up while photos are still being read. "Add more photos" and "Send to OSM" |
+| Walk | Its photos sorted by result. New photos float above them in a panel until they are read. "Add more photos" is in the menu, and "Send" stands with the photos that are done |
 | Photo | Checks one photo, one fact at a time. "Done" opens the next photo |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to say where a photo without a location was taken |
 | Send | Everything that will change, with the comment for other mappers |
 
-A walk is named by its day and time, and can be renamed. While the app works on a walk, its photos stay in the order they were taken, so nothing moves. Afterwards, they are sorted by result. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later. A photo without a location asks the mapper to place it on the map. While uploading, every photo already has its final place in the grid, with a mark on it until the server has it. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
+A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
+
+## New photos
+
+There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in its section of the list and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
 
 ## Checking a photo
 

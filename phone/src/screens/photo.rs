@@ -26,6 +26,17 @@ const LOW: f32 = 0.3;
 const PIN: f32 = 24.0;
 
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
+    // On the photo, so that nothing below it moves.
+    let messages = el()
+        .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
+        .child(messages(s, ui, "photo", true));
+    el().w_full()
+        .h_full()
+        .child(page(s, ui, walk_id, ticket_id))
+        .child(messages)
+}
+
+fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let t = &ui.theme;
     let walk = s.details.get(walk_id).map(|detail| &detail.walk);
     let name = walk_name(
@@ -53,7 +64,6 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         return page.child(col().px(16.0).child(soft(t, "This photo is gone.")));
     };
     let rows = facts::rows(&ticket.facts);
-    let page = page.child(messages(s, ui, "photo"));
     let photo = |pins: Vec<Pin>, area, tall| {
         let photo = viewer(s, ui, ticket, &rows.about, pins, area, tall);
         col().w_full().px(16.0).child(photo)

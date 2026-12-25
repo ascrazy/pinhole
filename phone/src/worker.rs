@@ -1,5 +1,6 @@
-//! Everything slow, on one background thread: saving picked photos, uploading them, and fetching
-//! walks and thumbnails. It does one small step at a time, so new commands never wait long.
+//! Everything slow, on one background thread: saving picked photos, and fetching walks and
+//! thumbnails. It does one small step at a time, so new commands never wait long. Uploads take
+//! longer and have a thread of their own.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
@@ -7,12 +8,12 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+        mpsc::{Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{Place, Sent, Ticket, Walk, WalkDetail, Walks};
+use osm_companion_api::{AddedPhoto, Place, Sent, Ticket, Walk, WalkDetail, Walks};
 use rune::FileHandle;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -22,6 +23,7 @@ use crate::{
     outbox::{Outbox, Waiting},
     server::{Act, Error, Server},
     thumbnails,
+    uploads::Uploads,
 };
 
 /// How many of the newest walks show a strip of photos on the home screen.
@@ -99,6 +101,8 @@ pub enum News {
     /// All places around a ticket's photo.
     Places(String, Vec<Place>),
     Tile(TileId, Vec<u8>),
+    /// How much of the photo with the status "sending" has been sent, from 0 to 1.
+    Progress(f32),
     /// Why the server cannot be reached, or None once it can.
     Offline(Option<String>),
     /// Something the mapper should know.
@@ -114,7 +118,9 @@ pub struct Worker {
     tell: Tell,
     waiting: VecDeque<Waiting>,
     local: Vec<LocalPhoto>,
-    created: HashSet<String>,
+    uploads: Uploads,
+    upload_pause: Duration,
+    upload_at: Option<Instant>,
     shown: Option<String>,
     refresh: bool,
     visible: bool,
@@ -136,14 +142,20 @@ pub struct Worker {
     /// Hashes of thumbnails that were asked for, here or on the server.
     asked: HashSet<String>,
     duplicates: usize,
+    /// Since when the server cannot be reached, and whether the app knows.
+    failing: Option<Instant>,
     offline: bool,
     pause: Duration,
     retry_at: Option<Instant>,
 }
 
-const FIRST_PAUSE: Duration = Duration::from_secs(3);
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 const WHILE_READING: Duration = Duration::from_secs(2);
+/// A phone that wakes up needs a moment to find its network. That is no news.
+const SOON: Duration = Duration::from_millis(2500);
+/// How often to look after the upload.
+const TICK: Duration = Duration::from_millis(150);
 
 impl Worker {
     pub fn new(address: &str, files: PathBuf, cache: PathBuf, tell: Tell) -> Self {
@@ -154,7 +166,9 @@ impl Worker {
             tell,
             waiting: VecDeque::new(),
             local: Vec::new(),
-            created: HashSet::new(),
+            uploads: Uploads::start(address),
+            upload_pause: FIRST_PAUSE,
+            upload_at: None,
             shown: None,
             refresh: true,
             visible: true,
@@ -168,6 +182,7 @@ impl Worker {
             wanted: VecDeque::new(),
             asked: HashSet::new(),
             duplicates: 0,
+            failing: None,
             offline: false,
             pause: FIRST_PAUSE,
             retry_at: None,
@@ -182,41 +197,66 @@ impl Worker {
             self.show(walks, Vec::new());
         }
         loop {
-            let command = if self.has_work() {
-                match self
-                    .retry_at
-                    .map(|at| at.saturating_duration_since(Instant::now()))
-                {
-                    Some(wait) if !wait.is_zero() => match commands.recv_timeout(wait) {
-                        Ok(command) => Some(command),
-                        Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    },
-                    _ => match commands.try_recv() {
-                        Ok(command) => Some(command),
-                        Err(TryRecvError::Empty) => None,
-                        Err(TryRecvError::Disconnected) => return,
-                    },
-                }
-            } else if let Some(at) = self.ask_again {
-                match commands.recv_timeout(at.saturating_duration_since(Instant::now())) {
+            self.look_after_uploads();
+            let command = match self.wait() {
+                Some(wait) => match commands.recv_timeout(wait) {
                     Ok(command) => Some(command),
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.refresh = true;
-                        None
-                    }
+                    Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
-                }
-            } else {
-                match commands.recv() {
+                },
+                None => match commands.recv() {
                     Ok(command) => Some(command),
                     Err(_) => return,
-                }
+                },
             };
+            let is_due = |at: Option<Instant>| at.is_none_or(|at| at <= Instant::now());
             match command {
                 Some(command) => self.obey(command),
-                None => self.step(),
+                None if self.has_work() => {
+                    if is_due(self.retry_at) {
+                        self.step();
+                    }
+                }
+                None => self.refresh |= self.ask_again.is_some() && is_due(self.ask_again),
             }
+        }
+    }
+
+    /// How long nothing has to be done. None if that is until the next command.
+    fn wait(&self) -> Option<Duration> {
+        let until = |at: Option<Instant>| {
+            at.map_or(Duration::ZERO, |at| {
+                at.saturating_duration_since(Instant::now())
+            })
+        };
+        let work = if self.has_work() {
+            Some(until(self.retry_at))
+        } else {
+            self.ask_again.map(|at| until(Some(at)))
+        };
+        let upload = if self.uploads.current.is_some() {
+            Some(TICK)
+        } else {
+            (!self.waiting.is_empty()).then(|| until(self.upload_at))
+        };
+        work.into_iter().chain(upload).min()
+    }
+
+    /// Starts the next upload, and tells how the last one went.
+    fn look_after_uploads(&mut self) {
+        if let Some((photo, result)) = self.uploads.finished() {
+            self.uploaded(&photo, result);
+        } else if self.uploads.current.is_some() {
+            (self.tell)(News::Progress(self.uploads.progress()));
+        }
+        let is_due = self.upload_at.is_none_or(|at| at <= Instant::now());
+        if self.uploads.current.is_none()
+            && is_due
+            && let Some(photo) = self.waiting.front().cloned()
+        {
+            (self.tell)(News::Progress(0.0));
+            self.set_status(&photo, Status::Sending);
+            self.uploads.send(photo);
         }
     }
 
@@ -228,7 +268,6 @@ impl Worker {
             || !self.places.is_empty()
             || !self.tiles.is_empty()
             || !self.wanted.is_empty()
-            || !self.waiting.is_empty()
     }
 
     fn obey(&mut self, command: Command) {
@@ -259,7 +298,10 @@ impl Worker {
                 }
                 self.shown = walk;
             }
-            Command::Enlarge { sha256, photo_id } => self.enlarge.push_back((sha256, photo_id)),
+            Command::Enlarge { sha256, photo_id } => match fs::read(self.large_path(&sha256)) {
+                Ok(bytes) => (self.tell)(News::Large(sha256, bytes)),
+                Err(_) => self.enlarge.push_back((sha256, photo_id)),
+            },
             Command::Act {
                 ticket_id,
                 revision,
@@ -283,6 +325,8 @@ impl Worker {
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
+        self.upload_at = None;
+        self.upload_pause = FIRST_PAUSE;
     }
 
     fn notice(&self, text: String) {
@@ -350,23 +394,35 @@ impl Worker {
         } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
             self.fetch_thumbnail(&sha256, &photo_id)
         } else {
-            self.upload()
+            Ok(())
         };
         match done {
             Ok(()) => {
                 self.pause = FIRST_PAUSE;
                 self.retry_at = None;
-                if self.offline {
-                    self.offline = false;
-                    (self.tell)(News::Offline(None));
-                }
+                self.is_reachable();
             }
-            Err(Error::Unavailable(why) | Error::Refused(why) | Error::BadPhoto(why)) => {
-                self.offline = true;
-                (self.tell)(News::Offline(Some(why)));
+            Err(error) => {
+                self.is_failing(&error);
                 self.retry_at = Some(Instant::now() + self.pause);
                 self.pause = (self.pause * 2).min(LONGEST_PAUSE);
             }
+        }
+    }
+
+    fn is_reachable(&mut self) {
+        self.failing = None;
+        if std::mem::take(&mut self.offline) {
+            (self.tell)(News::Offline(None));
+        }
+    }
+
+    /// Tells it only after a while, since most failures are over a moment later.
+    fn is_failing(&mut self, error: &Error) {
+        let since = *self.failing.get_or_insert_with(Instant::now);
+        if since.elapsed() >= SOON {
+            self.offline = true;
+            (self.tell)(News::Offline(Some(error.to_string())));
         }
     }
 
@@ -428,49 +484,45 @@ impl Worker {
     }
 
     fn want_thumbnail(&mut self, sha256: &str, photo_id: &str) {
-        if self.asked.insert(sha256.to_owned()) {
-            self.wanted
-                .push_back((sha256.to_owned(), photo_id.to_owned()));
+        if !self.asked.insert(sha256.to_owned()) {
+            return;
+        }
+        // What this phone has already does not wait for the server.
+        match fs::read(thumbnails::path(&self.cache, sha256)) {
+            Ok(bytes) => (self.tell)(News::Thumbnail(sha256.to_owned(), bytes)),
+            Err(_) => self
+                .wanted
+                .push_back((sha256.to_owned(), photo_id.to_owned())),
         }
     }
 
+    fn large_path(&self, sha256: &str) -> PathBuf {
+        self.cache.join(format!("large-{sha256}.jpg"))
+    }
+
     fn fetch_thumbnail(&mut self, sha256: &str, photo_id: &str) -> Result<(), Error> {
-        let path = thumbnails::path(&self.cache, sha256);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(_) => match self.server.thumbnail(photo_id) {
-                Ok(bytes) => {
-                    cache::write(&path, &bytes);
-                    Some(bytes)
-                }
-                Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
-                // The photo is gone. The next answer will say so.
-                Err(_) => None,
-            },
+        let bytes = match self.server.thumbnail(photo_id) {
+            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            // Without an answer, the photo is gone. The next answer will say so.
+            bytes => bytes.unwrap_or_default(),
         };
         self.wanted.pop_front();
-        if let Some(bytes) = bytes {
+        if !bytes.is_empty() {
+            cache::write(&thumbnails::path(&self.cache, sha256), &bytes);
             (self.tell)(News::Thumbnail(sha256.to_owned(), bytes));
         }
         Ok(())
     }
 
     fn fetch_large(&mut self, sha256: String, photo_id: &str) -> Result<(), Error> {
-        let path = self.cache.join(format!("large-{sha256}.jpg"));
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => match self.server.large(photo_id) {
-                Ok(bytes) => {
-                    cache::write(&path, &bytes);
-                    bytes
-                }
-                Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
-                // The thumbnail stays on the screen instead.
-                Err(_) => Vec::new(),
-            },
+        let bytes = match self.server.large(photo_id) {
+            Err(Error::Unavailable(why)) => return Err(Error::Unavailable(why)),
+            // Without an answer, the thumbnail stays on the screen instead.
+            bytes => bytes.unwrap_or_default(),
         };
         self.enlarge.pop_front();
         if !bytes.is_empty() {
+            cache::write(&self.large_path(&sha256), &bytes);
             (self.tell)(News::Large(sha256, bytes));
         }
         Ok(())
@@ -534,17 +586,16 @@ impl Worker {
         self.tell_local(None);
     }
 
-    fn upload(&mut self) -> Result<(), Error> {
-        let Some(photo) = self.waiting.front().cloned() else {
-            return Ok(());
-        };
-        self.set_status(&photo, Status::Sending);
-        match self.send(&photo) {
-            Ok(photo_id) => {
-                self.set_status(&photo, Status::Uploaded);
+    fn uploaded(&mut self, photo: &Waiting, result: Result<AddedPhoto, Error>) {
+        match result {
+            Ok(added) => {
+                self.is_reachable();
+                self.duplicates += usize::from(added.duplicate);
+                self.set_status(photo, Status::Uploaded);
                 // Usually made from the original already.
                 if !thumbnails::path(&self.cache, &photo.sha256).exists() {
-                    self.wanted.push_back((photo.sha256.clone(), photo_id));
+                    self.wanted
+                        .push_back((photo.sha256.clone(), added.photo_id));
                 }
             }
             Err(Error::BadPhoto(why)) => {
@@ -553,39 +604,27 @@ impl Worker {
                 self.tell_local(None);
             }
             Err(error) => {
-                self.set_status(&photo, Status::Waiting);
-                return Err(error);
+                self.set_status(photo, Status::Waiting);
+                self.is_failing(&error);
+                self.upload_at = Some(Instant::now() + self.upload_pause);
+                self.upload_pause = (self.upload_pause * 2).min(LONGEST_PAUSE);
+                return;
             }
         }
+        self.upload_at = None;
+        self.upload_pause = FIRST_PAUSE;
         // Only now is the photo safe on the server, or useless.
-        if let Err(error) = self.outbox.remove(&photo) {
+        if let Err(error) = self.outbox.remove(photo) {
             self.notice(format!("cannot remove an uploaded photo: {error}"));
         }
-        self.waiting.pop_front();
-        if self.waiting.is_empty() {
-            self.refresh = true;
-            if self.duplicates > 0 {
-                let photos = crate::labels::count(self.duplicates, "photo");
-                self.notice(format!("Skipped {photos} added before"));
-                self.duplicates = 0;
-            }
+        self.waiting.retain(|known| known != photo);
+        // Its result comes soon, and nobody should have to wait for the other photos.
+        self.refresh = true;
+        if self.waiting.is_empty() && self.duplicates > 0 {
+            let photos = crate::labels::count(self.duplicates, "photo");
+            self.notice(format!("Skipped {photos} added before"));
+            self.duplicates = 0;
         }
-        Ok(())
-    }
-
-    /// Returns the photo's ID on the server.
-    fn send(&mut self, photo: &Waiting) -> Result<String, Error> {
-        let bytes = match fs::read(&photo.path) {
-            Ok(bytes) => bytes,
-            Err(error) => return Err(Error::BadPhoto(error.to_string())),
-        };
-        if !self.created.contains(&photo.walk_id) {
-            self.server.create_walk(&photo.walk_id)?;
-            self.created.insert(photo.walk_id.clone());
-        }
-        let added = self.server.add_photo(&photo.walk_id, &bytes)?;
-        self.duplicates += usize::from(added.duplicate);
-        Ok(added.photo_id)
     }
 
     fn recall<T: DeserializeOwned>(&self, name: &str) -> Option<T> {

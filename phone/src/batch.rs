@@ -1,0 +1,255 @@
+//! The photos that a walk is waiting for, from picking them until the app knows what they show.
+
+use std::collections::{HashMap, HashSet};
+
+use osm_companion_api::{Ticket, TicketState};
+
+use crate::{cells::Cell, worker::Status};
+
+/// How long the good news stays on the screen, in seconds.
+pub const GOOD_NEWS: f64 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// On this phone only.
+    Waiting,
+    Sending,
+    /// The server has it, and finds out what it shows.
+    Reading,
+    /// It is in the walk's list.
+    Done,
+    Failed,
+}
+
+impl Stage {
+    pub fn is_pending(self) -> bool {
+        matches!(self, Self::Waiting | Self::Sending | Self::Reading)
+    }
+
+    fn is_uploaded(self) -> bool {
+        !matches!(self, Self::Waiting | Self::Sending)
+    }
+}
+
+/// Each photo of a walk and how far it has come, in the order they were taken.
+pub fn stages(cells: Vec<Cell>, tickets: &[Ticket]) -> Vec<(Cell, Stage)> {
+    let by_photo: HashMap<&str, &Ticket> = tickets
+        .iter()
+        .flat_map(|ticket| {
+            ticket
+                .photos
+                .iter()
+                .map(move |p| (p.sha256.as_str(), ticket))
+        })
+        .collect();
+    let stage = |cell: Cell| {
+        let stage = match (by_photo.get(cell.sha256.as_str()), cell.status) {
+            (Some(ticket), _) if ticket.stuck => Stage::Failed,
+            (Some(ticket), _) if ticket.state != TicketState::Working => Stage::Done,
+            (Some(_), _) | (None, Status::Uploaded) => Stage::Reading,
+            (None, Status::Sending) => Stage::Sending,
+            (None, Status::Waiting) => Stage::Waiting,
+        };
+        (cell, stage)
+    };
+    cells.into_iter().map(stage).collect()
+}
+
+/// Photos that came together. They stay together until all are done.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Batch {
+    photos: HashSet<String>,
+    pub is_done: bool,
+    /// Since when the good news is on the screen.
+    pub shown_at: Option<f64>,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.photos.is_empty()
+    }
+
+    /// Adds what is new, and notices when everything is done.
+    pub fn update(&mut self, stages: &[(Cell, Stage)], copying: usize) {
+        let pending = stages.iter().filter(|(_, stage)| stage.is_pending());
+        let pending: Vec<_> = pending.map(|(cell, _)| cell.sha256.clone()).collect();
+        if pending.is_empty() && copying == 0 {
+            self.is_done = !self.photos.is_empty();
+            return;
+        }
+        if self.is_done {
+            *self = Self::default();
+        }
+        self.photos.extend(pending);
+    }
+
+    pub fn view<'a>(&self, stages: &'a [(Cell, Stage)], copying: usize, sent: f32) -> View<'a> {
+        let is_ours = |(cell, _): &&(Cell, Stage)| self.photos.contains(&cell.sha256);
+        let photos: Vec<_> = stages.iter().filter(is_ours).collect();
+        let count = |wanted: fn(Stage) -> bool| photos.iter().filter(|p| wanted(p.1)).count();
+        View {
+            total: photos.len() + copying,
+            copying,
+            uploaded: count(Stage::is_uploaded),
+            finished: count(|stage| !stage.is_pending()),
+            failed: count(|stage| stage == Stage::Failed),
+            sending: if count(|stage| stage == Stage::Sending) > 0 {
+                sent
+            } else {
+                0.0
+            },
+            photos,
+        }
+    }
+}
+
+/// What the panel shows about a batch.
+#[derive(Debug, PartialEq)]
+pub struct View<'a> {
+    pub photos: Vec<&'a (Cell, Stage)>,
+    pub total: usize,
+    /// Still being copied from the gallery.
+    pub copying: usize,
+    pub uploaded: usize,
+    /// Done or failed.
+    pub finished: usize,
+    pub failed: usize,
+    /// How much of the next photo is on its way.
+    pub sending: f32,
+}
+
+impl View<'_> {
+    /// How much has reached the server, and how much is finished, from 0 to 1.
+    pub fn progress(&self) -> (f32, f32) {
+        let share = |n: f32| n / self.total.max(1) as f32;
+        (
+            share(self.uploaded as f32 + self.sending),
+            share(self.finished as f32),
+        )
+    }
+
+    pub fn title(&self, is_offline: bool) -> String {
+        let Self {
+            total,
+            copying,
+            uploaded,
+            finished,
+            ..
+        } = self;
+        if *copying == *total {
+            return "Getting your photos…".into();
+        }
+        if uploaded == total {
+            return format!("Reading {} of {total}", (finished + 1).min(*total));
+        }
+        if is_offline {
+            return format!("Waiting for the server, {uploaded} of {total} uploaded");
+        }
+        format!("Uploading {} of {total}", uploaded + 1)
+    }
+
+    /// The good news, once everything is finished.
+    pub fn result(&self) -> String {
+        let ready = crate::labels::count(self.total - self.failed, "photo");
+        match self.failed {
+            0 => format!("{ready} ready"),
+            failed => format!("{ready} ready, {failed} could not be read"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use osm_companion_api::Photo;
+
+    use super::*;
+    use crate::review::tests::ticket;
+
+    fn cell(sha256: &str, status: Status) -> Cell {
+        Cell {
+            sha256: sha256.into(),
+            captured_local: None,
+            status,
+        }
+    }
+
+    fn on_server(sha256: &str, state: TicketState) -> Ticket {
+        let mut ticket = ticket(sha256, state);
+        ticket.photos = vec![Photo {
+            id: String::new(),
+            sha256: sha256.into(),
+            width: 3,
+            height: 4,
+            captured_local: None,
+            captured_offset: None,
+        }];
+        ticket
+    }
+
+    #[test]
+    fn photos_go_through_their_stages() {
+        let mut broken = on_server("e", TicketState::Working);
+        broken.stuck = true;
+        let tickets = [
+            on_server("c", TicketState::Working),
+            on_server("d", TicketState::NeedsReview),
+            broken,
+        ];
+        let cells = [
+            ("a", Status::Waiting),
+            ("b", Status::Sending),
+            ("x", Status::Uploaded),
+            ("c", Status::Uploaded),
+            ("d", Status::Uploaded),
+            ("e", Status::Uploaded),
+        ];
+        let cells = cells.map(|(name, status)| cell(name, status)).to_vec();
+        let all: Vec<_> = stages(cells, &tickets).into_iter().map(|s| s.1).collect();
+        use Stage::{Done, Failed, Reading, Sending, Waiting};
+        assert_eq!(all, [Waiting, Sending, Reading, Reading, Done, Failed]);
+    }
+
+    #[test]
+    fn a_batch_stays_together_until_it_is_done() {
+        let photos = |stages: [Stage; 4]| -> Vec<_> {
+            let names = ["old", "a", "b", "c"].iter().zip(stages);
+            names
+                .map(|(name, stage)| (cell(name, Status::Uploaded), stage))
+                .collect()
+        };
+        use Stage::{Done, Failed, Reading, Sending, Waiting};
+        let mut batch = Batch::default();
+        batch.update(&photos([Done; 4]), 0);
+        assert!(!batch.is_done && batch.is_empty());
+
+        // Three new ones, of which nothing is known at first.
+        batch.update(&[], 3);
+        assert_eq!(batch.view(&[], 3, 0.0).title(false), "Getting your photos…");
+        let now = photos([Done, Done, Sending, Waiting]);
+        batch.update(&photos([Done, Waiting, Waiting, Waiting]), 0);
+        batch.update(&now, 0);
+        assert!(!batch.is_done);
+        let view = batch.view(&now, 0, 0.5);
+        assert_eq!((view.total, view.uploaded, view.finished), (3, 1, 1));
+        assert_eq!(view.progress(), (0.5, 1.0 / 3.0));
+        assert_eq!(view.title(false), "Uploading 2 of 3");
+        assert_eq!(view.title(true), "Waiting for the server, 1 of 3 uploaded");
+        let now = photos([Done, Done, Done, Reading]);
+        assert_eq!(batch.view(&now, 0, 0.9).title(false), "Reading 3 of 3");
+
+        let end = photos([Done, Done, Failed, Done]);
+        batch.update(&end, 0);
+        assert!(batch.is_done);
+        assert_eq!(
+            batch.view(&end, 0, 0.0).result(),
+            "2 photos ready, 1 could not be read"
+        );
+
+        // The next ones are a new batch.
+        let more = photos([Reading, Done, Done, Done]);
+        batch.update(&more, 0);
+        assert_eq!(batch.view(&more, 0, 0.0).total, 1);
+        assert!(!batch.is_done);
+    }
+}
