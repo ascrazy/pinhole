@@ -6,7 +6,7 @@ use axum::{
     Router,
     extract::State,
     http::{HeaderMap, header},
-    response::{Html, Redirect},
+    response::{Html, IntoResponse, Redirect},
     routing::get,
 };
 use tower_http::services::ServeDir;
@@ -14,6 +14,7 @@ use tower_http::services::ServeDir;
 use super::{Shared, error::Problem};
 
 const NAME: &str = "osm-companion-";
+const LOGO: &str = include_str!("../../phone/android/logo.svg");
 
 /// `/app/` is the page, and the files are next to it.
 pub fn routes(folder: &Path) -> Router<Shared> {
@@ -21,7 +22,12 @@ pub fn routes(folder: &Path) -> Router<Shared> {
     Router::new()
         .route("/app", get(|| async { Redirect::permanent("/app/") }))
         .route("/app/", get(page))
+        .route("/app/logo.svg", get(logo))
         .nest_service("/app/files", ServeDir::new(folder))
+}
+
+async fn logo() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO)
 }
 
 async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<String>, Problem> {
@@ -45,9 +51,10 @@ async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<
     };
     Ok(Html(format!(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width\">\n<title>OSM Companion</title>\n\
+         <meta name=\"viewport\" content=\"width=device-width\">\n<title>Pinhole</title>\n\
+         <link rel=\"icon\" type=\"image/svg+xml\" href=\"/app/logo.svg\">\n\
          <style>body {{ font: 18px system-ui; margin: 2rem }} a {{ line-height: 2.5 }}</style>\n\
-         <h1>OSM Companion</h1>\n{content}\n</html>\n"
+         <img src=\"/app/logo.svg\" width=\"96\" height=\"96\" alt=\"\">\n<h1>Pinhole</h1>\n{content}\n</html>\n"
     )))
 }
 

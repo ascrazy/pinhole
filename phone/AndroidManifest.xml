@@ -11,8 +11,9 @@
 
     <!-- No backup: the app's storage can hold photos that are still being uploaded. -->
     <application
-        android:label="OSM Companion"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:label="Pinhole"
+        android:icon="@mipmap/icon"
+        android:theme="@style/App"
         android:allowBackup="false"
         android:hasCode="true">
         <uses-library android:name="androidx.window.extensions" android:required="false" />

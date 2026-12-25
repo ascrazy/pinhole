@@ -465,6 +465,10 @@ async fn the_newest_app_is_offered() {
     assert_eq!(page.matches(".apk").count(), 1, "{page}");
     assert!(page.contains("href=\"/app/files/osm-companion-0.1.10.apk\""));
     assert!(page.contains("obtainium://add/https://localhost:8700/app/"));
+    assert!(page.contains("src=\"/app/logo.svg\""));
+    let (parts, body) = get("/app/logo.svg", None).await;
+    assert_eq!(parts.headers["content-type"], "image/svg+xml");
+    assert!(body.starts_with(b"<svg"));
     let (parts, body) = get("/app/files/osm-companion-0.1.10.apk", None).await;
     assert_eq!(&body[..], b"the new app");
     assert_eq!(

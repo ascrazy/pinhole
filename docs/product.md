@@ -1,4 +1,4 @@
-# OSM Companion
+# Pinhole
 
 Take photos of business signs while walking the neighborhood. Later, work through an inbox of proposed OpenStreetMap edits, with the original evidence beside each change.
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_background">#d7ecc9</color>
+    <!-- The background of the app's own pages. -->
+    <color name="page">#f0f1f4</color>
+    <bool name="is_light">true</bool>
+</resources>

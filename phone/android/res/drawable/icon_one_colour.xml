@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For themed icons: Android chooses the colour, so the dot is a hole. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="150"
+    android:viewportHeight="150">
+    <!-- Launchers show the middle 72 of the 108 dp, which are 100 of the 150 units. -->
+    <group
+        android:translateX="25"
+        android:translateY="25">
+        <path
+            android:pathData="M19 30V26A7 7 0 0 1 26 19H30"
+            android:strokeColor="#ffffff"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M70 19H74A7 7 0 0 1 81 26V30"
+            android:strokeColor="#ffffff"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M81 70V74A7 7 0 0 1 74 81H70"
+            android:strokeColor="#ffffff"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M30 81H26A7 7 0 0 1 19 74V70"
+            android:strokeColor="#ffffff"
+            android:strokeWidth="4.6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M50 67.84L39.95 49.05A11.4 11.4 0 1 1 60.05 49.05ZM44.53 43.68A5.47 5.47 0 1 0 55.47 43.68A5.47 5.47 0 1 0 44.53 43.68Z"
+            android:fillColor="#ffffff"
+            android:fillType="evenOdd"
+            android:strokeColor="#ffffff"
+            android:strokeWidth="1.82"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

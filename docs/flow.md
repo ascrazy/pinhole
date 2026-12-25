@@ -21,7 +21,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 
 | Screen | Purpose |
 | --- | --- |
-| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
+| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
 | Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |

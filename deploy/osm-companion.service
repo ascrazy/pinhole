@@ -1,6 +1,6 @@
 # systemd user service. See "Run it for real" in README.md.
 [Unit]
-Description=OSM Companion backend
+Description=Pinhole backend
 StartLimitIntervalSec=0
 
 [Service]
