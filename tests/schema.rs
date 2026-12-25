@@ -123,7 +123,7 @@ async fn a_ticket_must_match_its_place_answer() {
         (
             "needs_review",
             HERE,
-            "'gone', 'user', NULL, NULL, NULL, NULL",
+            "'taken_over', 'user', NULL, NULL, NULL, NULL",
         ),
         (
             "needs_review",

@@ -43,7 +43,6 @@ The app suggests an answer. The mapper confirms anything except a clear match: t
 | Same business, new name | Change the name, suggest keeping the old one as `old_name`, keep the other details |
 | A different business took over | Keep the OSM object, replace name and type, remove the old business's contact details and hours |
 | New place | Add it at a position the mapper sets |
-| Closed or gone | Mark it as closed; use no other facts from the photo |
 
 A photo alone often cannot tell these apart, so the app also uses what OSM has nearby. One test photo shows a butcher missing from OSM by name, but a butcher in the same area has exactly the same hours and the same name in French.
 

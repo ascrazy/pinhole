@@ -58,8 +58,6 @@ text_enum!(
         TakenOver = "taken_over",
         /// The place is not listed yet.
         New = "new",
-        /// The business has closed or left.
-        Gone = "gone",
     }
 );
 

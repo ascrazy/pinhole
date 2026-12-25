@@ -19,9 +19,9 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 | No walks | `walks`, and every ticket belongs to one | Home screen, sending together |
 | `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
 | One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
-| A place is only chosen | Place answer: `same`, `renamed`, `taken_over`, `new` or `gone` | Decides which old details stay |
+| A place is only chosen | Place answer: `same`, `renamed`, `taken_over` or `new` | Decides which old details stay |
 | `proposals` always change an existing object | `edits`, which can also add a place | New places |
-| Changes can only set a tag | Changes can `set` or `remove` | Another business took over, or a place closed |
+| Changes can only set a tag | Changes can `set` or `remove` | Another business took over |
 | Name-mismatch check blocks approval | Removed; the place answer covers it | One question instead of two |
 | Five steps of waiting in the ticket state | One `working` state | The screens only show "still reading" |
 
@@ -171,7 +171,7 @@ CREATE TABLE changes (
 - **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
 - **Another business took over:** contact details, hours, brand and check dates of the old one become `remove` changes, unless the photo gives a new value. Address and position stay.
-- **Closed or gone:** `shop=x` becomes `disused:shop=x`, as one `remove` and one `set`.
+- **Closed or gone** is not supported for now: a photo of a door sign rarely shows it. The database would still accept `gone`, but the app never writes it.
 - **Changing the place answer** builds a new edit from the same facts.
 
 ## Phone and offline use

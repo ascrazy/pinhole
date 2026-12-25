@@ -104,13 +104,11 @@ pub fn default_comment(approved: &[Approved]) -> String {
             .all(|change| change.key.starts_with("check_date"))
     };
     let new = count(&is(PlaceAnswer::New));
-    let closed = count(&is(PlaceAnswer::Gone));
     let confirmed = count(&|a| only_dates(a) && a.payload.answer != PlaceAnswer::New);
-    let updated = approved.len() - new - closed - confirmed;
+    let updated = approved.len() - new - confirmed;
     let parts: Vec<_> = [
         (updated, "updated"),
         (new, "added"),
-        (closed, "closed"),
         (confirmed, "confirmed"),
     ]
     .iter()

@@ -145,7 +145,6 @@ pub fn reason(ticket: &Ticket) -> String {
         Outcome::StillCorrect => "Still correct".into(),
         Outcome::Ready => match ticket.place.as_ref().map(|place| place.answer) {
             Some(PlaceAnswer::New) => "New place".into(),
-            Some(PlaceAnswer::Gone) => "Closed".into(),
             _ if ticket.changes.iter().any(accepted_news) => "Changed".into(),
             _ => "Still correct".into(),
         },
@@ -324,24 +323,6 @@ pub fn items(ticket: &Ticket) -> Vec<Item> {
         .filter(|change| change.source != "check_date")
         .cloned()
         .collect();
-    let answer = ticket.place.as_ref().map(|place| place.answer);
-    if answer == Some(PlaceAnswer::Gone) {
-        return vec![Item {
-            title: "Closed".into(),
-            mark: Mark::Change,
-            choice: Choice::Nothing,
-            sign: Some(Value::Text(
-                "The map will show that this business has closed. Nothing else from the photo is \
-                 used."
-                    .into(),
-            )),
-            certain: true,
-            fact: None,
-            number: None,
-            area: None,
-            changes: left,
-        }];
-    }
     let mut take = |wanted: &dyn Fn(&Change) -> bool| -> Vec<Change> {
         let (taken, rest) = left.drain(..).partition(|change| wanted(change));
         left = rest;
@@ -364,7 +345,7 @@ pub fn items(ticket: &Ticket) -> Vec<Item> {
                     .is_some_and(|id| row.ids.contains(id))
             })
         };
-        items.push(item(n, row, changes, answer.is_some()));
+        items.push(item(n, row, changes, ticket.place.is_some()));
     }
     if !kind.is_empty() {
         items.push(from_answer("Type".into(), Choice::Kind, kind));
@@ -533,19 +514,15 @@ impl Draft {
                  {place} are removed."
             ),
             PlaceAnswer::New => "A new place is added. You set its position next.".into(),
-            PlaceAnswer::Gone => {
-                format!("{place} is marked as closed. Nothing else from this photo is used.")
-            }
         })
     }
 }
 
-pub const ANSWERS: [(PlaceAnswer, &str); 5] = [
+pub const ANSWERS: [(PlaceAnswer, &str); 4] = [
     (PlaceAnswer::Same, "Same place"),
     (PlaceAnswer::Renamed, "Same business, new name"),
     (PlaceAnswer::TakenOver, "A different business took over"),
     (PlaceAnswer::New, "This is a new place"),
-    (PlaceAnswer::Gone, "It's closed or gone"),
 ];
 
 /// Kinds whose tag or meaning contains the words, best first.
@@ -850,7 +827,7 @@ pub mod tests {
         let mut draft = Draft::new(&ticket);
         assert_eq!((draft.answer, draft.object), (Some(PlaceAnswer::New), None));
         assert_eq!((draft.missing(), draft.needs_kind()), (None, true));
-        draft.answer = Some(PlaceAnswer::Gone);
+        draft.answer = Some(PlaceAnswer::TakenOver);
         assert_eq!(draft.missing(), Some("Choose a place first"));
         draft.answer = Some(PlaceAnswer::New);
         draft.choose("node/1".parse().unwrap());

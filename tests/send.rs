@@ -353,7 +353,7 @@ impl Service {
     }
 }
 
-use PlaceAnswer::{Gone, New, Same};
+use PlaceAnswer::{New, Same};
 
 #[tokio::test]
 async fn a_walk_is_sent_as_one_changeset() {
@@ -361,7 +361,7 @@ async fn a_walk_is_sent_as_one_changeset() {
         "tags": { "shop": "books", "name": "Lira", "building": "yes" } });
     let service = Service::new(&[shop(1, "Tea"), building]).await;
     let changed = service.done(1, "Tea", Same, Some("node/1")).await;
-    let closed = service.done(2, "Lira", Gone, Some("way/2")).await;
+    let outlined = service.done(2, "Lira", Same, Some("way/2")).await;
     let added = service.done(3, "Coffee", New, None).await;
     let expected = Sent {
         sent: 3,
@@ -380,8 +380,8 @@ async fn a_walk_is_sent_as_one_changeset() {
         (&json!("+48 1"), &json!("2026-12-20"))
     );
     let lira = service.object("way/2");
-    assert_eq!(lira["tags"]["disused:shop"], "books");
-    assert!(lira["tags"]["shop"].is_null() && lira["tags"]["building"] == "yes");
+    assert_eq!(lira["tags"]["opening_hours"], "Mo 10:00-17:00");
+    assert!(lira["tags"]["shop"] == "books" && lira["tags"]["building"] == "yes");
     assert_eq!(
         lira["nodes"],
         json!([7, 8, 9, 7]),
@@ -392,7 +392,7 @@ async fn a_walk_is_sent_as_one_changeset() {
         (&coffee["lat"], &coffee["tags"]["shop"]),
         (&json!(52.5), &json!("tea"))
     );
-    for id in [changed, closed, added] {
+    for id in [changed, outlined, added] {
         assert_eq!(service.ticket(&id).await.state, TicketState::Sent);
     }
     let comment = service.fake.lock().unwrap().comments[0].clone();

@@ -70,10 +70,6 @@ pub fn changes(input: Input) -> Vec<NewChange> {
         input,
         changes: Vec::new(),
     };
-    if builder.input.answer == PlaceAnswer::Gone {
-        builder.gone();
-        return builder.changes;
-    }
     if builder.input.answer == PlaceAnswer::TakenOver {
         builder.forget_old_business();
     }
@@ -240,25 +236,6 @@ impl Builder<'_> {
             decision: Decision::Accepted,
             issues: Vec::new(),
         });
-    }
-
-    /// `shop=bakery` becomes `disused:shop=bakery`, which keeps the place findable for mappers.
-    fn gone(&mut self) {
-        for key in kinds::KEYS {
-            if let Some(value) = self.input.tags.get(key).cloned() {
-                self.remove(key);
-                self.set(
-                    &format!("disused:{key}"),
-                    &value,
-                    Source::PlaceAnswer,
-                    Vec::new(),
-                );
-            }
-        }
-        for key in ["opening_hours", "check_date:opening_hours"] {
-            self.remove(key);
-        }
-        self.check_date("check_date");
     }
 
     fn forget_old_business(&mut self) {
@@ -787,30 +764,6 @@ mod tests {
                 ("opening_hours", Some("Mo-Fr 09:00-22:00"), Accepted),
                 ("phone", Some("+48 736 811 808"), Accepted),
                 ("shop", Some("beauty"), Pending),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_closed_place_stays_findable() {
-        let tags = tags(&[
-            ("name", "A"),
-            ("shop", "bakery"),
-            ("opening_hours", "Mo-Fr 09:00-17:00"),
-        ]);
-        let changes = build(
-            PlaceAnswer::Gone,
-            &tags,
-            &[fact("name", "Someone else")],
-            None,
-        );
-        assert_eq!(
-            short(&changes),
-            [
-                ("check_date", Some("2026-12-24"), Accepted),
-                ("disused:shop", Some("bakery"), Accepted),
-                ("opening_hours", None, Accepted),
-                ("shop", None, Accepted),
             ]
         );
     }
