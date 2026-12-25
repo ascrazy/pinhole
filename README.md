@@ -175,6 +175,6 @@ The token needs only the *Individual AI Gateway Run* permission. Don't name it `
 
 ## Secret scanning
 
-After `mise install`, run `mise exec -- lefthook install` once per clone. With mise active, Lefthook runs TruffleHog offline on staged changes before committing and on outgoing commits before pushing. New branches scan their full history.
+After `mise install`, run `mise exec -- lefthook install` once per clone. Lefthook then runs TruffleHog offline on staged changes before committing and on outgoing commits before pushing. New branches scan their full history.
 
 If blocked, review the added lines locally with `git diff --cached` or `git log -p` for outgoing commits. The hook hides scanner output because it may contain secrets. Move secrets to the ignored local file, then restage or rewrite the affected commits. Revoke and replace any leaked token immediately. Removing it from Git alone is insufficient.
