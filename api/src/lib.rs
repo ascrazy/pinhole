@@ -3,12 +3,14 @@
 //! Times ending in `_at` are RFC 3339 in UTC. `captured_local` is the camera's own clock, as
 //! `2026-12-24T19:58:03`, without a time zone.
 
+mod edits;
 pub mod kinds;
 mod object;
 mod text;
 
 use std::collections::BTreeMap;
 
+pub use edits::{Bounds, Deed, Edit, EditDetail, EditedObject, EditedTag, Edits};
 pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use text::UnknownValue;

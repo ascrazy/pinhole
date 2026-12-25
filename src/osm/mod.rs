@@ -1,5 +1,6 @@
 //! OpenStreetMap's editing API, version 0.6: <https://wiki.openstreetmap.org/wiki/API_v0.6>
 
+pub mod history;
 pub mod login;
 mod xml;
 
@@ -12,7 +13,7 @@ use crate::{
     places::{Element, Point},
     remote::{self, RemoteError},
 };
-pub use xml::{Uploaded, change_document};
+pub use xml::{Changed, Uploaded, change_document};
 
 /// The site on which people edit, and whose accounts count.
 const LIVE: &str = "https://www.openstreetmap.org";
@@ -184,6 +185,7 @@ impl Osm {
     /// Everything that a changeset changed.
     pub async fn contents(&self, changeset: i64) -> Result<Vec<Object>, RemoteError> {
         let url = format!("{}/changeset/{changeset}/download", self.api);
-        xml::contents(&remote::bytes(self.client.get(url)).await?)
+        let changes = xml::changes(&remote::bytes(self.client.get(url)).await?)?;
+        Ok(changes.into_iter().map(|changed| changed.object).collect())
     }
 }

@@ -13,8 +13,8 @@ use tokio::sync::Semaphore;
 use crate::remote::{self, RemoteError};
 
 const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Farther out, there is nothing to see for this app.
-const ZOOMS: std::ops::RangeInclusive<u8> = 12..=19;
+/// From the whole world, because an edit can be that large, to single doors.
+const ZOOMS: std::ops::RangeInclusive<u8> = 0..=19;
 
 pub struct Tiles {
     client: reqwest::Client,
@@ -114,7 +114,7 @@ mod tests {
             assert_eq!(tile, b"18 5 6.png");
         }
         assert_eq!(asked.load(Ordering::Relaxed), 1);
-        for (z, x, y) in [(20, 1, 1), (2, 1, 1), (12, 4096, 1), (12, 1, 4096)] {
+        for (z, x, y) in [(20, 1, 1), (0, 1, 0), (12, 4096, 1), (12, 1, 4096)] {
             assert_eq!(tiles.get(z, x, y).await.unwrap(), None);
         }
     }
