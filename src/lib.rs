@@ -1,5 +1,11 @@
 //! Backend of Pinhole. See docs/flow.md and docs/data-model.md.
 
+/// Set when a release is built.
+pub const VERSION: &str = match option_env!("PINHOLE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub mod accounts;
 pub mod activity;
 pub mod api;

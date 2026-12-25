@@ -1,0 +1,93 @@
+# Runs for every pull request, and on main, where it leaves the compiled dependencies that new pull
+# requests start with. GitHub lets a pull request use the cache of main, but not that of another one.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Only the newest state of a pull request matters.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Both make the compiled dependencies smaller. Tests do not need them.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Migrations
+        run: scripts/check-migrations.sh ${{ github.event.before || 'origin/main' }}
+      - name: Rust
+        run: scripts/install-rust.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: backend-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
+          restore-keys: backend-
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- --deny warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Keep only dependencies for the cache
+        run: cargo clean --package osm-companion --package osm-companion-api
+
+  # As a program for this machine, not for Android. Only deploy/build-app.sh builds the real app.
+  phone:
+    name: Phone app
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: phone
+    env:
+      # phone/Cargo.toml optimises dependencies, so that the app runs well on a desk. Compiling them
+      # that way takes far longer than the tests.
+      FAST: --config=profile.dev.package."*".opt-level=0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: ../scripts/install-rust.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Rune comes from git. With a new copy of its files, it would be compiled again.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            phone/target
+          key: phone-${{ hashFiles('mise.toml', 'phone/Cargo.toml', 'phone/Cargo.lock') }}
+          restore-keys: phone-
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy "$FAST" --all-targets --locked -- --deny warnings
+      - name: Tests
+        run: cargo test "$FAST" --locked
+      - name: Keep only dependencies for the cache
+        run: cargo clean --package osm-companion-phone --package osm-companion --package osm-companion-api

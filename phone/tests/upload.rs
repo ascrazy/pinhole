@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io::Cursor,
     net::{SocketAddr, TcpListener},
     path::Path,
@@ -265,15 +265,15 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
     let _server = serve(listener, &folder.path().join("server"));
     let walk_id = new_id();
     let thumbnails = |phone: &Phone| {
-        let mut hashes = Vec::new();
+        // One can come twice: if its upload was faster than making it here, the server is asked too.
+        let mut hashes = BTreeSet::new();
         while hashes.len() < 3 {
             let mut news = phone.until("thumbnail", |n| matches!(n, News::Thumbnail(..)));
             if let Some(News::Thumbnail(hash, bytes)) = news.pop() {
                 assert!(image::load_from_memory(&bytes).is_ok());
-                hashes.push(hash);
+                hashes.insert(hash);
             }
         }
-        hashes.sort();
         hashes
     };
     let phone = Phone::start(address, &folder.path().join("phone"));
