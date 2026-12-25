@@ -3,15 +3,16 @@
 //! Each number on the photo is where its fact was found.
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
-use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
+use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{BODY, NAME, SMALL, back, button, check, messages, soft};
+use super::{BODY, NAME, SMALL, back, button, check, messages, quiet_button, soft};
 use crate::{
     app::{Look, State, Ui},
     facts::{self, Row, Value},
     labels::walk_name,
     review::{Step, steps, to_check},
+    server::Act,
     viewer::{Placement, around, place},
     worker::Command,
 };
@@ -26,17 +27,26 @@ const LOW: f32 = 0.3;
 const PIN: f32 = 24.0;
 
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
+    let page = el().w_full().h_full();
+    // While it slides away, nothing on it changes or can be tapped.
+    if let Some(ticket) = s.leaving(ticket_id) {
+        let finished = usize::from(to_check(ticket));
+        return page
+            .inert()
+            .child(content(s, ui, walk_id, Some(ticket), finished));
+    }
+    let ticket = s.ticket(walk_id, ticket_id);
     // On the photo, so that nothing below it moves.
     let messages = el()
         .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
         .child(messages(s, ui, "photo", true));
-    el().w_full()
-        .h_full()
-        .child(page(s, ui, walk_id, ticket_id))
+    page.child(content(s, ui, walk_id, ticket, 0))
         .child(messages)
+        .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
 }
 
-fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
+/// `finished` is how many photos the mapper finished since the page was open.
+fn content(s: &State, ui: &Ui, walk_id: &str, ticket: Option<&Ticket>, finished: usize) -> El {
     let t = &ui.theme;
     let walk = s.details.get(walk_id).map(|detail| &detail.walk);
     let name = walk_name(
@@ -44,7 +54,7 @@ fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         walk.and_then(|walk| walk.first_captured_local.as_deref()),
     );
     let tickets = s.tickets(walk_id);
-    let left = tickets.iter().filter(|ticket| to_check(ticket)).count();
+    let left = tickets.iter().filter(|ticket| to_check(ticket)).count() + finished;
     let mut top = row()
         .w_full()
         .items_center()
@@ -60,7 +70,7 @@ fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         );
     }
     let page = col().w_full().h_full().gap(8.0).child(top);
-    let Some(ticket) = s.ticket(walk_id, ticket_id) else {
+    let Some(ticket) = ticket else {
         return page.child(col().px(16.0).child(soft(t, "This photo is gone.")));
     };
     let rows = facts::rows(&ticket.facts);
@@ -77,7 +87,7 @@ fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
             })
         });
         let facts = col()
-            .key(format!("facts-{ticket_id}"))
+            .key(format!("facts-{}", ticket.id))
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -88,7 +98,7 @@ fn page(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let now = s.current_step(ticket);
     let now = now.as_ref();
     let is_last = left <= usize::from(to_check(ticket));
-    let pins = steps(ticket, &s.draft(ticket_id));
+    let pins = steps(ticket, &s.draft(&ticket.id));
     let pins = pins.iter().filter_map(|step| pin(step, now)).collect();
     let area = now.and_then(|step| step.area);
     if ui.keyboard == 0.0 {
@@ -220,7 +230,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     let t = &ui.theme;
     let list = col().w_full().px(16.0).pb(24.0).gap(8.0);
     if ticket.stuck {
-        let id = ticket.id.clone();
+        let (id, removed) = (ticket.id.clone(), ticket.id.clone());
         let what = match ticket.reading {
             ReadingState::Done => "The place could not be looked up",
             _ => "This photo could not be read",
@@ -231,7 +241,12 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             .child(
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),
-            );
+            )
+            .child(quiet_button(t, "remove", "Remove this photo").on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.finish(&removed, Act::Remove, tx);
+                },
+            ));
     }
     let waiting = |words: &str| {
         let spinner = Spinner::new()

@@ -120,23 +120,13 @@ pub fn place(t: &Theme, ticket: &Ticket, draft: &Draft) -> El {
         .iter()
         .enumerate()
         .map(|(n, place)| place_answer(t, ticket, place, n == 0 && has_guess && !is_new));
-    let mut list = question(t, "Place", "Which place is this?");
+    let list = question(t, "Place", "Which place is this?");
     // The likeliest answer comes first.
-    list = if is_new {
+    if is_new {
         list.child(new).children(listed)
     } else {
         list.children(listed).child(new)
-    };
-    let id = ticket.id.clone();
-    let words = if places.is_empty() {
-        "Choose it on the map…"
-    } else {
-        "Another place on the map…"
-    };
-    list.child(
-        answer(t, "on-map".into(), words, Vec::new(), false)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Existing, tx)),
-    )
+    }
 }
 
 fn search(s: &State, t: &Theme, hint: &str) -> El {

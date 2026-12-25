@@ -3,11 +3,10 @@
 For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). The [migrations](../migrations) have the whole schema.
 
 ```text
-walk ─┬─ ticket ─┬─ photos ── readings ── facts
-      │          ├─ search ── candidates
-      │          ├─ place answer: which place, and what happened to it
-      │          └─ edit ── changes ── approval (frozen by "Done")
-      └─ sent to OSM together
+walk ─── ticket ─┬─ photos ── readings ── facts
+                 ├─ search ── candidates
+                 ├─ place answer: which place, and what happened to it
+                 └─ edit ── changes ── approval (frozen by "Done") ── changeset
 ```
 
 A **ticket** is one business seen on one walk. Every new photo starts its own ticket. Two photos of one business can share a ticket, and one photo can belong to two tickets if it shows two businesses.
@@ -16,7 +15,7 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 
 | Now | New | Why |
 | --- | --- | --- |
-| No walks | `walks`, and every ticket belongs to one | Home screen, sending together |
+| No walks | `walks`, and every ticket belongs to one | Home screen |
 | `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
 | One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
 | A place is only chosen | Place answer: `same` or `new` | New places |
@@ -34,7 +33,7 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 | `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
 | `needs_choice` | Needs your choice | The mapper answers the place question, or sets a missing location |
 | `needs_review` | Changes, or Still correct | The mapper presses Done |
-| `ready` | Done | Sent with the walk, or reopened |
+| `ready` | Sending, or Not sent yet | The app sends it, or the mapper reopens it |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
@@ -166,7 +165,7 @@ CREATE TABLE changes (
 
 ## Rules
 
-- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Done" is refused while anything is pending, and freezes the edit as an approval.
+- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Done" is refused while anything is pending. It freezes the edit as an approval, which is sent.
 - **Facts become changes only if** the owner is `business`, the fact is not temporary, and Rust has a rule for its kind. Everything else is shown as "not used".
 - **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
@@ -196,13 +195,17 @@ Reviewing offline will need more. These come with it, as new tables:
 
 ## Sending
 
-`changesets` has one row per attempt, `sends` lists its approvals, and `results` says what is on the map now.
+The backend sends every `ready` ticket by itself, one after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The approvals are the queue, so nothing gets lost when the service stops.
+
+`changesets` has one row per attempt, `sends` says which approval it was for, and `results` says what is on the map now. `tickets.send_problem` is the code of what went wrong: why a ticket is still `ready`, or why it is back in review.
 
 - Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept.
 - Check dates never conflict. The later one stays.
-- Two tickets about one object become one edit.
-- OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then downloaded to see whether it has contents. Nothing else is sent until that is known.
+- If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused if the walk has added it before.
+- OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then downloaded to see whether it has contents. The ticket is not sent again until that is known.
 - If someone changes an object between reading and uploading, it is read again, up to three times.
+- If the service or the account does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses one place, the others still go out.
+- A ticket can be reopened or deleted only while nothing of it was uploaded and no upload is uncertain.
 
 ## Open questions
 

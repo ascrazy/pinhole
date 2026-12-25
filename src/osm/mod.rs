@@ -22,7 +22,6 @@ pub const TOKEN_FILE: &str = "osm-token";
 #[derive(Clone)]
 pub struct Osm {
     client: reqwest::Client,
-    site: String,
     api: String,
     token: String,
 }
@@ -95,6 +94,11 @@ impl Object {
     }
 }
 
+/// The page about a changeset, for people.
+pub fn changeset_page(site: &str, id: i64) -> String {
+    format!("{}/changeset/{id}", site.trim_end_matches('/'))
+}
+
 /// Where the API of a site is.
 fn api(site: &str) -> String {
     let host = if site == LIVE {
@@ -115,19 +119,18 @@ impl Osm {
         Self::new(site, &token).map(Some)
     }
 
+    /// Whether the mapper has connected their account.
+    pub fn is_connected(site: Option<&str>, data_dir: &Path) -> bool {
+        site.is_some() && data_dir.join(TOKEN_FILE).exists()
+    }
+
     pub fn new(site: &str, token: &str) -> anyhow::Result<Self> {
         let site = site.trim_end_matches('/');
         Ok(Self {
             client: remote::client(Duration::from_secs(60))?,
-            site: site.to_owned(),
             api: api(site),
             token: token.trim().to_owned(),
         })
-    }
-
-    /// The page about a changeset, for people.
-    pub fn changeset_page(&self, id: i64) -> String {
-        format!("{}/changeset/{id}", self.site)
     }
 
     /// The object as it is now, or None if it was deleted.

@@ -22,11 +22,11 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore};
 
 use crate::{
     config::Config,
-    osm::Osm,
+    osm::{Osm, changeset_page},
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
@@ -39,6 +39,8 @@ pub struct Context {
     pub store: Arc<Store>,
     /// Tells the reader about new jobs.
     pub wake: Arc<Notify>,
+    /// Tells the courier that something can be sent.
+    pub send: Arc<Notify>,
     tiles: Tiles,
     /// Held while a photo is decoded.
     images: Semaphore,
@@ -47,8 +49,6 @@ pub struct Context {
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
     osm_url: Option<String>,
-    /// Held while a walk is being sent.
-    sending: Arc<Mutex<()>>,
 }
 
 impl Context {
@@ -60,21 +60,25 @@ impl Context {
             store,
             tiles,
             wake: Arc::default(),
+            send: Arc::default(),
             images: Semaphore::new(1),
             allowed_clients: config.allowed_clients.clone(),
             allowed_hosts: [&local[..], &lower(&config.allowed_hosts)].concat(),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             osm_url: config.osm_url.clone(),
-            sending: Arc::default(),
         })
     }
 }
 
 impl Context {
-    /// None until an OpenStreetMap account is connected.
-    fn osm(&self) -> anyhow::Result<Option<Osm>> {
-        Osm::open(self.osm_url.as_deref(), self.store.dir())
+    /// Whether an OpenStreetMap account is connected.
+    fn is_connected(&self) -> bool {
+        Osm::is_connected(self.osm_url.as_deref(), self.store.dir())
+    }
+
+    fn changeset_page(&self, id: i64) -> Option<String> {
+        Some(changeset_page(self.osm_url.as_deref()?, id))
     }
 }
 

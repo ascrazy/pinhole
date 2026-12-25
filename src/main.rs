@@ -12,6 +12,7 @@ use osm_companion::{
     queue::{self, Queue, Work},
     reader::Reader,
     review,
+    send::{self, Courier},
     store::{Store, backup, database_path, jobs},
     vision::Vision,
 };
@@ -87,7 +88,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             let mut code = String::new();
             std::io::stdin().read_line(&mut code)?;
             let name = login.finish(&code, &config.data_dir).await?;
-            println!("Connected as {name}.");
+            println!("Connected as {name}. Everything that is done is sent from now on.");
         }
         Command::Check { file } => {
             let path = file.unwrap_or_else(|| database_path(&config.data_dir));
@@ -169,6 +170,16 @@ async fn start_work(
         tracing::info!(interrupted, "work that was cut off starts over");
     }
     let mut tasks = JoinSet::new();
+    if let Some(site) = &config.osm_url {
+        let courier = Courier {
+            store: Arc::clone(store),
+            site: site.clone(),
+            wake: Arc::clone(&context.send),
+            look: send::LOOK,
+            pause: send::PAUSE,
+        };
+        tasks.spawn(courier.run());
+    }
     match Gateway::from_env()? {
         Some(gateway) => {
             let reader = Reader {

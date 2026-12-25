@@ -15,6 +15,7 @@ use std::{
 
 use companion::{
     outbox::new_id,
+    server::Act,
     worker::{Command, News, Status, Worker},
 };
 use osm_companion::{
@@ -193,6 +194,28 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
     notices.sort_unstable();
     assert_eq!(notices.len(), 2, "{notices:?}");
     assert!(notices[0].contains("not accepted") && notices[1].contains("1 photo added before"));
+
+    // A removed one is gone. Asking twice, as after a lost answer, is harmless.
+    let Some(News::Server { details, .. }) = news.last() else {
+        panic!("{news:?}")
+    };
+    let ticket = details[0].tickets[0].clone();
+    for _ in 0..2 {
+        let (ticket_id, revision) = (ticket.id.clone(), ticket.revision);
+        phone
+            .commands
+            .send(Command::Act {
+                ticket_id,
+                revision,
+                act: Act::Remove,
+            })
+            .unwrap();
+        phone.until(
+            "removal",
+            |n| matches!(n, News::Removed(id) if *id == ticket.id),
+        );
+    }
+    phone.until("three photos", walk_with(3));
 }
 
 #[test]

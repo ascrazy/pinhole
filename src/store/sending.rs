@@ -32,52 +32,63 @@ pub struct ApprovedChange {
 pub struct Approved {
     pub approval_id: String,
     pub ticket_id: String,
+    pub walk_id: String,
     pub payload: Payload,
 }
 
-async fn approved(db: &mut SqliteConnection, sql: &str, id: &str) -> sqlx::Result<Vec<Approved>> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(id)
-        .fetch_all(db)
-        .await?;
-    let approved = |(approval_id, ticket_id, payload): (String, String, String)| {
-        Ok(Approved {
-            approval_id,
-            ticket_id,
-            payload: from_json(&payload)?,
-        })
-    };
+type Row = (String, String, String, String);
+
+fn approved((approval_id, ticket_id, walk_id, payload): Row) -> sqlx::Result<Approved> {
+    Ok(Approved {
+        approval_id,
+        ticket_id,
+        walk_id,
+        payload: from_json(&payload)?,
+    })
+}
+
+/// Everything that is done but not sent, as tickets with their approvals, oldest first.
+pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT t.id, a.id
+         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         WHERE t.state = 'ready' ORDER BY a.approved_at, a.id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// What to send for a ticket. None if it is sent, or if the mapper took it back.
+pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Option<Approved>> {
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT a.id, t.id, t.walk_id, a.payload_json
+         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         WHERE t.id = ?1 AND t.state = 'ready'",
+    )
+    .bind(ticket_id)
+    .fetch_optional(db)
+    .await?;
+    row.map(approved).transpose()
+}
+
+/// Everything in a walk that is sent or will be.
+pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Approved>> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT a.id, t.id, t.walk_id, a.payload_json
+         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         WHERE t.walk_id = ?1 AND t.state IN ('ready', 'sent') ORDER BY a.approved_at, a.id",
+    )
+    .bind(walk_id)
+    .fetch_all(db)
+    .await?;
     rows.into_iter().map(approved).collect()
 }
 
-/// Everything in a walk that is done but not sent.
-pub async fn ready(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Approved>> {
-    approved(
-        db,
-        "SELECT a.id, t.id, a.payload_json
-         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
-         WHERE t.walk_id = ?1 AND t.state = 'ready' ORDER BY a.approved_at, a.id",
-        walk_id,
-    )
-    .await
-}
-
-/// What a changeset contains.
-pub async fn of_changeset(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Vec<Approved>> {
-    approved(
-        db,
-        "SELECT a.id, a.ticket_id, a.payload_json
-         FROM sends s JOIN approvals a ON a.id = s.approval_id
-         WHERE s.changeset_id = ?1 ORDER BY a.approved_at, a.id",
-        id,
-    )
-    .await
-}
-
+/// Starts a changeset for an approval. Nothing is uploaded yet.
 pub async fn add_changeset(
     db: &mut SqliteConnection,
     id: &str,
-    walk_id: &str,
+    approved: &Approved,
     comment: &str,
     now: i64,
 ) -> sqlx::Result<()> {
@@ -86,33 +97,26 @@ pub async fn add_changeset(
          VALUES (?1, ?2, 'open', ?3, ?4)",
     )
     .bind(id)
-    .bind(walk_id)
+    .bind(&approved.walk_id)
     .bind(comment)
     .bind(now)
-    .execute(db)
+    .execute(&mut *db)
     .await?;
+    sqlx::query("INSERT INTO sends (changeset_id, approval_id) VALUES (?1, ?2)")
+        .bind(id)
+        .bind(&approved.approval_id)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
-/// Remembers what is about to be uploaded, and into which of OpenStreetMap's changesets.
-pub async fn start_upload(
-    db: &mut SqliteConnection,
-    id: &str,
-    osm_id: i64,
-    approval_ids: &[String],
-) -> sqlx::Result<()> {
+/// Remembers which of OpenStreetMap's changesets the upload goes into.
+pub async fn start_upload(db: &mut SqliteConnection, id: &str, osm_id: i64) -> sqlx::Result<()> {
     sqlx::query("UPDATE changesets SET osm_id = ?2, status = 'uploading' WHERE id = ?1")
         .bind(id)
         .bind(osm_id)
-        .execute(&mut *db)
+        .execute(db)
         .await?;
-    for approval_id in approval_ids {
-        sqlx::query("INSERT INTO sends (changeset_id, approval_id) VALUES (?1, ?2)")
-            .bind(id)
-            .bind(approval_id)
-            .execute(&mut *db)
-            .await?;
-    }
     Ok(())
 }
 
@@ -144,14 +148,62 @@ pub struct Unfinished {
     pub osm_id: Option<i64>,
 }
 
-pub async fn unfinished(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Unfinished>> {
+/// The ticket's last upload, if nobody knows yet how it ended.
+pub async fn unfinished(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<Unfinished>> {
     sqlx::query_as(
-        "SELECT id, osm_id FROM changesets
-         WHERE walk_id = ?1 AND status IN ('open', 'uploading') ORDER BY created_at, id",
+        "SELECT c.id, c.osm_id FROM changesets c
+         JOIN sends s ON s.changeset_id = c.id JOIN approvals a ON a.id = s.approval_id
+         WHERE a.ticket_id = ?1 AND c.status IN ('open', 'uploading')
+         ORDER BY c.created_at DESC, c.id DESC LIMIT 1",
+    )
+    .bind(ticket_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// OpenStreetMap's changesets with what was sent, by ticket.
+pub async fn changesets_of_walk(
+    db: &mut SqliteConnection,
+    walk_id: &str,
+) -> sqlx::Result<Vec<(String, i64)>> {
+    sqlx::query_as(
+        "SELECT t.id, c.osm_id FROM tickets t
+         JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         JOIN results r ON r.approval_id = a.id JOIN changesets c ON c.id = r.changeset_id
+         WHERE t.walk_id = ?1 AND c.osm_id IS NOT NULL",
     )
     .bind(walk_id)
     .fetch_all(db)
     .await
+}
+
+/// Whether something of a ticket is on the map, or may be soon.
+pub async fn has_left(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM approvals a JOIN results r ON r.approval_id = a.id
+                        WHERE a.ticket_id = ?1)
+             OR EXISTS (SELECT 1 FROM approvals a JOIN sends s ON s.approval_id = a.id
+                        JOIN changesets c ON c.id = s.changeset_id
+                        WHERE a.ticket_id = ?1 AND c.status IN ('open', 'uploading'))",
+    )
+    .bind(ticket_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Deletes what the mapper approved for a ticket that never left.
+pub async fn forget(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<()> {
+    for sql in [
+        "DELETE FROM sends
+         WHERE approval_id IN (SELECT id FROM approvals WHERE ticket_id = ?1)",
+        "DELETE FROM approvals WHERE ticket_id = ?1",
+    ] {
+        sqlx::query(sql).bind(ticket_id).execute(&mut *db).await?;
+    }
+    Ok(())
 }
 
 /// Records that an approval is on the map. Without a changeset, it was there already.

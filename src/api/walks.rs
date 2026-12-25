@@ -1,7 +1,5 @@
 //! Walks and their photos.
 
-use std::sync::Arc;
-
 use axum::{
     Json, Router,
     body::Bytes,
@@ -20,10 +18,9 @@ use super::{
 };
 use crate::{
     app, images,
-    send::{self, SendError},
     store::{
         photos::{self, Size},
-        sending, walks,
+        walks,
     },
 };
 
@@ -37,13 +34,13 @@ pub fn routes() -> Router<Shared> {
             "/walks/{id}/photos",
             post(add_photo).layer(DefaultBodyLimit::max(MAX_PHOTO_BYTES)),
         )
-        .route("/walks/{id}/send", post(send_walk))
         .route("/photos/{id}/thumbnail", get(thumbnail))
         .route("/photos/{id}/large", get(large))
         .route("/photos/{id}/original", get(original))
 }
 
-fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
+fn view(walk: walks::Walk, context: &Shared) -> Result<json::Walk, Problem> {
+    let is_connected = context.is_connected();
     Ok(json::Walk {
         id: walk.id,
         title: walk.title,
@@ -53,6 +50,7 @@ fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
         unread_count: walk.unread_count,
         to_check_count: walk.to_check_count,
         ready_count: walk.ready_count,
+        sending_count: if is_connected { walk.sending_count } else { 0 },
         sent_count: walk.sent_count,
         covers: serde_json::from_str(&walk.covers).map_err(|error| Problem::internal(&error))?,
     })
@@ -61,7 +59,8 @@ fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
 async fn list(State(context): State<Shared>) -> Result<Json<json::Walks>, Problem> {
     let mut tx = context.store.read().await?;
     let walks = walks::list(&mut tx).await?;
-    let walks = walks.into_iter().map(view).collect::<Result<_, _>>()?;
+    let walks = walks.into_iter().map(|walk| view(walk, &context));
+    let walks = walks.collect::<Result<_, _>>()?;
     Ok(Json(json::Walks { walks }))
 }
 
@@ -84,51 +83,10 @@ async fn show(
 async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Problem> {
     let mut tx = context.store.read().await?;
     let walk = walks::get(&mut tx, id).await?.ok_or(app::Error::NoWalk)?;
-    let tickets = super::tickets::of_walk(&mut tx, id).await?;
-    let ready = sending::ready(&mut tx, id).await?;
     Ok(Json(json::WalkDetail {
-        walk: view(walk)?,
-        can_send: context
-            .osm()
-            .map_err(|error| Problem::internal(&error))?
-            .is_some(),
-        comment: (!ready.is_empty()).then(|| send::default_comment(&ready)),
-        tickets,
+        tickets: super::tickets::of_walk(context, &mut tx, id).await?,
+        walk: view(walk, context)?,
     }))
-}
-
-async fn send_walk(
-    State(context): State<Shared>,
-    Path(id): Path<String>,
-    Body(body): Body<json::SendWalk>,
-) -> Result<Json<json::Sent>, Problem> {
-    let conflict = |code, detail: &str| Problem::new(StatusCode::CONFLICT, code, detail);
-    let comment = body.comment.trim().to_owned();
-    if comment.is_empty() || comment.chars().count() > 255 || comment.contains(char::is_control) {
-        return Err(app::Error::InvalidValue("write a comment of up to 255 characters").into());
-    }
-    let osm = context.osm().map_err(|error| Problem::internal(&error))?;
-    let osm = osm.ok_or_else(|| {
-        conflict(
-            "not_connected",
-            "connect your OpenStreetMap account on the server first",
-        )
-    })?;
-    let turn = Arc::clone(&context.sending)
-        .try_lock_owned()
-        .map_err(|_| conflict("already_sending", "a walk is being sent already"))?;
-    // It goes on when the phone loses its connection.
-    let task = tokio::spawn(async move {
-        let _turn = turn;
-        let sent = send::send(&context.store, &osm, &id, &comment).await?;
-        Ok(json::Sent {
-            sent: sent.sent,
-            check_again: sent.check_again,
-            changeset_url: sent.changeset.map(|id| osm.changeset_page(id)),
-        })
-    });
-    let result: Result<_, SendError> = task.await.map_err(|error| Problem::internal(&error))?;
-    Ok(Json(result?))
 }
 
 #[derive(Deserialize)]

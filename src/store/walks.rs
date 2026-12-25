@@ -13,6 +13,8 @@ pub struct Walk {
     pub unread_count: u32,
     pub to_check_count: u32,
     pub ready_count: u32,
+    /// Those that are ready and had no trouble so far.
+    pub sending_count: u32,
     pub sent_count: u32,
     /// A JSON list.
     pub covers: String,
@@ -64,6 +66,8 @@ fn select(filter: &str) -> String {
                    AND state IN ('needs_choice', 'needs_review')) AS to_check_count,
                 (SELECT count(*) FROM tickets WHERE walk_id = w.id
                    AND state = 'ready') AS ready_count,
+                (SELECT count(*) FROM tickets WHERE walk_id = w.id
+                   AND state = 'ready' AND send_problem IS NULL) AS sending_count,
                 (SELECT count(*) FROM tickets WHERE walk_id = w.id
                    AND state = 'sent') AS sent_count,
                 json_group_array(json_object('id', s.id, 'sha256', s.sha256,

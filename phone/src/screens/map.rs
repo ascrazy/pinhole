@@ -7,7 +7,7 @@ use rune::{
     Transition, Tx, Vec2, col, el, icon, row, text, tok::Theme,
 };
 
-use super::{BODY, NAME, SMALL, button, floating};
+use super::{BODY, NAME, SMALL, blue, button, floating};
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -336,7 +336,7 @@ fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El
 
 /// Where the photo says it was taken.
 fn photo_point((x, y): (f32, f32)) -> El {
-    let blue = Color::srgb_u8(0x1a, 0x73, 0xe8);
+    let blue = blue();
     el().key("photo-point")
         .label("Where the photo was taken")
         .absolute(x - 24.0, y - 24.0)

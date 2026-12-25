@@ -4,17 +4,16 @@ mod check;
 mod choose;
 pub mod map;
 pub mod photo;
-pub mod send;
 pub mod walk;
 pub mod walks;
 
 use rune::{
-    Autocapitalize, Color, El, EnterKeyHint, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row,
-    text, text_input, tok::Theme,
+    Autocapitalize, BackGestureEvent, Color, El, EnterKeyHint, Icon, SurfaceFit, TextEdit,
+    TextStyle, Transition, Tx, Vec2, col, el, icon, row, text, text_input, tok::Theme,
 };
 
 use crate::{
-    app::{State, Ui},
+    app::{Menu, State, Ui},
     cells::Cell,
 };
 
@@ -33,15 +32,24 @@ fn soft(t: &Theme, words: impl Into<String>) -> El {
 }
 
 fn button(t: &Theme, key: &str, words: &str) -> El {
+    filled(key, words, t.text, t.bg)
+}
+
+/// Sends something to OpenStreetMap. No other button has this colour.
+fn send_button(key: &str, words: &str) -> El {
+    filled(key, words, blue(), Color::WHITE)
+}
+
+fn filled(key: &str, words: &str, back: Color, front: Color) -> El {
     el().key(key.to_owned())
         .label(words.to_owned())
         .w_full()
         .h(52.0)
         .center()
         .radius(14.0)
-        .fill(t.text)
+        .fill(back)
         .press_scale(0.98)
-        .child(text(words.to_owned()).font(NAME).color(t.bg))
+        .child(text(words.to_owned()).font(NAME).color(front))
 }
 
 /// A line to write in. The element itself has the given key, so that it can be focused.
@@ -53,20 +61,6 @@ fn field(
     lens: fn(&mut State) -> &mut TextEdit,
     submit: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    writing(t, key, hint, edit, lens, |input| {
-        input.single_line().on_submit(submit)
-    })
-}
-
-/// Like [`field`], with room for several lines.
-fn writing(
-    t: &Theme,
-    key: &str,
-    hint: &str,
-    edit: &TextEdit,
-    lens: fn(&mut State) -> &mut TextEdit,
-    finish: impl FnOnce(El) -> El,
-) -> El {
     let input = text_input(edit, TextStyle::new(17.0, 400.0))
         .key(key.to_owned())
         .label(hint.to_owned())
@@ -76,7 +70,9 @@ fn writing(
         .autocapitalize(Autocapitalize::None)
         .w_full()
         .enter_key_hint(EnterKeyHint::Done)
-        .on_edit(lens);
+        .on_edit(lens)
+        .single_line()
+        .on_submit(submit);
     row()
         .w_full()
         .min_h(48.0)
@@ -86,7 +82,7 @@ fn writing(
         .radius(12.0)
         .fill(t.bg)
         .border(1.5, t.text_secondary)
-        .child(finish(input))
+        .child(input)
 }
 
 /// A less prominent action.
@@ -118,11 +114,6 @@ fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
         .child(text(words.to_owned()).font(SMALL).color(front))
 }
 
-/// Part of a page that belongs together.
-fn heading(t: &Theme, words: &str) -> El {
-    text(words.to_owned()).font(NAME).color(t.text).pt(8.0)
-}
-
 /// A small dark label.
 fn pill(t: &Theme, words: impl Into<String>) -> El {
     el().px(9.0)
@@ -149,6 +140,78 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
 fn floating(element: El) -> El {
     element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))
 }
+
+/// Opens and closes a menu.
+fn dots(t: &Theme, menu: Menu) -> El {
+    let key = match menu {
+        Menu::Walk => "walk-menu",
+        Menu::Photo => "photo-menu",
+    };
+    el().key(key)
+        .label("More")
+        .center()
+        .press_scale(0.94)
+        .child(icon(&DOTS, 22.0).color(t.text_secondary))
+        .on_press(move |s: &mut State| {
+            s.menu = if s.menu == Some(menu) {
+                None
+            } else {
+                Some(menu)
+            };
+        })
+}
+
+/// An open menu. `place` puts it next to its button, from whose corner it grows. A tap elsewhere
+/// closes it, and so does going back.
+fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Vec<El> {
+    let card = col()
+        .key("menu-card")
+        .w(230.0)
+        .radius(16.0)
+        .fill(t.card)
+        .border(1.0, t.control_track);
+    vec![
+        el().key("menu-away")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .on_press(|s: &mut State| s.menu = None)
+            .on_back_gesture(|s: &mut State, event, _| {
+                if matches!(event, BackGestureEvent::Committed) {
+                    s.menu = None;
+                }
+                true
+            }),
+        floating(place(card))
+            .transition(Transition::scale_anchor(0.9, corner))
+            .children(items),
+    ]
+}
+
+fn menu_item(key: &str, words: &str, color: Color) -> El {
+    row()
+        .key(key.to_owned())
+        .label(words.to_owned())
+        .w_full()
+        .h(52.0)
+        .px(18.0)
+        .items_center()
+        .child(text(words.to_owned()).font(BODY).color(color))
+}
+
+/// The app's own colour.
+fn blue() -> Color {
+    Color::srgb_u8(0x1a, 0x73, 0xe8)
+}
+
+/// For what cannot be undone.
+fn red() -> Color {
+    Color::srgb_u8(0xe0, 0x31, 0x31)
+}
+
+static DOTS: Icon = Icon {
+    name: "dots",
+    view: 16.0,
+    body: r#"<circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/>"#,
+};
 
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.

@@ -10,7 +10,7 @@ Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap
 | `deploy/` | Scripts that install the backend and publish the app |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone and send the walk as one changeset. Sending has only been tested against a fake server so far.
+Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away. Sending has only been tested against a fake server so far.
 
 ## Setup
 
@@ -70,13 +70,13 @@ keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepas
 
 ### Sending to OpenStreetMap
 
-Off until you connect an account:
+Off until you connect an account. Until then, places that are done wait. **Once it is connected, all of them are sent**, and after that each one as soon as you tap "Done". What is sent cannot be taken back in the app.
 
 1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application. Redirect URI: `urn:ietf:wg:oauth:2.0:oob`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
 2. Set `osm_url = "https://www.openstreetmap.org"` in the settings file, and run `deploy/install.sh`.
 3. Run `osm-companion login <client ID>` with the same `--config`, as below for backups. The token is stored in the data folder as `osm-token`, and not in backups. Delete that file to turn sending off.
 
-Try it on `https://master.apis.dev.openstreetmap.org` first. It has its own accounts, and its map does not know your places, so only new ones can be sent there.
+To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
 ### Backup
 

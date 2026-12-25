@@ -7,8 +7,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SendWalk, Sent,
-    SetLocation, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, Places, Problem, PutWalk, SetLocation, Ticket,
+    WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{Agent, Body, SendBody, http::Response};
@@ -40,9 +40,12 @@ pub enum Act {
     Place(AnswerPlace),
     Decide(Decide),
     Locate(SetLocation),
+    /// Sends the place to OpenStreetMap.
     Done,
     Skip,
     Reopen,
+    /// Deletes the photo from the server.
+    Remove,
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -119,10 +122,16 @@ impl Server {
         bytes(self.agent.get(url).call())
     }
 
-    /// Carries out what the mapper decided, and returns the ticket as it is then.
-    pub fn act(&self, ticket_id: &str, expected_revision: i64, act: &Act) -> Result<Ticket> {
+    /// Carries out what the mapper decided, and returns the ticket as it is then, if there still is
+    /// one.
+    pub fn act(
+        &self,
+        ticket_id: &str,
+        expected_revision: i64,
+        act: &Act,
+    ) -> Result<Option<Ticket>> {
         let plain = AtRevision { expected_revision };
-        match act {
+        let ticket = match act {
             Act::Place(place) => {
                 let mut place = place.clone();
                 place.expected_revision = expected_revision;
@@ -148,27 +157,26 @@ impl Server {
             Act::Done => self.command(ticket_id, "done", &plain),
             Act::Skip => self.command(ticket_id, "skip", &plain),
             Act::Reopen => self.command(ticket_id, "reopen", &plain),
-        }
+            Act::Remove => {
+                let url = format!(
+                    "{}/tickets/{ticket_id}?expected_revision={expected_revision}",
+                    self.address
+                );
+                let answer = self.agent.delete(url).call();
+                // If it is gone already, only the first answer got lost.
+                if !answer.as_ref().is_ok_and(|answer| answer.status() == 404) {
+                    bytes(answer)?;
+                }
+                return Ok(None);
+            }
+        };
+        ticket.map(Some)
     }
 
     fn command(&self, ticket_id: &str, name: &str, body: &impl Serialize) -> Result<Ticket> {
         let body = serde_json::to_vec(body).map_err(unreadable)?;
         let url = format!("{}/tickets/{ticket_id}/{name}", self.address);
         let request = self.agent.post(url);
-        json(
-            request
-                .header("content-type", "application/json")
-                .send(body),
-        )
-    }
-
-    /// Sends what is ready in a walk to OpenStreetMap.
-    pub fn send_walk(&self, walk_id: &str, comment: &str) -> Result<Sent> {
-        let comment = comment.to_owned();
-        let body = serde_json::to_vec(&SendWalk { comment }).map_err(unreadable)?;
-        let request = self
-            .agent
-            .post(format!("{}/walks/{walk_id}/send", self.address));
         json(
             request
                 .header("content-type", "application/json")

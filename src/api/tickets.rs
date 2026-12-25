@@ -21,7 +21,7 @@ use crate::{
     review,
     rules::hours::{self, Comparison},
     store::{
-        Tx, edits, jobs, photos, places, readings,
+        Tx, edits, jobs, photos, places, readings, sending,
         tickets::{self, Ticket},
     },
 };
@@ -76,7 +76,11 @@ fn compare_hours(place: &mut json::Place, facts: &[json::Fact]) {
 }
 
 /// Every ticket of a walk, in the order the photos were taken.
-pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticket>> {
+pub async fn of_walk(
+    context: &Shared,
+    tx: &mut Tx,
+    walk_id: &str,
+) -> sqlx::Result<Vec<json::Ticket>> {
     let photos = photos::of_walk(tx, walk_id).await?;
     let mut photos = grouped(
         photos
@@ -105,6 +109,9 @@ pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticke
     let mut suggestions: HashMap<_, _> = suggestions.into_iter().collect();
     let snapshots = places::snapshots_of_walk(tx, walk_id).await?;
     let mut snapshots: HashMap<_, _> = snapshots.into_iter().collect();
+    let changesets = sending::changesets_of_walk(tx, walk_id).await?;
+    let changesets: HashMap<_, _> = changesets.into_iter().collect();
+    let is_connected = context.is_connected();
     for change in changes.values_mut().flatten() {
         if change.key == "opening_hours" {
             change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
@@ -127,9 +134,17 @@ pub async fn of_walk(tx: &mut Tx, walk_id: &str) -> sqlx::Result<Vec<json::Ticke
                 .as_ref()
                 .map_or(json::ReadingState::Waiting, jobs::Progress::reading),
             stuck: progress.as_ref().is_some_and(jobs::Progress::stuck),
-            problem: progress
-                .and_then(|progress| progress.error_code)
-                .map(|code| explain(&code).to_owned()),
+            problem: match (ticket.state, &ticket.send_problem) {
+                (json::TicketState::Ready, _) if !is_connected => Some(NOT_CONNECTED.to_owned()),
+                (_, Some(code)) => Some(why_not_sent(code).to_owned()),
+                (json::TicketState::Working, None) => progress
+                    .and_then(|progress| progress.error_code)
+                    .map(|code| explain(&code).to_owned()),
+                _ => None,
+            },
+            changeset_url: changesets
+                .get(&ticket.id)
+                .and_then(|id| context.changeset_page(*id)),
             facts: facts.remove(&ticket.id).unwrap_or_default(),
             suggestion: suggestions.remove(&ticket.id),
             place: ticket.place.map(|place| json::TicketPlace {
@@ -170,12 +185,26 @@ fn explain(code: &str) -> &'static str {
     }
 }
 
+const NOT_CONNECTED: &str = "Your OpenStreetMap account is not connected yet.";
+
+/// Why a place is not sent yet, or why it has to be checked again.
+fn why_not_sent(code: &str) -> &'static str {
+    match code {
+        "changed" => "The map changed, so check it again.",
+        "not_allowed" => "OpenStreetMap refused your account. Connect it again.",
+        "limit" => "OpenStreetMap wants a break. The app goes on later.",
+        "unavailable" => "OpenStreetMap did not answer. The app keeps trying.",
+        "uncertain" => "The connection was lost. The app is finding out whether it arrived.",
+        _ => "OpenStreetMap did not accept it; see the service log.",
+    }
+}
+
 async fn view(context: &Shared, id: &str) -> Result<Json<json::Ticket>, Problem> {
     let mut tx = context.store.read().await?;
     let ticket = tickets::get(&mut tx, id)
         .await?
         .ok_or(app::Error::NoTicket)?;
-    let all = of_walk(&mut tx, &ticket.walk_id).await?;
+    let all = of_walk(context, &mut tx, &ticket.walk_id).await?;
     let ticket = all.into_iter().find(|ticket| ticket.id == id);
     Ok(Json(ticket.ok_or(app::Error::NoTicket)?))
 }
@@ -271,6 +300,7 @@ async fn done(
     Body(body): Body<json::AtRevision>,
 ) -> Result<Json<json::Ticket>, Problem> {
     review::done(&context.store, &id, body.expected_revision, app::now()).await?;
+    context.send.notify_one();
     view(&context, &id).await
 }
 

@@ -14,7 +14,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::{app, images::ImageError, send::SendError};
+use crate::{app, images::ImageError};
 
 #[derive(Debug)]
 pub struct Problem {
@@ -86,7 +86,7 @@ impl From<app::Error> for Problem {
             app::Error::InvalidValue(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_value", detail)
             }
-            app::Error::HasApprovals => Self::new(StatusCode::CONFLICT, "has_approvals", detail),
+            app::Error::AlreadySent => Self::new(StatusCode::CONFLICT, "already_sent", detail),
             app::Error::NothingToRetry => {
                 Self::new(StatusCode::CONFLICT, "nothing_to_retry", detail)
             }
@@ -95,32 +95,6 @@ impl From<app::Error> for Problem {
             app::Error::UnknownPlace => Self::new(StatusCode::CONFLICT, "unknown_place", detail),
             app::Error::Database(error) => error.into(),
         }
-    }
-}
-
-impl From<SendError> for Problem {
-    fn from(error: SendError) -> Self {
-        let detail = error.to_string();
-        let remote = match error {
-            SendError::NothingReady => {
-                return Self::new(StatusCode::CONFLICT, "nothing_ready", detail);
-            }
-            SendError::Database(error) => return error.into(),
-            SendError::Uncertain(remote) => {
-                tracing::error!(detail = remote.detail, "an upload has no known end");
-                let detail = format!("{detail}; send again to find out");
-                return Self::new(StatusCode::BAD_GATEWAY, "uncertain", detail);
-            }
-            SendError::Remote(remote) => remote,
-        };
-        tracing::error!(detail = remote.detail, "could not send a walk");
-        let why = match remote.code {
-            "not_allowed" => "OpenStreetMap refused your account; connect it again",
-            "limit" => "OpenStreetMap wants you to wait a while",
-            "unavailable" => "OpenStreetMap did not answer; nothing was sent",
-            _ => "OpenStreetMap did not accept it; see the service log",
-        };
-        Self::new(StatusCode::BAD_GATEWAY, "not_sent", why)
     }
 }
 

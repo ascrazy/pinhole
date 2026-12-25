@@ -1,20 +1,23 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, Outcome, Ticket, TicketState};
 use rune::{
-    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, TextStyle, Transition, Tx, col, el, row,
-    text, tok::Theme,
+    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, TextStyle, Transition, Tx, Vec2, col, el,
+    row, text, tok::Theme,
 };
 use rune_kit::Spinner;
 
-use super::{BODY, NAME, SMALL, button, choose, field, option, quiet_button, soft};
+use super::{
+    BODY, NAME, SMALL, button, choose, dots, field, menu, menu_item, option, quiet_button, red,
+    send_button, soft,
+};
 use crate::{
-    app::{Look, Point, State, Ui, tab_key},
+    app::{Look, Menu, Point, State, Ui, tab_key},
     facts::Value,
     review::{
         Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, explain, key_title, kind_of,
-        plain, sort, steps, to_check,
+        likely, plain, sort, steps, to_check,
     },
     server::Act,
 };
@@ -24,6 +27,9 @@ const TITLE: TextStyle = TextStyle::new(14.0, 600.0);
 const TIMES: TextStyle = TextStyle::new(16.0, 400.0);
 const TIMES_BOLD: TextStyle = TextStyle::new(16.0, 700.0);
 const TAB: f32 = 108.0;
+/// Height of the main button, and the room below it.
+const MAIN: f32 = 52.0;
+const BELOW: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
@@ -381,13 +387,16 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let all = steps(ticket, &s.draft(&ticket.id));
     let same = |step: &Step| matches!(step.progress, Progress::Recorded("same"));
     let title = match ticket.state {
-        TicketState::Ready => "Done",
+        TicketState::Ready if ticket.problem.is_some() => "Not sent yet",
+        TicketState::Ready => "Sending to OpenStreetMap…",
         TicketState::Sent => "Sent to OpenStreetMap",
-        TicketState::Skipped => "Left out",
+        TicketState::Skipped => "Skipped",
         _ if all.iter().all(same) => "Everything is still correct",
         _ => "All recorded",
     };
     let mut list = col().gap(4.0).child(heading(t, title, "").pb(4.0));
+    let problem = ticket.problem.as_ref();
+    list = list.children(problem.map(|problem| small(t, problem.clone()).pb(4.0)));
     for step in all.iter().filter(|step| step.progress != Progress::Later) {
         list = list.child(record(t, ticket, step));
     }
@@ -533,32 +542,65 @@ fn half(t: &Theme, key: &str, words: &str) -> El {
         .child(text(words.to_owned()).font(BODY).color(t.text))
 }
 
-/// The buttons of the open step. The main one is always in the same place.
+/// The last row: a menu with everything else about the photo, and what to do next.
+fn last_row(t: &Theme, main: Option<El>) -> El {
+    let main = main.unwrap_or_else(el);
+    let more = dots(t, Menu::Photo)
+        .size(MAIN, MAIN)
+        .radius(14.0)
+        .fill(t.card);
+    // With keys, neither row takes the place of the other when a step has only one.
+    row()
+        .key("last-row")
+        .w_full()
+        .gap(8.0)
+        .child(more)
+        .child(main.grow(1.0).flex_basis(0.0).min_w(0.0))
+}
+
+/// Less common answers, above the last row.
+fn other_row() -> El {
+    row().key("other-row").w_full().gap(8.0)
+}
+
+/// The menu of the photo, above its button.
+pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
+    if s.menu != Some(Menu::Photo) {
+        return Vec::new();
+    }
+    let t = &ui.theme;
+    let act = |act: Act| {
+        let id = ticket.id.clone();
+        move |s: &mut State, tx: &mut Tx| s.finish(&id, act.clone(), tx)
+    };
+    let mut items =
+        vec![menu_item("remove", "Remove this photo", red()).on_press(act(Act::Remove))];
+    if to_check(ticket) {
+        items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));
+    }
+    let place = |card: El| card.pin(Some(16.0), None, None, Some(BELOW + MAIN + 8.0));
+    menu(t, place, Vec2::new(0.0, 1.0), items)
+}
+
+/// The buttons of the open step. The main one is always in the same place, and the others are above
+/// it.
 pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: bool) -> El {
     let t = &ui.theme;
-    let area = col().w_full().px(16.0).pb(8.0).gap(8.0);
+    let area = col().w_full().px(16.0).pb(BELOW).gap(8.0);
     let id = ticket.id.clone();
     if !to_check(ticket) {
-        let words = if s.is_saving(&ticket.id) {
-            "Saving…"
-        } else {
-            "Change my answer"
-        };
-        let can_change = matches!(ticket.state, TicketState::Ready | TicketState::Skipped);
-        return area.children(can_change.then(|| {
-            quiet_button(t, "reopen", words).on_press(move |s: &mut State| s.reopen(&id))
-        }));
+        return area.children(finished(s, t, ticket));
     }
     let draft = s.draft(&ticket.id);
     if draft.sent.is_some() {
         let main = button(t, "saving", "Saving…").opacity(0.35);
-        return area.child(main).child(skip(t, ticket));
+        return area.child(last_row(t, Some(main)));
     }
     let Some(step) = now else {
         let words = if is_last { "Done" } else { "Done, next photo" };
-        let main = button(t, "done", words)
+        let main = send_button("done", words)
             .on_press(move |s: &mut State, tx: &mut Tx| s.finish(&id, Act::Done, tx));
-        return area.child(main).child(skip(t, ticket));
+        return area.child(last_row(t, Some(main)));
     };
     if !s.editing.is_empty() {
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
@@ -569,8 +611,8 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             return area.child(row().w_full().gap(8.0).child(cancel).child(save));
         }
         return area
-            .child(button(t, "save-edit", "Save").on_press(save))
-            .child(row().w_full().child(cancel));
+            .child(other_row().child(cancel))
+            .child(button(t, "save-edit", "Save").on_press(save));
     }
     if draft.all_kinds && !step.changes.is_empty() {
         return area.child(
@@ -587,26 +629,38 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
         Ask::Place if ticket.location.is_none() => {
             let main = button(t, "locate", "Set it on the map")
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Photo, tx));
-            area.child(main).child(skip(t, ticket))
+            area.child(last_row(t, Some(main)))
         }
-        // Tapping a place or a kind is the answer.
-        Ask::Place => area.child(skip(t, ticket)),
-        Ask::Kind if step.changes.is_empty() => area.child(skip(t, ticket)),
+        // Tapping one of the places is the answer as well.
+        Ask::Place => {
+            let words = if likely(ticket).0.is_empty() {
+                "Choose it on the map"
+            } else {
+                "Another place on the map"
+            };
+            let on_map = half(t, "on-map", words)
+                .h(MAIN)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_map(&id, Point::Existing, tx));
+            area.child(last_row(t, Some(on_map)))
+        }
+        // Tapping a kind is the answer.
+        Ask::Kind if step.changes.is_empty() => area.child(last_row(t, None)),
         Ask::Position => {
             let main = button(t, "put-here", "Put it here")
                 .on_press(move |s: &mut State, tx: &mut Tx| s.put_here(&id, tx));
-            area.child(main).child(skip(t, ticket))
+            area.child(last_row(t, Some(main)))
         }
         Ask::Nothing => {
             let main = button(t, "accept", "OK").on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx));
-            area.child(main).child(skip(t, ticket))
+            area.child(last_row(t, Some(main)))
         }
         Ask::Old => {
             let (yes, remove) = decide("accept", Decision::Accepted);
             let (no, keep) = decide("reject", Decision::Rejected);
             let main = button(t, &yes, "Remove").on_press(remove);
             let keep = half(t, &no, "Keep").on_press(keep);
-            area.child(main).child(row().w_full().child(keep))
+            area.child(other_row().child(keep))
+                .child(last_row(t, Some(main)))
         }
         Ask::Kind | Ask::Fact => {
             let (yes, accept) = decide("accept", Decision::Accepted);
@@ -621,7 +675,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             } else {
                 main.opacity(0.35)
             };
-            let mut others = row().w_full().gap(8.0);
+            let mut others = other_row();
             others = if step.ask == Ask::Kind {
                 others.child(
                     half(t, "other-kind", "Choose another")
@@ -642,14 +696,31 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             // A new place needs a type.
             let is_optional = step.ask != Ask::Kind || step.replaces();
             let reject = is_optional.then(|| half(t, &no, words).on_press(reject));
-            area.child(main).child(others.children(reject))
+            area.child(others.children(reject))
+                .child(last_row(t, Some(main)))
         }
     }
 }
 
-fn skip(t: &Theme, ticket: &Ticket) -> El {
+/// What can still be done with a photo that the mapper has finished.
+fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
+    let words = match ticket.outcome() {
+        Outcome::Skipped => "Check it after all",
+        Outcome::NotSent => "Change my answer",
+        _ => {
+            let url = ticket.changeset_url.clone()?;
+            let look = quiet_button(t, "open-changeset", "Look at it on openstreetmap.org");
+            return Some(look.on_press(move |s: &mut State, tx: &mut Tx| {
+                if tx.open_url(&url).is_err() {
+                    s.notice = Some(format!("No browser could open {url}"));
+                }
+            }));
+        }
+    };
     let id = ticket.id.clone();
-    quiet_button(t, "skip", "Leave this photo out")
-        .h(46.0)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.finish(&id, Act::Skip, tx))
+    let words = if s.is_saving(&id) { "Saving…" } else { words };
+    let main = half(t, "reopen", words)
+        .h(MAIN)
+        .on_press(move |s: &mut State| s.reopen(&id));
+    Some(last_row(t, Some(main)))
 }

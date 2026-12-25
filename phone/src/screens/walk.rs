@@ -1,17 +1,18 @@
 //! One walk: its photos by result. While photos are on their way, a panel floats above them.
 
-use osm_companion_api::{Ticket, TicketState};
-use rune::{Color, El, Icon, ScrollSpec, Transition, Tx, col, el, icon, row, text};
+use osm_companion_api::{Outcome, Ticket};
+use rune::{Color, El, Icon, ScrollSpec, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    BODY, HEADING, NAME, SMALL, back, button, first_time, floating, messages, soft, thumbnail,
+    BODY, HEADING, NAME, SMALL, back, dots, first_time, floating, menu, menu_item, messages, red,
+    soft, thumbnail,
 };
 use crate::{
-    app::{State, Ui, pick, preview_key},
+    app::{Menu, State, Ui, pick, preview_key},
     batch::{Stage, View},
     cells::{Cell, cells},
-    labels::{count, walk_checked, walk_details, walk_name},
+    labels::{walk_checked, walk_details, walk_name},
     review::{groups, reason, title, to_check},
     worker::Status,
 };
@@ -63,9 +64,9 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
             },
         ))
     } else if total == 0 && detail.is_some() {
-        list.child(soft(t, "These photos are already in another walk."))
+        list.child(soft(t, "There are no photos in this walk."))
     } else {
-        list.child(results(s, ui, id, tickets))
+        list.child(results(s, ui, tickets))
     };
     let details = match listed.filter(|_| is_coming) {
         Some(walk) => walk_details(captured, walk.photo_count as usize + total),
@@ -82,17 +83,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .justify_between()
                 .pr(8.0)
                 .child(back(t, "walk", "Walks"))
-                .child(
-                    el().key("menu")
-                        .label("More")
-                        .size(44.0, 44.0)
-                        .mt(8.0)
-                        .center()
-                        .radius(22.0)
-                        .press_scale(0.94)
-                        .child(icon(&DOTS, 22.0).color(t.text_secondary))
-                        .on_press(|s: &mut State| s.menu = !s.menu),
-                ),
+                .child(dots(t, Menu::Walk).size(44.0, 44.0).mt(8.0).radius(22.0)),
         )
         .child(
             col()
@@ -131,11 +122,11 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .child(messages(s, ui, "walk", !says_offline))
                 .children(panel),
         )
-        .children(s.menu.then(|| menu(ui, id)).into_iter().flatten())
+        .children(more(s, ui, id))
 }
 
 /// The photos by result, each with what to expect.
-fn results(s: &State, ui: &Ui, id: &str, tickets: &[Ticket]) -> El {
+fn results(s: &State, ui: &Ui, tickets: &[Ticket]) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(8.0);
     for group in groups(tickets) {
@@ -154,16 +145,15 @@ fn results(s: &State, ui: &Ui, id: &str, tickets: &[Ticket]) -> El {
                         .color(t.text_secondary),
                 ),
         );
-        // It belongs to the photos that it sends.
-        if group.tickets[0].state == TicketState::Ready {
-            let words = format!(
-                "Send {} to OpenStreetMap",
-                count(group.tickets.len(), "place")
-            );
-            let walk_id = id.to_owned();
+        // The reason is mostly the same for all of them.
+        let problem = group.tickets[0].problem.as_ref();
+        if let Some(problem) = problem.filter(|_| group.outcome == Outcome::NotSent) {
             list = list.child(
-                button(t, "send", &words)
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.open_send(&walk_id, tx)),
+                text(problem.clone())
+                    .font(SMALL)
+                    .color(t.text_secondary)
+                    .w_full()
+                    .wrap(),
             );
         }
         for ticket in group.tickets {
@@ -315,7 +305,7 @@ fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
             photo.child(cover(0.0, 0.25).center().child(spinner))
         }
         Stage::Done => photo.child(badge(green(), "✓")),
-        Stage::Failed => photo.child(badge(Color::srgb_u8(0xc9, 0x2a, 0x2a), "!")),
+        Stage::Failed => photo.child(badge(red(), "!")),
     };
     let sha256 = cell.sha256.clone();
     el().key(preview_key(&cell.sha256))
@@ -341,48 +331,21 @@ fn good_news(view: &View) -> El {
     .child(text(words).font(NAME).color(Color::WHITE))
 }
 
-/// The menu below its button. A tap elsewhere closes it.
-fn menu(ui: &Ui, id: &str) -> Vec<El> {
-    let t = &ui.theme;
+fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
+    if s.menu != Some(Menu::Walk) {
+        return Vec::new();
+    }
     let id = id.to_owned();
-    let item = |key: &str, words: &str| {
-        row()
-            .key(key.to_owned())
-            .label(words.to_owned())
-            .w_full()
-            .h(52.0)
-            .px(18.0)
-            .items_center()
-            .child(text(words.to_owned()).font(BODY).color(t.text))
-    };
-    vec![
-        el().key("menu-away")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .on_press(|s: &mut State| s.menu = false),
-        floating(
-            col()
-                .key("menu-card")
-                .pin(None, Some(ui.top + 54.0), Some(12.0), None)
-                .w(230.0)
-                .radius(16.0)
-                .clip_rounded(16.0)
-                .fill(t.card),
-        )
-        .transition(Transition::scale_anchor(0.9, rune::Vec2::new(1.0, 0.0)))
-        .child(
-            item("add-more", "Add more photos").on_press(move |s: &mut State, tx: &mut Tx| {
-                s.menu = false;
-                pick(tx, Some(id.clone()));
-            }),
-        ),
-    ]
+    let add = menu_item("add-more", "Add more photos", ui.theme.text).on_press(
+        move |s: &mut State, tx: &mut Tx| {
+            s.menu = None;
+            pick(tx, Some(id.clone()));
+        },
+    );
+    let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
+    menu(&ui.theme, place, Vec2::new(1.0, 0.0), vec![add])
 }
 
-static DOTS: Icon = Icon {
-    name: "dots",
-    view: 16.0,
-    body: r#"<circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/>"#,
-};
 static NEXT: Icon = Icon {
     name: "next",
     view: 16.0,

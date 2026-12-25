@@ -29,6 +29,8 @@ pub struct Ticket {
     pub place: Option<Placed>,
     pub search_id: Option<String>,
     pub snapshot_id: Option<String>,
+    /// Why the place is not sent yet, or why it has to be checked again.
+    pub send_problem: Option<String>,
 }
 
 /// The answer to which place a ticket is about.
@@ -75,13 +77,14 @@ impl FromRow<'_, SqliteRow> for Ticket {
             }),
             search_id: row.try_get("current_search_id")?,
             snapshot_id: row.try_get("current_snapshot_id")?,
+            send_problem: row.try_get("send_problem")?,
         })
     }
 }
 
 const COLUMNS: &str = "t.id, t.walk_id, t.state, t.generation, t.revision, t.lat, t.lon,
     t.place_answer, t.place_answered_by, t.target_type, t.target_id, t.new_lat, t.new_lon,
-    t.new_kind, t.current_search_id, t.current_snapshot_id";
+    t.new_kind, t.current_search_id, t.current_snapshot_id, t.send_problem";
 
 /// A new ticket, waiting for its photo to be read.
 pub async fn insert(
@@ -151,14 +154,6 @@ pub async fn latest_with_photo(
         .await
 }
 
-/// Any approval, including a withdrawn one.
-pub async fn has_approvals(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM approvals WHERE ticket_id = ?1)")
-        .bind(ticket_id)
-        .fetch_one(db)
-        .await
-}
-
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM tickets WHERE id = ?1")
         .bind(id)
@@ -182,6 +177,21 @@ pub async fn set_state(
     .bind(now)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Remembers what went wrong with sending, or that it is over. This is no change of the ticket that
+/// the mapper would have to see first.
+pub async fn set_send_problem(
+    db: &mut SqliteConnection,
+    id: &str,
+    code: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tickets SET send_problem = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(code)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

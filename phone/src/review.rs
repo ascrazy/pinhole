@@ -17,7 +17,7 @@ const GROUPS: [(Outcome, &str); 7] = [
     (Outcome::NeedsChoice, "Needs your choice"),
     (Outcome::Changes, "Changes"),
     (Outcome::StillCorrect, "Still correct"),
-    (Outcome::Ready, "Done"),
+    (Outcome::NotSent, "Not sent yet"),
     (Outcome::Sent, "Sent"),
     (Outcome::Skipped, "Skipped"),
 ];
@@ -62,7 +62,7 @@ pub fn order(tickets: &[Ticket]) -> Vec<String> {
 
 /// The ticket to check after this one. The order stays as it was when the mapper started, although
 /// tickets move to other groups on the way. After the last one, it continues with those that were
-/// left out, and then with those that got their result in the meantime.
+/// passed over, and then with those that got their result in the meantime.
 pub fn next<'a>(
     tickets: &'a [Ticket],
     order: &[String],
@@ -150,6 +150,9 @@ pub fn likely(ticket: &Ticket) -> (Vec<&Place>, bool) {
 
 /// One line about what to expect.
 pub fn reason(ticket: &Ticket) -> String {
+    if let Some(problem) = ticket.problem.as_ref().filter(|_| to_check(ticket)) {
+        return problem.clone();
+    }
     match ticket.outcome() {
         Outcome::Working => match &ticket.problem {
             Some(problem) => problem.clone(),
@@ -171,13 +174,13 @@ pub fn reason(ticket: &Ticket) -> String {
             }
         }
         Outcome::StillCorrect => "Still correct".into(),
-        Outcome::Ready => match ticket.place.as_ref().map(|place| place.answer) {
+        Outcome::Sent if ticket.state == TicketState::Ready => "Sending…".into(),
+        Outcome::NotSent | Outcome::Sent => match ticket.place.as_ref().map(|place| place.answer) {
             Some(PlaceAnswer::New) => "New place".into(),
             _ if ticket.changes.iter().any(accepted_news) => "Changed".into(),
             _ => "Still correct".into(),
         },
-        Outcome::Sent => "Sent".into(),
-        Outcome::Skipped => "Left out".into(),
+        Outcome::Skipped => "Skipped".into(),
     }
 }
 
@@ -206,25 +209,6 @@ fn why_choose(ticket: &Ticket) -> String {
         Some(_) => format!("Is it {}?", place_name(best)),
         None => "The sign says too little".into(),
     }
-}
-
-/// Everything about a ticket that would change on the map, one line each.
-pub fn summary(ticket: &Ticket) -> Vec<String> {
-    let accepted = |change: &&Change| change.decision == Decision::Accepted;
-    let mut lines: Vec<String> = ticket
-        .changes
-        .iter()
-        .filter(accepted)
-        .filter(|change| !change.key.starts_with("check_date"))
-        .map(|change| match &change.value {
-            Some(value) => format!("{}: {value}", key_title(&change.key)),
-            None => format!("{}: removed", key_title(&change.key)),
-        })
-        .collect();
-    if lines.is_empty() {
-        lines.push("Still correct".into());
-    }
-    lines
 }
 
 pub fn key_title(key: &str) -> String {
@@ -874,6 +858,7 @@ pub mod tests {
             suggestion: None,
             place: None,
             changes: vec![],
+            changeset_url: None,
         }
     }
 
@@ -935,7 +920,7 @@ pub mod tests {
                 ("Needs your choice", 1),
                 ("Changes", 2),
                 ("Still correct", 1),
-                ("Done", 1)
+                ("Sent", 1)
             ]
         );
         let order = order(&all);
@@ -1000,6 +985,23 @@ pub mod tests {
         let changed = answered("t", PlaceAnswer::Same, changes);
         assert_eq!(reason(&changed), "Opening hours, phone");
         assert_eq!(title(&changed), "Thaim Massage");
+
+        // Done means sent, unless something went wrong.
+        let mut done = Ticket {
+            state: TicketState::Ready,
+            ..changed
+        };
+        assert_eq!(
+            (done.outcome(), reason(&done).as_str()),
+            (Outcome::Sent, "Sending…")
+        );
+        done.problem = Some("No answer.".into());
+        assert_eq!(
+            (done.outcome(), reason(&done).as_str()),
+            (Outcome::NotSent, "Still correct")
+        );
+        done.state = TicketState::NeedsReview;
+        assert_eq!(reason(&done), "No answer.");
     }
 
     #[test]

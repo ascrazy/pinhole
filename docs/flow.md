@@ -13,8 +13,7 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 1. **Add photos** from the gallery. The chosen photos become one walk.
 2. **Wait for nothing.** In the background, the app reads every photo, finds the business, and compares the facts with OSM.
 3. **Open the walk.** Each photo has one result: *needs your choice*, *changes*, or *still correct*.
-4. **Check each one** against its photo.
-5. **Send** the whole walk to OSM together.
+4. **Check each one** against its photo. "Done" sends it to OSM.
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
 
@@ -22,11 +21,10 @@ Reading comes before choosing the place, because the name, type and hours on the
 
 | Screen | Purpose |
 | --- | --- |
-| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, ready to send, or sent. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
-| Walk | Its photos sorted by result. New photos float above them in a panel until they are read. "Add more photos" is in the menu, and "Send" stands with the photos that are done |
-| Photo | Checks one photo, one fact at a time. "Done" opens the next photo |
+| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history |
+| Walk | Its photos sorted by result. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
+| Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to say where a photo without a location was taken |
-| Send | Everything that will change, with the comment for other mappers |
 
 A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
 
@@ -43,7 +41,18 @@ Below the photo is a strip with one tab for each fact, and below that the open f
 - **Back:** tapping a tab opens it again.
 - **At the end:** everything recorded in one list, and the extras on the sign with a button to add them.
 
-The main button stays in the same place through all steps. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
+The main button stays in the same place through all steps. It is blue only where it sends something to OSM. To its left is a menu with everything else: skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
+
+## Done means sent
+
+"Done" sends the place right away, in the background, while the next photo opens. There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
+
+Sent places stay in the walk with a link to openstreetmap.org. The mapper only hears of sending if it did not work:
+
+- **Not sent yet:** no account, no connection, or OSM refused it. The section says why, and the app keeps trying. Until it is sent, the answer can still be changed.
+- **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.
+
+What is sent cannot be taken back in the app.
 
 ## Which place
 
@@ -106,7 +115,7 @@ The [data model draft](data-model.md) works these out.
 - Allow edits that remove tags or add a place.
 - Record check dates.
 - Support trading Sundays in the hours format.
-- Group photos into walks, and send a walk together.
+- Group photos into walks.
 - Plan sending to OSM earlier. Without it, every edit still has to be typed in another editor.
 
 Storage, backups, the job queue and the opening-hours checks still fit.

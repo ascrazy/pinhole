@@ -8,6 +8,7 @@ use crate::store::{
     Store,
     jobs::{self, JobKind},
     photos::{self, NewPhoto},
+    sending,
     tickets::{self, Actor},
     walks,
 };
@@ -20,8 +21,8 @@ pub enum Error {
     NoTicket,
     #[error("expected revision {expected}, found {current}")]
     RevisionConflict { expected: i64, current: i64 },
-    #[error("the ticket has approvals, so it is kept")]
-    HasApprovals,
+    #[error("this place is on its way to OpenStreetMap or there already")]
+    AlreadySent,
     #[error("nothing has failed that could be tried again")]
     NothingToRetry,
     #[error("not possible while the ticket is {}", .0.as_str())]
@@ -150,10 +151,11 @@ pub async fn delete_ticket(store: &Store, id: &str, expected_revision: i64) -> R
             current: ticket.revision,
         });
     }
-    if tickets::has_approvals(&mut tx, id).await? {
-        return Err(Error::HasApprovals);
+    if sending::has_left(&mut tx, id).await? {
+        return Err(Error::AlreadySent);
     }
     let photo_ids = photos::ids_of_ticket(&mut tx, id).await?;
+    sending::forget(&mut tx, id).await?;
     tickets::delete(&mut tx, id).await?;
     photos::delete_unused(&mut tx, &photo_ids).await?;
     tx.commit().await?;

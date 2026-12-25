@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{AddedPhoto, Place, Sent, Ticket, Walk, WalkDetail, Walks};
+use osm_companion_api::{AddedPhoto, Place, Ticket, Walk, WalkDetail, Walks};
 use rune::FileHandle;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -45,8 +45,6 @@ pub enum Command {
         revision: i64,
         act: Act,
     },
-    /// Send what is ready in a walk to OpenStreetMap, with this comment.
-    Send { walk_id: String, comment: String },
     /// List all places around a ticket's photo.
     Places(String),
     /// Fetch pieces of the map.
@@ -94,10 +92,10 @@ pub enum News {
     Large(String, Vec<u8>),
     /// A ticket after a decision of the mapper was carried out.
     Saved(Ticket),
+    /// A ticket is gone, as the mapper wanted.
+    Removed(String),
     /// The server refused a decision about this ticket. The next answer has its real state.
     NotSaved(String),
-    /// How sending a walk ended.
-    Sent(Result<Sent, String>),
     /// All places around a ticket's photo.
     Places(String, Vec<Place>),
     Tile(TileId, Vec<u8>),
@@ -124,7 +122,7 @@ pub struct Worker {
     shown: Option<String>,
     refresh: bool,
     visible: bool,
-    /// When to ask again while the server is still reading photos.
+    /// When to ask again while the server still has something to read or to send.
     ask_again: Option<Instant>,
     /// Large photos to fetch, as hash and photo ID.
     enlarge: VecDeque<(String, String)>,
@@ -132,8 +130,6 @@ pub struct Worker {
     acts: VecDeque<(String, i64, Act)>,
     /// The latest revision of tickets that this phone changed.
     revisions: HashMap<String, i64>,
-    /// The walk to send, with its comment.
-    send: Option<(String, String)>,
     /// Tickets whose surroundings to list.
     places: VecDeque<String>,
     tiles: VecDeque<TileId>,
@@ -151,7 +147,9 @@ pub struct Worker {
 
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
-const WHILE_READING: Duration = Duration::from_secs(2);
+const WHILE_BUSY: Duration = Duration::from_secs(2);
+/// The server tries again to send what it could not, but not all the time.
+const WHILE_STUCK: Duration = Duration::from_secs(15);
 /// A phone that wakes up needs a moment to find its network. That is no news.
 const SOON: Duration = Duration::from_millis(2500);
 /// How often to look after the upload.
@@ -176,7 +174,6 @@ impl Worker {
             enlarge: VecDeque::new(),
             acts: VecDeque::new(),
             revisions: HashMap::new(),
-            send: None,
             places: VecDeque::new(),
             tiles: VecDeque::new(),
             wanted: VecDeque::new(),
@@ -264,7 +261,6 @@ impl Worker {
         self.refresh
             || !self.enlarge.is_empty()
             || !self.acts.is_empty()
-            || self.send.is_some()
             || !self.places.is_empty()
             || !self.tiles.is_empty()
             || !self.wanted.is_empty()
@@ -307,7 +303,6 @@ impl Worker {
                 revision,
                 act,
             } => self.acts.push_back((ticket_id, revision, act)),
-            Command::Send { walk_id, comment } => self.send = Some((walk_id, comment)),
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
             // Those of an earlier view are not needed any more.
             Command::Tiles(tiles) => self.tiles = tiles.into(),
@@ -376,13 +371,6 @@ impl Worker {
     fn step(&mut self) {
         let done = if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
             self.act(ticket_id, revision, &act)
-        } else if let Some((walk_id, comment)) = self.send.take() {
-            // Every decision has reached the server by now. This is never repeated by itself: the
-            // mapper sees the result, and the server finds out what became of a lost attempt.
-            let sent = self.server.send_walk(&walk_id, &comment);
-            (self.tell)(News::Sent(sent.map_err(|error| error.to_string())));
-            self.refresh = true;
-            Ok(())
         } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
         } else if let Some(ticket_id) = self.places.front().cloned() {
@@ -447,8 +435,15 @@ impl Worker {
             }
         }
         self.refresh = false;
-        let reading = walks.walks.iter().any(|walk| walk.unread_count > 0);
-        self.ask_again = (reading && self.visible).then(|| Instant::now() + WHILE_READING);
+        let any = |has: fn(&Walk) -> bool| walks.walks.iter().any(has);
+        let pause = if any(|walk| walk.unread_count + walk.sending_count > 0) {
+            Some(WHILE_BUSY)
+        } else {
+            any(|walk| walk.ready_count > 0).then_some(WHILE_STUCK)
+        };
+        self.ask_again = pause
+            .filter(|_| self.visible)
+            .map(|pause| Instant::now() + pause);
         self.local.retain(|photo| !uploaded(photo));
         self.remember("walks", &walks);
         for detail in &details {
@@ -540,10 +535,11 @@ impl Worker {
         };
         self.acts.pop_front();
         match answer {
-            Ok(ticket) => {
+            Ok(Some(ticket)) => {
                 self.revisions.insert(ticket_id, ticket.revision);
                 (self.tell)(News::Saved(ticket));
             }
+            Ok(None) => (self.tell)(News::Removed(ticket_id)),
             Err(error) => {
                 self.notice(format!("Not saved: {error}"));
                 (self.tell)(News::NotSaved(ticket_id));

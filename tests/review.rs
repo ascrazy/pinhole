@@ -352,7 +352,11 @@ async fn the_mapper_decides_and_the_result_is_frozen() {
     );
 
     let ticket = service.act(&id, "done", json!({})).await;
-    assert_eq!(ticket.outcome(), Outcome::Ready);
+    assert_eq!(
+        ticket.outcome(),
+        Outcome::NotSent,
+        "no account is connected"
+    );
     let mut tx = service.store.read().await.unwrap();
     let payload: String = sqlx::query_scalar("SELECT payload_json FROM approvals")
         .fetch_one(&mut *tx)

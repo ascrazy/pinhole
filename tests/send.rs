@@ -1,35 +1,42 @@
-//! Sending a walk to a fake OpenStreetMap that behaves like the real one, or worse.
+//! Sending places to a fake OpenStreetMap that behaves like the real one, or worse.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
 use std::{
     collections::BTreeMap,
+    net::SocketAddr,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    body::Body,
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, Request, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use common::{PLACE, WALK};
+use http_body_util::BodyExt;
 use osm_companion::{
+    api::{self, Context},
     app,
-    osm::Osm,
+    config::Config,
+    osm::{self, Osm},
     places::Element,
     review::{self, Answer},
-    send::{SendError, Sent, send},
+    send::{Courier, Outcome, SendError, send},
     store::{Store, places, readings, tickets},
     vision,
 };
-use osm_companion_api::{Decision, PlaceAnswer, TicketState};
+use osm_companion_api::{Decision, PlaceAnswer, TicketState, WalkDetail};
 use roxmltree::Document;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify, task::JoinHandle, time::sleep};
+use tower::ServiceExt;
 
 /// What goes wrong with the next upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -190,7 +197,8 @@ async fn download(State(fake): State<Fake>, Path(id): Path<usize>) -> String {
 
 struct Service {
     _dir: TempDir,
-    store: Store,
+    store: Arc<Store>,
+    site: String,
     osm: Osm,
     fake: Fake,
 }
@@ -221,15 +229,28 @@ impl Service {
         app::put_walk(&store, WALK, None, 1).await.unwrap();
         Self {
             _dir: dir,
-            store,
+            store: Arc::new(store),
             osm: Osm::new(&site, "t0ken").unwrap(),
+            site,
             fake,
         }
     }
 
-    /// Photo `n` shows this business at 10:00 to 17:00. The mapper gives the answer, decides about
-    /// what is open, and is done.
+    /// The mapper checks a photo, and is done.
     async fn done(
+        &self,
+        n: usize,
+        name: &str,
+        answer: PlaceAnswer,
+        object: Option<&str>,
+    ) -> String {
+        let id = self.open(n, name, answer, object).await;
+        self.finish(&id).await.unwrap();
+        id
+    }
+
+    /// Photo `n` shows this business at 10:00 to 17:00. The mapper says which place it is.
+    async fn open(
         &self,
         n: usize,
         name: &str,
@@ -300,11 +321,11 @@ impl Service {
         review::answer_place(&self.store, &id, revision, &answer, 2)
             .await
             .unwrap();
-        self.finish(&id).await;
         id
     }
 
-    async fn finish(&self, id: &str) {
+    /// The mapper accepts what is open, and is done.
+    async fn finish(&self, id: &str) -> app::Result<()> {
         let mut tx = self.store.read().await.unwrap();
         let changes = osm_companion::store::edits::changes_of_ticket(&mut tx, id)
             .await
@@ -320,7 +341,45 @@ impl Service {
             }
         }
         let revision = self.ticket(id).await.revision;
-        review::done(&self.store, id, revision, 4).await.unwrap();
+        review::done(&self.store, id, revision, 4).await
+    }
+
+    async fn reopen(&self, id: &str) -> app::Result<()> {
+        let revision = self.ticket(id).await.revision;
+        review::reopen(&self.store, id, revision, 5).await
+    }
+
+    async fn delete(&self, id: &str) -> app::Result<()> {
+        let revision = self.ticket(id).await.revision;
+        app::delete_ticket(&self.store, id, revision).await
+    }
+
+    /// Starts what sends in the background.
+    fn courier(&self, wake: &Arc<Notify>) -> JoinHandle<()> {
+        let courier = Courier {
+            store: Arc::clone(&self.store),
+            site: self.site.clone(),
+            wake: Arc::clone(wake),
+            look: Duration::from_millis(10),
+            pause: Duration::from_millis(10),
+        };
+        tokio::spawn(courier.run())
+    }
+
+    fn connect(&self) {
+        std::fs::write(self.store.dir().join(osm::TOKEN_FILE), "t0ken").unwrap();
+    }
+
+    /// Waits until a ticket has this state and this problem.
+    async fn wait_for(&self, id: &str, state: TicketState, problem: Option<&str>) {
+        for _ in 0..500 {
+            let ticket = self.ticket(id).await;
+            if (ticket.state, ticket.send_problem.as_deref()) == (state, problem) {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still {:?}", self.ticket(id).await);
     }
 
     async fn ticket(&self, id: &str) -> tickets::Ticket {
@@ -328,8 +387,8 @@ impl Service {
         tickets::get(&mut tx, id).await.unwrap().unwrap()
     }
 
-    async fn send(&self) -> Result<Sent, SendError> {
-        send(&self.store, &self.osm, WALK, "Survey").await
+    async fn send(&self, id: &str) -> Result<Outcome, SendError> {
+        send(&self.store, &self.osm, id).await
     }
 
     fn trouble(&self, trouble: Trouble) {
@@ -356,19 +415,17 @@ impl Service {
 use PlaceAnswer::{New, Same};
 
 #[tokio::test]
-async fn a_walk_is_sent_as_one_changeset() {
+async fn every_place_is_sent_in_a_changeset_of_its_own() {
     let building = json!({ "type": "way", "id": 2, "version": 5, "nodes": [7, 8, 9, 7],
         "tags": { "shop": "books", "name": "Lira", "building": "yes" } });
     let service = Service::new(&[shop(1, "Tea"), building]).await;
     let changed = service.done(1, "Tea", Same, Some("node/1")).await;
     let outlined = service.done(2, "Lira", Same, Some("way/2")).await;
     let added = service.done(3, "Coffee", New, None).await;
-    let expected = Sent {
-        sent: 3,
-        check_again: 0,
-        changeset: Some(1),
-    };
-    assert_eq!(service.send().await.unwrap(), expected);
+    for id in [&changed, &outlined, &added] {
+        assert_eq!(service.send(id).await.unwrap(), Outcome::Sent);
+        assert_eq!(service.ticket(id).await.state, TicketState::Sent);
+    }
 
     let tea = service.object("node/1");
     assert_eq!(
@@ -392,28 +449,30 @@ async fn a_walk_is_sent_as_one_changeset() {
         (&coffee["lat"], &coffee["tags"]["shop"]),
         (&json!(52.5), &json!("tea"))
     );
-    for id in [changed, outlined, added] {
-        assert_eq!(service.ticket(&id).await.state, TicketState::Sent);
+    {
+        let world = service.fake.lock().unwrap();
+        let [tea, lira, coffee] = world.comments.as_slice() else {
+            panic!("{:?}", world.comments)
+        };
+        assert!(tea.contains("Update the opening hours of Tea") && tea.contains("v=\"survey\""));
+        assert!(lira.contains("of Lira") && coffee.contains("Add Coffee"));
+        assert_eq!(world.closed, [true; 3]);
     }
-    let comment = service.fake.lock().unwrap().comments[0].clone();
-    assert!(comment.contains("k=\"comment\" v=\"Survey\"") && comment.contains("v=\"survey\""));
-    assert!(service.fake.lock().unwrap().closed[0]);
-    assert!(matches!(service.send().await, Err(SendError::NothingReady)));
+    assert_eq!(service.send(&changed).await.unwrap(), Outcome::Nothing);
+    assert_eq!(service.uploads(), 3);
 }
 
 #[tokio::test]
 async fn a_lost_answer_is_looked_up_and_nothing_is_sent_twice() {
     let service = Service::new(&[shop(1, "Tea")]).await;
-    let id = service.done(1, "Tea", Same, Some("node/1")).await;
-    let new = service.done(2, "Coffee", New, None).await;
-    service.trouble(Trouble::AnswerLost);
-    let sent = service.send().await.unwrap();
-    assert_eq!(
-        (sent.sent, sent.changeset, service.uploads()),
-        (2, Some(1), 1)
-    );
-    assert_eq!(service.ticket(&id).await.state, TicketState::Sent);
-    assert_eq!(service.ticket(&new).await.state, TicketState::Sent);
+    let changed = service.done(1, "Tea", Same, Some("node/1")).await;
+    let added = service.done(2, "Coffee", New, None).await;
+    for id in [&changed, &added] {
+        service.trouble(Trouble::AnswerLost);
+        assert_eq!(service.send(id).await.unwrap(), Outcome::Sent);
+        assert_eq!(service.ticket(id).await.state, TicketState::Sent);
+    }
+    assert_eq!(service.uploads(), 2);
     assert_eq!(service.fake.lock().unwrap().objects.len(), 2);
     assert_eq!(service.count("results WHERE osm_id IS NOT NULL").await, 2);
 }
@@ -423,27 +482,37 @@ async fn an_upload_that_never_arrived_is_sent_by_the_next_attempt() {
     let service = Service::new(&[shop(1, "Tea")]).await;
     let id = service.done(1, "Tea", Same, Some("node/1")).await;
     service.trouble(Trouble::RequestLost);
-    assert!(matches!(service.send().await, Err(SendError::Remote(_))));
+    assert!(matches!(service.send(&id).await, Err(SendError::Remote(_))));
     assert_eq!(service.ticket(&id).await.state, TicketState::Ready);
     assert_eq!(service.object("node/1")["version"], 3);
-    assert_eq!(service.send().await.unwrap().changeset, Some(2));
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    assert_eq!(service.object("node/1")["version"], 4);
 }
 
 #[tokio::test]
-async fn while_it_is_uncertain_nothing_else_is_sent() {
+async fn while_it_is_uncertain_it_is_neither_sent_again_nor_taken_back() {
     let service = Service::new(&[shop(1, "Tea")]).await;
-    service.done(1, "Coffee", New, None).await;
+    let id = service.done(1, "Coffee", New, None).await;
     service.trouble(Trouble::Offline);
-    assert!(matches!(service.send().await, Err(SendError::Uncertain(_))));
-    assert!(matches!(service.send().await, Err(SendError::Uncertain(_))));
+    for _ in 0..2 {
+        assert!(matches!(
+            service.send(&id).await,
+            Err(SendError::Uncertain(_))
+        ));
+    }
     assert_eq!(service.uploads(), 1);
+    assert!(matches!(
+        service.reopen(&id).await,
+        Err(app::Error::AlreadySent)
+    ));
+    assert!(matches!(
+        service.delete(&id).await,
+        Err(app::Error::AlreadySent)
+    ));
     // Back online, it turns out that the upload had arrived.
     service.trouble(Trouble::None);
-    let sent = service.send().await.unwrap();
-    assert_eq!(
-        (sent.sent, sent.changeset, service.uploads()),
-        (1, Some(1), 1)
-    );
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    assert_eq!(service.uploads(), 1);
     assert_eq!(
         service.fake.lock().unwrap().objects.len(),
         2,
@@ -454,9 +523,9 @@ async fn while_it_is_uncertain_nothing_else_is_sent() {
 #[tokio::test]
 async fn edits_by_others_are_kept() {
     let service = Service::new(&[shop(1, "Tea")]).await;
-    service.done(1, "Tea", Same, Some("node/1")).await;
+    let id = service.done(1, "Tea", Same, Some("node/1")).await;
     service.trouble(Trouble::Overtaken);
-    assert_eq!(service.send().await.unwrap().sent, 1);
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
     let tea = service.object("node/1");
     assert_eq!((&tea["version"], service.uploads()), (&json!(5), 2));
     assert_eq!(tea["tags"]["wheelchair"], "yes");
@@ -464,10 +533,9 @@ async fn edits_by_others_are_kept() {
 }
 
 #[tokio::test]
-async fn a_conflict_goes_back_to_the_mapper_and_the_rest_is_sent() {
-    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira"), shop(3, "Gone")]).await;
+async fn a_conflict_goes_back_to_the_mapper() {
+    let service = Service::new(&[shop(1, "Tea"), shop(3, "Gone")]).await;
     let conflict = service.done(1, "Tea", Same, Some("node/1")).await;
-    let fine = service.done(2, "Lira", Same, Some("node/2")).await;
     let deleted = service.done(3, "Gone", Same, Some("node/3")).await;
     {
         let mut world = service.fake.lock().unwrap();
@@ -476,13 +544,12 @@ async fn a_conflict_goes_back_to_the_mapper_and_the_rest_is_sent() {
         tea["version"] = json!(4);
         tea["tags"]["opening_hours"] = json!("Mo-Fr 08:00-16:00");
     }
-    let expected = Sent {
-        sent: 1,
-        check_again: 2,
-        changeset: Some(1),
-    };
-    assert_eq!(service.send().await.unwrap(), expected);
-    assert_eq!(service.ticket(&fine).await.state, TicketState::Sent);
+    for id in [&conflict, &deleted] {
+        assert_eq!(service.send(id).await.unwrap(), Outcome::CheckAgain);
+        let ticket = service.ticket(id).await;
+        assert_eq!(ticket.send_problem.as_deref(), Some("changed"));
+    }
+    assert_eq!(service.uploads(), 0);
     let ticket = service.ticket(&deleted).await;
     assert_eq!(
         (ticket.state, ticket.place),
@@ -504,8 +571,9 @@ async fn a_conflict_goes_back_to_the_mapper_and_the_rest_is_sent() {
         .find(|(change, _)| change.key == "opening_hours")
         .unwrap();
     assert_eq!(hours.0.old.as_deref(), Some("Mo-Fr 08:00-16:00"));
-    service.finish(&conflict).await;
-    assert_eq!(service.send().await.unwrap().sent, 1);
+    service.finish(&conflict).await.unwrap();
+    assert_eq!(service.ticket(&conflict).await.send_problem, None);
+    assert_eq!(service.send(&conflict).await.unwrap(), Outcome::Sent);
     assert_eq!(
         service.object("node/1")["tags"]["opening_hours"],
         "Mo 10:00-17:00"
@@ -513,48 +581,139 @@ async fn a_conflict_goes_back_to_the_mapper_and_the_rest_is_sent() {
 }
 
 #[tokio::test]
-async fn what_someone_else_did_already_needs_no_edit() {
+async fn what_the_map_says_already_needs_no_edit() {
     let service = Service::new(&[shop(1, "Tea")]).await;
-    let id = service.done(1, "Tea", Same, Some("node/1")).await;
-    {
-        let mut world = service.fake.lock().unwrap();
-        let tags = &mut world.objects.get_mut("node/1").unwrap()["tags"];
-        tags["opening_hours"] = json!("Mo 10:00-17:00");
-        tags["check_date"] = json!("2026-12-24");
-        tags["check_date:opening_hours"] = json!("2026-12-24");
+    let first = service.done(1, "Tea", Same, Some("node/1")).await;
+    let second = service.done(2, "Tea", Same, Some("node/1")).await;
+    for id in [&first, &second] {
+        assert_eq!(service.send(id).await.unwrap(), Outcome::Sent);
+        assert_eq!(service.ticket(id).await.state, TicketState::Sent);
     }
-    let expected = Sent {
-        sent: 1,
-        check_again: 0,
-        changeset: None,
-    };
-    assert_eq!(service.send().await.unwrap(), expected);
-    assert_eq!(service.ticket(&id).await.state, TicketState::Sent);
-    assert!(
-        service.fake.lock().unwrap().comments.is_empty(),
+    assert_eq!(service.object("node/1")["version"], 4);
+    let changesets = service.fake.lock().unwrap().comments.len();
+    assert_eq!(
+        (changesets, service.uploads()),
+        (1, 1),
         "no empty changeset"
     );
 }
 
 #[tokio::test]
-async fn two_photos_of_one_place_become_one_edit() {
-    let service = Service::new(&[shop(1, "Tea")]).await;
-    service.done(1, "Tea", Same, Some("node/1")).await;
-    service.done(2, "Tea", Same, Some("node/1")).await;
-    let sent = service.send().await.unwrap();
-    assert_eq!((sent.sent, sent.check_again), (2, 0));
-    assert_eq!(service.object("node/1")["version"], 4);
-    assert_eq!(service.uploads(), 1);
+async fn a_new_place_is_not_added_again_by_the_next_photo() {
+    let service = Service::new(&[]).await;
+    let id = service.done(1, "Coffee", New, None).await;
+    service.send(&id).await.unwrap();
+    let again = service.open(2, "Coffee", New, None).await;
+    assert!(matches!(
+        service.finish(&again).await,
+        Err(app::Error::InvalidValue(_))
+    ));
 }
 
 #[tokio::test]
-async fn without_permission_everything_stays_ready() {
+async fn only_what_never_left_can_be_taken_back_or_deleted() {
     let service = Service::new(&[shop(1, "Tea")]).await;
     let id = service.done(1, "Tea", Same, Some("node/1")).await;
     service.trouble(Trouble::Refused);
-    let Err(SendError::Remote(error)) = service.send().await else {
+    let Err(SendError::Remote(error)) = service.send(&id).await else {
         panic!("it was sent")
     };
     assert_eq!((error.code, service.uploads()), ("not_allowed", 1));
-    assert_eq!(service.ticket(&id).await.state, TicketState::Ready);
+    service.reopen(&id).await.unwrap();
+    assert_eq!(
+        service.send(&id).await.unwrap(),
+        Outcome::Nothing,
+        "the mapper took it back"
+    );
+    service.delete(&id).await.unwrap();
+    assert_eq!(service.count("photos").await, 0);
+
+    let id = service.done(1, "Tea", Same, Some("node/1")).await;
+    service.send(&id).await.unwrap();
+    assert!(matches!(
+        service.delete(&id).await,
+        Err(app::Error::AlreadySent)
+    ));
+}
+
+#[tokio::test]
+async fn what_is_done_is_sent_as_soon_as_possible() {
+    let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira")]).await;
+    let first = service.done(1, "Tea", Same, Some("node/1")).await;
+    let wake = Arc::default();
+    let courier = service.courier(&wake);
+    sleep(Duration::from_millis(50)).await;
+    service.wait_for(&first, TicketState::Ready, None).await;
+
+    // It goes out once the account is connected.
+    service.connect();
+    service.wait_for(&first, TicketState::Sent, None).await;
+
+    let second = service.done(2, "Lira", Same, Some("node/2")).await;
+    let third = service.done(3, "Coffee", New, None).await;
+    service.trouble(Trouble::Offline);
+    wake.notify_one();
+    let ready = TicketState::Ready;
+    service.wait_for(&second, ready, Some("uncertain")).await;
+    // The other one would not get through either.
+    service.wait_for(&third, ready, Some("unavailable")).await;
+    service.trouble(Trouble::None);
+    service.wait_for(&second, TicketState::Sent, None).await;
+    service.wait_for(&third, TicketState::Sent, None).await;
+    assert_eq!(service.uploads(), 3);
+    courier.abort();
+}
+
+#[tokio::test]
+async fn done_on_the_phone_sends_a_place() {
+    let service = Service::new(&[shop(1, "Tea")]).await;
+    let config = Config {
+        osm_url: Some(service.site.clone()),
+        ..Config::default()
+    };
+    let context = Arc::new(Context::new(Arc::clone(&service.store), &config).unwrap());
+    let router = api::router(Arc::clone(&context));
+    let call = async |method: &str, path: String, body: Value| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(address));
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response.into_body().collect().await.unwrap().to_bytes()
+    };
+    let walk = async || -> WalkDetail {
+        let body = call("GET", format!("/walks/{WALK}"), Value::Null).await;
+        serde_json::from_slice(&body).unwrap()
+    };
+    let id = service.done(1, "Tea", Same, Some("node/1")).await;
+    let detail = walk().await;
+    assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 0));
+    let problem = detail.tickets[0].problem.as_deref();
+    assert_eq!(
+        problem,
+        Some("Your OpenStreetMap account is not connected yet.")
+    );
+
+    service.connect();
+    let detail = walk().await;
+    assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 1));
+    assert_eq!(detail.tickets[0].problem, None);
+    service.reopen(&id).await.unwrap();
+    // So far, it has nothing to do.
+    let courier = service.courier(&context.send);
+    sleep(Duration::from_millis(50)).await;
+    let revision = json!({ "expected_revision": service.ticket(&id).await.revision });
+    call("POST", format!("/tickets/{id}/done"), revision).await;
+    service.wait_for(&id, TicketState::Sent, None).await;
+    let detail = walk().await;
+    assert_eq!((detail.walk.ready_count, detail.walk.sent_count), (0, 1));
+    let page = format!("{}/changeset/1", service.site);
+    assert_eq!(detail.tickets[0].changeset_url, Some(page));
+    courier.abort();
 }

@@ -122,6 +122,9 @@ pub struct Walk {
     /// How many are done and not sent yet.
     #[serde(default)]
     pub ready_count: u32,
+    /// How many of those are on their way. The others had some trouble.
+    #[serde(default)]
+    pub sending_count: u32,
     #[serde(default)]
     pub sent_count: u32,
     /// The first few photos, in the order they were taken.
@@ -139,12 +142,6 @@ pub struct Cover {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkDetail {
     pub walk: Walk,
-    /// Whether an OpenStreetMap account is connected.
-    #[serde(default)]
-    pub can_send: bool,
-    /// A changeset comment for what is ready to be sent.
-    #[serde(default)]
-    pub comment: Option<String>,
     /// In the order the photos were taken.
     pub tickets: Vec<Ticket>,
 }
@@ -158,7 +155,8 @@ pub struct Ticket {
     pub location: Option<Location>,
     pub photos: Vec<Photo>,
     pub reading: ReadingState,
-    /// Why reading failed or has to wait, for people.
+    /// For people: why reading failed or has to wait, why the place is not sent yet, or why it has to
+    /// be checked again.
     pub problem: Option<String>,
     /// What the photos show. Empty until they are read.
     pub facts: Vec<Fact>,
@@ -174,6 +172,9 @@ pub struct Ticket {
     /// What would change in OpenStreetMap, in the order to show it.
     #[serde(default)]
     pub changes: Vec<Change>,
+    /// The page on which everyone can see what was sent.
+    #[serde(default)]
+    pub changeset_url: Option<String>,
 }
 
 /// How the app sorts a ticket for the mapper.
@@ -185,7 +186,9 @@ pub enum Outcome {
     Changes,
     /// The map is right. Only the date of the check would be added.
     StillCorrect,
-    Ready,
+    /// The mapper is done, but it could not be sent yet.
+    NotSent,
+    /// On the map, or on its way there.
     Sent,
     Skipped,
 }
@@ -199,8 +202,8 @@ impl Ticket {
                 Outcome::Changes
             }
             TicketState::NeedsReview => Outcome::StillCorrect,
-            TicketState::Ready => Outcome::Ready,
-            TicketState::Sent => Outcome::Sent,
+            TicketState::Ready if self.problem.is_some() => Outcome::NotSent,
+            TicketState::Ready | TicketState::Sent => Outcome::Sent,
             TicketState::Skipped => Outcome::Skipped,
         }
     }
@@ -359,25 +362,7 @@ pub struct SetLocation {
     pub location: Location,
 }
 
-/// `POST /walks/{id}/send`: everything that is ready, as one changeset.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SendWalk {
-    /// What other mappers read about it.
-    pub comment: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sent {
-    /// How many tickets are now on the map.
-    pub sent: usize,
-    /// How many need another look, because the map changed since.
-    pub check_again: usize,
-    /// The changeset's page, if one was needed.
-    pub changeset_url: Option<String>,
-}
-
-/// `POST /tickets/{id}/done`, `/reopen` and `/skip`.
+/// `POST /tickets/{id}/done`, `/reopen` and `/skip`. What is done is sent to OpenStreetMap right away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AtRevision {

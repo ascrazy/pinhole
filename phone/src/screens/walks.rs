@@ -94,11 +94,18 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
                 to_check_count: n @ 1..,
                 ..
             } => Some(format!("{n} to check")),
+            // The others are on the map in a moment.
             Walk {
-                ready_count: n @ 1..,
+                ready_count,
+                sending_count,
                 ..
-            } => Some(format!("{n} ready")),
+            } if ready_count > sending_count => {
+                Some(format!("{} not sent", ready_count - sending_count))
+            }
             Walk {
+                ready_count: 1.., ..
+            }
+            | Walk {
                 sent_count: 1.., ..
             } => Some("sent".into()),
             _ => None,

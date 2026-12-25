@@ -350,7 +350,7 @@ fn check(key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// The mapper has checked everything. What was accepted is frozen until it is sent.
+/// The mapper has checked everything. What was accepted is frozen, and will be sent right away.
 pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
     let mut tx = store.write().await?;
     let ticket = at_revision(&mut tx, id, expected_revision).await?;
@@ -381,7 +381,7 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     }
     if place.answer == PlaceAnswer::New && is_added_already(&mut tx, &ticket, &changes).await? {
         return Err(Error::InvalidValue(
-            "another photo of this walk already adds this place; leave this one out",
+            "another photo of this walk already adds this place; skip this one",
         ));
     }
     let snapshot = stored::snapshot_of_ticket(&mut tx, id).await?;
@@ -393,14 +393,15 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
         changes,
     };
     edits::approve(&mut tx, id, &edit, &payload, now).await?;
+    tickets::set_send_problem(&mut tx, id, None).await?;
     tickets::set_state(&mut tx, id, TicketState::Ready, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Whether another ticket of the walk adds a new place with the same name nearby. Two photos of
-/// one existing place become one edit, but two new places would both appear on the map.
+/// Whether another ticket of the walk adds a new place with the same name nearby, or has done so.
+/// Otherwise, both would appear on the map.
 async fn is_added_already(
     tx: &mut Tx,
     ticket: &Ticket,
@@ -415,8 +416,8 @@ async fn is_added_already(
     let (Some(wanted), Some(position)) = (name(changes), position) else {
         return Ok(false);
     };
-    let ready = sending::ready(tx, &ticket.walk_id).await?;
-    Ok(ready.iter().any(|other| {
+    let others = sending::of_walk(tx, &ticket.walk_id).await?;
+    Ok(others.iter().any(|other| {
         let is_near = other.payload.location.is_some_and(|location| {
             places::distance(position, (location.lat, location.lon)) < NEAR
         });
@@ -453,6 +454,7 @@ pub async fn check_again(
             tickets::forget_place(tx, ticket_id, now).await?;
         }
     }
+    tickets::set_send_problem(tx, ticket_id, Some("changed")).await?;
     tickets::add_event(
         tx,
         ticket_id,
@@ -464,7 +466,7 @@ pub async fn check_again(
     .await
 }
 
-/// The mapper leaves a photo out.
+/// The mapper skips a photo.
 pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
     let mut tx = store.write().await?;
     let ticket = at_revision(&mut tx, id, expected_revision).await?;
@@ -472,17 +474,22 @@ pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
         &ticket,
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
     )?;
+    tickets::set_send_problem(&mut tx, id, None).await?;
     tickets::set_state(&mut tx, id, TicketState::Skipped, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "skip", &json!({}), now).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Takes back "done" or "skip".
+/// Takes back "done", as long as nothing was sent, or "skip".
 pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
     let mut tx = store.write().await?;
     let ticket = at_revision(&mut tx, id, expected_revision).await?;
     in_state(&ticket, &[TicketState::Ready, TicketState::Skipped])?;
+    if sending::has_left(&mut tx, id).await? {
+        return Err(Error::AlreadySent);
+    }
+    tickets::set_send_problem(&mut tx, id, None).await?;
     edits::withdraw(&mut tx, id, now).await?;
     let state = if ticket.place.is_some() {
         TicketState::NeedsReview

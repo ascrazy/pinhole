@@ -11,8 +11,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, Sent,
-    SetLocation, Ticket, TicketState, Walk, WalkDetail,
+    AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer, SetLocation,
+    Ticket, TicketState, Walk, WalkDetail,
 };
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
@@ -27,7 +27,7 @@ use crate::{
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
     review::{self, Draft, NEW_PLACE, Progress, Sent as SentPlace, Step, place_name, to_check},
-    screens::{map, photo, send, walk, walks},
+    screens::{map, photo, walk, walks},
     server::{self, Act},
     worker::{Command, LocalPhoto, News, Status, Worker},
 };
@@ -38,18 +38,13 @@ pub enum Page {
     Walk(String),
     Photo { walk_id: String, ticket_id: String },
     Map { ticket_id: String, what: Point },
-    Send(String),
 }
 
-/// How far sending a walk has come.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub enum Sending {
-    /// The mapper looks at what would be sent.
-    #[default]
-    Preview,
-    OnTheWay,
-    Done(Sent),
-    Failed(String),
+/// The menus behind the buttons with three dots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Walk,
+    Photo,
 }
 
 /// How long a step has to be on the screen before it can be answered, in seconds.
@@ -107,12 +102,16 @@ pub struct State {
     pub progress: f32,
     /// The preview that the panel has scrolled to.
     watched: Option<String>,
-    /// Whether the walk's menu is open.
-    pub menu: bool,
+    /// The open menu, if any.
+    pub menu: Option<Menu>,
     /// The order in which the mapper checks the photos.
     order: Vec<String>,
     /// How many decisions about a ticket are on their way to the server.
     unsaved: HashMap<String, usize>,
+    /// Tickets that the mapper removed.
+    removed: HashSet<String>,
+    /// Tickets as they were when the mapper finished them, while their page slides away.
+    leaving: HashMap<String, Ticket>,
     /// What the server does not know yet about the ticket on the screen.
     draft: Draft,
     /// The step that the mapper opened again. Otherwise, the first open one is shown.
@@ -133,8 +132,6 @@ pub struct State {
     /// Size of the map on the screen.
     pub map_size: (f32, f32),
     pub tiles: HashMap<TileId, Image>,
-    pub sending: Sending,
-    pub comment: TextEdit,
     pub walks: Vec<Walk>,
     pub details: HashMap<String, WalkDetail>,
     pub local: Vec<LocalPhoto>,
@@ -160,7 +157,9 @@ impl State {
             batches: HashMap::new(),
             progress: 0.0,
             watched: None,
-            menu: false,
+            menu: None,
+            removed: HashSet::new(),
+            leaving: HashMap::new(),
             order: Vec::new(),
             unsaved: HashMap::new(),
             draft: Draft::default(),
@@ -175,8 +174,6 @@ impl State {
             pinched: None,
             map_size: (0.0, 0.0),
             tiles: HashMap::new(),
-            sending: Sending::default(),
-            comment: TextEdit::default(),
             walks: Vec::new(),
             details: HashMap::new(),
             local: Vec::new(),
@@ -196,7 +193,7 @@ impl State {
         // A second tap while the page slides in must not open it twice.
         if *self.pages.top() == Page::Walks {
             self.send(Command::Show(Some(walk_id.clone())));
-            self.menu = false;
+            self.menu = None;
             NavigationStack::push(&mut self.pages, Page::Walk(walk_id), tx);
             self.track(tx);
         }
@@ -259,6 +256,7 @@ impl State {
     }
 
     fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
+        self.menu = None;
         let Some(ticket) = self.ticket(&walk_id, &ticket_id) else {
             return;
         };
@@ -404,6 +402,9 @@ impl State {
     fn tidy_pages(&mut self) {
         let is_photo = |page: &&Page| matches!(page, Page::Photo { .. });
         let resting = !self.pages.is_transitioning() && !self.pages.is_swiping();
+        if resting {
+            self.leaving.clear();
+        }
         if !resting || self.pages.entries().iter().filter(is_photo).count() < 2 {
             return;
         }
@@ -421,6 +422,7 @@ impl State {
     }
 
     pub fn back(&mut self, tx: &mut Tx) {
+        self.menu = None;
         if let Some(left) = NavigationStack::pop(&mut self.pages, tx) {
             self.left(&left);
         }
@@ -569,21 +571,39 @@ impl State {
         self.go_on(tx);
     }
 
-    /// Finishes a photo and opens the next one.
+    /// Finishes a photo and opens the next one. If it was finished before, this goes back.
     pub fn finish(&mut self, ticket_id: &str, act: Act, tx: &mut Tx) {
+        self.menu = None;
         let state = match act {
+            // It is sent right away, so this is over soon.
             Act::Done => TicketState::Ready,
-            Act::Skip => TicketState::Skipped,
+            Act::Skip | Act::Remove => TicketState::Skipped,
             _ => return,
         };
         if !self.has_been_seen(tx) {
             return;
         }
+        let is_removed = act == Act::Remove;
         self.act(ticket_id, act);
-        if let Some(ticket) = self.any_ticket_mut(ticket_id) {
-            ticket.state = state;
+        let Some(ticket) = self.any_ticket_mut(ticket_id) else {
+            return;
+        };
+        let before = ticket.clone();
+        ticket.state = state;
+        ticket.problem = None;
+        if is_removed {
+            for detail in self.details.values_mut() {
+                detail.tickets.retain(|ticket| ticket.id != ticket_id);
+            }
+            self.removed.insert(ticket_id.to_owned());
         }
-        self.next_photo(tx);
+        let was_open = to_check(&before);
+        self.leaving.insert(ticket_id.to_owned(), before);
+        if was_open {
+            self.next_photo(tx);
+        } else {
+            self.back(tx);
+        }
     }
 
     pub fn reopen(&mut self, ticket_id: &str) {
@@ -712,6 +732,9 @@ impl State {
     }
 
     pub fn open_map(&mut self, ticket_id: &str, what: Point, tx: &mut Tx) {
+        if !self.has_been_seen(tx) {
+            return;
+        }
         self.draft_mut(ticket_id).object = None;
         self.aim(ticket_id, what);
         let ticket_id = ticket_id.to_owned();
@@ -866,29 +889,6 @@ impl State {
         self.send(Command::Tiles(missing));
     }
 
-    /// Shows what would be sent.
-    pub fn open_send(&mut self, walk_id: &str, tx: &mut Tx) {
-        let detail = self.details.get(walk_id);
-        let comment = detail.and_then(|detail| detail.comment.clone());
-        self.comment = TextEdit::new(comment.unwrap_or_default());
-        self.sending = Sending::Preview;
-        NavigationStack::push(&mut self.pages, Page::Send(walk_id.to_owned()), tx);
-    }
-
-    pub fn send_walk(&mut self, walk_id: &str) {
-        // Line breaks are not allowed in a comment.
-        let words: Vec<_> = self.comment.text.split_whitespace().collect();
-        let comment = words.join(" ");
-        if self.sending == Sending::OnTheWay || comment.is_empty() {
-            return;
-        }
-        self.sending = Sending::OnTheWay;
-        self.send(Command::Send {
-            walk_id: walk_id.to_owned(),
-            comment,
-        });
-    }
-
     /// Uses the middle of the map, or the place that was marked on it.
     pub fn use_position(&mut self, tx: &mut Tx) {
         let Page::Map { ticket_id, what } = self.pages.top().clone() else {
@@ -915,8 +915,15 @@ impl State {
     }
 
     pub fn ticket(&self, walk_id: &str, ticket_id: &str) -> Option<&Ticket> {
-        let tickets = &self.details.get(walk_id)?.tickets;
-        tickets.iter().find(|ticket| ticket.id == ticket_id)
+        let mut tickets = self.tickets(walk_id).iter();
+        tickets.find(|ticket| ticket.id == ticket_id)
+    }
+
+    /// The ticket of a page that slides away, as it was.
+    pub fn leaving(&self, ticket_id: &str) -> Option<&Ticket> {
+        let is_open =
+            matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id);
+        self.leaving.get(ticket_id).filter(|_| !is_open)
     }
 
     pub fn photos<'a>(&'a self, walk_id: &str) -> impl Iterator<Item = &'a Photo> + use<'a> {
@@ -978,17 +985,13 @@ impl State {
                     }
                 }
             }
+            News::Removed(ticket_id) => self.acted(&ticket_id),
             News::NotSaved(ticket_id) => {
+                self.removed.remove(&ticket_id);
                 if self.draft.ticket_id == ticket_id {
                     self.draft.sent = None;
                 }
                 self.acted(&ticket_id);
-            }
-            News::Sent(result) => {
-                self.sending = match result {
-                    Ok(sent) => Sending::Done(sent),
-                    Err(why) => Sending::Failed(why),
-                };
             }
             News::Places(ticket_id, places) => {
                 self.near.insert(ticket_id, places);
@@ -1006,6 +1009,9 @@ impl State {
 
     fn put_detail(&mut self, mut detail: WalkDetail) {
         let id = detail.walk.id.clone();
+        detail
+            .tickets
+            .retain(|ticket| !self.removed.contains(&ticket.id));
         // What the mapper decided a moment ago is newer than this answer.
         for ticket in &mut detail.tickets {
             if self.is_saving(&ticket.id)
@@ -1092,7 +1098,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Photo",
                     photo::screen(s, &ui, walk_id, ticket_id),
                 ),
-                Page::Send(id) => (format!("send-page-{id}"), "Send", send::screen(s, &ui, id)),
                 Page::Map { ticket_id, what } => (
                     format!("map-page-{ticket_id}"),
                     "Map",
@@ -1191,6 +1196,7 @@ mod tests {
             unread_count: 0,
             to_check_count: 0,
             ready_count: 0,
+            sending_count: 0,
             sent_count: 0,
             covers: (0..photos.min(6)).map(cover).collect(),
         }
@@ -1217,11 +1223,10 @@ mod tests {
             suggestion: None,
             place: None,
             changes: vec![],
+            changeset_url: None,
         };
         WalkDetail {
             walk: walk(id, photos),
-            can_send: true,
-            comment: Some("Survey".into()),
             tickets: (0..photos).map(ticket).collect(),
         }
     }
@@ -1280,15 +1285,18 @@ mod tests {
         settle(&mut rt);
         tap(&mut rt, "walk-a");
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("menu").is_some(), "before anything else is known");
+        assert!(
+            rt.find("walk-menu").is_some(),
+            "before anything else is known"
+        );
         tell(&mut rt, News::Remembered(detail("a", 4)));
-        let start = left_edge(&rt, "menu");
+        let start = left_edge(&rt, "walk-menu");
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        let middle = left_edge(&rt, "menu");
+        let middle = left_edge(&rt, "walk-menu");
         settle(&mut rt);
-        let end = left_edge(&rt, "menu");
+        let end = left_edge(&rt, "walk-menu");
         assert!(start > middle && middle > end, "{start} → {middle} → {end}");
         assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
         assert!(rt.find("preview-a3").is_some());
@@ -1297,9 +1305,12 @@ mod tests {
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(left_edge(&rt, "menu") > end, "it leaves the way it came");
+        assert!(
+            left_edge(&rt, "walk-menu") > end,
+            "it leaves the way it came"
+        );
         settle(&mut rt);
-        assert!(rt.find("menu").is_none() && rt.find("walk-a").is_some());
+        assert!(rt.find("walk-menu").is_none() && rt.find("walk-a").is_some());
     }
 
     #[test]
@@ -1361,7 +1372,7 @@ mod tests {
     fn more_photos_are_added_from_the_menu() {
         let mut rt = open_checkable();
         assert!(rt.find("add-more").is_none());
-        tap(&mut rt, "menu");
+        tap(&mut rt, "walk-menu");
         settle(&mut rt);
         assert!(rt.find("add-more").is_some());
         // A tap elsewhere only closes it.
@@ -1613,6 +1624,8 @@ mod tests {
             page => panic!("{page:?}"),
         };
         assert_eq!(on(&rt), "t1");
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
         tap(&mut rt, "skip");
         assert_eq!(on(&rt), "t0");
         settle(&mut rt);
@@ -1628,11 +1641,16 @@ mod tests {
             rt.state.current_step(ticket).map(|step| step.id)
         };
         let button = rt.find("accept").unwrap();
+        let place = rt.presented("accept").unwrap().0;
         for step in ["name", "contact", "old"] {
             assert_eq!(at(&rt).as_deref(), Some(step));
             assert_eq!(rt.find("accept"), Some(button));
             assert!(rt.find("done").is_none());
             tap(&mut rt, "accept");
+            rt.frame(1.0 / 60.0);
+            let shown = ["accept", "done"].map(|key| rt.presented(key).map(|at| at.0));
+            let moved = |at: &[f32; 4]| (at[1] - place[1]).abs() > 1.0;
+            assert!(!shown.iter().flatten().any(moved), "{shown:?} {place:?}");
             // The second half of a double tap is not an answer to the next question.
             let next = at(&rt);
             for key in ["accept", "done"] {
@@ -2006,45 +2024,73 @@ mod tests {
     }
 
     #[test]
-    fn a_checked_walk_is_sent_after_a_last_look() {
+    fn a_photo_can_be_removed_from_its_menu() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        assert!(rt.find("skip").is_some());
+        // A tap elsewhere and the way back only close the menu.
+        tap(&mut rt, "menu-away");
+        settle(&mut rt);
+        assert!(rt.find("remove").is_none());
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+        settle(&mut rt);
+        assert!(rt.find("remove").is_none());
+        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t0"));
+
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        tap(&mut rt, "remove");
+        assert!(rt.state.ticket("a", "t0").is_none());
+        assert!(rt.state.leaving("t0").is_some(), "its page slides away");
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t2"));
+        assert_eq!(sent(&rt), [Act::Remove]);
+        assert!(rt.state.leaving.is_empty());
+        // An older answer does not bring it back, but a refusal does.
+        tell(&mut rt, server(checkable()));
+        assert_eq!(rt.state.tickets("a").len(), 2);
+        tell(&mut rt, News::NotSaved("t0".into()));
+        tell(&mut rt, server(checkable()));
+        assert_eq!(rt.state.tickets("a").len(), 3);
+    }
+
+    #[test]
+    fn what_is_done_shows_whether_it_was_sent() {
         let mut rt = runtime();
         let mut walk = checkable();
+        walk.tickets[1].place = walk.tickets[0].place.clone();
         for ticket in &mut walk.tickets {
             ticket.state = TicketState::Ready;
         }
-        tell(&mut rt, server(walk.clone()));
+        walk.tickets[0].problem = Some("No account.".into());
+        walk.tickets[2].state = TicketState::Sent;
+        walk.tickets[2].changeset_url = Some("https://example.org/changeset/1".into());
+        tell(&mut rt, server(walk));
         tap(&mut rt, "walk-a");
         settle(&mut rt);
-        tap(&mut rt, "send");
-        settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Send("a".into()));
-        tap(&mut rt, "confirm-send");
-        assert!(rt.find("confirm-send").is_none(), "one tap is enough");
-        let commands: Vec<_> = rt.state.start.as_ref().unwrap().0.try_iter().collect();
-        assert!(matches!(
-            commands.last(),
-            Some(Command::Send { walk_id, comment }) if walk_id == "a" && comment == "Survey"
-        ));
-        tell(&mut rt, News::Sent(Err("no answer".into())));
-        settle(&mut rt);
-        tap(&mut rt, "confirm-send");
-        let sent = Sent {
-            sent: 2,
-            check_again: 1,
-            changeset_url: Some("https://example.org/changeset/1".into()),
-        };
-        tell(&mut rt, News::Sent(Ok(sent)));
-        settle(&mut rt);
+        assert!(rt.find("group-Not sent yet").is_some() && rt.find("group-Sent").is_some());
+
+        reach(&mut rt, "ticket-t2");
         assert!(rt.find("open-changeset").is_some());
-        tap(&mut rt, "back-to-walk");
+        assert!(rt.find("photo-menu").is_none(), "it cannot be taken back");
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t1");
+        assert!(rt.find("reopen").is_none(), "it is on its way");
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        assert!(rt.find("reopen").is_some());
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        assert!(rt.find("skip").is_none());
+        tap(&mut rt, "remove");
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
-
-        // Without an account, there is nothing to press.
-        walk.can_send = false;
-        tell(&mut rt, server(walk));
-        tap(&mut rt, "send");
-        settle(&mut rt);
-        assert!(rt.find("confirm-send").is_none());
     }
 }
