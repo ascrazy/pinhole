@@ -2609,12 +2609,10 @@ mod tests {
         assert_eq!(rt.state.held[0].left, 5);
         pass(&mut rt, 2.0);
         assert_eq!(rt.state.held[0].left, 3);
-        // Once the next photo settles, Undo sits inside its top-right corner.
-        let [x, y, width, _] = rt.presented("viewer").unwrap().0;
-        let [left, top, w, _] = rt.presented("photo-undo-t2").unwrap().0;
-        assert!((top - y - 8.0).abs() < 1.0);
-        assert!((x + width - left - w - 8.0).abs() < 1.0);
-        assert!(left > x + 8.0);
+        // Undo takes the count's place in the header, clear of the photo.
+        assert!(rt.find("photo-remaining").is_none());
+        let [left, top, w, h] = rt.presented("photo-undo-t2").unwrap().0;
+        assert!(top + h <= rt.presented("viewer").unwrap().0[1]);
         // An older answer of the server does not take it back.
         tell(&mut rt, server(checkable()));
         assert_eq!(state(&rt, "t2"), TicketState::Ready);
@@ -2631,6 +2629,8 @@ mod tests {
         assert!(rt.state.held.is_empty());
         settle(&mut rt);
         assert!(rt.find("photo-undo-t2").is_none());
+        let [x, _, width, _] = rt.presented("photo-remaining").unwrap().0;
+        assert!((x + width - left - w).abs() < 1.0);
     }
 
     #[test]
