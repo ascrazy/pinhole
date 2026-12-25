@@ -10,7 +10,7 @@ Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap
 | `deploy/` | Scripts that install the backend and publish the app |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away. Sending has only been tested against a fake server so far.
+Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away.
 
 ## Setup
 

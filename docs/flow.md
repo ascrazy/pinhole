@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** everything below. Sending has only been tested against a fake server. Not built yet: renaming a walk, joining photos of one business, and reviewing offline after the app was closed.
+**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and reviewing offline after the app was closed.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
