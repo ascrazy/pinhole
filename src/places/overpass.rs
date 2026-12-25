@@ -85,10 +85,35 @@ fn query(points: &[Point], radius: u32) -> String {
     format!("[out:json][timeout:60][maxsize:67108864];({parts});out meta center;")
 }
 
+impl Area {
+    /// Whether every place within `radius` of the point is in here.
+    pub fn covers(&self, point: Point, radius: f64) -> bool {
+        /// Positions in a query are rounded to about this many metres.
+        const ROUNDING: f64 = 10.0;
+        let spare = f64::from(self.radius) - radius - ROUNDING;
+        self.points
+            .iter()
+            .any(|known| distance(*known, point) <= spare.max(1.0))
+    }
+
+    /// Adds what was found around other points. Of a place in both, the newer version counts.
+    pub fn add(&mut self, other: Self) {
+        self.points.extend(other.points);
+        for place in other.places {
+            let known = self.places.iter_mut().find(|p| p.object == place.object);
+            match known {
+                Some(known) if known.version < place.version => *known = place,
+                Some(_) => {}
+                None => self.places.push(place),
+            }
+        }
+    }
+}
+
 impl Overpass {
     pub fn new(url: &str) -> anyhow::Result<Self> {
         Ok(Self {
-            client: remote::client(Duration::from_secs(90))?,
+            client: remote::osm_client(Duration::from_secs(90))?,
             url: url.to_owned(),
         })
     }
@@ -145,5 +170,38 @@ mod tests {
             "{query}"
         );
         assert_eq!(query.matches("[shop]").count(), 2);
+    }
+
+    #[test]
+    fn what_is_found_later_is_added() {
+        let place = |id, version| Element {
+            object: ObjectId {
+                kind: ObjectType::Node,
+                id,
+            },
+            version,
+            lat: 52.0,
+            lon: 21.0,
+            tags: Tags::new(),
+        };
+        let area = |lat, places| Area {
+            points: vec![(lat, 21.0)],
+            radius: 300,
+            as_of: None,
+            places,
+        };
+        let mut all = area(52.0, vec![place(1, 5), place(2, 5)]);
+        // 0.0003 degrees are 33 metres.
+        assert!(all.covers((52.0003, 21.0), 250.0) && !all.covers((52.0005, 21.0), 250.0));
+        assert!(all.covers((52.0, 21.0), 300.0) && !all.covers((52.0003, 21.0), 300.0));
+        // Overpass can be behind what was sent a moment ago.
+        all.add(area(52.001, vec![place(1, 6), place(2, 4), place(3, 1)]));
+        let versions: Vec<_> = all
+            .places
+            .iter()
+            .map(|p| (p.object.id, p.version))
+            .collect();
+        assert_eq!(versions, [(1, 6), (2, 5), (3, 1)]);
+        assert!(all.covers((52.001, 21.0), 250.0));
     }
 }

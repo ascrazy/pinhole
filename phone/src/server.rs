@@ -7,8 +7,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, Places, Problem, PutWalk,
-    SetLocation, SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, GENERATION, GENERATION_HEADER,
+    Places, Problem, PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{
@@ -28,6 +28,35 @@ pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
     None => "http://127.0.0.1:8700",
 };
 
+/// What the real server gets is published on OpenStreetMap, so an app for trying things out must not
+/// be able to reach it. Only deploy/build-app.sh sets a version. An emulator reaches this computer
+/// with `adb reverse`.
+const _: () = assert!(
+    VERSION.is_some() || is_this_computer(ADDRESS),
+    "only deploy/build-app.sh builds apps for a real server: unset OSM_COMPANION_SERVER, or set it to http://127.0.0.1:<port>"
+);
+
+/// Whether it is `http://127.0.0.1:` and a port, and nothing else.
+const fn is_this_computer(address: &str) -> bool {
+    let (address, start) = (address.as_bytes(), b"http://127.0.0.1:");
+    if address.len() <= start.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < address.len() {
+        let fits = if i < start.len() {
+            address[i] == start[i]
+        } else {
+            address[i].is_ascii_digit()
+        };
+        if !fits {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Where a newer app is.
 pub fn download_page() -> String {
     format!("{}/app/", ADDRESS.trim_end_matches('/'))
@@ -46,6 +75,9 @@ pub enum Error {
     /// The session is over.
     #[error("signed out")]
     SignedOut,
+    /// The server is fine, but the one that draws the map is not.
+    #[error("{0}")]
+    NoMap(String),
     /// Anything else the server refused.
     #[error("{0}")]
     Refused(String),
@@ -103,6 +135,8 @@ impl Server {
                             .headers_mut()
                             .insert("authorization", bearer.clone());
                     }
+                    let headers = request.headers_mut();
+                    headers.insert(GENERATION_HEADER, HeaderValue::from(GENERATION));
                     if let Some(version) = VERSION {
                         let version = HeaderValue::from_static(version);
                         request.headers_mut().insert("x-app-version", version);
@@ -324,6 +358,9 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         return Ok(body);
     }
     let detail = match serde_json::from_slice::<Problem>(&body) {
+        Ok(problem) if problem.code == "map_unavailable" => {
+            return Err(Error::NoMap(problem.detail));
+        }
         Ok(problem) => problem.detail,
         Err(_) => format!("the server answered {status}"),
     };
@@ -334,4 +371,25 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         500.. => Error::Unavailable(detail),
         _ => Error::Refused(detail),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_port_on_this_computer_is_for_trying_things_out() {
+        assert!(is_this_computer("http://127.0.0.1:8700"));
+        for other in [
+            "https://pinhole.example",
+            "https://127.0.0.1:8700",
+            "http://127.0.0.1:",
+            "http://127.0.0.1:8700/",
+            "http://127.0.0.1:1@pinhole.example",
+            "http://100.64.0.1:8700",
+            "",
+        ] {
+            assert!(!is_this_computer(other), "{other}");
+        }
+    }
 }

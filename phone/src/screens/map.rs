@@ -289,8 +289,10 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         map = map.child(tools(s, &ui.theme, ticket_id));
     }
     map.child(
-        // Asked for by everyone who shows this map.
-        el().pin(None, None, Some(0.0), Some(0.0))
+        // Asked for by everyone who shows this map, with a way to its licence.
+        el().key("map-authors")
+            .label("© OpenStreetMap contributors")
+            .pin(None, None, Some(0.0), Some(0.0))
             .px(6.0)
             .py(2.0)
             .fill(Color::WHITE.alpha(0.8))
@@ -298,7 +300,8 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
                 text("© OpenStreetMap contributors")
                     .font(TextStyle::new(11.0, 400.0))
                     .color(Color::BLACK),
-            ),
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx)),
     )
 }
 

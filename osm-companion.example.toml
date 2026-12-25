@@ -31,11 +31,15 @@ vision_model = "meta/muse-ember-1.1"
 # sign and public map data, but not the photo. Costs about $0.0004 per photo.
 decision_model = "typesafe/jev-1.14.0"
 
-# Knows what is around a photo. The public server is free, and gets one request per walk with the
-# places where its photos were taken, rounded to about 10 metres.
+# Knows what is around a photo. The public server is free, and gets the places where a walk's photos
+# were taken, rounded to about 10 metres, each only once in 12 hours. It is only for people who map: a
+# public app needs another one.
 overpass_url = "https://overpass-api.de/api/interpreter"
 
-# Draws the map on which new places are put. Pieces are kept for 30 days.
+# Draws the map on which new places are put. Pieces are kept for as long as the server's headers say,
+# and are then only downloaded again if they changed. openstreetmap.org's server and Overpass want to
+# know whom to contact: see PINHOLE_CONTACT in the README. Another server needs its own attribution in
+# the app.
 tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 # A safety net against endless requests. One reading costs about $0.001.

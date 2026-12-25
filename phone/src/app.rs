@@ -2695,6 +2695,28 @@ mod tests {
     }
 
     #[test]
+    fn the_map_says_who_made_it() {
+        const COPYRIGHT: &str = "openstreetmap.org/copyright";
+        let mut rt = open_map();
+        // Nothing covers it, not even the card of a place.
+        tap(&mut rt, "dot-node/1");
+        settle(&mut rt);
+        tap(&mut rt, "map-authors");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains(COPYRIGHT), "{asked}");
+        assert!(rt.find("card-node/1").is_some(), "it was no tap on the map");
+
+        let mut rt = runtime();
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        tap(&mut rt, "map-licence");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains(COPYRIGHT), "{asked}");
+        let words = rt.presented("about-the-map").unwrap().0;
+        assert!(words[1] + words[3] < 844.0 - 24.0, "{words:?}");
+    }
+
+    #[test]
     fn a_place_is_chosen_on_the_map() {
         let mut rt = open_map();
         assert!(rt.state.map.zoom > 18.0, "close enough to tell doors apart");

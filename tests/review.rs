@@ -119,10 +119,14 @@ impl Service {
 
     /// Adds photo `n`, taken a bit further north each time, that has already been read.
     async fn add(&self, n: usize, sign: &Value) -> String {
+        self.add_at(n, n as f64 * 0.001, sign).await
+    }
+
+    async fn add_at(&self, n: usize, north: f64, sign: &Value) -> String {
         app::put_walk(&self.store, common::ME, WALK, None, 1)
             .await
             .unwrap();
-        let photo = common::photo(n, Some((PLACE.0 + n as f64 * 0.001, PLACE.1)));
+        let photo = common::photo(n, Some((PLACE.0 + north, PLACE.1)));
         let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
         let facts = vision::facts(&sign.to_string()).unwrap();
         let mut tx = self.store.write().await.unwrap();
@@ -307,17 +311,34 @@ async fn a_clear_match_goes_straight_to_review() {
 }
 
 #[tokio::test]
-async fn one_map_query_serves_a_whole_walk() {
-    let places = [place(1, 0.001, json!({ "shop": "massage", "name": "Tao" }))];
-    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+async fn nothing_around_a_walk_is_read_twice() {
+    let near = place(1, 0.001, json!({ "shop": "massage", "name": "Tao" }));
+    let far = place(2, 0.004, json!({ "shop": "massage", "name": "Zen" }));
+    let service = Service::new(
+        std::slice::from_ref(&near),
+        json!({ "p001": 0.99, "none": 0.01 }),
+        "same",
+    )
+    .await;
+    let queries = || service.world.queries.lock().unwrap().clone();
     let first = service.add(1, &sign("Tao", "10:00")).await;
     service.found(&first).await;
-    let second = service.add(2, &sign("Tao", "10:00")).await;
+    // The next door, about 20 metres away.
+    let second = service.add_at(2, 0.0012, &sign("Tao", "10:00")).await;
     service.found(&second).await;
-    // Photos of the first query are not asked about again, and new ones include all others.
-    let queries = service.world.queries.lock().unwrap().clone();
-    assert_eq!(queries.len(), 2);
-    assert_eq!(queries[1].matches("[shop]").count(), 2);
+    assert_eq!(queries().len(), 1);
+
+    // Further away, only the new photo's surroundings are read. The others are not forgotten.
+    service.world.map.lock().unwrap()["elements"] = json!([far]);
+    let third = service.add(4, &sign("Zen", "10:00")).await;
+    let third = service.found(&third).await;
+    assert_eq!(third.place.unwrap().object.unwrap().to_string(), "node/2");
+    assert_eq!(queries().len(), 2);
+    assert_eq!(queries()[1].matches("[shop]").count(), 1);
+    let (_, near_first) = service
+        .call("GET", &format!("/tickets/{first}/places"), &Value::Null)
+        .await;
+    assert_eq!(near_first["places"][0]["tags"]["name"], "Tao");
 }
 
 #[tokio::test]

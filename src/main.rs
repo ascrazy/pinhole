@@ -169,6 +169,12 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     if !config.moved && !context.accounts.is_set_up() {
         tracing::warn!("nobody can sign in: set osm_url, osm_client_id and public_url");
     }
+    if !config.moved && osm_companion::remote::contact().is_none() {
+        tracing::warn!(
+            "OpenStreetMap's services cannot reach whoever runs this: set {}",
+            osm_companion::remote::CONTACT
+        );
+    }
     let (stop, stopped) = watch::channel(false);
     let mut servers = JoinSet::new();
     for address in &config.bind {

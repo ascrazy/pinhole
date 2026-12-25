@@ -26,10 +26,13 @@ async fn tile(
             "the map server did not answer",
         )
     })?;
-    let bytes = found.ok_or_else(|| Problem::not_found("the map has no such piece"))?;
+    let tile = found.ok_or_else(|| Problem::not_found("the map has no such piece"))?;
     let headers = [
-        (header::CONTENT_TYPE, "image/png"),
-        (header::CACHE_CONTROL, "private, max-age=604800"),
+        (header::CONTENT_TYPE, "image/png".to_owned()),
+        (
+            header::CACHE_CONTROL,
+            format!("private, max-age={}", tile.fresh_for()),
+        ),
     ];
-    Ok((headers, bytes).into_response())
+    Ok((headers, tile.image).into_response())
 }
