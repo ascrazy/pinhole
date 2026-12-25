@@ -33,25 +33,27 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         let finished = usize::from(to_check(ticket));
         return page
             .inert()
-            .child(content(s, ui, walk_id, Some(ticket), finished));
+            .child(content(s, ui, walk_id, Some(ticket), finished, None));
     }
     let ticket = s.ticket(walk_id, ticket_id);
-    // Keep Undo in the photo's top right, with any notices below it.
-    let countdown = countdown(s, ui, "photo")
-        .filter(|_| ui.keyboard == 0.0)
-        .map(|bar| row().w_full().justify_end().child(bar));
-    let overlays = col()
-        .pin(Some(24.0), Some(ui.top + 68.0), Some(24.0), None)
-        .gap(8.0)
-        .children(countdown)
+    let sending = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
+    let notices = el()
+        .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
         .child(messages(s, ui, "photo", true));
-    page.child(content(s, ui, walk_id, ticket, 0))
-        .child(overlays)
+    page.child(content(s, ui, walk_id, ticket, 0, sending))
+        .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
 }
 
 /// `finished` is how many photos the mapper finished since the page was open.
-fn content(s: &State, ui: &Ui, walk_id: &str, ticket: Option<&Ticket>, finished: usize) -> El {
+fn content(
+    s: &State,
+    ui: &Ui,
+    walk_id: &str,
+    ticket: Option<&Ticket>,
+    finished: usize,
+    sending: Option<El>,
+) -> El {
     let t = &ui.theme;
     let walk = s.details.get(walk_id).map(|detail| &detail.walk);
     let name = walk_name(
@@ -66,9 +68,12 @@ fn content(s: &State, ui: &Ui, walk_id: &str, ticket: Option<&Ticket>, finished:
         .justify_between()
         .pr(16.0)
         .child(back(t, "photo", &name));
-    if left > 0 {
+    if let Some(status) = sending {
+        top = top.child(status);
+    } else if left > 0 {
         top = top.child(
             text(format!("{left} to check"))
+                .key("photo-remaining")
                 .font(SMALL)
                 .color(t.text_secondary)
                 .pt(8.0),

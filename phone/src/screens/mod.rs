@@ -127,13 +127,19 @@ fn pill(t: &Theme, words: impl Into<String>) -> El {
 
 /// The way back, with the name of the page it leads to.
 fn back(t: &Theme, page: &str, to: &str) -> El {
-    row().px(8.0).pt(8.0).child(
+    row().shrink().px(8.0).pt(8.0).child(
         el().key(format!("{page}-back"))
+            .shrink()
             .label(format!("Back to {to}"))
             .h(44.0)
             .px(8.0)
             .center()
-            .child(text(format!("‹ {to}")).font(NAME).color(t.text_secondary))
+            .child(
+                text(format!("‹ {to}"))
+                    .font(NAME)
+                    .color(t.text_secondary)
+                    .truncate(),
+            )
             .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
     )
 }
@@ -277,6 +283,37 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
     let held = s.held.last()?;
     let name = title(&held.before);
     let is_over = held.left == 0;
+    let bar = row()
+        .key(format!("{page}-undo-{}", held.before.id))
+        .label(if is_over {
+            format!("Sending {name}")
+        } else {
+            format!("Undo: {name} is sent in {} seconds", held.left)
+        })
+        .items_center()
+        .press_scale(0.98)
+        .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx));
+    if page == "photo" {
+        let status = bar.h(52.0).pt(8.0).gap(8.0);
+        return Some(if is_over {
+            status
+                .child(
+                    Spinner::new()
+                        .size(14.0)
+                        .color(t.text_secondary)
+                        .build(&ui.kit),
+                )
+                .child(text("Sending").font(SMALL).color(t.text_secondary))
+        } else {
+            status
+                .child(
+                    text(format!("Sending in {}s", held.left))
+                        .font(SMALL)
+                        .color(t.text_secondary),
+                )
+                .child(text("Undo").font(SMALL).color(blue()))
+        });
+    }
     let seconds = el().size(26.0, 26.0).center();
     let seconds = if is_over {
         seconds.child(Spinner::new().size(20.0).color(t.bg).build(&ui.kit))
@@ -294,29 +331,17 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
         .radius(10.0)
         .fill(t.bg.alpha(0.18))
         .child(text("Undo").font(NAME).color(t.bg));
-    let (bar, transition) = if page == "photo" {
-        (row().max_w_full(), Transition::opacity())
-    } else {
-        (row().w_full(), rising())
-    };
     Some(
         floating(
-            bar.key(format!("{page}-undo-{}", held.before.id))
-                .label(if is_over {
-                    format!("Sending {name}")
-                } else {
-                    format!("Undo: {name} is sent in {} seconds", held.left)
-                })
+            bar.w_full()
                 .h(54.0)
                 .pl(14.0)
                 .pr(10.0)
                 .gap(12.0)
-                .items_center()
                 .radius(16.0)
                 .fill(t.text),
         )
-        .transition(transition)
-        .press_scale(0.98)
+        .transition(rising())
         .child(seconds)
         .child(
             text(format!("Sending {name}"))
@@ -326,8 +351,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                 .min_w(0.0)
                 .truncate(),
         )
-        .children((!is_over).then_some(undo))
-        .on_press(|s: &mut State, tx: &mut Tx| s.undo(tx)),
+        .children((!is_over).then_some(undo)),
     )
 }
 
