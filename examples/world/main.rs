@@ -1,0 +1,329 @@
+//! Stands in for every service that the backend uses, so that trying things out costs nothing, needs
+//! no network, and cannot change the real map: OpenStreetMap, Overpass, the map's tiles and the AI.
+//!
+//! `scripts/dev up` starts it, together with a backend and the photos next to this file. It keeps
+//! everything in memory.
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Cursor,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use image::{Rgb, RgbImage, imageops::FilterType};
+use roxmltree::Document;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::{net::TcpListener, time::sleep};
+
+const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/world");
+/// In the North Sea. make_photos.py has it as well.
+const PLACE: (f64, f64) = (52.5, 3.5);
+const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+
+#[derive(Clone, Deserialize)]
+struct Shop {
+    photo: String,
+    /// In metres. None if the photo does not say where it was taken.
+    north: Option<f64>,
+    name: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    kind: String,
+    phone: Option<String>,
+    /// Such as `Mo-Fr 09:00-17:00`.
+    #[serde(default)]
+    hours: String,
+    /// The sign is hard to read.
+    #[serde(default)]
+    unsure: bool,
+    /// The photo cannot be read at all.
+    #[serde(default)]
+    fails: bool,
+    /// Its tags in OpenStreetMap, if it is there.
+    map: Option<BTreeMap<String, String>>,
+}
+
+struct World {
+    /// With a tiny copy of the photo, to recognise it.
+    shops: Vec<(Shop, RgbImage)>,
+    /// OpenStreetMap's objects by ID. All of them are nodes.
+    nodes: Mutex<BTreeMap<i64, Value>>,
+    /// What was uploaded in each changeset.
+    changesets: Mutex<Vec<String>>,
+}
+
+type Shared = Arc<World>;
+
+fn tiny(photo: &[u8]) -> RgbImage {
+    let photo = image::load_from_memory(photo).unwrap();
+    photo.resize_exact(8, 8, FilterType::Triangle).to_rgb8()
+}
+
+fn difference(a: &RgbImage, b: &RgbImage) -> u32 {
+    let pairs = a.as_raw().iter().zip(b.as_raw());
+    pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum()
+}
+
+impl World {
+    fn new() -> Self {
+        let shops: Vec<Shop> =
+            serde_json::from_str(&fs::read_to_string(format!("{FOLDER}/shops.json")).unwrap())
+                .unwrap();
+        let mut nodes = BTreeMap::new();
+        for (id, shop) in (1..).zip(&shops) {
+            if let Some(tags) = &shop.map {
+                let lat = PLACE.0 + shop.north.unwrap_or(0.0) / 111_320.0;
+                nodes.insert(
+                    id,
+                    json!({ "type": "node", "id": id, "version": 1, "lat": lat, "lon": PLACE.1,
+                            "tags": tags }),
+                );
+            }
+        }
+        let with_photo = |shop: Shop| {
+            let photo = fs::read(format!("{FOLDER}/photos/{}.jpg", shop.photo)).unwrap();
+            (shop, tiny(&photo))
+        };
+        Self {
+            shops: shops.into_iter().map(with_photo).collect(),
+            nodes: Mutex::new(nodes),
+            changesets: Mutex::default(),
+        }
+    }
+
+    /// Any other photo shows a shop that is not on the map.
+    fn on_photo(&self, photo: &[u8]) -> Shop {
+        let seen = tiny(photo);
+        let known = self
+            .shops
+            .iter()
+            .map(|(s, tiny)| (difference(tiny, &seen), s));
+        let (difference, shop) = known.min_by_key(|(difference, _)| *difference).unwrap();
+        // Less than 5 of 255 for each colour.
+        if difference < 8 * 8 * 3 * 5 {
+            return shop.clone();
+        }
+        let sum: u32 = photo.iter().map(|byte| u32::from(*byte)).sum();
+        Shop {
+            name: format!("Shop {}", sum % 1000),
+            map: None,
+            ..self.shops[0].0.clone()
+        }
+    }
+}
+
+/// `Mo-Fr 09:00-17:00` as the model would answer it.
+fn rules(hours: &str) -> Value {
+    let (days, times) = hours.split_once(' ').unwrap();
+    let (first, last) = days.split_once('-').unwrap();
+    let (open, close) = times.split_once('-').unwrap();
+    let day = |name| DAYS.iter().position(|day| *day == name).unwrap();
+    json!([{ "days": DAYS[day(first)..=day(last)], "closed": false,
+             "intervals": [{ "open": open, "close": close }] }])
+}
+
+/// Reads a photo.
+async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+    // As slow as a fast model, so that the app shows that it is waiting.
+    sleep(Duration::from_secs(2)).await;
+    let url = body.pointer("/messages/1/content/0/image_url/url").unwrap();
+    let (_, photo) = url.as_str().unwrap().split_once(',').unwrap();
+    let shop = world.on_photo(&BASE64_STANDARD.decode(photo).unwrap());
+    let frame = |top, bottom| json!({ "left": 90, "top": top, "right": 910, "bottom": bottom });
+    let certainty = if shop.unsure { "unsure" } else { "clear" };
+    let answer = if shop.fails {
+        "This is not JSON.".to_owned()
+    } else {
+        let phone = shop.phone.as_ref().map(|phone| {
+            json!({ "kind": "phone", "value": phone, "quote": phone, "owner": "business",
+                    "certainty": "clear", "box": frame(525, 600) })
+        });
+        json!({
+            "name": { "value": shop.name, "quote": shop.name, "certainty": "clear",
+                      "box": frame(165, 265) },
+            "category": shop.category,
+            "hours": { "quote": shop.hours, "certainty": certainty, "box": frame(385, 465),
+                       "not_representable": null, "rules": rules(&shop.hours) },
+            "facts": phone.into_iter().collect::<Vec<_>>(),
+            "notices": [],
+        })
+        .to_string()
+    };
+    Json(
+        json!({ "id": "example", "usage": { "prompt_tokens": 1, "completion_tokens": 1 },
+                "choices": [{ "finish_reason": "stop", "message": { "content": answer } }] }),
+    )
+}
+
+/// Says which place a sign belongs to.
+async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+    let state = &body["input"]["state"];
+    let sign = state["sign"]["name"].as_str().unwrap_or_default();
+    // "Bakery Sunrise (not sure)" is the same shop.
+    let shop = world
+        .shops
+        .iter()
+        .find(|(shop, _)| sign.starts_with(&shop.name));
+    let listed = shop.and_then(|(shop, _)| shop.map.as_ref()?.get("name"));
+    let mut chances = BTreeMap::from([("none", 1.0)]);
+    for (id, place) in state["places"].as_object().into_iter().flatten() {
+        let fits = listed.is_some_and(|name| place.as_str().unwrap().starts_with(name));
+        chances.insert(id, if fits { 0.97 } else { 0.0 });
+        if fits {
+            chances.insert("none", 0.03);
+        }
+    }
+    let relation = match listed {
+        Some(name) if *name == sign => "same",
+        Some(_) => "renamed",
+        None => "not_listed",
+    };
+    let kind = shop.map_or("shop=bakery", |(shop, _)| &shop.kind);
+    Json(
+        json!({ "result": { "usage": { "input_tokens": 1 }, "answers": {
+        "place": { "probabilities": chances },
+        "relation": { "choice": relation },
+        "kind": { "choice": kind },
+    } } }),
+    )
+}
+
+/// Overpass finds everything, wherever it is asked to look.
+async fn search(State(world): State<Shared>) -> Json<Value> {
+    let nodes = world.nodes.lock().unwrap();
+    Json(json!({ "elements": nodes.values().collect::<Vec<_>>() }))
+}
+
+/// A plain piece of the map: light, with a street along its middle.
+async fn tile(Path((_, x, y)): Path<(u8, u32, String)>) -> Response {
+    let y: u32 = y.trim_end_matches(".png").parse().unwrap_or(0);
+    let light = if (x + y).is_multiple_of(2) { 236 } else { 228 };
+    let image = RgbImage::from_fn(256, 256, |x, y| {
+        let street = (118..138).contains(&x) || (118..138).contains(&y);
+        Rgb(if street { [255; 3] } else { [light; 3] })
+    });
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let headers = [
+        (header::CONTENT_TYPE, "image/png"),
+        (header::CACHE_CONTROL, "max-age=86400"),
+    ];
+    (headers, png.into_inner()).into_response()
+}
+
+async fn object(State(world): State<Shared>, Path((_, id)): Path<(String, String)>) -> Response {
+    let id = id.trim_end_matches(".json").parse().unwrap_or(0);
+    match world.nodes.lock().unwrap().get(&id) {
+        Some(node) => Json(json!({ "elements": [node] })).into_response(),
+        None => StatusCode::GONE.into_response(),
+    }
+}
+
+async fn create(State(world): State<Shared>) -> String {
+    let mut changesets = world.changesets.lock().unwrap();
+    changesets.push(r#"<osmChange version="0.6"/>"#.into());
+    changesets.len().to_string()
+}
+
+async fn upload(State(world): State<Shared>, Path(id): Path<usize>, body: String) -> Response {
+    sleep(Duration::from_millis(500)).await;
+    let document = Document::parse(&body).unwrap();
+    let mut nodes = world.nodes.lock().unwrap();
+    let mut results = String::new();
+    for block in document
+        .root_element()
+        .children()
+        .filter(|c| c.is_element())
+    {
+        for node in block.children().filter(|c| c.is_element()) {
+            let number = |key| node.attribute(key)?.parse::<i64>().ok();
+            let old = number("id").unwrap();
+            let version = nodes
+                .get(&old)
+                .map_or(0, |known| known["version"].as_i64().unwrap());
+            if old > 0 && number("version") != Some(version) {
+                return (StatusCode::CONFLICT, "Version mismatch").into_response();
+            }
+            if block.has_tag_name("delete") {
+                nodes.remove(&old);
+                println!("deleted node {old}");
+                results += &format!(r#"<node old_id="{old}"/>"#);
+                continue;
+            }
+            let new = if old > 0 {
+                old
+            } else {
+                nodes.keys().max().unwrap() + 1
+            };
+            let tags: BTreeMap<_, _> = node
+                .children()
+                .filter_map(|tag| tag.attribute("k").zip(tag.attribute("v")))
+                .collect();
+            println!("node {new}, version {}: {tags:?}", version + 1);
+            let position = |key| {
+                node.attribute(key)
+                    .and_then(|text| text.parse::<f64>().ok())
+            };
+            nodes.insert(
+                new,
+                json!({ "type": "node", "id": new, "version": version + 1,
+                        "lat": position("lat"), "lon": position("lon"), "tags": tags }),
+            );
+            results += &format!(
+                r#"<node old_id="{old}" new_id="{new}" new_version="{}"/>"#,
+                version + 1
+            );
+        }
+    }
+    if let Some(changeset) = world.changesets.lock().unwrap().get_mut(id.wrapping_sub(1)) {
+        changeset.clone_from(&body);
+    }
+    format!(r#"<diffResult version="0.6">{results}</diffResult>"#).into_response()
+}
+
+async fn download(State(world): State<Shared>, Path(id): Path<usize>) -> Response {
+    let changesets = world.changesets.lock().unwrap();
+    match changesets.get(id.wrapping_sub(1)) {
+        Some(changeset) => changeset.clone().into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let port: u16 = env::args()
+        .nth(1)
+        .and_then(|port| port.parse().ok())
+        .expect("a port");
+    let routes = Router::new()
+        .route("/ai/v1/chat/completions", post(read))
+        .route("/ai/run", post(decide))
+        .route(
+            "/overpass",
+            post(async |state, _: Bytes| search(state).await),
+        )
+        .route("/tiles/{z}/{x}/{y}", get(tile))
+        .route("/api/0.6/changeset/create", put(create))
+        .route("/api/0.6/changeset/{id}/upload", post(upload))
+        .route("/api/0.6/changeset/{id}/close", put(async || ()))
+        .route("/api/0.6/changeset/{id}/download", get(download))
+        .route("/api/0.6/{kind}/{id}", get(object))
+        .layer(DefaultBodyLimit::disable())
+        .with_state(Arc::new(World::new()));
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    axum::serve(listener, routes).await.unwrap();
+}

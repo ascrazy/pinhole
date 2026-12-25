@@ -39,6 +39,21 @@ cd phone && cargo test                  # includes the app against a real backen
 
 GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app, so a mistake that only shows there comes up when it is deployed. **Every push to `main` goes to production**; see [Releases](#releases).
 
+### Trying things out
+
+```sh
+scripts/dev up                    # a backend with example data, from scratch
+scripts/dev shot walks.png        # a picture of the app, without an emulator
+scripts/dev phone                 # the app on an emulator
+scripts/dev down                  # stops everything and deletes the data
+```
+
+Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. "Done" works as well, and `scripts/dev log` shows what would have been published.
+
+`shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds.
+
+An emulator needs 4 GB of memory, so `phone` refuses to start one when there is too little, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with two more Android packages, `emulator` and `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
+
 ### Without signing in
 
 For development, `osm-companion dev-session` prints a session of a made-up mapper, who also gets all walks without an owner. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.

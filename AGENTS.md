@@ -8,6 +8,15 @@ Before making changes, run `git worktree list` to identify where the session sta
 - **Primary checkout:** When working directly on `main`, commit to `main` and push to `origin/main`.
 - **Coordinating subagents:** Integrate their work into the coordinator's branch and follow the workflow for the checkout where the coordinator started.
 
+## Several at once
+
+Other agents work in other worktrees at the same time, on the same computer.
+
+- Try things out with `scripts/dev` (see "Trying things out" in README.md), and nothing else: it keeps worktrees apart and cannot reach production. Prefer `shot` to an emulator. Run `scripts/dev down` when you are done.
+- Never stop or change what belongs to another worktree. Call `adb` only through `scripts/dev adb`, and never `adb kill-server`.
+- All worktrees share the stash, so commit instead of using `git stash`.
+- Before a pull request is merged, merge `main` into it and let the checks run again, because two changes that work alone can break together.
+
 ## Releases
 
 **Every push to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:

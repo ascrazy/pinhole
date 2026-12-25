@@ -2,7 +2,7 @@
 
 use std::{env, time::Duration};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use serde_json::Value;
 
 use crate::remote::{self, RemoteError};
@@ -16,13 +16,22 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    /// None if the environment has no gateway settings.
+    /// None if the environment has no gateway settings. For development, `PINHOLE_AI_STAND_IN` is the
+    /// address of examples/world, which then answers instead.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
         let get = |name| {
             env::var(name)
                 .ok()
                 .filter(|value: &String| !value.trim().is_empty())
         };
+        // Costs nothing. Real photos and the real token must not go to just any address.
+        if let Some(url) = get("PINHOLE_AI_STAND_IN") {
+            ensure!(
+                url.starts_with("http://127.0.0.1:"),
+                "PINHOLE_AI_STAND_IN must be on this computer"
+            );
+            return Self::new(&url, "example", "example").map(Some);
+        }
         let (Some(account), Some(gateway), Some(token)) = (
             get("CLOUDFLARE_ACCOUNT_ID"),
             get("CLOUDFLARE_GATEWAY_ID"),
