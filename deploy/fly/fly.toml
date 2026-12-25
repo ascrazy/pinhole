@@ -10,7 +10,7 @@ app = "/pinhole --config /pinhole.toml serve"
 [mounts]
 source = "data"
 destination = "/data"
-initial_size = "1gb"
+initial_size = "3gb"
 snapshot_retention = 14
 
 # The service stops by itself when nobody uses it, because only it knows whether work is left.

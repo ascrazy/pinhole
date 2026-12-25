@@ -45,6 +45,9 @@ pub struct Config {
     pub keep_originals: bool,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,
+    /// Whether the service runs somewhere else now, and this one only offers the phone app. Apps
+    /// that do not know it yet are told to try again later, so they keep their photos.
+    pub moved: bool,
     /// Web origins that may call the API, for example `https://example.org`.
     pub allowed_origins: Vec<String>,
 }
@@ -61,6 +64,7 @@ impl Default for Config {
             allowed_origins: Vec::new(),
             app_dir: None,
             keep_originals: true,
+            moved: false,
             osm_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),

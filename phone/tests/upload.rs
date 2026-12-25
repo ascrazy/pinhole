@@ -367,3 +367,35 @@ fn a_public_server_wants_the_token() {
     let id = new_id();
     assert_eq!(server.create_walk(&id).unwrap().walk.id, id);
 }
+
+#[test]
+fn photos_wait_while_the_server_has_moved() {
+    let folder = TempDir::new().unwrap();
+    let storage = folder.path().join("phone");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let old = listener.local_addr().unwrap();
+    let config = Config {
+        moved: true,
+        ..Config::default()
+    };
+    let _old = serve_with(listener, &folder.path().join("old"), &config, None);
+    let phone = Phone::start(old, &storage);
+    let walk_id = new_id();
+    phone
+        .commands
+        .send(Command::Add {
+            walk_id: walk_id.clone(),
+            photos: photos(0..2),
+        })
+        .unwrap();
+    phone.until("offline", |news| matches!(news, News::Offline(Some(_))));
+    drop(phone);
+
+    // The updated app knows the new address.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let new = listener.local_addr().unwrap();
+    let _new = serve(listener, &folder.path().join("new"));
+    let phone = Phone::start(new, &storage);
+    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
+    phone.until("both photos", walk_with(2));
+}

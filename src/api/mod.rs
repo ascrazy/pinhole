@@ -53,6 +53,7 @@ pub struct Context {
     access: Access,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
+    moved: bool,
     osm_url: Option<String>,
 }
 
@@ -108,6 +109,7 @@ impl Context {
             access: Access::new(config, token)?,
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
+            moved: config.moved,
             osm_url: config.osm_url.clone(),
         })
     }
@@ -128,15 +130,24 @@ pub type Shared = Arc<Context>;
 
 pub fn router(context: Shared) -> Router {
     let app = context.app_dir.as_deref().map(download::routes);
+    let api = if context.moved {
+        // The phone keeps what it could not send, until its next version knows the new address.
+        Router::new().fallback(|| async {
+            Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "moved",
+                "the service has moved; update the app",
+            )
+        })
+    } else {
+        walks::routes()
+            .merge(tickets::routes())
+            .merge(map::routes())
+    };
     Router::new()
         .route("/healthz", get(health))
         .merge(app.unwrap_or_default())
-        .nest(
-            "/api/v1",
-            walks::routes()
-                .merge(tickets::routes())
-                .merge(map::routes()),
-        )
+        .nest("/api/v1", api)
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {
             Problem::new(

@@ -603,3 +603,24 @@ async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
     assert_eq!(again.status, StatusCode::OK);
     assert_eq!(again.json::<AddedPhoto>().photo_id, added.photo_id);
 }
+
+#[tokio::test]
+async fn a_service_that_moved_only_offers_the_app() {
+    let (dir, store) = common::store().await;
+    let config = Config {
+        moved: true,
+        app_dir: Some(dir.path().to_owned()),
+        ..Config::default()
+    };
+    let context = Context::new(Arc::new(store), &config, None).unwrap();
+    let router = api::router(Arc::new(context));
+    for (method, path, expected) in [
+        ("GET", "/app/", 200),
+        ("GET", "/api/v1/walks", 503),
+        ("PUT", &format!("/api/v1/walks/{WALK}"), 503),
+        ("POST", &format!("/api/v1/walks/{WALK}/photos"), 503),
+    ] {
+        let response = router.clone().oneshot(request(method, path, "{}")).await;
+        assert_eq!(response.unwrap().status(), expected, "{method} {path}");
+    }
+}

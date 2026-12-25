@@ -56,5 +56,9 @@ keep_originals = true
 # versions into ~/.local/share/osm-companion/app.
 # app_dir = "/home/me/.local/share/osm-companion/app"
 
+# After the service has moved to another computer: only offers the app here, for the update that knows
+# the new address. Use an empty data folder, and no osm_url.
+# moved = true
+
 # Web pages that may call the API. The mobile app does not need this.
 # allowed_origins = ["https://example.org"]

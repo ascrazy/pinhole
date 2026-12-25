@@ -82,7 +82,9 @@ To try it on `https://master.apis.dev.openstreetmap.org`, use another data folde
 
 ### On Fly.io
 
-A trial, next to the installation above. The service then has a public address, so [its settings](deploy/fly/pinhole.toml) make every request need a token: `Authorization: Bearer <token>`. It does not start without one. It stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so [its settings](deploy/fly/pinhole.toml) make every request need a token: `Authorization: Bearer <token>`. It does not start without one. It stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
+
+To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 
 Put an organization token as `FLY_API_TOKEN` in `mise.local.toml`. Then, once per app:
 
