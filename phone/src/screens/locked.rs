@@ -20,9 +20,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .px(16.0)
         .pt(ui.top + 16.0)
         .fill(t.bg)
-        .child(messages(s, ui, "locked", false))
         .child(
             col()
+                .key("locked-page")
                 .w_full()
                 .grow(1.0)
                 .gap(14.0)
@@ -41,5 +41,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(
             button(t, "get-update", "Get the update")
                 .on_press(|s: &mut State, tx: &mut Tx| s.browse(&download_page(), tx)),
+        )
+        .child(
+            col()
+                .pin(Some(16.0), Some(ui.top + 16.0), Some(16.0), None)
+                .child(messages(s, ui, "locked", false)),
         )
 }

@@ -10,7 +10,7 @@ pub mod photo;
 pub mod walk;
 pub mod walks;
 
-use pinhole_design::{BODY, NAME, SMALL, Theme, floating, icons::DOTS};
+use pinhole_design::{BODY, NAME, SMALL, Theme, floating, icons::DOTS, raised};
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
@@ -71,7 +71,6 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
         .key("menu-card")
         .w(230.0)
         .radius(16.0)
-        .fill(t.card)
         .border(1.0, t.control_track);
     vec![
         el().key("menu-away")
@@ -83,7 +82,7 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
                 }
                 true
             }),
-        floating(place(card))
+        raised(t, place(card))
             .transition(Transition::scale_anchor(0.9, corner))
             .children(items),
     ]
@@ -95,7 +94,8 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(8.0).items_center();
     let card = |key: &str| {
-        floating(
+        raised(
+            t,
             row()
                 .key(format!("{page}-{key}"))
                 .max_w_full()
@@ -103,8 +103,7 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
                 .py(11.0)
                 .gap(9.0)
                 .items_center()
-                .radius(20.0)
-                .fill(t.card),
+                .radius(20.0),
         )
     };
     let small = |words: String| text(words).font(SMALL).color(t.text).shrink().wrap();
@@ -174,7 +173,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                         .font(SMALL)
                         .color(t.text_secondary),
                 )
-                .child(text("Undo").font(SMALL).color(t.action))
+                .child(text("Undo").font(SMALL).color(t.action_text))
         });
     }
     let seconds = el().size(26.0, 26.0).center();

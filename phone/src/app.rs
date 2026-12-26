@@ -1000,7 +1000,9 @@ impl State {
             let room = if matches!(self.pages.top(), Page::Photo { .. }) {
                 map::preview_room(self.map_size)
             } else {
-                map::room(place)
+                let messages =
+                    usize::from(self.notice.is_some()) + usize::from(self.offline.is_some());
+                map::room(place, messages)
             };
             self.map = self.map.with_room(self.map_size, place.location, room);
         }
@@ -1884,6 +1886,44 @@ mod tests {
         tap(&mut rt, "get-update");
         let asked = format!("{:?}", rt.take_url_requests());
         assert!(asked.contains("/app/"), "{asked}");
+    }
+
+    /// Where something is on the screen: left, top, width and height.
+    fn place_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+        rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0
+    }
+
+    #[test]
+    fn nothing_moves_when_a_message_appears() {
+        let say = |rt: &mut Runtime<State>| {
+            tell(rt, News::Notice("No browser could be opened".into()));
+            tell(rt, News::Offline(Some("no route".into())));
+            settle(rt);
+        };
+        let mut rt = runtime();
+        tell(&mut rt, News::SignedOut(None));
+        settle(&mut rt);
+        let page = |rt: &Runtime<State>| ["sign-in-page", "sign-in"].map(|key| place_of(rt, key));
+        let before = page(&rt);
+        say(&mut rt);
+        assert!(rt.find("sign-in-notice").is_some() && rt.find("sign-in-offline").is_some());
+        assert_eq!(page(&rt), before);
+        let long = "the server did not answer ".repeat(6);
+        for trouble in [Trouble::Expired, Trouble::Denied, Trouble::Failed(long)] {
+            tell(&mut rt, News::SignedOut(Some(trouble)));
+            settle(&mut rt);
+            assert!(rt.find("sign-in-problem").is_some());
+            assert_eq!(page(&rt), before);
+        }
+
+        let mut rt = runtime();
+        tell(&mut rt, News::TooOld);
+        settle(&mut rt);
+        let page = |rt: &Runtime<State>| ["locked-page", "get-update"].map(|key| place_of(rt, key));
+        let before = page(&rt);
+        say(&mut rt);
+        assert!(rt.find("locked-notice").is_some());
+        assert_eq!(page(&rt), before);
     }
 
     #[test]
@@ -2802,6 +2842,24 @@ mod tests {
         assert!(asked.contains(COPYRIGHT), "{asked}");
         let words = rt.presented("about-the-map").unwrap().0;
         assert!(words[1] + words[3] < 844.0 - 24.0, "{words:?}");
+    }
+
+    #[test]
+    fn the_map_shows_messages() {
+        let mut rt = open_map();
+        tell(&mut rt, News::Notice("No browser could be opened".into()));
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        settle(&mut rt);
+        let [_, back, _, height] = place_of(&rt, "map-back");
+        assert!(place_of(&rt, "map-notice")[1] >= back + height);
+        // The card of a place has room below them.
+        tap(&mut rt, "dot-node/1");
+        settle(&mut rt);
+        let [_, last, _, height] = place_of(&rt, "map-offline");
+        assert!(place_of(&rt, "card-node/1")[1] >= last + height);
+        tap(&mut rt, "map-notice");
+        settle(&mut rt);
+        assert!(rt.find("map-notice").is_none() && rt.find("card-node/1").is_some());
     }
 
     #[test]

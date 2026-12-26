@@ -169,7 +169,13 @@ pub fn menu_item(key: &str, words: &str, color: Color) -> El {
         .child(text(words.to_owned()).font(BODY).color(color))
 }
 
-/// Something that floats above the page.
+/// Something that floats above the page, in the colour for it.
+#[must_use]
+pub fn raised(t: &Theme, element: El) -> El {
+    floating(element.fill(t.raised))
+}
+
+/// Something that floats above the page and has a colour of its own.
 #[must_use]
 pub fn floating(element: El) -> El {
     element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))

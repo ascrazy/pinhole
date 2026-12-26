@@ -2,8 +2,8 @@
 
 use pinhole_design::{
     BODY, CHOSEN_PIN, DOT, HEADING, NAME, PIN, PlaceKind, SMALL, TEXT_STYLES, TITLE, Theme, button,
-    field, filled, floating, half, icons, menu_item, option, pill, place_pin, plain_button,
-    portrait, quiet_button, send_button, soft,
+    contrast, field, filled, half, icons, menu_item, option, pill, place_pin, plain_button,
+    portrait, quiet_button, raised, send_button, soft,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
 
@@ -137,17 +137,12 @@ fn example(t: &Theme, name: &str, shown: El) -> El {
         .child(col().w_full().max_w(PHONE).child(shown))
 }
 
-/// How readable one colour is on another, from 1 to 21. Text needs 4.5.
-fn contrast(a: Color, b: Color) -> f32 {
-    let (a, b) = (a.luminance(), b.luminance());
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
 fn colors(t: &Theme, width: f32) -> El {
     // The last one is what the contrast is measured against.
     let all = [
         ("bg", "Behind everything", t.bg, None),
         ("card", "Cards", t.card, None),
+        ("raised", "What floats", t.raised, None),
         (
             "control_track",
             "Quiet fills and lines",
@@ -175,6 +170,12 @@ fn colors(t: &Theme, width: f32) -> El {
             Some((t.on_color, "with on_color")),
         ),
         (
+            "action_text",
+            "The same as words",
+            t.action_text,
+            Some((t.raised, "on raised")),
+        ),
+        (
             "done",
             "Finished",
             t.done,
@@ -191,6 +192,12 @@ fn colors(t: &Theme, width: f32) -> El {
             "Cannot be undone, or failed",
             t.danger,
             Some((t.on_color, "with on_color")),
+        ),
+        (
+            "danger_text",
+            "The same as words",
+            t.danger_text,
+            Some((t.raised, "on raised")),
         ),
         ("on_color", "Text on the colours", t.on_color, None),
         (
@@ -341,10 +348,11 @@ fn parts(t: &Theme, width: f32) -> El {
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
-    let menu = floating(card())
+    let menu = raised(t, col().w_full().radius(16.0))
         .max_w(230.0)
+        .border(1.0, t.control_track)
         .child(menu_item("skip", "Skip this photo", t.text))
-        .child(menu_item("remove", "Remove this photo", t.danger));
+        .child(menu_item("remove", "Remove this photo", t.danger_text));
     let people = row()
         .gap(12.0)
         .items_center()
@@ -352,7 +360,7 @@ fn parts(t: &Theme, width: f32) -> El {
         .child(portrait(t, "Mapper", 84.0));
     let cells = vec![
         example(t, "pill and soft, on a card", walk),
-        example(t, "menu_item, on a floating card", menu),
+        example(t, "menu_item, in a raised menu", menu),
         example(t, "portrait", people),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))

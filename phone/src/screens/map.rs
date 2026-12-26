@@ -4,13 +4,14 @@ use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use pinhole_design::{
     BODY, CHOSEN_PIN, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Theme, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    place_pin, plain_button,
+    place_pin, plain_button, raised,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
     Transition, Tx, Vec2, col, el, icon, row, text,
 };
 
+use super::messages;
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -34,12 +35,17 @@ pub fn paper() -> Color {
 }
 /// Between the edge of the screen and what floats on the map.
 const EDGE: f32 = 12.0;
+/// Where messages begin, below the way back.
+const BELOW_TOP: f32 = 60.0;
 
-/// What a marked place needs around it, so that its card fits above it: left, top, right, bottom.
-pub fn room(place: &Place) -> [f32; 4] {
+/// What a marked place needs around it, so that its card fits above it and below the messages: left,
+/// top, right, bottom.
+pub fn room(place: &Place, messages: usize) -> [f32; 4] {
     const LINE: f32 = 20.0;
     /// The clock and the way back.
     const TOP: f32 = 116.0;
+    /// A message with one line, and the space below it.
+    const MESSAGE: f32 = 48.0;
     let has = |keys: &[&str]| {
         keys.iter()
             .filter(|key| place.tags.contains_key(**key))
@@ -64,7 +70,8 @@ pub fn room(place: &Place) -> [f32; 4] {
         0.0
     };
     let card = 28.0 + 12.0 + USE + replace + lines * LINE + rules as f32 * 12.0;
-    [48.0, TOP + card + CHOSEN_PIN / 2.0 + 12.0, 48.0, 90.0]
+    let top = TOP + messages as f32 * MESSAGE;
+    [48.0, top + card + CHOSEN_PIN / 2.0 + 12.0, 48.0, 90.0]
 }
 
 /// Only a point can be deleted, and not a building that also is a shop.
@@ -95,7 +102,7 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
             ),
         ),
         Point::Place if draft.placing.is_some() => {
-            let cancel = floating(plain_button(t, "stop-placing", "Cancel").px(22.0));
+            let cancel = raised(t, plain_button(t, "stop-placing", "Cancel").px(22.0));
             let put = floating(
                 button(t, "put-here", "Put it here")
                     .grow(1.0)
@@ -111,8 +118,11 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         Point::Place if draft.object.is_some() => None,
         Point::Place => Some(
             row().justify_center().child(
-                floating(plain_button(t, "start-placing", "It's not on the map yet").px(24.0))
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&id, tx)),
+                raised(
+                    t,
+                    plain_button(t, "start-placing", "It's not on the map yet").px(24.0),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&id, tx)),
             ),
         ),
     };
@@ -126,6 +136,11 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
                 .fill(t.bg.alpha(0.8)),
         )
         .child(top(ui, hint))
+        .child(
+            col()
+                .pin(Some(EDGE), Some(ui.top + BELOW_TOP), Some(EDGE), None)
+                .child(messages(s, ui, "map", true)),
+        )
         .children(buttons.map(|buttons| {
             buttons
                 .gap(8.0)
@@ -141,27 +156,22 @@ fn top(ui: &Ui, hint: String) -> El {
         .gap(8.0)
         .items_center()
         .child(
-            floating(
+            raised(
+                t,
                 el().key("map-back")
                     .label("Back to the photo")
                     .size(46.0, 46.0)
                     .radius(23.0)
-                    .center()
-                    .fill(t.card),
+                    .center(),
             )
             .press_scale(0.95)
             .child(icon(&BACK, 22.0).color(t.text))
             .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
         )
         .child(
-            floating(
-                row()
-                    .h(46.0)
-                    .px(18.0)
-                    .shrink()
-                    .items_center()
-                    .radius(23.0)
-                    .fill(t.card),
+            raised(
+                t,
+                row().h(46.0).px(18.0).shrink().items_center().radius(23.0),
             )
             .child(text(hint).font(BODY).color(t.text).shrink().truncate()),
         )
@@ -205,10 +215,10 @@ fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
         tool("cancel-pin", "Choose existing", &NEW_PIN, t.text, t.bg)
             .on_press(|s: &mut State| s.stop_placing())
     } else {
-        tool("new-pin", "New pin", &NEW_PIN, t.card, t.text)
+        tool("new-pin", "New pin", &NEW_PIN, t.raised, t.text)
             .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&new, tx))
     };
-    let full = tool("on-map", "Full map", &EXPAND, t.card, t.text)
+    let full = tool("on-map", "Full map", &EXPAND, t.raised, t.text)
         .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
     row()
         .pin(Some(EDGE), None, None, Some(EDGE))
@@ -257,7 +267,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
                     .pin(Some(0.0), Some(8.0), Some(0.0), None)
                     .justify_center()
                     .child(
-                        floating(el().px(12.0).py(6.0).radius(15.0).fill(ui.theme.card)).child(
+                        raised(&ui.theme, el().px(12.0).py(6.0).radius(15.0)).child(
                             text("Move the pin to the door")
                                 .font(SMALL)
                                 .color(ui.theme.text),
@@ -536,13 +546,13 @@ fn card(
         let likely = ticket.is_some_and(|t| {
             t.place.is_none() && crate::review::initial_object(t) == Some(place.object)
         });
-        let preview = floating(
+        let preview = raised(
+            t,
             col()
                 .w(CARD.min((size.0 - EDGE * 2.0).max(0.0)))
                 .px(12.0)
                 .py(8.0)
-                .radius(13.0)
-                .fill(t.card),
+                .radius(13.0),
         )
         .child(
             row()
@@ -638,31 +648,25 @@ fn card(
     } else {
         "Use this place"
     };
-    let content = floating(
-        col()
-            .w(CARD)
-            .padding(14.0)
-            .gap(12.0)
-            .radius(18.0)
-            .fill(t.card),
-    )
-    .child(lines)
-    .child(
-        col()
-            .w_full()
-            .gap(8.0)
-            .child(
-                button(t, "use-place", words)
-                    .h(USE)
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
-            )
-            .children(can_replace(place).then(|| {
-                replace_button(t)
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.replace_place(&old, object, tx))
-            })),
-    )
-    // A tap on the card is not a tap on the map.
-    .on_press(|_: &mut State| {});
+    let content = raised(t, col().w(CARD).padding(14.0).gap(12.0).radius(18.0))
+        .child(lines)
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    button(t, "use-place", words)
+                        .h(USE)
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
+                )
+                .children(can_replace(place).then(|| {
+                    replace_button(t).on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.replace_place(&old, object, tx)
+                    })
+                })),
+        )
+        // A tap on the card is not a tap on the map.
+        .on_press(|_: &mut State| {});
     popup(t, size, (x, y), place, content)
 }
 
@@ -674,7 +678,7 @@ fn popup(t: &Theme, size: (f32, f32), (x, y): (f32, f32), place: &Place, content
         .absolute(x - left - 8.0, 0.0)
         .size(16.0, 16.0)
         .rotate(std::f32::consts::FRAC_PI_4)
-        .fill(t.card);
+        .fill(t.raised);
     vec![
         col()
             .key(format!("card-{}", place.object))
