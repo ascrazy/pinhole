@@ -6,16 +6,18 @@ use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
     CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, quiet_button, soft, times_row,
 };
-use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text,
+};
 
 use super::{back, check, countdown, messages, waiting};
 use crate::{
-    app::{Look, State, Ui},
+    app::{Look, STILL, State, Ui},
     facts::{self, Row, Value},
     labels::walk_name,
     review::{Step, steps, to_check},
     server::Act,
-    viewer::{Placement, around, place},
+    viewer::{Focus, Placement, around},
     worker::Command,
 };
 
@@ -156,7 +158,8 @@ fn pin(step: &Step, now: Option<&Step>) -> Option<Pin> {
     })
 }
 
-/// The photo, moved so that `area` fills the frame. Without one, all pins are visible.
+/// The photo, moved so that `area` fills the frame. Without one, all pins are visible. The mapper can
+/// move it elsewhere with their fingers.
 fn viewer(
     s: &State,
     ui: &Ui,
@@ -185,7 +188,9 @@ fn viewer(
         Look::Whole => None,
         _ => chosen.or_else(|| around(pins.iter().map(|pin| pin.area))),
     };
-    let Placement { x, y, w, h } = place(size, photo.width as f32 / photo.height as f32, part);
+    let shape = photo.width as f32 / photo.height as f32;
+    let shown = Focus::on(size, shape, part);
+    let Placement { x, y, w, h } = s.by_hand.unwrap_or(shown).place(size, shape);
     let mut whole = el().key("viewer-photo").absolute(x, y).size(w, h);
     // The small copy is there at once, and the large one covers it a moment later.
     if let Some(image) = s.thumbnails.get(&photo.sha256) {
@@ -217,12 +222,20 @@ fn viewer(
                 .child(mark(&pin.words, pin.chosen)),
         );
     }
-    frame.label("Photo").child(whole).on_press(|s: &mut State| {
-        s.look = match s.look {
-            Look::Step => Look::Whole,
-            Look::Whole | Look::Fact(_) => Look::Step,
-        };
-    })
+    frame
+        .label("Photo")
+        .child(whole)
+        .click_slop(STILL)
+        .on_press(State::tap_photo)
+        .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            s.drag_photo((size, shape), shown, drag, tx);
+        })
+        .on_magnify(move |s: &mut State, pinch: MagnifyEvent, _: &mut Tx| {
+            let is_over = pinch.phase == GesturePhase::Ended;
+            let at = (!is_over).then_some((pinch.x, pinch.y));
+            s.pinch_photo((size, shape), shown, at, pinch.delta);
+            true
+        })
 }
 
 fn mark(words: &str, chosen: bool) -> El {
@@ -342,10 +355,10 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
     card.label(fact.label)
         .press_scale(0.99)
         .on_press(move |s: &mut State| {
-            s.look = if s.look == Look::Fact(n) {
+            s.look_at(if s.look == Look::Fact(n) {
                 Look::Step
             } else {
                 Look::Fact(n)
-            };
+            });
         })
 }
