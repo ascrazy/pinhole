@@ -584,7 +584,7 @@ fn join(words: impl Iterator<Item = String>) -> String {
     }
 }
 
-fn one_line(value: &Value) -> String {
+pub fn one_line(value: &Value) -> String {
     match value {
         Value::Text(words) => words.clone(),
         Value::Hours(lines) => {
