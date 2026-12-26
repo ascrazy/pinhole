@@ -309,11 +309,12 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
     for _ in 0..2 {
         other.commands.send(enlarge()).unwrap();
         let mut news = other.until("large photo", |n| matches!(n, News::Large(..)));
-        let Some(News::Large(hash, bytes)) = news.pop() else {
+        let Some(News::Large(hash, path, bytes)) = news.pop() else {
             unreachable!()
         };
         assert_eq!(hash, photo.sha256);
         assert!(image::load_from_memory(&bytes).is_ok());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
     // Nothing has failed, so there is nothing to try again.
     other.commands.send(Command::Retry("nope".into())).unwrap();

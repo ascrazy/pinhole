@@ -9,6 +9,7 @@ pub mod facts;
 pub mod labels;
 pub mod map;
 pub mod outbox;
+pub mod question;
 pub mod review;
 pub mod screens;
 pub mod server;
