@@ -36,6 +36,7 @@ use crate::{
     screens::{account, edits, locked, map, photo, walk, walks},
     server::{self, Act},
     session::Trouble,
+    viewer::Focus,
     worker::{Command, Home, LocalPhoto, News, Status, Worker},
 };
 
@@ -136,6 +137,16 @@ pub enum Point {
     Place,
 }
 
+/// A finger is never quite still.
+pub const STILL: f32 = 8.0;
+/// How fast a finger leaves for the map or the photo to glide on, in points per second.
+const FLING: f32 = 150.0;
+/// How far they glide, in seconds at the finger's speed.
+const GLIDE: f32 = 0.16;
+
+/// Size of the viewer, and the photo's width over its height.
+pub type Viewer = ((f32, f32), f32);
+
 /// The part of the photo that the photo screen shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Look {
@@ -168,6 +179,10 @@ pub struct State {
     /// The files of large photos, by hash. Android may delete them at any time.
     files: HashMap<String, PathBuf>,
     pub look: Look,
+    /// Where the mapper moved the photo to, instead of what `look` shows. Until the next tap or step.
+    pub by_hand: Option<Focus>,
+    /// The photo when the finger touched it, and how far the finger was when it began to drag.
+    grabbed_photo: Option<(Focus, Option<(f32, f32)>)>,
     /// Photos on their way, by walk.
     pub batches: HashMap<String, Batch>,
     /// How much of the photo that is being uploaded has been sent, from 0 to 1.
@@ -251,6 +266,8 @@ impl State {
             large: Vec::new(),
             files: HashMap::new(),
             look: Look::default(),
+            by_hand: None,
+            grabbed_photo: None,
             batches: HashMap::new(),
             progress: 0.0,
             watched: None,
@@ -483,7 +500,72 @@ impl State {
     fn leave_step(&mut self) {
         self.editing.clear();
         self.filter = TextEdit::default();
-        self.look = Look::default();
+        self.look_at(Look::default());
+    }
+
+    /// Shows a part of the photo, wherever the mapper moved it before.
+    pub fn look_at(&mut self, look: Look) {
+        self.look = look;
+        self.by_hand = None;
+        self.grabbed_photo = None;
+    }
+
+    /// A tap on the photo: between what the step is about and the whole photo. If the mapper moved
+    /// the photo, back to what it showed by itself.
+    pub fn tap_photo(&mut self) {
+        self.look_at(match (self.look, self.by_hand) {
+            (Look::Fact(n), Some(_)) => Look::Fact(n),
+            (Look::Step, None) => Look::Whole,
+            _ => Look::Step,
+        });
+    }
+
+    /// One finger on the photo. `shown` is what it shows by itself. Taps are not handled here.
+    pub fn drag_photo(&mut self, viewer: Viewer, shown: Focus, drag: &Drag, tx: &mut Tx) {
+        let (size, shape) = viewer;
+        let now = self.by_hand.unwrap_or(shown);
+        match drag.phase {
+            Phase::Down => self.grabbed_photo = Some((now, None)),
+            Phase::Move => {
+                let Some((grabbed, start)) = &mut self.grabbed_photo else {
+                    return;
+                };
+                if start.is_none() && drag.dx.hypot(drag.dy) < STILL {
+                    return;
+                }
+                // From here on, so that the photo does not jump to the finger.
+                let (x, y) = *start.get_or_insert((drag.dx, drag.dy));
+                let by = (drag.dx - x, drag.dy - y);
+                self.by_hand = Some(grabbed.moved(size, shape, by, 1.0, (0.0, 0.0)));
+            }
+            Phase::Up => {
+                let grabbed = self.grabbed_photo.take();
+                let has_moved = grabbed.is_some_and(|(_, start)| start.is_some());
+                let [vx, vy] = drag.velocity;
+                if has_moved && !drag.cancelled && vx.hypot(vy) > FLING {
+                    let by = (vx * GLIDE, vy * GLIDE);
+                    self.by_hand = Some(now.moved(size, shape, by, 1.0, (0.0, 0.0)));
+                    tx.motion(Spring::new(0.6, 0.0));
+                }
+            }
+        }
+    }
+
+    /// Two fingers on the photo: `at` is the point between them, and None when they leave.
+    pub fn pinch_photo(
+        &mut self,
+        (size, shape): Viewer,
+        shown: Focus,
+        at: Option<(f32, f32)>,
+        delta: f32,
+    ) {
+        // The finger that came first does not drag the photo any more.
+        self.grabbed_photo = None;
+        let before = std::mem::replace(&mut self.pinched, at);
+        let Some(at) = at else { return };
+        let by = before.map_or((0.0, 0.0), |before| (at.0 - before.0, at.1 - before.1));
+        let now = self.by_hand.unwrap_or(shown);
+        self.by_hand = Some(now.moved(size, shape, by, (1.0 + delta).max(0.1), at));
     }
 
     /// The step that the mapper is at. None if everything is recorded, or if the answer about the
@@ -526,6 +608,8 @@ impl State {
                 tx.scroll_into_view(tab.clone());
             }
             self.shown = (tab, None);
+            self.by_hand = None;
+            self.grabbed_photo = None;
         }
     }
 
@@ -824,7 +908,7 @@ impl State {
         for (edit, change) in self.edits.iter_mut().zip(changes) {
             *edit = TextEdit::new(change.value.clone().unwrap_or_default());
         }
-        // The text on the photo, as large as possible.
+        // The text on the photo, as large as possible, unless the mapper found a better view.
         self.look = Look::Step;
         tx.focus_when_shown("edit-0", false);
     }
@@ -1283,10 +1367,6 @@ impl State {
 
     /// One finger on the map: drags it, or taps something.
     pub fn touch_map(&mut self, ticket_id: &str, what: Point, drag: &Drag, tx: &mut Tx) {
-        /// A finger is never quite still.
-        const STILL: f32 = 8.0;
-        /// How far the map glides on, in seconds at the finger's speed.
-        const GLIDE: f32 = 0.16;
         match drag.phase {
             Phase::Down => self.grabbed = Some(self.map),
             Phase::Move => {
@@ -1303,7 +1383,7 @@ impl State {
                     return self.tap_map(ticket_id, what, (drag.x, drag.y), drag.clicks, tx);
                 }
                 let [vx, vy] = drag.velocity;
-                if vx.hypot(vy) > 150.0 {
+                if vx.hypot(vy) > FLING {
                     self.move_map(self.map.dragged(vx * GLIDE, vy * GLIDE));
                     tx.motion(Spring::new(0.6, 0.0));
                 }
@@ -3104,6 +3184,87 @@ mod tests {
             "{x} {y}"
         );
         assert!(rt.state.draft("t1").object.is_none());
+    }
+
+    /// Two fingers on the photo move apart, until it is about twice as large.
+    fn pinch_the_photo(rt: &mut Runtime<State>) {
+        let (x, y) = rt.find("viewer").unwrap();
+        let start = rt.presented("viewer-photo").unwrap().0;
+        rt.touch(1, TouchPhase::Started, x - 40.0, y, 1.00);
+        rt.frame(1.0 / 60.0);
+        rt.touch(2, TouchPhase::Started, x + 40.0, y, 1.02);
+        rt.frame(1.0 / 60.0);
+        for step in 1..=20 {
+            let far = 40.0 + step as f32 * 3.0;
+            let time = 1.02 + f64::from(step) * 0.01;
+            rt.touch(1, TouchPhase::Moved, x - far, y, time);
+            rt.touch(2, TouchPhase::Moved, x + far, y, time);
+            rt.frame(1.0 / 60.0);
+        }
+        let now = rt.presented("viewer-photo").unwrap().0;
+        assert!(now[3] > start[3] * 1.5, "it follows at once: {now:?}");
+        rt.touch(2, TouchPhase::Ended, x + 100.0, y, 1.3);
+        rt.touch(1, TouchPhase::Ended, x - 100.0, y, 1.3);
+        settle(rt);
+        let after = rt.presented("viewer-photo").unwrap().0;
+        assert!((after[3] - now[3]).abs() < 1.0, "and stays there");
+    }
+
+    #[test]
+    fn fingers_move_the_photo_until_a_tap_or_another_step() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        let photo = |rt: &Runtime<State>| rt.presented("viewer-photo").unwrap().0;
+        let step = photo(&rt);
+
+        // Without fingers, everything is as ever.
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        assert_eq!(rt.state.look, Look::Whole);
+        let whole = photo(&rt);
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        assert_eq!(photo(&rt), step);
+
+        // From the whole photo, and back to the step.
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        pinch_the_photo(&mut rt);
+        let by_hand = photo(&rt);
+        assert!(by_hand[3] > whole[3] * 1.5);
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        assert_eq!((rt.state.look, photo(&rt)), (Look::Step, step));
+
+        // One finger moves it, and is not a tap.
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        pinch_the_photo(&mut rt);
+        let before = photo(&rt);
+        let (x, y) = rt.find("viewer").unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        for by in 1..=10 {
+            rt.pointer_move(x, y + by as f32 * 3.0);
+            rt.frame(1.0 / 60.0);
+        }
+        let dragged = photo(&rt);
+        assert!(dragged[1] > before[1] + 10.0, "{before:?} {dragged:?}");
+        rt.pointer_up(x, y + 30.0);
+        settle(&mut rt);
+        assert!(rt.state.by_hand.is_some());
+
+        // Writing keeps the view, and another step does not.
+        let by_hand = rt.state.by_hand;
+        let ticket = rt.state.any_ticket("t0").unwrap().clone();
+        let now = rt.state.current_step(&ticket).unwrap();
+        rt.update(move |s, tx| s.start_editing(&now, tx));
+        settle(&mut rt);
+        assert_eq!(rt.state.by_hand, by_hand);
+        rt.update(|s, tx| s.go_on(tx));
+        settle(&mut rt);
+        assert_eq!((rt.state.by_hand, photo(&rt)), (None, step));
     }
 
     #[test]

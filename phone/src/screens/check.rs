@@ -476,11 +476,11 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
     let Some(fact) = extra.fact else { return line };
     let is_shown = s.look == Look::Fact(fact);
     line.on_press(move |s: &mut State| {
-        s.look = if is_shown {
+        s.look_at(if is_shown {
             Look::Step
         } else {
             Look::Fact(fact)
-        };
+        });
     })
 }
 
