@@ -3,7 +3,8 @@
 
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
-    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, arrow, empty, floating, menu_item, raised, soft,
+    BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, Theme, arrow, empty,
+    floating, menu_item, raised, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
@@ -123,7 +124,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         .child(page)
         .child(
             col()
-                .pin(Some(12.0), None, Some(12.0), Some(14.0))
+                .pin(Some(MARGIN), None, Some(MARGIN), Some(14.0))
                 .gap(8.0)
                 .child(messages(s, ui, "walk", !says_offline))
                 .children(countdown(s, ui, "walk"))
@@ -268,7 +269,7 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
         .items_center()
         .gap(12.0)
         .padding(8.0)
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.99);
     if let Some(photo) = ticket.photos.first() {
@@ -355,7 +356,7 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
             .w_full()
             .py(13.0)
             .gap(10.0)
-            .radius(18.0),
+            .radius(CARD_RADIUS),
     )
     .transition(rising())
     .child(heading)
@@ -436,7 +437,7 @@ fn good_news(t: &Theme, view: &View) -> El {
             .w_full()
             .h(52.0)
             .center()
-            .radius(18.0)
+            .radius(CARD_RADIUS)
             .fill(t.done),
     )
     .transition(rising())
