@@ -6,14 +6,14 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    BODY, HEADING, NAME, SMALL, TITLE, Theme, button,
-    icons::{LOGO, MINUS, NEXT, PENCIL, PLUS},
+    BODY, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, empty,
+    icons::{LOGO, MINUS, PENCIL, PLUS},
     plain_button, soft,
 };
 use rune::{Align, Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, check, messages};
+use super::{back, check, messages, waiting, waiting_page};
 use crate::{
     app::{APP_NAME, State, Ui},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
@@ -62,18 +62,15 @@ pub fn list(s: &State, ui: &Ui) -> El {
         lines(s, ui)
     } else if let Some(why) = &log.trouble {
         let again = button(t, "retry-edits", "Try again");
-        empty(t, why)
-            .child(again.on_press(|s: &mut State| s.retry_edits()))
+        empty(t, None, why)
+            .px(32.0)
+            .child(again.on_press(|s: &mut State| s.retry_edits()).mt(14.0))
             .key("edits-trouble")
     } else if log.is_known {
-        empty(t, "What you change on OpenStreetMap appears here.").key("no-edits")
+        empty(t, None, "What you change on OpenStreetMap appears here.").key("no-edits")
     } else {
-        col()
-            .key("edits-loading")
-            .w_full()
-            .grow(1.0)
-            .center()
-            .child(spinner(ui, 24.0))
+        let later = "Your edits appear here once there is a connection.";
+        waiting_page(s, ui, "Loading your edits…", later).key("edits-loading")
     };
     let page = col()
         .w_full()
@@ -96,22 +93,6 @@ fn with_messages(s: &State, ui: &Ui, name: &str, page: El) -> El {
             .pin(Some(16.0), None, Some(16.0), Some(24.0))
             .child(messages(s, ui, name, true)),
     )
-}
-
-fn spinner(ui: &Ui, size: f32) -> El {
-    let spinner = Spinner::new().size(size).color(ui.theme.text_secondary);
-    spinner.build(&ui.kit)
-}
-
-fn empty(t: &Theme, words: &str) -> El {
-    let words = text(words.to_owned()).font(BODY).color(t.text_secondary);
-    col()
-        .w_full()
-        .px(32.0)
-        .pt(96.0)
-        .gap(18.0)
-        .items_center()
-        .child(words.align(Align::Center).wrap())
 }
 
 fn line_key(s: &State, n: usize) -> Cow<'_, str> {
@@ -210,7 +191,7 @@ fn entry(t: &Theme, edit: &Edit) -> El {
         .press_scale(0.99)
         .child(sign(t, edit, SIGN))
         .child(words)
-        .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
+        .child(arrow(t))
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_edit(id, tx))
 }
 
@@ -238,14 +219,14 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 ]
             }
             None => vec![
-                row()
-                    .key("edit-loading")
-                    .w_full()
-                    .py(12.0)
-                    .gap(10.0)
-                    .items_center()
-                    .child(spinner(ui, 18.0))
-                    .child(soft(t, "Looking up what changed…")),
+                waiting(
+                    s,
+                    ui,
+                    "Looking up what changed…",
+                    "What changed appears here once there is a connection.",
+                )
+                .key("edit-loading")
+                .py(12.0),
             ],
         })
         .child(link(t, edit));

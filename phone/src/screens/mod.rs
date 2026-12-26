@@ -10,7 +10,9 @@ pub mod photo;
 pub mod walk;
 pub mod walks;
 
-use pinhole_design::{BODY, NAME, SMALL, Theme, floating, icons::DOTS, raised};
+use pinhole_design::{
+    BODY, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, raised, soft,
+};
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
@@ -131,6 +133,25 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         );
     }
     list
+}
+
+/// A spinner with what the app is `doing`. Without a connection nothing comes, so the words about
+/// `later` take its place.
+fn waiting(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
+    if s.offline.is_some() {
+        soft(&ui.theme, later)
+    } else {
+        loading(&ui.theme, &ui.kit, doing)
+    }
+}
+
+/// The same for a whole page.
+fn waiting_page(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
+    if s.offline.is_some() {
+        empty(&ui.theme, None, later)
+    } else {
+        middle().child(loading(&ui.theme, &ui.kit, doing))
+    }
 }
 
 /// Slides in from below, and leaves the same way.

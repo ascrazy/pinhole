@@ -2513,6 +2513,18 @@ mod tests {
         tap(&mut rt, "edit");
         settle(&mut rt);
         assert_eq!(rt.state.edits[0].text, "Shop Zero");
+        // Above the keyboard, both buttons are in one row.
+        let high = place_of(&rt, "save-edit")[3];
+        rt.set_keyboard_inset(300.0);
+        settle(&mut rt);
+        let (cancel, save) = (place_of(&rt, "cancel-edit"), place_of(&rt, "save-edit"));
+        assert_eq!(
+            (cancel[1], cancel[2], cancel[3]),
+            (save[1], save[2], save[3])
+        );
+        assert_eq!(save[3], high);
+        rt.set_keyboard_inset(0.0);
+        settle(&mut rt);
         rt.update(|s, _| s.edits[0] = TextEdit::new(" Shop Nil "));
         tap(&mut rt, "save-edit");
         settle(&mut rt);
@@ -2990,6 +3002,8 @@ mod tests {
         tap(&mut rt, "photo-menu");
         settle(&mut rt);
         assert!(rt.find("skip").is_some());
+        let top = |key| place_of(&rt, key)[1];
+        assert!(top("remove") > top("skip"), "what harms comes last");
         // A tap elsewhere and the way back only close the menu.
         tap(&mut rt, "menu-away");
         settle(&mut rt);

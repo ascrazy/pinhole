@@ -15,8 +15,9 @@ edition = "2024"
 rust-version = "1.101"
 
 [workspace.dependencies]
-# Keep the revision the same as that of rune-kit below, and in mise.toml.
+# Keep the revision of both the same, and in mise.toml.
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 
 [lib]
 name = "companion"
@@ -30,7 +31,7 @@ kamadak-exif = "0.6"
 osm-companion-api = { path = "../api" }
 pinhole-design = { path = "design" }
 rune = { workspace = true, features = ["default"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["shell-layout"] }
+rune-kit = { workspace = true, features = ["shell-layout"] }
 serde = "1"
 serde_json = "1.0.157"
 sha2 = "0.11.3"

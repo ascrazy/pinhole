@@ -1,10 +1,18 @@
 //! The parts that screens are made of. What a tap does is up to the screen.
 
 use rune::{
-    Autocapitalize, Color, El, EnterKeyHint, TextEdit, TextStyle, Tx, el, row, text, text_input,
+    Align, Autocapitalize, Color, El, EnterKeyHint, TextEdit, TextStyle, Tx, col, el, icon, row,
+    text, text_input,
+};
+use rune_kit::{Kit, Spinner};
+
+use crate::{
+    icons::NEXT,
+    theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
 };
 
-use crate::theme::{BODY, INPUT, NAME, SMALL, Theme};
+/// Width of a column of opening hours.
+pub const TIMES_WIDTH: f32 = 112.0;
 
 /// The main action.
 #[must_use]
@@ -32,16 +40,22 @@ pub fn filled(key: &str, words: &str, back: Color, front: Color) -> El {
         .child(text(words.to_owned()).font(NAME).color(front))
 }
 
+/// A button that cannot be used now. Its words can still say what to do, so they stay readable.
+#[must_use]
+pub fn disabled(button: El) -> El {
+    button.opacity(0.45)
+}
+
 /// A less prominent action.
 #[must_use]
-pub fn quiet_button(t: &Theme, key: &str, words: &str) -> El {
+pub fn quiet_button(key: &str, words: &str, color: Color) -> El {
     el().key(key.to_owned())
         .label(words.to_owned())
         .w_full()
         .h(44.0)
         .center()
         .press_scale(0.98)
-        .child(text(words.to_owned()).font(BODY).color(t.text_secondary))
+        .child(text(words.to_owned()).font(BODY).color(color))
 }
 
 /// One of two smaller buttons next to each other.
@@ -132,6 +146,73 @@ pub fn soft(t: &Theme, words: impl Into<String>) -> El {
         .color(t.text_secondary)
         .w_full()
         .wrap()
+}
+
+/// The same in the middle of a page.
+#[must_use]
+pub fn centered(t: &Theme, words: impl Into<String>, font: TextStyle) -> El {
+    text(words.into())
+        .font(font)
+        .color(t.text_secondary)
+        .align(Align::Center)
+        .max_w(310.0)
+        .wrap()
+}
+
+/// The place for what a page says instead of its content. It is the same on all pages, so that
+/// nothing moves when a page turns out to be empty.
+#[must_use]
+pub fn middle() -> El {
+    col().w_full().pt(64.0).items_center()
+}
+
+/// Says that there is nothing here, and why.
+#[must_use]
+pub fn empty(t: &Theme, title: Option<&str>, words: impl Into<String>) -> El {
+    middle()
+        .gap(4.0)
+        .children(title.map(|title| text(title.to_owned()).font(NAME).color(t.text)))
+        .child(centered(t, words, BODY))
+}
+
+/// Says what the app waits for. For a whole page, it goes into `middle`.
+#[must_use]
+pub fn loading(t: &Theme, kit: &Kit, words: &str) -> El {
+    let spinner = Spinner::new().size(18.0).color(t.text_secondary).build(kit);
+    let words = text(words.to_owned()).font(BODY).color(t.text_secondary);
+    row()
+        .gap(10.0)
+        .items_center()
+        .child(spinner)
+        .child(words.shrink().wrap())
+}
+
+/// Days and their opening hours, with what they were before. Several times in a day go below each
+/// other.
+#[must_use]
+pub fn times_row(t: &Theme, days: &str, old: Option<&str>, new: &str, bold: bool) -> El {
+    let days = text(days.to_owned()).font(TIMES).color(t.text);
+    let column = |words: El| {
+        let words = words.shrink().min_w(0.0).align(Align::End).wrap();
+        row().w(TIMES_WIDTH).justify_end().child(words)
+    };
+    let old = old.map(|old| {
+        let words = text(old.to_owned()).font(TIMES).color(t.text_secondary);
+        column(words.strike(0, old.len(), None))
+    });
+    let font = if bold { TIMES_BOLD } else { TIMES };
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(days.grow(1.0).min_w(0.0).wrap())
+        .children(old)
+        .child(column(text(new.to_owned()).font(font).color(t.text)))
+}
+
+/// At the end of a line that opens a page.
+#[must_use]
+pub fn arrow(t: &Theme) -> El {
+    icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6)
 }
 
 /// A small dark label.

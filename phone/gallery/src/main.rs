@@ -1,11 +1,13 @@
 //! Everything in pinhole-design on one page, for a browser or a desktop window.
 
 use pinhole_design::{
-    BODY, CHOSEN_PIN, DOT, HEADING, NAME, PIN, PlaceKind, SMALL, TEXT_STYLES, TITLE, Theme, button,
-    contrast, field, filled, half, icons, menu_item, option, pill, place_pin, plain_button,
-    portrait, quiet_button, raised, send_button, soft,
+    BODY, CHOSEN_PIN, DOT, HEADING, NAME, PIN, PlaceKind, SMALL, TEXT_STYLES, TITLE, Theme, arrow,
+    button, contrast, disabled, empty, field, filled, half, icons, loading, menu_item, middle,
+    option, pill, place_pin, plain_button, portrait, quiet_button, raised, send_button, soft,
+    times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
+use rune_kit::Kit;
 
 /// The widest that the page gets.
 const WIDE: f32 = 860.0;
@@ -49,11 +51,12 @@ fn main() {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = &Theme::new(match s.look {
+    let dark = match s.look {
         Look::System => cx.system_dark(),
         Look::Light => false,
         Look::Dark => true,
-    });
+    };
+    let (t, kit) = (&Theme::new(dark), &Kit::neutral(dark));
     let window = cx.window_size().0;
     let width = (window - 32.0).min(WIDE);
     let page = col()
@@ -66,6 +69,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(buttons(t, width))
         .child(inputs(s, t, width))
         .child(parts(t, width))
+        .child(pages(t, kit, width))
         .child(signs(t, width))
         .child(pins(t, width));
     col()
@@ -274,8 +278,8 @@ fn buttons(t: &Theme, width: f32) -> El {
         example(t, "button", pressed(button(t, "main", "Accept"))),
         example(
             t,
-            "button, not possible now",
-            button(t, "off", "Accept").opacity(0.35),
+            "disabled button, not possible now",
+            disabled(button(t, "off", "Tap a place on the map")),
         ),
         example(
             t,
@@ -286,13 +290,22 @@ fn buttons(t: &Theme, width: f32) -> El {
         example(t, "half, two next to each other", halves),
         example(
             t,
-            "plain_button",
+            "plain_button, as high as button",
             pressed(plain_button(t, "plain", "Cancel").w_full()),
         ),
         example(
             t,
             "quiet_button",
-            pressed(quiet_button(t, "quiet", "Use another account")),
+            pressed(quiet_button(
+                "quiet",
+                "Use another account",
+                t.text_secondary,
+            )),
+        ),
+        example(
+            t,
+            "quiet_button, with danger_text",
+            pressed(quiet_button("remove", "Remove this photo", t.danger_text)),
         ),
     ];
     section(t, "Buttons").child(grid(width, 300.0, cells))
@@ -353,6 +366,26 @@ fn parts(t: &Theme, width: f32) -> El {
         .border(1.0, t.control_track)
         .child(menu_item("skip", "Skip this photo", t.text))
         .child(menu_item("remove", "Remove this photo", t.danger_text));
+    let hours = card()
+        .padding(14.0)
+        .gap(8.0)
+        .child(times_row(
+            t,
+            "Mon–Fri",
+            Some("9:00–18:00"),
+            "8:00–20:00",
+            true,
+        ))
+        .child(times_row(t, "Sat", None, "10:00–14:00", false));
+    let line = row()
+        .w_full()
+        .padding(14.0)
+        .items_center()
+        .justify_between()
+        .radius(14.0)
+        .fill(t.card)
+        .child(text("Corner Bakery").font(NAME).color(t.text))
+        .child(arrow(t));
     let people = row()
         .gap(12.0)
         .items_center()
@@ -361,9 +394,42 @@ fn parts(t: &Theme, width: f32) -> El {
     let cells = vec![
         example(t, "pill and soft, on a card", walk),
         example(t, "menu_item, in a raised menu", menu),
+        example(t, "times_row, changed and not", hours),
+        example(t, "arrow, on a line that opens a page", line),
         example(t, "portrait", people),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
+}
+
+/// What a page says instead of its content, always at the same height.
+fn pages(t: &Theme, kit: &Kit, width: f32) -> El {
+    let page = |content: El| {
+        el().w_full()
+            .h(150.0)
+            .radius(16.0)
+            .border(1.0, t.control_track)
+            .child(content)
+    };
+    let words = "2 places are on the map.";
+    let cells = vec![
+        example(
+            t,
+            "loading, in the middle",
+            page(middle().child(loading(t, kit, "Loading photos…"))),
+        ),
+        example(t, "empty", page(empty(t, None, "Nothing skipped."))),
+        example(
+            t,
+            "empty, with a title",
+            page(empty(t, Some("All checked"), words)),
+        ),
+        example(
+            t,
+            "loading, in a part of a page",
+            loading(t, kit, "Comparing with the map…"),
+        ),
+    ];
+    section(t, "Pages without content").child(grid(width, 300.0, cells))
 }
 
 fn signs(t: &Theme, width: f32) -> El {

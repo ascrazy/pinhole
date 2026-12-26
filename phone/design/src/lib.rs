@@ -8,8 +8,9 @@ mod places;
 mod theme;
 
 pub use components::{
-    button, field, filled, floating, half, menu_item, option, pill, plain_button, portrait,
-    quiet_button, raised, send_button, soft,
+    TIMES_WIDTH, arrow, button, centered, disabled, empty, field, filled, floating, half, loading,
+    menu_item, middle, option, pill, plain_button, portrait, quiet_button, raised, send_button,
+    soft, times_row,
 };
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, place_pin};
 pub use theme::{
