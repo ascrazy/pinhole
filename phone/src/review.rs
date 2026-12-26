@@ -1,13 +1,12 @@
 //! What the screens say about a ticket: its result, and the steps in which the mapper checks it.
 
 use osm_companion_api::{
-    Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
+    Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, kinds,
 };
 
 use crate::{
     facts::{self, Row, Value},
-    labels::day,
     viewer::around,
 };
 
@@ -303,8 +302,9 @@ pub struct Step {
     pub progress: Progress,
     /// What is recorded, in one line.
     pub value: String,
-    /// What the sign says.
+    /// What the sign says, and which kinds of facts that are.
     pub sign: Vec<Value>,
+    pub kinds: Vec<String>,
     /// Its number on the photo, and where that is.
     pub number: Option<usize>,
     pub area: Option<Area>,
@@ -321,6 +321,7 @@ impl Step {
             progress,
             value: String::new(),
             sign: Vec::new(),
+            kinds: Vec::new(),
             number: None,
             area: None,
             changes: Vec::new(),
@@ -345,6 +346,7 @@ impl Step {
 
     fn on_photo(mut self, rows: &[&Row]) -> Self {
         self.sign = rows.iter().map(|row| row.value.clone()).collect();
+        self.kinds = rows.iter().map(|row| row.kind.clone()).collect();
         self.number = rows.iter().find_map(|row| row.number);
         self.area = around(rows.iter().filter_map(|row| row.area));
         self
@@ -729,7 +731,7 @@ pub fn new_place(replaced: Option<&Tags>) -> String {
     }
 }
 
-fn old_name(tags: &Tags) -> String {
+pub fn old_name(tags: &Tags) -> String {
     let name = tags.get("name").cloned();
     name.or_else(|| kinds::place_label(tags))
         .unwrap_or_else(|| "a place without a name".into())
@@ -783,18 +785,6 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
     steps
 }
 
-/// "Also notes that you checked this place on 24 Dec."
-pub fn check_note(ticket: &Ticket) -> Option<String> {
-    let date = ticket
-        .changes
-        .iter()
-        .find(|change| change.source == "check_date" && change.action == Action::Set)?;
-    Some(format!(
-        "Also notes on the map that you checked this place on {}.",
-        day(date.value.as_deref()?)
-    ))
-}
-
 /// Why the mapper should look twice at a step. What they wrote themselves needs no second look.
 pub fn warnings(step: &Step) -> Option<String> {
     let suggested = step.changes.iter();
@@ -844,7 +834,8 @@ pub mod tests {
     use std::collections::BTreeMap;
 
     use osm_companion_api::{
-        Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
+        Action, Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion,
+        TicketPlace,
     };
 
     use super::*;
@@ -943,6 +934,7 @@ pub mod tests {
                 object: is_listed.then(|| "node/1".parse().unwrap()),
                 location: None,
                 tags: tags.into_iter().filter(|_| is_listed).collect(),
+                hours: None,
                 kind: None,
                 replaces: None,
             }),
@@ -1196,8 +1188,6 @@ pub mod tests {
         assert_eq!(sorted.extras.len(), 1);
         assert_eq!(sorted.extras[0].keys, ["payment:visa", "payment:blik"]);
         assert_eq!(sorted.unused, ["Parcels: DHL"]);
-        let note = check_note(&ticket).unwrap();
-        assert!(note.ends_with("on 24 Dec."), "{note}");
 
         // What is recorded says how, and stays in its place.
         for (decision, how, value) in [

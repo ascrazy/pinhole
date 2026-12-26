@@ -157,6 +157,9 @@ pub async fn of_walk(
                     .new_location
                     .or_else(|| snapshot.as_ref()?.location)
                     .map(location),
+                hours: snapshot
+                    .as_ref()
+                    .and_then(|snapshot| hours::as_on_sign(snapshot.tags.get("opening_hours")?)),
                 tags: snapshot.map(|snapshot| snapshot.tags).unwrap_or_default(),
                 kind: place.kind,
                 replaces: replaced.remove(&ticket.id),

@@ -315,6 +315,9 @@ pub struct TicketPlace {
     pub location: Option<Location>,
     /// The object's tags before any change. Empty for a new place.
     pub tags: Tags,
+    /// Its opening hours as on a sign, if they are easy to read.
+    #[serde(default)]
+    pub hours: Option<Vec<HoursRule>>,
     /// What the sign says it is, such as `shop=massage`.
     pub kind: Option<String>,
     /// For a new place: the old one that it takes the place of.

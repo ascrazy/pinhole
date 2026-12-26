@@ -17,9 +17,9 @@ use rune_kit::Spinner;
 use super::{back, check, messages, waiting, waiting_page};
 use crate::{
     app::{APP_NAME, State, Ui},
+    details::{title, words},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
-    labels::{clock, count, full_date},
-    review::{key_title, plain},
+    labels::{clock, count},
 };
 
 /// Side of the picture beside an edit.
@@ -329,7 +329,7 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
     // The first ones are the most important ones, so they lie on top.
     let marks = objects.iter().rev().filter_map(|object| {
         let (x, y) = view.position(size, object.location?);
-        let mark = mark(&ui.theme, object.deed)
+        let mark = mark(&ui.theme, object.deed, MARK)
             .absolute(x - MARK / 2.0, y - MARK / 2.0)
             .border(2.0, Color::WHITE)
             .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
@@ -339,17 +339,17 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
 }
 
 /// What happened to an object, on the map and beside its name.
-fn mark(t: &Theme, deed: Deed) -> El {
+pub fn mark(t: &Theme, deed: Deed, side: f32) -> El {
     let (color, sign) = match deed {
         Deed::Added => (t.done, &PLUS),
         Deed::Changed => (t.action, &PENCIL),
         Deed::Deleted => (t.danger, &MINUS),
     };
-    el().size(MARK, MARK)
-        .radius(MARK / 2.0)
+    el().size(side, side)
+        .radius(side / 2.0)
         .center()
         .fill(color)
-        .child(icon(sign, MARK * 0.55).color(t.on_color))
+        .child(icon(sign, side * 0.55).color(t.on_color))
 }
 
 fn changes(t: &Theme, detail: &EditDetail) -> Vec<El> {
@@ -426,7 +426,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         .w_full()
         .gap(10.0)
         .items_center()
-        .child(mark(t, object.deed))
+        .child(mark(t, object.deed, MARK))
         .child(
             col()
                 .grow(1.0)
@@ -493,7 +493,7 @@ fn value(t: &Theme, words: &str) -> El {
 }
 
 /// What is not on the map any more.
-fn gone(t: &Theme, words: &str) -> El {
+pub fn gone(t: &Theme, words: &str) -> El {
     let words = text(words.to_owned())
         .font(BODY)
         .color(t.text_secondary)
@@ -522,33 +522,6 @@ fn change(t: &Theme, deed: Deed, tag: &EditedTag) -> El {
 
 fn hours(t: &Theme, old: Option<&[HoursRule]>, new: &[HoursRule]) -> El {
     check::hours(t, old, new, ["Before", "After"])
-}
-
-/// What a tag is about, in words if it is a common one.
-fn title(key: &str) -> String {
-    let title = match key {
-        _ if kinds::KEYS.contains(&key) => "Type",
-        "check_date" => "Last checked",
-        "check_date:opening_hours" => "Opening hours last checked",
-        "addr:street" => "Street",
-        "addr:housenumber" => "House number",
-        "addr:postcode" => "Postcode",
-        "addr:city" => "City",
-        "level" => "Floor",
-        "wheelchair" => "Wheelchair access",
-        _ => return key_title(key),
-    };
-    title.into()
-}
-
-fn words(key: &str, value: &str) -> String {
-    if kinds::KEYS.contains(&key) {
-        kinds::label(key, value)
-    } else if key.starts_with("check_date") {
-        full_date(value)
-    } else {
-        plain(value).to_owned()
-    }
 }
 
 #[cfg(test)]

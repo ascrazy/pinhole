@@ -25,6 +25,7 @@ use crate::{
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
     decisions::Decided,
+    details::Fate,
     edits::Log,
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
@@ -183,6 +184,8 @@ pub struct State {
     pub by_hand: Option<Focus>,
     /// The photo when the finger touched it, and how far the finger was when it began to drag.
     grabbed_photo: Option<(Focus, Option<(f32, f32)>)>,
+    /// The details that the summary shows. None for all.
+    pub only: Option<Fate>,
     /// Photos on their way, by walk.
     pub batches: HashMap<String, Batch>,
     /// How much of the photo that is being uploaded has been sent, from 0 to 1.
@@ -268,6 +271,7 @@ impl State {
             look: Look::default(),
             by_hand: None,
             grabbed_photo: None,
+            only: None,
             batches: HashMap::new(),
             progress: 0.0,
             watched: None,
@@ -501,6 +505,7 @@ impl State {
         self.editing.clear();
         self.filter = TextEdit::default();
         self.look_at(Look::default());
+        self.only = None;
     }
 
     /// Shows a part of the photo, wherever the mapper moved it before.
@@ -2377,6 +2382,7 @@ mod tests {
                 object: Some("node/1".parse().unwrap()),
                 location: None,
                 tags: Tags::from([("name".into(), format!("Shop {n}"))]),
+                hours: None,
                 kind: None,
                 replaces: None,
             });
@@ -2688,8 +2694,8 @@ mod tests {
         tap(&mut rt, "reject");
         settle(&mut rt);
         assert_eq!(step(&rt), None);
-        assert!(rt.find("tab-t0-old").is_none() && rt.find("record-name").is_some());
-        tap(&mut rt, "record-name");
+        assert!(rt.find("tab-t0-old").is_none() && rt.find("detail-name").is_some());
+        tap(&mut rt, "detail-name");
         settle(&mut rt);
         tap(&mut rt, "accept");
         settle(&mut rt);

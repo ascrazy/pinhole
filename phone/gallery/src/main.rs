@@ -187,6 +187,12 @@ fn colors(t: &Theme, width: f32) -> El {
             Some((t.on_color, "with on_color")),
         ),
         (
+            "done_text",
+            "The same as words",
+            t.done_text,
+            Some((t.raised, "on raised")),
+        ),
+        (
             "waiting",
             "Has to wait, or look twice",
             t.waiting,
@@ -203,6 +209,24 @@ fn colors(t: &Theme, width: f32) -> El {
             "The same as words",
             t.danger_text,
             Some((t.raised, "on raised")),
+        ),
+        (
+            "done_back",
+            "Behind what is added",
+            t.done_back,
+            Some((t.done_text, "with done_text")),
+        ),
+        (
+            "action_back",
+            "Behind what changes",
+            t.action_back,
+            Some((t.action_text, "with action_text")),
+        ),
+        (
+            "danger_back",
+            "Behind what is removed",
+            t.danger_back,
+            Some((t.danger_text, "with danger_text")),
         ),
         ("on_color", "Text on the colours", t.on_color, None),
         (

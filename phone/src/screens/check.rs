@@ -1,22 +1,27 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button, disabled,
-    field, half, menu_item, notice, option, plain_button, send_button, times_row,
+    BODY, CARD_RADIUS, CHOSEN, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button,
+    disabled, field, half, menu_item, notice, option, plain_button, send_button, times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
 };
 
-use super::{choose, dots, menu, waiting};
+use super::{
+    choose, dots,
+    edits::{gone, mark},
+    menu, waiting,
+};
 use crate::{
     app::{Look, Menu, Point, State, Ui, tab_key},
+    details::{Detail, Fate, details},
     facts::Value,
     review::{
-        Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, key_title, kind_of, plain,
-        sort, steps, to_check, warnings,
+        Ask, Extra, Progress, Sorted, Step, compare_hours, key_title, kind_of, plain, sort, steps,
+        title, to_check, warnings,
     },
     server::Act,
 };
@@ -26,6 +31,10 @@ const TAB: f32 = 108.0;
 const BELOW: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
+/// How far the colour behind a detail goes beyond its words.
+const EDGE: f32 = 8.0;
+/// Side of the mark that says what happens to a detail.
+const MARK: f32 = 20.0;
 
 /// One tab for each step. Recorded ones can be opened again.
 pub fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
@@ -102,7 +111,8 @@ pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let content = content
         .key(format!("step-{}-{key}", ticket.id))
         .w_full()
-        .padding(16.0);
+        .px(if key == "all" { 16.0 - EDGE } else { 16.0 })
+        .py(16.0);
     let area = col()
         .key(format!("area-{}-{key}", ticket.id))
         .w_full()
@@ -345,42 +355,144 @@ fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
     content
 }
 
-/// Everything about the photo at once.
+/// The place as it will be: what the edit does to it, and what stays as it is.
 fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
-    let all = steps(ticket, &s.draft(&ticket.id));
-    let same = |step: &Step| matches!(step.progress, Progress::Recorded("same"));
-    let title = match ticket.state {
-        TicketState::Ready if ticket.problem.is_some() => "Not sent yet",
-        TicketState::Ready => "Sending to OpenStreetMap…",
-        TicketState::Sent => "Sent to OpenStreetMap",
-        TicketState::Skipped => "Skipped",
-        _ if all.iter().all(same) => "Everything is still correct",
-        _ => "All recorded",
+    // Nothing is sent of a skipped photo, and its place may be unknown.
+    let is_edit = ticket.place.is_some() && ticket.state != TicketState::Skipped;
+    let heading = match ticket.state {
+        TicketState::Ready if ticket.problem.is_some() => "Not sent yet".into(),
+        TicketState::Ready => "Sending to OpenStreetMap…".into(),
+        TicketState::Sent => "Sent to OpenStreetMap".into(),
+        TicketState::Skipped => "Skipped".into(),
+        _ => format!("{}, after this edit", title(ticket)),
     };
-    let mut list = col().gap(4.0).child(heading(t, title, "").pb(4.0));
+    let heading = text(heading).font(NAME).color(t.text).w_full().wrap();
+    let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
     // As long as there is something to check, the page shows it above every step.
     let problem = ticket.problem.as_ref().filter(|_| !to_check(ticket));
-    list = list.children(problem.map(|problem| notice(t, problem.clone())));
-    for step in all.iter().filter(|step| step.progress != Progress::Later) {
-        list = list.child(record(t, ticket, step));
+    top = top.children(problem.map(|problem| notice(t, problem.clone())));
+    let mut list = col().w_full().gap(3.0);
+    if is_edit {
+        let all = details(ticket);
+        let count = |fate| all.iter().filter(|detail| detail.fate == fate).count();
+        // The last one of its kind can go while only those are shown.
+        let only = s.only.filter(|only| count(*only) > 0);
+        let there = Fate::ALL.into_iter().filter(|fate| count(*fate) > 0);
+        let counts = there.map(|fate| number_of(t, fate, count(fate), only == Some(fate)));
+        top = top.child(row().w_full().flex_wrap().gap(6.0).children(counts));
+        let shown = all
+            .iter()
+            .filter(|d| only.is_none_or(|only| d.fate == only));
+        list = list.children(shown.map(|each| detail(t, ticket, each)));
+    } else {
+        let all = steps(ticket, &s.draft(&ticket.id));
+        let known = all.iter().filter(|step| step.progress != Progress::Later);
+        list = list.px(EDGE).children(known.map(|step| record(t, step)));
     }
     let Sorted { extras, unused, .. } = sort(ticket);
-    let shown = to_check(ticket) || extras.iter().any(|extra| extra.added);
-    if shown && !extras.is_empty() {
-        list = list
+    let mut rest = col().w_full().px(EDGE).gap(4.0);
+    if to_check(ticket) && !extras.is_empty() {
+        rest = rest
             .child(line(t))
             .child(small(t, "Also on the sign").pt(8.0));
         for (n, extra) in extras.iter().enumerate() {
-            list = list.child(also(s, t, ticket, n, extra));
+            rest = rest.child(also(s, t, ticket, n, extra));
         }
     }
-    if let Some(note) = check_note(ticket) {
-        list = list.child(small(t, note).pt(8.0));
-    }
     if !unused.is_empty() {
-        list = list.child(small(t, format!("Not used: {}", unused.join("; "))).pt(8.0));
+        let words = format!("Not used: {}", unused.join("; "));
+        rest = rest.child(line(t)).child(small(t, words).pt(8.0));
     }
-    list
+    col().gap(10.0).child(top).child(list).child(rest)
+}
+
+/// How many details have the same fate. A tap shows only those.
+fn number_of(t: &Theme, fate: Fate, count: usize, chosen: bool) -> El {
+    let word = match fate {
+        Fate::Changed => "changed",
+        Fate::Added => "added",
+        Fate::Removed => "removed",
+        Fate::Stays => "unchanged",
+    };
+    let words = format!("{count} {word}");
+    let mark = fate.deed().map(|deed| mark(t, deed, MARK));
+    row()
+        .key(format!("only-{word}"))
+        .label(words.clone())
+        .h(30.0)
+        .pl(if mark.is_some() { 5.0 } else { 10.0 })
+        .pr(10.0)
+        .gap(5.0)
+        .items_center()
+        .radius(15.0)
+        .fill(t.bg)
+        .border(2.0, if chosen { t.text } else { Color::TRANSPARENT })
+        .children(mark)
+        .child(text(words).font(SMALL).color(t.text))
+        .press_scale(0.97)
+        .on_press(move |s: &mut State| s.only = (!chosen).then_some(fate))
+}
+
+/// A detail of the place. Only what the edit touches has a mark, a colour and dark words.
+fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
+    let deed = detail.fate.deed();
+    let (back, color, word) = match deed {
+        Some(Deed::Changed) => (t.action_back, t.action_text, "Changed"),
+        Some(Deed::Added) => (t.done_back, t.done_text, "Added"),
+        Some(Deed::Deleted) => (t.danger_back, t.danger_text, "Removed"),
+        None => (
+            Color::TRANSPARENT,
+            t.text_secondary,
+            detail.note.unwrap_or_default(),
+        ),
+    };
+    let title = text(detail.title.clone())
+        .font(SMALL)
+        .color(t.text_secondary)
+        .shrink()
+        .truncate();
+    let top = row()
+        .w_full()
+        .justify_between()
+        .gap(8.0)
+        .child(title)
+        .child(text(word).font(SMALL).color(color));
+    let (font, color) = match deed {
+        Some(_) => (CHOSEN, t.text),
+        None => (BODY, t.text_secondary),
+    };
+    let new = detail.new.as_ref().map(|new| {
+        let words = text(new.clone()).font(font).color(color);
+        words.w_full().wrap_anywhere()
+    });
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(top)
+        .children(detail.old.as_ref().map(|old| gone(t, old)))
+        .children(new);
+    let mark = deed.map_or_else(|| el().size(MARK, MARK), |deed| mark(t, deed, MARK));
+    let values = [&detail.old, &detail.new].into_iter().flatten();
+    let values = values.map(String::as_str).collect::<Vec<_>>().join(", ");
+    let line = row()
+        .key(format!("detail-{}", detail.key))
+        .label(format!("{}, {word}: {values}", detail.title))
+        .w_full()
+        .px(EDGE)
+        .py(if deed.is_some() { 8.0 } else { 6.0 })
+        .gap(10.0)
+        .items_start()
+        .radius(12.0)
+        .fill(back)
+        .child(mark)
+        .child(words);
+    let Some(step) = detail.step.clone().filter(|_| to_check(ticket)) else {
+        return line;
+    };
+    let id = ticket.id.clone();
+    line.press_scale(0.99)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&id, &step, tx))
 }
 
 /// How a step was decided.
@@ -391,56 +503,25 @@ fn word_of(step: &Step) -> &'static str {
     }
 }
 
-fn record(t: &Theme, ticket: &Ticket, step: &Step) -> El {
-    let how = word_of(step);
-    let is_recorded = step.is_recorded();
-    let (back, front) = if is_recorded {
-        (t.text, t.bg)
-    } else {
-        (Color::TRANSPARENT, t.text_secondary)
-    };
-    let mark = el()
-        .size(22.0, 22.0)
-        .radius(11.0)
-        .center()
-        .fill(back)
-        .border(
-            1.5,
-            if is_recorded {
-                t.text
-            } else {
-                t.text_secondary
-            },
-        )
-        .children(is_recorded.then(|| text("✓").font(SMALL).color(front)));
-    let line = row()
+/// A step of a skipped photo.
+fn record(t: &Theme, step: &Step) -> El {
+    let title = text(step.title.clone()).font(SMALL).color(t.text_secondary);
+    let value = text(step.value.clone()).font(BODY).color(t.text);
+    row()
         .key(format!("record-{}", step.id))
         .label(format!("{}: {}", step.title, step.value))
         .w_full()
         .min_h(46.0)
         .gap(12.0)
         .items_center()
-        .child(mark)
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(step.title.clone()).font(SMALL).color(t.text_secondary))
-                .child(
-                    text(step.value.clone())
-                        .font(BODY)
-                        .color(t.text)
-                        .w_full()
-                        .truncate(),
-                ),
+                .child(title)
+                .child(value.w_full().truncate()),
         )
-        .child(text(how).font(SMALL).color(t.text_secondary));
-    if !to_check(ticket) {
-        return line;
-    }
-    let (id, step) = (ticket.id.clone(), step.id.clone());
-    line.press_scale(0.99)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&id, &step, tx))
+        .child(text(word_of(step)).font(SMALL).color(t.text_secondary))
 }
 
 /// An extra, with a button to add it.
@@ -466,12 +547,6 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
         .min_h(48.0)
         .gap(12.0)
         .items_center();
-    if !to_check(ticket) {
-        let how = if extra.added { "added" } else { "left out" };
-        return line
-            .child(words)
-            .child(text(how).font(SMALL).color(t.text_secondary));
-    }
     let (id, keys, added) = (ticket.id.clone(), extra.keys.clone(), extra.added);
     let (label, to) = if added {
         ("Added", Decision::Rejected)
