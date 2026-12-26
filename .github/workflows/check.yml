@@ -35,7 +35,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Migrations
-        run: scripts/check-migrations.sh ${{ github.event.before || 'origin/main' }}
+        run: scripts/check-migrations.sh ${{ github.event_name == 'push' && github.event.before || 'origin/main' }}
       - name: Rust
         run: scripts/install-rust.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
