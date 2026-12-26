@@ -156,24 +156,26 @@ pub async fn check(path: &Path) -> sqlx::Result<Vec<String>> {
         let parent: String = row.try_get(2)?;
         problems.push(format!("a row in {table} refers to a missing {parent}"));
     }
-    let expected = MIGRATIONS.iter().map(|migration| migration.version).max();
     let tracked: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = '_sqlx_migrations')",
     )
     .fetch_one(&mut connection)
     .await?;
-    let version: Option<i64> = if tracked {
-        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
-            .fetch_one(&mut connection)
+    let applied: Vec<i64> = if tracked {
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success ORDER BY version")
+            .fetch_all(&mut connection)
             .await?
     } else {
-        None
+        Vec::new()
     };
-    // An older schema is fine: the service updates it when it starts.
-    if version.is_none() || version > expected {
-        problems.push(format!(
-            "schema version {version:?} is not one this program knows"
-        ));
+    if applied.is_empty() {
+        problems.push("it has no schema".to_owned());
+    }
+    // Missing migrations are fine: the service runs them when it starts.
+    for version in applied {
+        if !MIGRATIONS.version_exists(version) {
+            problems.push(format!("this program does not know migration {version}"));
+        }
     }
     connection.close().await?;
     Ok(problems)

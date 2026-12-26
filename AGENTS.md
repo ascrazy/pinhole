@@ -17,6 +17,11 @@ Other agents work in other worktrees at the same time, on the same computer.
 - All worktrees share the stash, so commit instead of using `git stash`.
 - Before a pull request is merged, merge `main` into it and let the checks run again, because two changes that work alone can break together.
 
+## Database migrations
+
+- Create one with `scripts/new-migration.sh <what_it_does>`. It is named after the current time, so nobody has to agree on numbers. Never make up a time, and never rename or change a migration that is on `main`.
+- Migrations can reach `main` in another order than their times. That needs no renaming, unless `scripts/check-migrations.sh` says that the order changes the schema. It compares schemas only, so if a migration changes rows, check yourself that it also works after those that `main` got in the meantime.
+
 ## Releases
 
 **Every push to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:
