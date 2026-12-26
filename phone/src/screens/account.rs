@@ -2,11 +2,10 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    BODY, HEADING, NAME, SMALL, TITLE, Theme, button, filled,
-    icons::{LOGO, NEXT},
+    BODY, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered, filled, icons::LOGO,
     portrait, quiet_button, soft,
 };
-use rune::{Align, BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use super::{back, messages, rising};
@@ -19,15 +18,6 @@ use crate::{
 /// Room for what went wrong with signing in.
 const PROBLEM: f32 = 36.0;
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
-
-fn centered(t: &Theme, words: impl Into<String>, font: rune::TextStyle) -> El {
-    text(words.into())
-        .font(font)
-        .color(t.text_secondary)
-        .align(Align::Center)
-        .max_w(310.0)
-        .wrap()
-}
 
 /// Opens the account from the home screen.
 pub fn opener(s: &State, t: &Theme) -> Option<El> {
@@ -63,7 +53,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
                 button(t, "sign-in", "Check again")
                     .on_press(|s: &mut State| s.sign_in()),
             )
-            .child(quiet_button(t, "other-account", "Use another account").on_press(
+            .child(quiet_button("other-account", "Use another account", t.text_secondary).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     // The browser would choose the same account again.
                     s.me = Me::Out(None);
@@ -231,7 +221,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .items_center()
             .justify_between()
             .child(text("Your edits").font(NAME).color(t.text))
-            .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
+            .child(arrow(t))
             .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx)),
     );
     let used = s.account.as_ref().map(|account| {
@@ -404,6 +394,8 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             .child(text(title).font(TITLE).color(t.text))
             .child(soft(t, words))
             .child(yes.on_press(move |s: &mut State| s.confirm(ask)))
-            .child(quiet_button(t, "cancel", no).on_press(|s: &mut State| s.ask = None)),
+            .child(
+                quiet_button("cancel", no, t.text_secondary).on_press(|s: &mut State| s.ask = None),
+            ),
     ]
 }

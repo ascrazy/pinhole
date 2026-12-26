@@ -9,6 +9,7 @@ description = "How Pinhole looks: colours, text styles, icons and components"
 [dependencies]
 # "svg" is for icons with several colours, like the logo.
 rune = { workspace = true, features = ["icons", "svg", "text-edit"] }
+rune-kit = { workspace = true }
 
 [lints]
 workspace = true

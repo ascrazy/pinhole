@@ -1,8 +1,10 @@
 //! Home: all walks.
 
 use osm_companion_api::{Cover, Walk};
-use pinhole_design::{BODY, HEADING, NAME, Theme, button, icons::LOGO, pill, soft};
-use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
+use pinhole_design::{
+    BODY, HEADING, NAME, Theme, button, centered, icons::LOGO, middle, pill, soft,
+};
+use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
     COVERS,
@@ -81,22 +83,14 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 
 /// The start page before the first walk.
 fn welcome(t: &Theme) -> El {
-    col()
+    let words = "Photograph shop doors on a walk. Then add the photos here, and turn them into \
+                 pins on OpenStreetMap.";
+    middle()
         .key("welcome")
-        .w_full()
-        .pt(72.0)
         .gap(14.0)
-        .items_center()
         .child(icon(&LOGO, 104.0))
         .child(text(APP_NAME).font(HEADING).color(t.text))
-        .child(
-            text("Photograph shop doors on a walk. Then add the photos here, and turn them into pins on OpenStreetMap.")
-                .font(BODY)
-                .color(t.text_secondary)
-                .align(Align::Center)
-                .max_w(300.0)
-                .wrap(),
-        )
+        .child(centered(t, words, BODY))
 }
 
 fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) -> El {

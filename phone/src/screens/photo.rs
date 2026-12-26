@@ -3,11 +3,10 @@
 //! Each number on the photo is where its fact was found.
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
-use pinhole_design::{BODY, NAME, SMALL, button, quiet_button, soft};
+use pinhole_design::{NAME, SMALL, button, empty, quiet_button, soft, times_row};
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::Spinner;
 
-use super::{back, check, countdown, messages};
+use super::{back, check, countdown, messages, waiting};
 use crate::{
     app::{Look, State, Ui},
     facts::{self, Row, Value},
@@ -87,7 +86,7 @@ fn content(
     let top = top.child(right.children(menu));
     let page = col().w_full().h_full().gap(8.0).child(top);
     let Some(ticket) = ticket else {
-        return page.child(col().px(16.0).child(soft(t, "This photo is gone.")));
+        return page.child(empty(t, None, "This photo is gone."));
     };
     let rows = facts::rows(&ticket.facts);
     let photo = |pins: Vec<Pin>, area, tall| {
@@ -258,23 +257,17 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),
             )
-            .child(quiet_button(t, "remove", "Remove this photo").on_press(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.finish(&removed, Act::Remove, tx);
-                },
-            ));
+            .child(
+                quiet_button("remove", "Remove this photo", t.danger_text).on_press(
+                    move |s: &mut State, tx: &mut Tx| {
+                        s.finish(&removed, Act::Remove, tx);
+                    },
+                ),
+            );
     }
-    let waiting = |words: &str| {
-        let spinner = Spinner::new()
-            .size(18.0)
-            .color(t.text_secondary)
-            .build(&ui.kit);
-        row()
-            .w_full()
-            .gap(10.0)
-            .items_center()
-            .child(spinner)
-            .child(text(words.to_owned()).font(BODY).color(t.text_secondary))
+    let waiting = |doing| {
+        let later = "What comes next appears here once there is a connection.";
+        waiting(s, ui, doing, later)
     };
     match ticket.reading {
         ReadingState::Waiting | ReadingState::Reading | ReadingState::Failed => {
@@ -323,16 +316,8 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
             words = words.child(text(value.clone()).font(NAME).color(t.text).w_full().wrap());
         }
         Value::Hours(lines) => {
-            for (days, times) in lines {
-                words = words.child(
-                    row()
-                        .w_full()
-                        .justify_between()
-                        .gap(12.0)
-                        .child(text(days.clone()).font(BODY).color(t.text))
-                        .child(text(times.clone()).font(NAME).color(t.text)),
-                );
-            }
+            let line = |(days, times): &(String, String)| times_row(t, days, None, times, false);
+            words = words.child(col().w_full().gap(6.0).children(lines.iter().map(line)));
         }
     }
     let mark = match fact.number {

@@ -3,15 +3,14 @@
 
 use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
 use pinhole_design::{
-    BODY, INPUT, LARGE, NAME, SMALL, STEP, TIMES, TIMES_BOLD, Theme, button, field, half,
-    menu_item, option, quiet_button, send_button, soft,
+    BODY, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button, disabled, field, half,
+    menu_item, option, plain_button, send_button, times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
 };
-use rune_kit::Spinner;
 
-use super::{choose, dots, menu};
+use super::{choose, dots, menu, waiting};
 use crate::{
     app::{Look, Menu, Point, State, Ui, tab_key},
     facts::Value,
@@ -96,7 +95,8 @@ pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
         Some(step) if !s.editing.is_empty() => ("edit", editor(s, t, ticket, step)),
         Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
         None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
-            ("sent", comparing(ui))
+            let later = "It is compared with the map once there is a connection.";
+            ("sent", waiting(s, ui, "Comparing with the map…", later))
         }
         None => ("all", recorded(s, t, ticket)),
     };
@@ -162,19 +162,6 @@ fn large(t: &Theme, words: impl Into<String>) -> El {
 
 fn line(t: &Theme) -> El {
     el().w_full().h(1.0).fill(t.control_track)
-}
-
-fn comparing(ui: &Ui) -> El {
-    let t = &ui.theme;
-    let spinner = Spinner::new()
-        .size(18.0)
-        .color(t.text_secondary)
-        .build(&ui.kit);
-    row()
-        .gap(10.0)
-        .items_center()
-        .child(spinner)
-        .child(soft(t, "Comparing with the map…"))
 }
 
 fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
@@ -269,31 +256,6 @@ fn map_says(t: &Theme, old: &str) -> El {
                 .w_full()
                 .wrap_anywhere(),
         )
-}
-
-const TIMES_WIDTH: f32 = 112.0;
-
-fn times_row(t: &Theme, days: &str, old: Option<&str>, new: &str, bold: bool) -> El {
-    let mut all = row().w_full().gap(8.0).child(
-        text(days.to_owned())
-            .font(TIMES)
-            .color(t.text)
-            .grow(1.0)
-            .min_w(0.0)
-            .wrap(),
-    );
-    if let Some(old) = old {
-        let end = old.len();
-        let words = text(old.to_owned())
-            .font(TIMES)
-            .color(t.text_secondary)
-            .strike(0, end, None)
-            .wrap();
-        all = all.child(row().w(TIMES_WIDTH).justify_end().child(words));
-    }
-    let font = if bold { TIMES_BOLD } else { TIMES };
-    let words = text(new.to_owned()).font(font).color(t.text).wrap();
-    all.child(row().w(TIMES_WIDTH).justify_end().child(words))
 }
 
 /// Days below each other, with what the map says and what is new, each with its title. Equal times
@@ -523,12 +485,14 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
     })
 }
 
+/// Gives a button as much of its row as the others.
+fn share(button: El) -> El {
+    button.grow(1.0).flex_basis(0.0).min_w(0.0)
+}
+
 /// The last row, with what to do next. Its key keeps it in place while one button follows another.
 fn last_row(main: El) -> El {
-    row()
-        .key("last-row")
-        .w_full()
-        .child(main.grow(1.0).flex_basis(0.0).min_w(0.0))
+    row().key("last-row").w_full().child(share(main))
 }
 
 /// Less common answers, above the main button.
@@ -556,11 +520,12 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let mut items = vec![
         menu_item("ask-chatgpt", "Ask in ChatGPT", t.text)
             .on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)),
-        menu_item("remove", "Remove this photo", t.danger_text).on_press(act(Act::Remove)),
     ];
     if to_check(ticket) {
         items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));
     }
+    let remove = menu_item("remove", "Remove this photo", t.danger_text);
+    items.push(remove.on_press(act(Act::Remove)));
     let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
     menu(t, place, Vec2::new(1.0, 0.0), items)
 }
@@ -576,7 +541,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     }
     let draft = s.draft(&ticket.id);
     if draft.sent.is_some() {
-        let main = button(t, "saving", "Saving…").opacity(0.35);
+        let main = disabled(button(t, "saving", "Saving…"));
         return area.child(last_row(main));
     }
     let Some(step) = now else {
@@ -587,20 +552,21 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     };
     if !s.editing.is_empty() {
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
-        let cancel = half(t, "cancel-edit", "Cancel").on_press(|s: &mut State| s.editing.clear());
+        let main = button(t, "save-edit", "Save").on_press(save);
+        let cancel = |look: El| look.on_press(|s: &mut State| s.editing.clear());
         // The keyboard leaves room for one row.
         if ui.keyboard > 0.0 {
-            let save = half(t, "save-edit", "Save").on_press(save);
-            return area.child(row().w_full().gap(8.0).child(cancel).child(save));
+            let cancel = cancel(plain_button(t, "cancel-edit", "Cancel"));
+            let both = [cancel, main].map(share);
+            return area.child(row().w_full().gap(8.0).children(both));
         }
         return area
-            .child(other_row().child(cancel))
-            .child(button(t, "save-edit", "Save").on_press(save));
+            .child(other_row().child(cancel(half(t, "cancel-edit", "Cancel"))))
+            .child(main);
     }
     if draft.all_kinds && !step.changes.is_empty() {
-        return area.child(
-            quiet_button(t, "close-list", "Cancel").on_press(|s: &mut State| s.close_kinds()),
-        );
+        let cancel = plain_button(t, "close-list", "Cancel");
+        return area.child(last_row(cancel.on_press(|s: &mut State| s.close_kinds())));
     }
     let decide = |key: &str, to: Decision| {
         let (id, keys) = (ticket.id.clone(), step.keys());
@@ -627,7 +593,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
                 button(t, "accept", words)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.accept_place(&id, tx))
             } else {
-                button(t, "pick-pin", "Tap a place on the map").opacity(0.45)
+                disabled(button(t, "pick-pin", "Tap a place on the map"))
             };
             area.child(last_row(main))
         }
@@ -655,7 +621,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
             main = if has_values {
                 main.on_press(accept)
             } else {
-                main.opacity(0.35)
+                disabled(main)
             };
             let mut others = other_row();
             others = if step.ask == Ask::Kind {

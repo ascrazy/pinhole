@@ -1,20 +1,20 @@
 //! One walk: what is to do, done and skipped, each a list of its own. While photos are on their way,
 //! a panel floats above them.
 
-use osm_companion_api::{Outcome, Ticket, TicketState};
+use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
-    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, floating, icons::NEXT, menu_item, raised, soft,
+    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, arrow, empty, floating, menu_item, raised, soft,
 };
-use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, icon, row, text};
+use rune::{Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{back, countdown, dots, first_time, menu, messages, rising, thumbnail};
+use super::{back, countdown, dots, first_time, menu, messages, rising, thumbnail, waiting_page};
 use crate::{
     app::{Menu, State, Ui, pick, preview_key},
     batch::{Stage, View},
     cells::{Cell, cells},
     labels::{count, walk_details, walk_name},
-    review::{Group, Tab, groups, reason, title, to_check},
+    review::{Group, Tab, groups, reason, title},
     worker::{Status, is_at_limit},
 };
 
@@ -59,16 +59,10 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     });
     let is_coming = detail.is_none() && listed.is_some();
     list = if is_coming {
-        list.child(soft(
-            t,
-            if s.offline.is_some() {
-                "Its photos appear here once there is a connection."
-            } else {
-                "Loading…"
-            },
-        ))
+        let later = "Its photos appear here once there is a connection.";
+        list.child(waiting_page(s, ui, "Loading photos…", later))
     } else if total == 0 && detail.is_some() {
-        list.child(soft(t, "There are no photos in this walk."))
+        list.child(empty(t, None, "There are no photos in this walk."))
     } else {
         let shown: Vec<_> = groups.iter().filter(|group| group.tab == s.tab).collect();
         if shown.is_empty() {
@@ -216,21 +210,7 @@ fn nothing(t: &Theme, tab: Tab, is_waiting: bool, tickets: &[Ticket]) -> El {
         ),
         Tab::Skipped => (None, "Nothing skipped.".into()),
     };
-    col()
-        .key("nothing")
-        .w_full()
-        .px(24.0)
-        .pt(64.0)
-        .gap(4.0)
-        .items_center()
-        .children(title.map(|title| text(title).font(NAME).color(t.text)))
-        .child(
-            text(words)
-                .font(BODY)
-                .color(t.text_secondary)
-                .align(Align::Center)
-                .wrap(),
-        )
+    empty(t, title, words).key("nothing")
 }
 
 /// The photos of one list by result, each with what to expect.
@@ -314,10 +294,7 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
             .w_full()
             .truncate(),
     );
-    line = line.child(words);
-    if to_check(ticket) || ticket.state == TicketState::Skipped {
-        line = line.child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6));
-    }
+    line = line.child(words).child(arrow(t));
     let id = ticket.id.clone();
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
