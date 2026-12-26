@@ -13,7 +13,7 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 1. **Add photos** from the gallery. The chosen photos become one walk.
 2. **Wait for nothing.** In the background, the app reads every photo, finds the business, and compares the facts with OSM.
 3. **Open the walk.** Each photo says how much attention it needs: *choose the place*, *check the changes*, or *just confirm*.
-4. **Check each one** against its photo. "Done" sends it to OSM.
+4. **Check each one** against its photo. "Publish" sends it to OSM.
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
 
@@ -24,7 +24,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Sign in | The first page, until someone is signed in with OpenStreetMap |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
-| Photo | Checks one photo, one fact at a time. "Done" sends it and opens the next photo |
+| Photo | Checks one photo, one fact at a time. "Publish" sends it and opens the next photo |
 | Account | Behind the circle on the home screen: who is signed in, their edits, how many photos were read in 24 hours, signing out and deleting the account |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
@@ -58,7 +58,7 @@ The pages only show edits. Reverting one may come later.
 
 A photo is in one of three tabs, each with its number:
 
-- **To do**, by how much attention the photos need: *Choose the place*, *Check the changes*, *Just confirm*. Those that could not be read come last. A walk opens here, and "Done, next photo" goes through them in this order.
+- **To do**, by how much attention the photos need: *Choose the place*, *Check the changes*, *Just confirm*. Those that could not be read come last. A walk opens here, and "Publish" goes through them in this order.
 - **Done**: what is on the map. What could not be sent stands above it with the reason, and then the tab has an orange dot, so that nobody misses it.
 - **Skipped**: can be checked after all, which moves a photo back to those to do.
 
@@ -81,9 +81,11 @@ The main button stays in the same place through all steps. It is blue only where
 
 **Ask in ChatGPT** is for when the mapper is not sure how to map something. It opens the ChatGPT app with the photo and a text: what the sign and the map say, what was decided so far, the open step, and what is being written. The text ends with "My question:". Without that app, Android asks where to share it. The text is also in the clipboard, in case an app takes only the photo. The photo is the copy without its metadata, but the text has the position. Nothing goes there without this tap.
 
-## Done means sent
+## Publishing
 
-"Done" opens the next photo at once. A bar at the bottom counts down five seconds, and a tap on it takes "Done" back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, "Done" is sent after the next start. What was taken back is never sent.
+"Publish" opens the next photo at once, and says the same on every photo, also if only the date of the check is sent. A bar at the bottom counts down five seconds, and a tap on it takes it back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, it is sent after the next start. What was taken back is never sent.
+
+**The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see, and that it can be undone for five seconds. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
 
 There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 

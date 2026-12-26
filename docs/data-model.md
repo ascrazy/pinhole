@@ -6,7 +6,7 @@ For the [product flow](flow.md). It replaces the workflow and schema in sections
 walk ─── ticket ─┬─ photos ── readings ── facts
                  ├─ search ── candidates
                  ├─ place answer: which place, and what happened to it
-                 └─ edit ── changes ── approval (frozen by "Done") ── changeset
+                 └─ edit ── changes ── approval (frozen by "Publish") ── changeset
 ```
 
 A **ticket** is one business seen on one walk. Every new photo starts its own ticket. Two photos of one business can share a ticket, and one photo can belong to two tickets if it shows two businesses.
@@ -46,7 +46,7 @@ The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` 
 | --- | --- | --- |
 | `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question, or sets a missing location |
-| `needs_review` | Check the changes, or Just confirm | The mapper presses Done |
+| `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
 | `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
@@ -179,7 +179,7 @@ CREATE TABLE changes (
 
 ## Rules
 
-- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Done" is refused while anything is pending. It freezes the edit as an approval, which is sent.
+- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Publish" is refused while anything is pending. It freezes the edit as an approval, which is sent.
 - **Facts become changes only if** the owner is `business`, the fact is not temporary, and Rust has a rule for its kind. Everything else is shown as "not used".
 - **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
@@ -195,11 +195,11 @@ The app saves picked photos in its own storage first and uploads them when it ca
 **Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
 
 - A decision counts as saved once its file is on the disk. A thread that never waits for the network writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
-- "Done" is saved at once as well, but sent only after the countdown. If the app is killed before that, it is sent after the next start. "Undo" deletes the file first, and only then shows the photo again.
+- "Publish" is saved at once as well, but sent only after the countdown. If the app is killed before that, it is sent after the next start. "Undo" deletes the file first, and only then shows the photo again.
 - After a restart, what is unsent is shown on top of what the phone remembers or the server says.
 - Each has an ID that stays the same when it is sent again, in the header `x-command-id`. `handled_commands` keeps the IDs of those that were carried out, by ticket, written in the same transaction as the change. A repeated one succeeds without doing anything. IDs are deleted with their ticket, and so with the account. Removing a ticket needs none: if it is gone, that is a success.
 - The answer says in `x-command-revision` to which revision the decision led. The next one in the queue expects that revision, so a change by someone else in between is still a conflict, also after a lost answer.
-- If the server refuses one, the later ones about the same ticket are given up as well, because they were made in the belief that it counts. "Done" could publish something else without it.
+- If the server refuses one, the later ones about the same ticket are given up as well, because they were made in the belief that it counts. "Publish" could send something else without it.
 - Signing out and a session that ends leave the files where they are, until the same mapper signs in again. Deleting the account deletes them.
 
 Both headers are optional, so older apps and older servers keep working, without the protection against lost answers.

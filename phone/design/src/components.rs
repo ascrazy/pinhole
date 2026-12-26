@@ -9,7 +9,7 @@ use rune_kit::{Kit, Spinner};
 use crate::{
     icons::{NEXT, WARNING},
     sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ROW_RADIUS},
-    theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
+    theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, TITLE, Theme},
 };
 
 /// Width of a column of opening hours.
@@ -272,6 +272,23 @@ pub fn menu_item(key: &str, words: &str, color: Color) -> El {
         .px(18.0)
         .items_center()
         .child(text(words.to_owned()).font(BODY).color(color))
+}
+
+/// A question that has to be answered first, for the bottom of the screen. `yes` is a main button, and
+/// `no` a quiet one.
+#[must_use]
+pub fn question(t: &Theme, title: &str, words: impl Into<String>, yes: El, no: El) -> El {
+    col()
+        .px(16.0)
+        .pt(22.0)
+        .pb(16.0)
+        .gap(12.0)
+        .radius(22.0)
+        .fill(t.raised)
+        .child(text(title.to_owned()).font(TITLE).color(t.text))
+        .child(soft(t, words))
+        .child(yes)
+        .child(no)
 }
 
 /// Something that floats above the page, in the colour for it.

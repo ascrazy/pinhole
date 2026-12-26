@@ -48,6 +48,7 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     page.child(content(s, ui, walk_id, ticket, 0, sending))
         .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
+        .children(ticket.map_or_else(Vec::new, |ticket| check::explain(s, &ui.theme, ticket)))
 }
 
 /// `finished` is how many photos the mapper finished since the page was open.
@@ -117,7 +118,6 @@ fn content(
     }
     let now = s.current_step(ticket);
     let now = now.as_ref();
-    let is_last = left <= usize::from(to_check(ticket));
     let pins = steps(ticket, &s.draft(&ticket.id));
     let pins = pins.iter().filter_map(|step| pin(step, now)).collect();
     let area = now.and_then(|step| step.area);
@@ -138,7 +138,7 @@ fn content(
                     }),
             )
             .child(check::card(s, ui, ticket, now))
-            .child(check::footer(s, ui, ticket, now, is_last));
+            .child(check::footer(s, ui, ticket, now));
     }
     // The keyboard leaves little room. What is being corrected stays visible, though.
     let card = check::card(s, ui, ticket, now);
@@ -147,7 +147,7 @@ fn content(
     }
     page.child(photo(pins, area, LOW))
         .child(card)
-        .child(check::footer(s, ui, ticket, now, is_last))
+        .child(check::footer(s, ui, ticket, now))
 }
 
 /// A mark on the photo.
