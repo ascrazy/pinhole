@@ -213,3 +213,7 @@ If blocked, review the added lines locally with `git diff --cached` or `git log 
 ## OpenStreetMap
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. OpenStreetMap is a trademark of the OpenStreetMap Foundation, and is used with their permission. Pinhole is not endorsed by or affiliated with the OpenStreetMap Foundation. [How Pinhole follows OpenStreetMap's rules](docs/openstreetmap.md).
+
+## License
+
+The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `tests/data` and `experiments/m0/fixtures`, stays under the Open Database License.

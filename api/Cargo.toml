@@ -3,6 +3,7 @@ name = "osm-companion-api"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
+license = "MIT"
 publish = false
 description = "JSON types shared by the backend and the phone app"
 

@@ -3,6 +3,7 @@ name = "osm-companion"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
+license = "MIT"
 publish = false
 description = "Turns photos of business signs into reviewed OpenStreetMap edits"
 
