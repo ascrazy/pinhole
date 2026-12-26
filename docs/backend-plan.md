@@ -750,7 +750,7 @@ Commands: `serve`, `backup <dir>`, `check` (integrity and foreign keys), and `ev
 
 - `backup` uses `VACUUM INTO` to write a consistent copy while the service runs, verifies it with `integrity_check`, then renames it into place. The copy is a single file with no WAL.
 - Run it daily by systemd timer. Keep two local copies, and send them to another machine with a deduplicating tool such as restic. Copying the live database file with `cp` is not a backup.
-- The service makes a backup before applying a migration to an existing database. Migrations only go forward; rollback means restoring that copy.
+- The service makes a backup before applying a migration to an existing database, also one that arrives after a later one. Migrations only go forward; rollback means restoring that copy.
 - **Restore:** stop the service, move the old database and its `-wal` and `-shm` files aside, copy the backup in, run `check`, start. Interrupted jobs resume. Backups contain private photos and exact locations, so encrypt them off the machine.
 
 ### Storage and retention
