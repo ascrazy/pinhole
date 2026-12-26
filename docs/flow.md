@@ -77,6 +77,8 @@ Below the photo is a strip with one tab for each fact, and below that the open f
 
 The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: ask in ChatGPT, skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
 
+**Looking around on the photo:** a tap switches between the open fact and the whole photo. Two fingers zoom in anywhere, and one finger moves the photo. That view stays, also while writing, until a tap brings the open fact back or another step opens. Tapping twice does not zoom, because every tap would then have to wait for a second one.
+
 **Ask in ChatGPT** is for when the mapper is not sure how to map something. It opens the ChatGPT app with the photo and a text: what the sign and the map say, what was decided so far, the open step, and what is being written. The text ends with "My question:". Without that app, Android asks where to share it. The text is also in the clipboard, in case an app takes only the photo. The photo is the copy without its metadata, but the text has the position. Nothing goes there without this tap.
 
 ## Done means sent
