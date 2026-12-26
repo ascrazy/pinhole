@@ -7,6 +7,15 @@ publish = false
 description = "Phone app of Pinhole"
 
 [workspace]
+members = ["design", "gallery"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.101"
+
+[workspace.dependencies]
+# Keep the revision the same as that of rune-kit below, and in mise.toml.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 
 [lib]
 name = "companion"
@@ -18,7 +27,8 @@ chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = "0.6"
 osm-companion-api = { path = "../api" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+pinhole-design = { path = "design" }
+rune = { workspace = true, features = ["default"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["shell-layout"] }
 serde = "1"
 serde_json = "1.0.157"
@@ -34,10 +44,13 @@ tempfile = "3.27.0"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 unsafe_code = "deny" # Only Rune's entry point needs an exception.
 
-[lints.clippy]
+[workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"

@@ -1,0 +1,396 @@
+//! Everything in pinhole-design on one page, for a browser or a desktop window.
+
+use pinhole_design::{
+    BODY, CHOSEN_PIN, DOT, HEADING, NAME, PIN, PlaceKind, SMALL, TEXT_STYLES, TITLE, Theme, button,
+    field, filled, floating, half, icons, menu_item, option, pill, place_pin, plain_button,
+    portrait, quiet_button, send_button, soft,
+};
+use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
+
+/// The widest that the page gets.
+const WIDE: f32 = 860.0;
+/// What components get at most, like on a phone.
+const PHONE: f32 = 360.0;
+const GAP: f32 = 12.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    System,
+    Light,
+    Dark,
+}
+
+struct State {
+    look: Look,
+    empty: TextEdit,
+    filled: TextEdit,
+    answer: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            look: Look::System,
+            empty: TextEdit::new(""),
+            filled: TextEdit::new("Corner Bakery"),
+            answer: 0,
+        }
+    }
+}
+
+fn main() {
+    App::new(AppSpec::new(
+        "Pinhole design",
+        (WIDE, 900.0),
+        State::default,
+        view,
+    ))
+    .run();
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let t = &Theme::new(match s.look {
+        Look::System => cx.system_dark(),
+        Look::Light => false,
+        Look::Dark => true,
+    });
+    let window = cx.window_size().0;
+    let width = (window - 32.0).min(WIDE);
+    let page = col()
+        .w(width)
+        .py(24.0)
+        .gap(40.0)
+        .child(top(s, t))
+        .child(colors(t, width))
+        .child(text_styles(t))
+        .child(buttons(t, width))
+        .child(inputs(s, t, width))
+        .child(parts(t, width))
+        .child(signs(t, width))
+        .child(pins(t, width));
+    col()
+        .key("page")
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .scroll(ScrollSpec::default())
+        .child(col().w_full().items_center().child(page))
+}
+
+fn top(s: &State, t: &Theme) -> El {
+    let looks = [
+        ("System", Look::System),
+        ("Light", Look::Light),
+        ("Dark", Look::Dark),
+    ];
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(
+            row()
+                .w_full()
+                .gap(14.0)
+                .items_center()
+                .child(icon(&icons::LOGO, 52.0))
+                .child(text("Pinhole design").font(HEADING).color(t.text)),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .children(looks.into_iter().map(|(words, look)| {
+                    option(t, format!("look-{words}"), words, s.look == look)
+                        .on_press(move |s: &mut State| s.look = look)
+                })),
+        )
+}
+
+fn section(t: &Theme, title: &str) -> El {
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(text(title.to_owned()).font(TITLE).color(t.text))
+}
+
+/// Rows of cells that are about `least` wide or wider.
+fn grid(width: f32, least: f32, cells: Vec<El>) -> El {
+    let columns = (((width + GAP) / (least + GAP)) as usize).max(1);
+    let mut cells = cells.into_iter().peekable();
+    let mut rows = col().w_full().gap(GAP * 1.5);
+    while cells.peek().is_some() {
+        rows = rows.child(
+            row()
+                .w_full()
+                .gap(GAP)
+                .equal_columns(columns)
+                .children(cells.by_ref().take(columns)),
+        );
+    }
+    rows
+}
+
+/// A component with its name above it.
+fn example(t: &Theme, name: &str, shown: El) -> El {
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(text(name.to_owned()).font(SMALL).color(t.text_secondary))
+        .child(col().w_full().max_w(PHONE).child(shown))
+}
+
+/// How readable one colour is on another, from 1 to 21. Text needs 4.5.
+fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (a.luminance(), b.luminance());
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn colors(t: &Theme, width: f32) -> El {
+    // The last one is what the contrast is measured against.
+    let all = [
+        ("bg", "Behind everything", t.bg, None),
+        ("card", "Cards", t.card, None),
+        (
+            "control_track",
+            "Quiet fills and lines",
+            t.control_track,
+            None,
+        ),
+        ("indicator", "The open tab", t.indicator, None),
+        ("text", "Text, main buttons", t.text, Some((t.bg, "on bg"))),
+        (
+            "text_secondary",
+            "Details",
+            t.text_secondary,
+            Some((t.bg, "on bg")),
+        ),
+        (
+            "brand",
+            "The logo's green",
+            t.brand,
+            Some((t.on_color, "with on_color")),
+        ),
+        (
+            "action",
+            "Goes to OpenStreetMap",
+            t.action,
+            Some((t.on_color, "with on_color")),
+        ),
+        (
+            "done",
+            "Finished",
+            t.done,
+            Some((t.on_color, "with on_color")),
+        ),
+        (
+            "waiting",
+            "Has to wait",
+            t.waiting,
+            Some((t.on_color, "with on_color")),
+        ),
+        (
+            "danger",
+            "Cannot be undone, or failed",
+            t.danger,
+            Some((t.on_color, "with on_color")),
+        ),
+        ("on_color", "Text on the colours", t.on_color, None),
+        (
+            "photo_point",
+            "Where a photo was taken",
+            t.photo_point,
+            None,
+        ),
+        ("moving_pin", "The pin you move", t.moving_pin, None),
+    ];
+    let cells = all.into_iter().map(|(name, job, color, on)| {
+        let mut details = color.hex();
+        if color.a >= 1.0 {
+            details.truncate(7);
+        }
+        if let Some((other, words)) = on {
+            details = format!("{details} · {:.1} {words}", contrast(color, other));
+        }
+        col()
+            .gap(3.0)
+            .child(
+                el().w_full()
+                    .h(64.0)
+                    .radius(14.0)
+                    .fill(color)
+                    .border(1.0, t.control_track),
+            )
+            .child(text(name).font(NAME).color(t.text).pt(4.0))
+            .child(soft(t, job))
+            .child(
+                text(details)
+                    .font(SMALL)
+                    .color(t.text_secondary)
+                    .w_full()
+                    .wrap(),
+            )
+    });
+    section(t, "Colours").child(grid(width, 150.0, cells.collect()))
+}
+
+fn text_styles(t: &Theme) -> El {
+    let mut list = section(t, "Text");
+    for (name, style) in TEXT_STYLES {
+        list = list.child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(
+                    text("Corner Bakery, Mo–Fr 08:00–18:30")
+                        .font(style)
+                        .color(t.text)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(
+                    text(format!("{name} · {} / {}", style.size, style.weight))
+                        .font(SMALL)
+                        .color(t.text_secondary),
+                ),
+        );
+    }
+    list
+}
+
+fn buttons(t: &Theme, width: f32) -> El {
+    let pressed = |button: El| button.on_press(|_: &mut State| {});
+    let halves = row()
+        .w_full()
+        .gap(8.0)
+        .child(pressed(half(t, "half-1", "Edit")))
+        .child(pressed(half(t, "half-2", "Leave out")));
+    let danger = filled("danger", "Delete my account", t.danger, t.on_color);
+    let cells = vec![
+        example(t, "button", pressed(button(t, "main", "Accept"))),
+        example(
+            t,
+            "button, not possible now",
+            button(t, "off", "Accept").opacity(0.35),
+        ),
+        example(
+            t,
+            "send_button, only for sending",
+            pressed(send_button(t, "send", "Done, next photo")),
+        ),
+        example(t, "filled, with danger", pressed(danger)),
+        example(t, "half, two next to each other", halves),
+        example(
+            t,
+            "plain_button",
+            pressed(plain_button(t, "plain", "Cancel").w_full()),
+        ),
+        example(
+            t,
+            "quiet_button",
+            pressed(quiet_button(t, "quiet", "Use another account")),
+        ),
+    ];
+    section(t, "Buttons").child(grid(width, 300.0, cells))
+}
+
+fn inputs(s: &State, t: &Theme, width: f32) -> El {
+    let answers = ["Yes", "No", "Not sure"].into_iter().enumerate();
+    let answers = row().gap(8.0).children(answers.map(|(n, words)| {
+        option(t, format!("answer-{n}"), words, s.answer == n)
+            .on_press(move |s: &mut State| s.answer = n)
+    }));
+    let cells = vec![
+        example(
+            t,
+            "field, empty",
+            field(
+                t,
+                "empty",
+                "Search, for example bakery",
+                &s.empty,
+                |s: &mut State| &mut s.empty,
+                |_, tx| tx.blur(),
+            ),
+        ),
+        example(
+            t,
+            "field",
+            field(
+                t,
+                "filled",
+                "Name",
+                &s.filled,
+                |s: &mut State| &mut s.filled,
+                |_, tx| tx.blur(),
+            ),
+        ),
+        example(t, "option", answers),
+    ];
+    section(t, "Fields and choices").child(grid(width, 300.0, cells))
+}
+
+fn parts(t: &Theme, width: f32) -> El {
+    let card = || col().w_full().radius(16.0).fill(t.card);
+    let walk = card()
+        .padding(14.0)
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(text("Friday morning").font(NAME).color(t.text))
+                .child(pill(t, "3 to check")),
+        )
+        .child(soft(t, "12 photos"));
+    let menu = floating(card())
+        .max_w(230.0)
+        .child(menu_item("skip", "Skip this photo", t.text))
+        .child(menu_item("remove", "Remove this photo", t.danger));
+    let people = row()
+        .gap(12.0)
+        .items_center()
+        .child(portrait(t, "Mapper", 40.0))
+        .child(portrait(t, "Mapper", 84.0));
+    let cells = vec![
+        example(t, "pill and soft, on a card", walk),
+        example(t, "menu_item, on a floating card", menu),
+        example(t, "portrait", people),
+    ];
+    section(t, "Parts").child(grid(width, 300.0, cells))
+}
+
+fn signs(t: &Theme, width: f32) -> El {
+    let cells = icons::ALL.into_iter().map(|sign| {
+        col()
+            .gap(6.0)
+            .items_center()
+            .child(icon(sign, 28.0).color(t.text))
+            .child(text(sign.name).font(SMALL).color(t.text_secondary))
+    });
+    section(t, "Icons").child(grid(width, 64.0, cells.collect()))
+}
+
+fn pins(t: &Theme, width: f32) -> El {
+    let cells = PlaceKind::ALL.into_iter().map(|kind| {
+        col()
+            .gap(8.0)
+            .items_center()
+            .child(
+                row()
+                    .h(CHOSEN_PIN)
+                    .gap(8.0)
+                    .items_center()
+                    .child(place_pin(kind, DOT, false))
+                    .child(place_pin(kind, PIN, false))
+                    .child(place_pin(kind, CHOSEN_PIN, true)),
+            )
+            .child(text(format!("{kind:?}")).font(BODY).color(Color::BLACK))
+    });
+    // The map is light in dark mode too.
+    let map = col()
+        .w_full()
+        .padding(16.0)
+        .radius(16.0)
+        .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
+        .child(grid(width - 32.0, 120.0, cells.collect()));
+    section(t, "Pins: far away, near, chosen").child(map)
+}

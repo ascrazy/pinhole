@@ -2,15 +2,13 @@
 //! a panel floats above them.
 
 use osm_companion_api::{Outcome, Ticket, TicketState};
-use rune::{
-    Align, Color, El, Icon, ScrollSpec, TextStyle, Tx, Vec2, col, el, icon, row, text, tok::Theme,
+use pinhole_design::{
+    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, floating, icons::NEXT, menu_item, soft,
 };
+use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{
-    BODY, HEADING, NAME, SMALL, back, countdown, dots, first_time, floating, menu, menu_item,
-    messages, orange, red, rising, soft, thumbnail,
-};
+use super::{back, countdown, dots, first_time, menu, messages, rising, thumbnail};
 use crate::{
     app::{Menu, State, Ui, pick, preview_key},
     batch::{Stage, View},
@@ -25,8 +23,6 @@ const PANEL: f32 = 148.0;
 /// The panel is higher while it explains the daily limit.
 const LIMIT: f32 = 72.0;
 const PREVIEW: f32 = 40.0;
-/// The name of the open list.
-const CHOSEN: TextStyle = TextStyle::new(15.0, 600.0);
 const ROUND: f32 = 10.0;
 
 pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
@@ -50,7 +46,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let panel = batch.filter(|_| has_panel).map(|batch| {
         let view = batch.view(&stages, copying, s.progress);
         if batch.is_done {
-            good_news(&view)
+            good_news(&ui.theme, &view)
         } else {
             panel(s, ui, &view)
         }
@@ -164,7 +160,7 @@ fn tabs(s: &State, t: &Theme, groups: Option<&Vec<Group>>) -> El {
             words = words.child(text(total.to_string()).font(BODY).color(t.text_secondary));
         }
         if has_trouble {
-            words = words.child(el().size(8.0, 8.0).radius(4.0).fill(orange()));
+            words = words.child(el().size(8.0, 8.0).radius(4.0).fill(t.waiting));
         }
         let trouble = if has_trouble { ", not all sent" } else { "" };
         all = all.child(
@@ -326,10 +322,6 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
 
-pub fn green() -> Color {
-    Color::srgb_u8(0x2b, 0x8a, 0x3e)
-}
-
 /// How far the photos on their way have come.
 fn panel(s: &State, ui: &Ui, view: &View) -> El {
     let t = &ui.theme;
@@ -347,7 +339,7 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
         .clip_rounded(3.0)
         .fill(t.control_track)
         .child(part(uploaded, t.text_secondary.alpha(0.55)))
-        .child(part(finished, green()));
+        .child(part(finished, t.done));
     let mut previews = row().px(14.0).gap(6.0);
     for (cell, stage) in &view.photos {
         previews = previews.child(preview(s, ui, cell, *stage, view.sending));
@@ -424,7 +416,8 @@ fn waiting(photos: usize) -> String {
 
 /// A small photo, dark until it is on the server, and with a tick once its result is known.
 fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
-    let photo = thumbnail(s, &ui.theme, "up", cell, 8.0).clip_rounded(8.0);
+    let t = &ui.theme;
+    let photo = thumbnail(s, t, "up", cell, 8.0).clip_rounded(8.0);
     let cover = |top: f32, alpha: f32| {
         el().pin_frac(Some(0.0), Some(top), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(alpha))
@@ -446,8 +439,8 @@ fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
             let spinner = Spinner::new().size(16.0).color(Color::WHITE).build(&ui.kit);
             photo.child(cover(0.0, 0.25).center().child(spinner))
         }
-        Stage::Done => photo.child(badge(green(), "✓")),
-        Stage::Failed => photo.child(badge(red(), "!")),
+        Stage::Done => photo.child(badge(t.done, "✓")),
+        Stage::Failed => photo.child(badge(t.danger, "!")),
     };
     let sha256 = cell.sha256.clone();
     el().key(preview_key(&cell.sha256))
@@ -458,7 +451,7 @@ fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
 }
 
 /// Takes the panel's place for a moment.
-fn good_news(view: &View) -> El {
+fn good_news(t: &Theme, view: &View) -> El {
     let words = format!("✓ {}", view.result());
     floating(
         row()
@@ -467,7 +460,7 @@ fn good_news(view: &View) -> El {
             .h(52.0)
             .center()
             .radius(18.0)
-            .fill(green()),
+            .fill(t.done),
     )
     .transition(rising())
     .child(text(words).font(NAME).color(Color::WHITE))
@@ -487,9 +480,3 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
     let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
     menu(&ui.theme, place, Vec2::new(1.0, 0.0), vec![add])
 }
-
-pub static NEXT: Icon = Icon {
-    name: "next",
-    view: 16.0,
-    body: r#"<path d="M6 3L11 8L6 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};

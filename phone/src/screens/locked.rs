@@ -1,8 +1,9 @@
 //! What is shown instead of the app when the server needs a newer version of it.
 
+use pinhole_design::{BODY, HEADING, button, icons::LOGO};
 use rune::{Align, El, Tx, col, icon, text};
 
-use super::{BODY, HEADING, button, messages, walks::LOGO};
+use super::messages;
 use crate::{
     app::{State, Ui},
     server::download_page,

@@ -3,10 +3,11 @@
 //! Each number on the photo is where its fact was found.
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
+use pinhole_design::{BODY, NAME, SMALL, button, quiet_button, soft};
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{BODY, NAME, SMALL, back, button, check, countdown, messages, quiet_button, soft};
+use super::{back, check, countdown, messages};
 use crate::{
     app::{Look, State, Ui},
     facts::{self, Row, Value},

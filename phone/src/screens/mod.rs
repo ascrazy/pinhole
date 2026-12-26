@@ -10,10 +10,8 @@ pub mod photo;
 pub mod walk;
 pub mod walks;
 
-use rune::{
-    Autocapitalize, BackGestureEvent, Color, El, EnterKeyHint, Icon, SurfaceFit, TextEdit,
-    TextStyle, Transition, Tx, Vec2, col, el, icon, row, text, text_input, tok::Theme,
-};
+use pinhole_design::{BODY, NAME, SMALL, Theme, floating, icons::DOTS};
+use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use crate::{
@@ -22,114 +20,10 @@ use crate::{
     review::title,
 };
 
-const HEADING: TextStyle = TextStyle::new(28.0, 700.0);
-const NAME: TextStyle = TextStyle::new(17.0, 600.0);
-const BODY: TextStyle = TextStyle::new(15.0, 400.0);
-const SMALL: TextStyle = TextStyle::new(13.0, 500.0);
 const COVERS: usize = 6;
-
-fn soft(t: &Theme, words: impl Into<String>) -> El {
-    text(words.into())
-        .font(BODY)
-        .color(t.text_secondary)
-        .w_full()
-        .wrap()
-}
-
-fn button(t: &Theme, key: &str, words: &str) -> El {
-    filled(key, words, t.text, t.bg)
-}
 
 /// Who made the map, and under which licence.
 const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
-
-/// Sends something to OpenStreetMap. No other button has this colour.
-fn send_button(key: &str, words: &str) -> El {
-    filled(key, words, blue(), Color::WHITE)
-}
-
-fn filled(key: &str, words: &str, back: Color, front: Color) -> El {
-    el().key(key.to_owned())
-        .label(words.to_owned())
-        .w_full()
-        .h(52.0)
-        .center()
-        .radius(14.0)
-        .fill(back)
-        .press_scale(0.98)
-        .child(text(words.to_owned()).font(NAME).color(front))
-}
-
-/// A line to write in. The element itself has the given key, so that it can be focused.
-fn field(
-    t: &Theme,
-    key: &str,
-    hint: &str,
-    edit: &TextEdit,
-    lens: fn(&mut State) -> &mut TextEdit,
-    submit: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let input = text_input(edit, TextStyle::new(17.0, 400.0))
-        .key(key.to_owned())
-        .label(hint.to_owned())
-        .color(t.text)
-        .placeholder(hint.to_owned(), t.text_secondary)
-        .autocorrect(false)
-        .autocapitalize(Autocapitalize::None)
-        .w_full()
-        .enter_key_hint(EnterKeyHint::Done)
-        .on_edit(lens)
-        .single_line()
-        .on_submit(submit);
-    row()
-        .w_full()
-        .min_h(48.0)
-        .px(12.0)
-        .py(10.0)
-        .items_center()
-        .radius(12.0)
-        .fill(t.bg)
-        .border(1.5, t.text_secondary)
-        .child(input)
-}
-
-/// A less prominent action.
-fn quiet_button(t: &Theme, key: &str, words: &str) -> El {
-    el().key(key.to_owned())
-        .label(words.to_owned())
-        .w_full()
-        .h(44.0)
-        .center()
-        .press_scale(0.98)
-        .child(text(words.to_owned()).font(BODY).color(t.text_secondary))
-}
-
-/// One of several answers next to each other.
-fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
-    let (back, front) = if chosen {
-        (t.text, t.bg)
-    } else {
-        (t.control_track, t.text)
-    };
-    el().key(key)
-        .label(words.to_owned())
-        .h(40.0)
-        .px(14.0)
-        .center()
-        .radius(10.0)
-        .fill(back)
-        .press_scale(0.97)
-        .child(text(words.to_owned()).font(SMALL).color(front))
-}
-
-/// A small dark label.
-fn pill(t: &Theme, words: impl Into<String>) -> El {
-    el().px(9.0)
-        .py(3.0)
-        .radius(99.0)
-        .fill(t.text)
-        .child(text(words.into()).font(SMALL).color(t.bg))
-}
 
 /// The way back, with the name of the page it leads to.
 fn back(t: &Theme, page: &str, to: &str) -> El {
@@ -148,11 +42,6 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
             )
             .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
     )
-}
-
-/// Something that floats above the page.
-fn floating(element: El) -> El {
-    element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))
 }
 
 /// Opens and closes a menu.
@@ -200,38 +89,6 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
     ]
 }
 
-fn menu_item(key: &str, words: &str, color: Color) -> El {
-    row()
-        .key(key.to_owned())
-        .label(words.to_owned())
-        .w_full()
-        .h(52.0)
-        .px(18.0)
-        .items_center()
-        .child(text(words.to_owned()).font(BODY).color(color))
-}
-
-/// The app's own colour.
-fn blue() -> Color {
-    Color::srgb_u8(0x1a, 0x73, 0xe8)
-}
-
-/// For what has to wait.
-fn orange() -> Color {
-    Color::srgb_u8(0xe6, 0x7e, 0x00)
-}
-
-/// For what cannot be undone.
-fn red() -> Color {
-    Color::srgb_u8(0xe0, 0x31, 0x31)
-}
-
-static DOTS: Icon = Icon {
-    name: "dots",
-    view: 16.0,
-    body: r#"<circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/>"#,
-};
-
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
@@ -265,7 +122,7 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         } else {
             "No connection to the server".into()
         };
-        let dot = el().size(8.0, 8.0).radius(4.0).fill(orange());
+        let dot = el().size(8.0, 8.0).radius(4.0).fill(t.waiting);
         list = list.child(
             card("offline")
                 .label(words.clone())
@@ -317,7 +174,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                         .font(SMALL)
                         .color(t.text_secondary),
                 )
-                .child(text("Undo").font(SMALL).color(blue()))
+                .child(text("Undo").font(SMALL).color(t.action))
         });
     }
     let seconds = el().size(26.0, 26.0).center();

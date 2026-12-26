@@ -2,16 +2,16 @@
 //! all the room below it, and buttons that never move.
 
 use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
+use pinhole_design::{
+    BODY, INPUT, LARGE, NAME, SMALL, STEP, TIMES, TIMES_BOLD, Theme, button, field, half,
+    menu_item, option, quiet_button, send_button, soft,
+};
 use rune::{
-    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, TextStyle, Transition, Tx, Vec2, col, el,
-    row, text, tok::Theme,
+    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
 };
 use rune_kit::Spinner;
 
-use super::{
-    BODY, NAME, SMALL, button, choose, dots, field, menu, menu_item, option, quiet_button, red,
-    send_button, soft,
-};
+use super::{choose, dots, menu};
 use crate::{
     app::{Look, Menu, Point, State, Ui, tab_key},
     facts::Value,
@@ -22,16 +22,10 @@ use crate::{
     server::Act,
 };
 
-const LARGE: TextStyle = TextStyle::new(23.0, 600.0);
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0);
-const TIMES: TextStyle = TextStyle::new(16.0, 400.0);
-const TIMES_BOLD: TextStyle = TextStyle::new(16.0, 700.0);
 const TAB: f32 = 108.0;
 /// Height of the main button, and the room below it.
 const MAIN: f32 = 52.0;
 const BELOW: f32 = 8.0;
-/// Height of the smaller buttons.
-const HALF: f32 = 46.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
@@ -145,7 +139,7 @@ pub fn heading(t: &Theme, title: &str, word: &str) -> El {
         .gap(8.0)
         .child(
             text(title.to_owned())
-                .font(TITLE)
+                .font(STEP)
                 .color(t.text_secondary)
                 .shrink()
                 .truncate(),
@@ -270,7 +264,7 @@ fn map_says(t: &Theme, old: &str) -> El {
         .child(small(t, "The map says").pt(6.0))
         .child(
             text(plain(old).to_owned())
-                .font(TextStyle::new(17.0, 400.0))
+                .font(INPUT)
                 .color(t.text_secondary)
                 .w_full()
                 .wrap_anywhere(),
@@ -529,20 +523,6 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
     })
 }
 
-/// One of two smaller buttons next to each other.
-fn half(t: &Theme, key: &str, words: &str) -> El {
-    el().key(key.to_owned())
-        .label(words.to_owned())
-        .grow(1.0)
-        .flex_basis(0.0)
-        .h(HALF)
-        .center()
-        .radius(13.0)
-        .fill(t.card)
-        .press_scale(0.98)
-        .child(text(words.to_owned()).font(BODY).color(t.text))
-}
-
 /// The last row, with what to do next. Its key keeps it in place while one button follows another.
 fn last_row(main: El) -> El {
     row()
@@ -573,7 +553,7 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
         move |s: &mut State, tx: &mut Tx| s.finish(&id, act.clone(), tx)
     };
     let mut items =
-        vec![menu_item("remove", "Remove this photo", red()).on_press(act(Act::Remove))];
+        vec![menu_item("remove", "Remove this photo", t.danger).on_press(act(Act::Remove))];
     if to_check(ticket) {
         items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));
     }
@@ -597,7 +577,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
     }
     let Some(step) = now else {
         let words = if is_last { "Done" } else { "Done, next photo" };
-        let main = send_button("done", words)
+        let main = send_button(t, "done", words)
             .on_press(move |s: &mut State, tx: &mut Tx| s.finish(&id, Act::Done, tx));
         return area.child(last_row(main));
     };

@@ -14,11 +14,10 @@ use osm_companion_api::{
     Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
     SetLocation, Ticket, TicketState, Walk, WalkDetail,
 };
+use pinhole_design::Theme;
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
-    TextEdit, Tx,
-    credentials::Credentials,
-    tok::{self, Theme},
+    TextEdit, Tx, credentials::Credentials,
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
@@ -1511,7 +1510,7 @@ pub struct Ui {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let ui = Ui {
-        theme: tok::theme(dark),
+        theme: Theme::new(dark),
         kit: Kit::neutral(dark),
         top: cx.safe_area()[0],
         width: cx.window_size().0,

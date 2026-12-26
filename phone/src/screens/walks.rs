@@ -1,25 +1,19 @@
 //! Home: all walks.
 
 use osm_companion_api::{Cover, Walk};
-use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text, tok::Theme};
+use pinhole_design::{BODY, HEADING, NAME, Theme, button, icons::LOGO, pill, soft};
+use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
-    BODY, COVERS, HEADING, NAME,
+    COVERS,
     account::{opener, refused},
-    button, countdown, first_time, messages, pill, soft, thumbnail,
+    countdown, first_time, messages, thumbnail,
 };
 use crate::{
     app::{APP_NAME, State, Ui, pick},
     cells::cells,
     labels::{walk_details, walk_name},
     worker::WALKS_WITH_COVERS,
-};
-
-/// The same drawing as the icon on the phone's home screen.
-pub static LOGO: Icon = Icon {
-    name: "logo",
-    view: 100.0,
-    body: include_str!("../../../favicon.svg"),
 };
 
 pub fn screen(s: &State, ui: &Ui) -> El {
@@ -61,7 +55,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                     .items_center()
                     .justify_between()
                     .child(text("Walks").font(HEADING).color(t.text))
-                    .children(opener(s)),
+                    .children(opener(s, t)),
             ),
         )
         .child(
