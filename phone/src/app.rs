@@ -16,8 +16,8 @@ use osm_companion_api::{
 };
 use pinhole_design::Theme;
 use rune::{
-    App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Spring,
-    TextEdit, Tx, credentials::Credentials,
+    App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Share,
+    Spring, TextEdit, Tx, credentials::Credentials,
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
@@ -27,6 +27,7 @@ use crate::{
     edits::Log,
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
+    question::{self, Now},
     review::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
@@ -156,6 +157,8 @@ pub struct State {
     pub thumbnails: HashMap<String, Image>,
     /// The last few photos on the photo screen, by hash.
     pub large: Vec<(String, Image)>,
+    /// The files of large photos, by hash. Android may delete them at any time.
+    files: HashMap<String, PathBuf>,
     pub look: Look,
     /// Photos on their way, by walk.
     pub batches: HashMap<String, Batch>,
@@ -232,6 +235,7 @@ impl State {
             images: None,
             thumbnails: HashMap::new(),
             large: Vec::new(),
+            files: HashMap::new(),
             look: Look::default(),
             batches: HashMap::new(),
             progress: 0.0,
@@ -864,6 +868,53 @@ impl State {
         self.act(ticket_id, Act::Reopen);
     }
 
+    /// Hands everything about a photo over to ChatGPT, where the mapper asks how to map it.
+    /// CompanionActivity.kt opens that app, or lets the mapper choose another one.
+    pub fn ask_chatgpt(&mut self, ticket_id: &str, tx: &mut Tx) {
+        self.menu = None;
+        let Some(ticket) = self.any_ticket(ticket_id) else {
+            return;
+        };
+        let share = self.question(ticket);
+        if share.files.is_empty() {
+            self.notice = Some("The photo is not loaded yet, so ChatGPT only got the text".into());
+        }
+        // An app may take only the photo. Then the text can be pasted.
+        tx.copy(share.text.clone().unwrap_or_default());
+        tx.share(share, "photo-menu", |s: &mut Self, result, _| {
+            if let Err(error) = result {
+                s.notice = Some(format!("ChatGPT could not be opened: {error}"));
+            }
+        });
+    }
+
+    fn question(&self, ticket: &Ticket) -> Share {
+        let photo = ticket.photos.first();
+        let file = photo.and_then(|photo| self.files.get(&photo.sha256));
+        let file = file.filter(|file| file.is_file());
+        let step = self.current_step(ticket);
+        let is_choosing = step
+            .as_ref()
+            .is_some_and(|step| step.ask == review::Ask::Place);
+        let marked = self.draft(&ticket.id).object.filter(|_| is_choosing);
+        let mut places = self.map_places(&ticket.id).iter();
+        let now = Now {
+            marked: places.find(|place| Some(place.object) == marked),
+            writing: self
+                .editing
+                .iter()
+                .zip(&self.edits)
+                .map(|(key, edit)| (key.as_str(), edit.text.trim()))
+                .collect(),
+            step: step.map(|step| step.title),
+        };
+        let share = Share::new().text(question::about(ticket, &now, file.is_some()));
+        match file {
+            Some(file) => share.file(file),
+            None => share,
+        }
+    }
+
     /// What the mapper is doing with this ticket.
     pub fn draft(&self, ticket_id: &str) -> Draft {
         if self.draft.ticket_id == ticket_id {
@@ -1374,7 +1425,8 @@ impl State {
                     self.thumbnails.insert(sha256, images.load(bytes));
                 }
             }
-            News::Large(sha256, bytes) => {
+            News::Large(sha256, path, bytes) => {
+                self.files.insert(sha256.clone(), path);
                 if let Some(images) = &self.images {
                     self.large.push((sha256, images.load(bytes)));
                     // Each takes about 12 MB of memory.
@@ -2906,6 +2958,43 @@ mod tests {
         tell(&mut rt, News::NotSaved("t0".into()));
         tell(&mut rt, server(checkable()));
         assert_eq!(rt.state.tickets("a").len(), 3);
+    }
+
+    #[test]
+    fn chatgpt_gets_the_photo_and_what_is_being_written() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tap(&mut rt, "edit");
+        settle(&mut rt);
+        rt.state.edits[0] = TextEdit::new("Shop Null");
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("large.jpg");
+        std::fs::write(&file, "a photo").unwrap();
+        let ticket = rt.state.ticket("a", "t0").unwrap().clone();
+        let sha256 = ticket.photos[0].sha256.clone();
+        tell(&mut rt, News::Large(sha256, file.clone(), Vec::new()));
+        let share = rt.state.question(&ticket);
+        assert_eq!(share.files, [file]);
+
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        tap(&mut rt, "ask-chatgpt");
+        assert_eq!(rt.state.menu, None);
+        assert_eq!(rt.state.notice, None);
+        let copied = rt.take_copy_request().unwrap();
+        assert_eq!(copied.content().text(), share.text.unwrap());
+        assert!(
+            copied
+                .content()
+                .text()
+                .contains("I'm writing: name=Shop Null")
+        );
+        assert!(!rt.state.editing.is_empty(), "nothing is lost");
+
+        // Android has deleted the file.
+        drop(folder);
+        assert!(rt.state.question(&ticket).files.is_empty());
     }
 
     #[test]

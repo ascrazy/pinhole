@@ -105,8 +105,8 @@ pub enum News {
     },
     /// By the photo's hash.
     Thumbnail(String, Vec<u8>),
-    /// By the photo's hash, too.
-    Large(String, Vec<u8>),
+    /// By the photo's hash, too, with the file that has it.
+    Large(String, PathBuf, Vec<u8>),
     /// A ticket after a decision of the mapper was carried out.
     Saved(Box<Ticket>),
     /// A ticket is gone, as the mapper wanted.
@@ -559,10 +559,13 @@ impl Worker {
                 }
                 self.shown = walk;
             }
-            Command::Enlarge { sha256, photo_id } => match fs::read(self.large_path(&sha256)) {
-                Ok(bytes) => (self.tell)(News::Large(sha256, bytes)),
-                Err(_) => self.enlarge.push_back((sha256, photo_id)),
-            },
+            Command::Enlarge { sha256, photo_id } => {
+                let path = self.large_path(&sha256);
+                match fs::read(&path) {
+                    Ok(bytes) => (self.tell)(News::Large(sha256, path, bytes)),
+                    Err(_) => self.enlarge.push_back((sha256, photo_id)),
+                }
+            }
             Command::Act {
                 ticket_id,
                 revision,
@@ -802,8 +805,9 @@ impl Worker {
         };
         self.enlarge.pop_front();
         if !bytes.is_empty() {
-            cache::write(&self.large_path(&sha256), &bytes);
-            (self.tell)(News::Large(sha256, bytes));
+            let path = self.large_path(&sha256);
+            cache::write(&path, &bytes);
+            (self.tell)(News::Large(sha256, path, bytes));
         }
         Ok(())
     }
