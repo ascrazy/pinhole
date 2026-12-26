@@ -15,7 +15,8 @@ cargo build --release --locked
 mkdir -p "$to"
 install -m 755 target/release/osm-companion "$to/pinhole"
 install -m 644 deploy/fly/pinhole.toml deploy/fly/fly.toml "$to/"
-# The schema is the number of the last migration.
+# The schema is how many migrations there are. The last one says too little, because one with an earlier
+# time can arrive after it.
 jq -n --arg version "$PINHOLE_VERSION" --arg commit "$(git rev-parse HEAD)" --arg base "$base" \
-    --arg schema "$(ls migrations | sort | tail -1 | cut -d_ -f1)" \
+    --arg schema "$(ls migrations | wc -l)" \
     '{version: $version, commit: $commit, schema: $schema, base: $base}' >"$to/release.json"

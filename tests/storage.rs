@@ -226,6 +226,91 @@ async fn an_older_database_is_backed_up_and_updated() {
     );
 }
 
+/// Branches are merged in any order, so a migration can arrive after a later one has run.
+#[tokio::test]
+async fn a_migration_that_arrives_late_is_backed_up_and_run() {
+    const LATE: i64 = 7;
+    let dir = tempfile::tempdir().unwrap();
+    let options = SqliteConnectOptions::new()
+        .filename(database_path(dir.path()))
+        .create_if_missing(true);
+    let mut old = options.connect().await.unwrap();
+    let others: Vec<_> = MIGRATIONS
+        .iter()
+        .filter(|migration| migration.version != LATE)
+        .cloned()
+        .collect();
+    Migrator::with_migrations(others)
+        .run(&mut old)
+        .await
+        .unwrap();
+    old.close().await.unwrap();
+
+    let updated = Store::open(dir.path()).await.unwrap();
+    let (_fresh_dir, fresh) = common::store().await;
+    assert_eq!(schema(&updated).await, schema(&fresh).await);
+    updated.close().await;
+    let backups = || fs::read_dir(dir.path().join("backups")).unwrap();
+    assert_eq!(backups().count(), 1);
+    // The copy is from before the update.
+    let copy = backups().next().unwrap().unwrap().path();
+    let mut copy = SqliteConnectOptions::new()
+        .filename(copy)
+        .connect()
+        .await
+        .unwrap();
+    let ran: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = ?1)")
+            .bind(LATE)
+            .fetch_one(&mut copy)
+            .await
+            .unwrap();
+    assert!(!ran);
+
+    // Nothing is left to do, so there is no other backup.
+    Store::open(dir.path()).await.unwrap();
+    assert_eq!(backups().count(), 1);
+}
+
+/// All migrations that ran, and what they made.
+async fn schema(store: &Store) -> (Vec<i64>, Vec<(String, Option<String>)>) {
+    let mut tx = store.read().await.unwrap();
+    let versions = sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let made = sqlx::query_as("SELECT name, sql FROM sqlite_schema ORDER BY type, name")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    (versions, made)
+}
+
+#[tokio::test]
+async fn an_unknown_migration_is_found_even_if_it_is_not_the_last() {
+    let (dir, store) = common::store().await;
+    let path = database_path(&dir.path().join("data"));
+    store.close().await;
+    assert_eq!(backup::check(&path).await.unwrap(), Vec::<String>::new());
+    let mut database = SqliteConnectOptions::new()
+        .filename(&path)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (0, 'from another branch', TRUE, x'00', 0)",
+    )
+    .execute(&mut database)
+    .await
+    .unwrap();
+    database.close().await.unwrap();
+    assert_eq!(
+        backup::check(&path).await.unwrap(),
+        ["this program does not know migration 0"]
+    );
+}
+
 /// Run with: cargo test --release --test storage -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "writes about 1 GB"]

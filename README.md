@@ -39,7 +39,18 @@ cd phone && cargo run                   # the app in a desktop window; it cannot
 cd phone && cargo test                  # includes the app against a real backend
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and the [migrations](#changing-the-database). It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+
+### Changing the database
+
+```sh
+scripts/new-migration.sh add_opening_date   # creates migrations/<time in UTC>_add_opening_date.sql
+scripts/check-migrations.sh                 # compares with origin/main; needs sqlite3
+```
+
+The service runs every migration that a database does not have yet, sorted by time, and makes a backup first. The first ones have numbers instead of times, and keep them, because production has recorded them.
+
+Branches are merged in any order, so a migration can reach production after a later one. The check accepts that if both orders give the same schema. Otherwise, rename the new migration to the current time.
 
 ### The design gallery
 

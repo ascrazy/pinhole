@@ -162,7 +162,8 @@ pub async fn connect(dir: &Path) -> sqlx::Result<SqliteConnection> {
     options(&database_path(dir)).connect().await
 }
 
-/// The current schema version, if the database has data and there is a newer schema.
+/// The current schema version, if the database has data and a migration has not run on it. That is not
+/// always a later one: branches are merged in any order.
 async fn version_to_update(pool: &SqlitePool) -> sqlx::Result<Option<i64>> {
     let tracked: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = '_sqlx_migrations')",
@@ -172,11 +173,14 @@ async fn version_to_update(pool: &SqlitePool) -> sqlx::Result<Option<i64>> {
     if !tracked {
         return Ok(None);
     }
-    let current: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-        .fetch_one(pool)
-        .await?;
-    let latest = MIGRATIONS.iter().map(|migration| migration.version).max();
-    Ok(current.filter(|&current| latest.is_some_and(|latest| latest > current)))
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(pool)
+            .await?;
+    let complete = MIGRATIONS
+        .iter()
+        .all(|migration| applied.contains(&migration.version));
+    Ok(applied.last().copied().filter(|_| !complete))
 }
 
 /// Stores a domain enum as its text form.
