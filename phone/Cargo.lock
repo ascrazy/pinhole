@@ -1437,6 +1437,7 @@ dependencies = [
  "kamadak-exif",
  "osm-companion",
  "osm-companion-api",
+ "pinhole-design",
  "rune",
  "rune-kit",
  "serde",
@@ -1543,6 +1544,21 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pinhole-design"
+version = "0.1.0"
+dependencies = [
+ "rune",
+]
+
+[[package]]
+name = "pinhole-gallery"
+version = "0.1.0"
+dependencies = [
+ "pinhole-design",
+ "rune",
+]
 
 [[package]]
 name = "pkg-config"

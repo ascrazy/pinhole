@@ -1,9 +1,10 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
 use osm_companion_api::Ticket;
-use rune::{El, Tx, col, row, text, tok::Theme};
+use pinhole_design::{BODY, NAME, SMALL, Theme, field, soft};
+use rune::{El, Tx, col, row, text};
 
-use super::{BODY, NAME, SMALL, check::heading, field, soft};
+use super::check::heading;
 use crate::{
     app::State,
     review::{Step, find_kinds},
@@ -69,7 +70,7 @@ fn search(s: &State, t: &Theme, hint: &str) -> El {
         "filter",
         hint,
         &s.filter,
-        |s| &mut s.filter,
+        |s: &mut State| &mut s.filter,
         |_, tx| tx.blur(),
     )
 }

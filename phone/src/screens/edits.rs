@@ -5,17 +5,15 @@ use std::borrow::Cow;
 use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
-use rune::{
-    Align, Color, El, GrowthSpec, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, text,
-    tok::Theme,
+use pinhole_design::{
+    BODY, HEADING, NAME, SMALL, TITLE, Theme, button,
+    icons::{LOGO, MINUS, NEXT, PENCIL, PLUS},
+    plain_button, soft,
 };
+use rune::{Align, Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{
-    BODY, HEADING, NAME, SMALL, back, blue, button, check, messages, red, soft,
-    walk::{NEXT, green},
-    walks::LOGO,
-};
+use super::{back, check, messages};
 use crate::{
     app::{APP_NAME, State, Ui},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
@@ -23,7 +21,6 @@ use crate::{
     review::{key_title, plain},
 };
 
-const TITLE: TextStyle = TextStyle::new(21.0, 600.0);
 /// Side of the picture beside an edit.
 const SIGN: f32 = 36.0;
 /// Side of the mark that says what happened to an object.
@@ -271,15 +268,8 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
 
 fn link(t: &Theme, edit: &Edit) -> El {
     let url = edit.url.clone();
-    el().key("open-edit")
-        .label("See it on OpenStreetMap")
+    plain_button(t, "open-edit", "See it on OpenStreetMap")
         .w_full()
-        .h(52.0)
-        .center()
-        .radius(14.0)
-        .fill(t.card)
-        .press_scale(0.98)
-        .child(text("See it on OpenStreetMap").font(BODY).color(t.text))
         .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&url, tx))
 }
 
@@ -349,15 +339,15 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
             el().absolute((left + right - w) / 2.0, (top + bottom - h) / 2.0)
                 .size(w, h)
                 .radius(6.0)
-                .fill(blue().alpha(0.1))
-                .border(2.0, blue().alpha(0.7)),
+                .fill(ui.theme.action.alpha(0.1))
+                .border(2.0, ui.theme.action.alpha(0.7)),
         );
     }
     let objects = detail.map_or(&[][..], |detail| &detail.objects);
     // The first ones are the most important ones, so they lie on top.
     let marks = objects.iter().rev().filter_map(|object| {
         let (x, y) = view.position(size, object.location?);
-        let mark = mark(object.deed)
+        let mark = mark(&ui.theme, object.deed)
             .absolute(x - MARK / 2.0, y - MARK / 2.0)
             .border(2.0, Color::WHITE)
             .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
@@ -367,17 +357,17 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
 }
 
 /// What happened to an object, on the map and beside its name.
-fn mark(deed: Deed) -> El {
+fn mark(t: &Theme, deed: Deed) -> El {
     let (color, sign) = match deed {
-        Deed::Added => (green(), &PLUS),
-        Deed::Changed => (blue(), &PENCIL),
-        Deed::Deleted => (red(), &MINUS),
+        Deed::Added => (t.done, &PLUS),
+        Deed::Changed => (t.action, &PENCIL),
+        Deed::Deleted => (t.danger, &MINUS),
     };
     el().size(MARK, MARK)
         .radius(MARK / 2.0)
         .center()
         .fill(color)
-        .child(icon(sign, MARK * 0.55).color(Color::WHITE))
+        .child(icon(sign, MARK * 0.55).color(t.on_color))
 }
 
 fn changes(t: &Theme, detail: &EditDetail) -> Vec<El> {
@@ -454,7 +444,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         .w_full()
         .gap(10.0)
         .items_center()
-        .child(mark(object.deed))
+        .child(mark(t, object.deed))
         .child(
             col()
                 .grow(1.0)
@@ -578,22 +568,6 @@ fn words(key: &str, value: &str) -> String {
         plain(value).to_owned()
     }
 }
-
-static PENCIL: Icon = Icon {
-    name: "pencil",
-    view: 16.0,
-    body: r#"<path d="M3 13L3.7 10.2L10.8 3.1A1.5 1.5 0 0 1 12.9 5.2L5.8 12.3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>"#,
-};
-static PLUS: Icon = Icon {
-    name: "plus",
-    view: 16.0,
-    body: r#"<path d="M8 3V13M3 8H13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>"#,
-};
-static MINUS: Icon = Icon {
-    name: "minus",
-    view: 16.0,
-    body: r#"<path d="M3 8H13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>"#,
-};
 
 #[cfg(test)]
 mod tests {

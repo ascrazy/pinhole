@@ -1,22 +1,21 @@
 //! Signing in with OpenStreetMap, and the page about the mapper.
 
 use osm_companion_api::Walk;
-use rune::{
-    Align, BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text, tok::Theme,
+use pinhole_design::{
+    BODY, HEADING, NAME, SMALL, TITLE, Theme, button, filled,
+    icons::{LOGO, NEXT},
+    portrait, quiet_button, soft,
 };
+use rune::{Align, BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{
-    BODY, HEADING, NAME, SMALL, back, button, filled, messages, orange, quiet_button, red, rising,
-    soft, walk::NEXT, walks::LOGO,
-};
+use super::{back, messages, rising};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
     session::Trouble,
 };
 
-const TITLE: rune::TextStyle = rune::TextStyle::new(21.0, 600.0);
 const NEW_ACCOUNT: &str = "https://www.openstreetmap.org/user/new";
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 
@@ -29,19 +28,8 @@ fn centered(t: &Theme, words: impl Into<String>, font: rune::TextStyle) -> El {
         .wrap()
 }
 
-/// The first letter of the name, as a picture of the mapper.
-fn portrait(name: &str, size: f32) -> El {
-    let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let font = rune::TextStyle::new(size * 0.42, 600.0);
-    el().size(size, size)
-        .center()
-        .radius(size / 2.0)
-        .fill(Color::srgb_u8(0x1f, 0x5b, 0x41))
-        .child(text(letter).font(font).color(Color::WHITE))
-}
-
 /// Opens the account from the home screen.
-pub fn opener(s: &State) -> Option<El> {
+pub fn opener(s: &State, t: &Theme) -> Option<El> {
     let Me::In(name) = &s.me else { return None };
     Some(
         el().key("account")
@@ -49,7 +37,7 @@ pub fn opener(s: &State) -> Option<El> {
             .size(44.0, 44.0)
             .center()
             .press_scale(0.94)
-            .child(portrait(name, 40.0))
+            .child(portrait(t, name, 40.0))
             .on_press(|s: &mut State, tx: &mut Tx| s.open_account(tx)),
     )
 }
@@ -63,7 +51,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         (
             middle
                 .key("not-invited")
-                .child(portrait(name, 84.0))
+                .child(portrait(t, name, 84.0))
                 .child(text(format!("Hi, {name}")).font(TITLE).color(t.text))
                 .child(centered(
                     t,
@@ -95,7 +83,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         let words = words.map(|words| {
             centered(t, words, SMALL)
                 .key("sign-in-problem")
-                .color(red())
+                .color(t.danger)
         });
         let hint = "An AI service reads your photos. Other mappers can't see them. What you send to \
                     the map is public, under your OpenStreetMap name.";
@@ -175,7 +163,7 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
     let strip = el()
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(5.0)
-        .fill(orange());
+        .fill(t.waiting);
     Some(
         col()
             .key("refused")
@@ -207,7 +195,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .pb(14.0)
         .gap(8.0)
         .items_center()
-        .child(portrait(name, 84.0))
+        .child(portrait(t, name, 84.0))
         .child(
             text(name.clone())
                 .font(TITLE)
@@ -225,11 +213,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .h(40.0)
             .px(14.0)
             .center()
-            .child(
-                text("Profile on OpenStreetMap")
-                    .font(BODY)
-                    .color(super::blue()),
-            )
+            .child(text("Profile on OpenStreetMap").font(BODY).color(t.action))
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
     let edits = card().child(
@@ -289,7 +273,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .child(el().w_full().h(1.0).fill(t.control_track))
         .child(
-            action("delete-account", "Delete my account and photos", red())
+            action("delete-account", "Delete my account and photos", t.danger)
                 .on_press(|s: &mut State| s.ask = Some(Ask::Delete)),
         );
     let page = col()
@@ -351,7 +335,7 @@ fn about_the_map(t: &Theme) -> El {
                 .w_full()
                 .child(
                     small("Map data © OpenStreetMap contributors, under the Open Database License")
-                        .color(super::blue()),
+                        .color(t.action),
                 )
                 .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx)),
         )
@@ -383,7 +367,7 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
              This cannot be undone. Your edits stay on OpenStreetMap."
                 .to_owned(),
-            filled("confirm", "Delete my account and photos", red(), Color::WHITE),
+            filled("confirm", "Delete my account and photos", t.danger, t.on_color),
             "Keep my account",
         ),
     };

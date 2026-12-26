@@ -1,12 +1,16 @@
 //! The place picker and its full-screen map.
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
+use pinhole_design::{
+    BODY, CHOSEN_PIN, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Theme, button, floating,
+    icons::{BACK, EXPAND, NEW_PIN},
+    place_pin, plain_button,
+};
 use rune::{
     Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
-    Transition, Tx, Vec2, col, el, icon, row, text, tok::Theme,
+    Transition, Tx, Vec2, col, el, icon, row, text,
 };
 
-use super::{BODY, NAME, SMALL, blue, button, floating};
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -14,14 +18,9 @@ use crate::{
     review::{place_details, place_hint, place_name, plain},
 };
 
-/// Size of a pin, and of the one that is marked.
-const PIN: f32 = 30.0;
-const MARKED: f32 = 42.0;
 /// From here on, there is room for pins with icons. Farther out, places are dots.
 const ICONS: f64 = 17.2;
 const NAMES: f64 = 17.8;
-const DOT: f32 = 14.0;
-const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
 /// Size of a button with only an icon.
@@ -65,7 +64,7 @@ pub fn room(place: &Place) -> [f32; 4] {
         0.0
     };
     let card = 28.0 + 12.0 + USE + replace + lines * LINE + rules as f32 * 12.0;
-    [48.0, TOP + card + MARKED / 2.0 + 12.0, 48.0, 90.0]
+    [48.0, TOP + card + CHOSEN_PIN / 2.0 + 12.0, 48.0, 90.0]
 }
 
 /// Only a point can be deleted, and not a building that also is a shop.
@@ -134,18 +133,6 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         }))
 }
 
-/// Less prominent than the main button, and just as high.
-fn plain_button(t: &Theme, key: &str, words: &str) -> El {
-    el().key(key.to_owned())
-        .label(words.to_owned())
-        .h(52.0)
-        .center()
-        .radius(14.0)
-        .fill(t.card)
-        .press_scale(0.98)
-        .child(text(words.to_owned()).font(BODY).color(t.text))
-}
-
 /// The way back, and what to do here.
 fn top(ui: &Ui, hint: String) -> El {
     let t = &ui.theme;
@@ -191,7 +178,7 @@ pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
 pub fn preview_room((w, h): (f32, f32)) -> [f32; 4] {
     const ABOVE: f32 = 128.0;
     /// The marked pin stays clear of the buttons in the corner.
-    const BELOW: f32 = EDGE + TOOL + MARKED / 2.0 + 4.0;
+    const BELOW: f32 = EDGE + TOOL + CHOSEN_PIN / 2.0 + 4.0;
     let side = (CARD / 2.0 + EDGE).min(w / 2.0);
     let below = if h < ABOVE + BELOW { 40.0 } else { BELOW };
     [side, ABOVE.min((h - below).max(0.0)), side, below]
@@ -258,12 +245,12 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     let mut map = map.children(squares(s, &s.map, size));
     let ticket = s.any_ticket(ticket_id);
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
-        map = map.child(photo_point(at));
+        map = map.child(photo_point(&ui.theme, at));
     }
     let has_mark = what == Point::Photo || s.draft(ticket_id).placing.is_some();
     map = map.children(places(s, ticket, ticket_id, what, has_mark));
     if has_mark {
-        map = map.child(mark(size));
+        map = map.child(mark(&ui.theme, size));
         if inline && size.1 > 190.0 {
             map = map.child(
                 row()
@@ -397,7 +384,7 @@ fn places(
         if name.is_empty() {
             continue;
         }
-        let half = if *is_chosen { MARKED / 2.0 } else { half };
+        let half = if *is_chosen { CHOSEN_PIN / 2.0 } else { half };
         let overlaps = |area: &[f32; 4]| {
             let hits = |other: &[f32; 4]| {
                 area[0] < other[2] && other[0] < area[2] && area[1] < other[3] && other[1] < area[3]
@@ -460,32 +447,20 @@ fn label(place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
 }
 
 fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El {
-    let (color, sign) = look(place);
     let side = match (is_chosen, has_icon) {
-        (true, _) => MARKED,
+        (true, _) => CHOSEN_PIN,
         (_, true) => PIN,
         (_, false) => DOT,
     };
-    let color = if is_chosen { Color::BLACK } else { color };
-    let pin = el()
+    place_pin(kind_of(place), side, is_chosen)
         .key(format!("dot-{}", place.object))
         .label(place_name(place))
         .absolute(x - side / 2.0, y - side / 2.0)
-        .size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .fill(color)
-        .border(if side < PIN { 2.0 } else { 2.5 }, Color::WHITE)
-        .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
-    if side < PIN {
-        return pin;
-    }
-    pin.child(icon(sign, side * 0.54).color(Color::WHITE))
 }
 
 /// Where the photo says it was taken.
-fn photo_point((x, y): (f32, f32)) -> El {
-    let blue = blue();
+fn photo_point(t: &Theme, (x, y): (f32, f32)) -> El {
+    let blue = t.photo_point;
     el().key("photo-point")
         .label("Where the photo was taken")
         .absolute(x - 24.0, y - 24.0)
@@ -502,8 +477,8 @@ fn photo_point((x, y): (f32, f32)) -> El {
 }
 
 /// The mark in the middle. Its lower end is the position.
-fn mark(size: (f32, f32)) -> El {
-    let red = Color::srgb_u8(0xd9, 0x30, 0x25);
+fn mark(t: &Theme, size: (f32, f32)) -> El {
+    let red = t.moving_pin;
     let (x, y) = (size.0 / 2.0, size.1 / 2.0);
     col()
         .key("pin")
@@ -546,7 +521,7 @@ fn card(
 ) -> Vec<El> {
     let t = &ui.theme;
     let size = s.map_size;
-    let Some((x, y)) = visible(s, place.location, MARKED) else {
+    let Some((x, y)) = visible(s, place.location, CHOSEN_PIN) else {
         return Vec::new();
     };
     if inline {
@@ -693,7 +668,7 @@ fn card(
 
 fn popup(t: &Theme, size: (f32, f32), (x, y): (f32, f32), place: &Place, content: El) -> Vec<El> {
     let left = (x - CARD / 2.0).clamp(EDGE, (size.0 - CARD - EDGE).max(EDGE));
-    let above = MARKED / 2.0 + 12.0;
+    let above = CHOSEN_PIN / 2.0 + 12.0;
     let tip = ((x - left) / CARD).clamp(0.0, 1.0);
     let arrow = el()
         .absolute(x - left - 8.0, 0.0)
@@ -728,75 +703,25 @@ fn hint(t: &Theme, same: bool) -> El {
     text(words).font(SMALL).color(color).pt(2.0)
 }
 
-/// The colour and the icon of a place, by what it is.
-fn look(place: &Place) -> (Color, &'static Icon) {
+/// Which pin a place gets.
+fn kind_of(place: &Place) -> PlaceKind {
     let tag = |key: &str| place.tags.get(key).map_or("", String::as_str);
     let is_health = matches!(
         tag("amenity"),
         "clinic" | "dentist" | "doctors" | "hospital" | "pharmacy" | "veterinary"
     );
     if is_health || place.tags.contains_key("healthcare") {
-        return (Color::srgb_u8(0xc2, 0x2f, 0x3d), &HEALTH);
+        return PlaceKind::Health;
     }
     match (tag("amenity"), tag("shop")) {
         ("restaurant" | "cafe" | "fast_food" | "bar" | "pub" | "ice_cream" | "food_court", _)
-        | (_, "bakery" | "pastry" | "confectionery" | "coffee" | "tea") => {
-            (Color::srgb_u8(0xc9, 0x62, 0x0c), &FOOD)
-        }
-        (_, "hairdresser" | "beauty" | "massage" | "cosmetics" | "tattoo") => {
-            (Color::srgb_u8(0x9c, 0x36, 0xb5), &BEAUTY)
-        }
-        (_, shop) if !shop.is_empty() => (Color::srgb_u8(0x36, 0x4f, 0xc7), &SHOP),
-        ("bank" | "post_office", _) => (Color::srgb_u8(0x49, 0x50, 0x57), &OFFICE),
+        | (_, "bakery" | "pastry" | "confectionery" | "coffee" | "tea") => PlaceKind::Food,
+        (_, "hairdresser" | "beauty" | "massage" | "cosmetics" | "tattoo") => PlaceKind::Beauty,
+        (_, shop) if !shop.is_empty() => PlaceKind::Shop,
+        ("bank" | "post_office", _) => PlaceKind::Office,
         _ if place.tags.contains_key("office") || place.tags.contains_key("craft") => {
-            (Color::srgb_u8(0x49, 0x50, 0x57), &OFFICE)
+            PlaceKind::Office
         }
-        _ => (Color::srgb_u8(0x2b, 0x7a, 0x4b), &OTHER),
+        _ => PlaceKind::Other,
     }
 }
-
-static BACK: Icon = Icon {
-    name: "back",
-    view: 16.0,
-    body: r#"<path d="M10 3L5 8L10 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-static NEW_PIN: Icon = Icon {
-    name: "new-pin",
-    view: 16.0,
-    body: r#"<path d="M8 14.4C8 14.4 3 10.2 3 6.6A5 5 0 0 1 13 6.6C13 10.2 8 14.4 8 14.4ZM8 4.5V8.7M5.9 6.6H10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-static EXPAND: Icon = Icon {
-    name: "expand",
-    view: 16.0,
-    body: r#"<path d="M9.5 2.8H13.2V6.5M13.2 2.8L9.2 6.8M6.5 13.2H2.8V9.5M2.8 13.2L6.8 9.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-static SHOP: Icon = Icon {
-    name: "shop",
-    view: 16.0,
-    body: r#"<path d="M3.2 5.6H12.8L13.4 13.6H2.6Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M5.5 5.4V4.6A2.5 2.5 0 0 1 10.5 4.6V5.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
-};
-static FOOD: Icon = Icon {
-    name: "food",
-    view: 16.0,
-    body: r#"<path d="M5 7V13.8M3 2.2V5.2A2 2 0 0 0 7 5.2V2.2M5 2.2V6M11 13.8V2.4C9.3 3.4 8.8 6 9.1 9H11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-static HEALTH: Icon = Icon {
-    name: "health",
-    view: 16.0,
-    body: r#"<path d="M8 3V13M3 8H13" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>"#,
-};
-static BEAUTY: Icon = Icon {
-    name: "beauty",
-    view: 16.0,
-    body: r#"<circle cx="4" cy="4.2" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="11.8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.3L13.4 11.6M5.5 10.7L13.4 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
-};
-static OFFICE: Icon = Icon {
-    name: "office",
-    view: 16.0,
-    body: r#"<path d="M2.6 5.4H13.4V12.8H2.6Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.8 5V3.4H10.2V5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#,
-};
-static OTHER: Icon = Icon {
-    name: "other",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="3" fill="currentColor"/>"#,
-};

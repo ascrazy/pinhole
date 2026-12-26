@@ -9,6 +9,8 @@ Its first name was OSM Companion. The code, the folders, the service and the app
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
+| `phone/design/` | How the app looks: colours, text styles, icons and components |
+| `phone/gallery/` | Web page that shows all of `phone/design/` |
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
@@ -38,6 +40,18 @@ cd phone && cargo test                  # includes the app against a real backen
 ```
 
 GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and that no migration on `main` was changed. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+
+### The design gallery
+
+Colours, text styles, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. As a web page:
+
+```sh
+cd phone && mise exec -- rustup target add wasm32-unknown-unknown   # once
+mise exec -- gallery/build.sh                                       # or --dev --watch while editing
+python3 -m http.server 8000 -d target/gallery                       # http://localhost:8000
+```
+
+Building it needs Python 3.11 or newer.
 
 ### Without signing in
 

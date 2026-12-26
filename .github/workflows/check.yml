@@ -35,7 +35,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Migrations
-        run: scripts/check-migrations.sh ${{ github.event.before || 'origin/main' }}
+        run: scripts/check-migrations.sh ${{ github.event_name == 'push' && github.event.before || 'origin/main' }}
       - name: Rust
         run: scripts/install-rust.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -81,16 +81,16 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             phone/target
-          key: phone-${{ hashFiles('mise.toml', 'phone/Cargo.toml', 'phone/Cargo.lock') }}
+          key: phone-${{ hashFiles('mise.toml', 'phone/**/Cargo.toml', 'phone/Cargo.lock') }}
           restore-keys: phone-
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy "$FAST" --all-targets --locked -- --deny warnings
+        run: cargo clippy "$FAST" --workspace --all-targets --locked -- --deny warnings
       - name: Tests
-        run: cargo test "$FAST" --locked
+        run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package osm-companion-phone --package osm-companion --package osm-companion-api
+        run: cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api
 
   # What follows builds a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
