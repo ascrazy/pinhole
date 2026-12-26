@@ -11,6 +11,7 @@ pub mod activity;
 pub mod api;
 pub mod app;
 pub mod config;
+pub mod edits;
 pub mod finder;
 pub mod gateway;
 pub mod images;

@@ -68,7 +68,7 @@ pub struct Viewer {
     token: String,
 }
 
-fn not_signed_in() -> Problem {
+pub fn not_signed_in() -> Problem {
     Problem::new(
         StatusCode::UNAUTHORIZED,
         "sign_in_needed",

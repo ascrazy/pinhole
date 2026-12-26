@@ -1,7 +1,7 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, TextStyle, Transition, Tx, Vec2, col, el,
     row, text, tok::Theme,
@@ -244,7 +244,13 @@ fn value(t: &Theme, change: &Change, titled: bool) -> El {
     }
     if let Some(new) = &change.new_hours {
         let edited = change.value != change.suggested;
-        lines = lines.child(hours(t, change, new, if edited { "New" } else { "Sign" }));
+        let old = change.old_hours.as_deref();
+        lines = lines.child(hours(
+            t,
+            old,
+            new,
+            ["Map", if edited { "New" } else { "Sign" }],
+        ));
         // What the app cannot put into the table.
         let unreadable = change.old.as_ref().filter(|_| change.old_hours.is_none());
         return lines.children(unreadable.map(|old| map_says(t, old)));
@@ -296,10 +302,11 @@ fn times_row(t: &Theme, days: &str, old: Option<&str>, new: &str, bold: bool) ->
     all.child(row().w(TIMES_WIDTH).justify_end().child(words))
 }
 
-/// Days below each other, with what the map says and what is new. Equal times are not repeated.
-fn hours(t: &Theme, change: &Change, new: &[osm_companion_api::HoursRule], word: &str) -> El {
-    let rows = compare_hours(change.old_hours.as_deref(), new);
-    let has_old = change.old_hours.is_some();
+/// Days below each other, with what the map says and what is new, each with its title. Equal times
+/// are not repeated.
+pub fn hours(t: &Theme, old: Option<&[HoursRule]>, new: &[HoursRule], titles: [&str; 2]) -> El {
+    let rows = compare_hours(old, new);
+    let has_old = old.is_some();
     let mut table = col().w_full().gap(8.0);
     if has_old {
         let title = |words: &str| {
@@ -313,8 +320,7 @@ fn hours(t: &Theme, change: &Change, new: &[osm_companion_api::HoursRule], word:
                 .w_full()
                 .gap(8.0)
                 .justify_end()
-                .child(title("Map"))
-                .child(title(word)),
+                .children(titles.map(title)),
         );
     }
     table.children(rows.iter().map(|row| {

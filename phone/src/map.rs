@@ -2,14 +2,15 @@
 
 use std::f64::consts::PI;
 
-use osm_companion_api::Location;
+use osm_companion_api::{Bounds, Location};
 
 /// Side of a square in points, at its own zoom.
 const TILE: f64 = 256.0;
 /// The zooms for which there are squares.
-const LEVELS: (u8, u8) = (12, 19);
+const LEVELS: (u8, u8) = (0, 19);
 /// Closer than the closest squares, which are drawn larger then. Doors stand further apart there.
 pub const CLOSEST: f64 = 20.2;
+/// How far out the mapper can go. Farther out, no door can be found.
 pub const FARTHEST: f64 = 13.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,6 +96,23 @@ impl View {
         Self {
             centre,
             zoom: zoom.clamp(CLOSE.0, CLOSE.1),
+        }
+    }
+
+    /// As close as possible with all of an area on the screen, but not closer than a few streets.
+    pub fn fitting(area: Bounds, size: (f32, f32)) -> Self {
+        const ROOM: f32 = 32.0;
+        const STREETS: f64 = 17.0;
+        let corner = |lat, lon| project(Location { lat, lon }, 0.0);
+        let (left, top) = corner(area.north, area.west);
+        let (right, bottom) = corner(area.south, area.east);
+        // A single point has no size, and fits at any zoom.
+        let fit =
+            |length: f64, screen: f32| (f64::from(screen - 2.0 * ROOM).max(1.0) / length).log2();
+        let zoom = fit(right - left, size.0).min(fit(bottom - top, size.1));
+        Self {
+            centre: unproject(((left + right) / 2.0, (top + bottom) / 2.0), 0.0),
+            zoom: zoom.clamp(0.0, STREETS),
         }
     }
 
@@ -307,6 +325,29 @@ mod tests {
         // Neither lost in a door handle nor in the city.
         assert!(around(&[1.0; 8]).zoom < 20.0 && around(&[]).zoom > 19.0);
         assert!(around(&[250.0; 8]).zoom > 18.0);
+    }
+
+    #[test]
+    fn an_area_fits_on_the_screen() {
+        let around = |degrees: f64| {
+            let area = Bounds {
+                south: HERE.lat - degrees,
+                west: HERE.lon - degrees,
+                north: HERE.lat + degrees,
+                east: HERE.lon + degrees,
+            };
+            (View::fitting(area, SIZE), area)
+        };
+        assert_eq!(around(0.0).0.zoom, 17.0);
+        for degrees in [0.001, 0.1, 20.0] {
+            let (view, area) = around(degrees);
+            let at = |lat, lon| view.position(SIZE, Location { lat, lon });
+            let (left, top) = at(area.north, area.west);
+            let (right, bottom) = at(area.south, area.east);
+            assert!(left > 30.0 && top > 30.0, "{degrees}: {left} {top}");
+            assert!(right < SIZE.0 - 30.0 && bottom < SIZE.1 - 30.0);
+            assert!((1..=12).contains(&view.tiles(SIZE).len()));
+        }
     }
 
     #[test]

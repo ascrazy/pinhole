@@ -27,8 +27,8 @@ use tokio::sync::{Mutex as Turn, Semaphore};
 
 use crate::remote::{self, RemoteError, Retry};
 
-/// Farther out, there is nothing to see for this app.
-const ZOOMS: std::ops::RangeInclusive<u8> = 12..=19;
+/// From the whole world, because an edit can be that large, to single doors.
+const ZOOMS: std::ops::RangeInclusive<u8> = 0..=19;
 /// What the policy asks for if the server says nothing about it.
 const WEEK: u64 = 7 * 24 * 60 * 60;
 /// The folder shares its disk with the database. This is enough for about 5,000 tiles.
@@ -465,7 +465,7 @@ mod tests {
             assert!((90..=100).contains(&tile.fresh_for()));
         }
         assert_eq!(service.asked(), 1);
-        for (z, x, y) in [(20, 1, 1), (2, 1, 1), (12, 4096, 1), (12, 1, 4096)] {
+        for (z, x, y) in [(20, 1, 1), (0, 1, 0), (12, 4096, 1), (12, 1, 4096)] {
             assert!(service.tiles.get(z, x, y).await.unwrap().is_none());
         }
         let world = service.world.lock().unwrap();

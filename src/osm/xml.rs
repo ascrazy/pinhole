@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fmt::Write};
 use osm_companion_api::{ObjectId, ObjectType, Tags};
 use roxmltree::{Document, Node};
 
-use super::Object;
+use super::{Member, Object};
 use crate::remote::RemoteError;
 
 /// What became of one uploaded object.
@@ -142,39 +142,59 @@ pub fn uploaded(body: &[u8]) -> Result<Vec<Uploaded>, RemoteError> {
         .ok_or_else(|| RemoteError::unavailable("unusable upload result"))
 }
 
-pub fn contents(body: &[u8]) -> Result<Vec<Object>, RemoteError> {
+/// An object as a changeset left it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Changed {
+    /// Without tags and position if it was deleted.
+    pub object: Object,
+    pub deleted: bool,
+}
+
+/// Everything in a changeset, in the order in which it was changed.
+pub fn changes(body: &[u8]) -> Result<Vec<Changed>, RemoteError> {
     let text = read(body)?;
     let document = parse(text)?;
     let object = |node: Node| {
-        let tags: Tags = node
-            .children()
-            .filter(|child| child.has_tag_name("tag"))
-            .filter_map(|tag| Some((tag.attribute("k")?.into(), tag.attribute("v")?.into())))
-            .collect();
+        let all = |name: &'static str| {
+            node.children()
+                .filter(move |child| child.has_tag_name(name))
+        };
         Some(Object {
             kind: kind(node)?,
             id: number(node, "id")?,
             version: number(node, "version")?,
             lat: node.attribute("lat").and_then(|lat| lat.parse().ok()),
             lon: node.attribute("lon").and_then(|lon| lon.parse().ok()),
-            tags,
-            nodes: Vec::new(),
-            members: Vec::new(),
+            tags: all("tag")
+                .filter_map(|tag| Some((tag.attribute("k")?.into(), tag.attribute("v")?.into())))
+                .collect(),
+            nodes: all("nd").filter_map(|nd| number(nd, "ref")).collect(),
+            members: all("member")
+                .filter_map(|member| {
+                    Some(Member {
+                        kind: ObjectType::try_from(member.attribute("type")?.to_owned()).ok()?,
+                        id: number(member, "ref")?,
+                        role: member.attribute("role")?.into(),
+                    })
+                })
+                .collect(),
         })
     };
-    Ok(document
-        .root_element()
-        .children()
-        .flat_map(|block| block.children())
-        .filter_map(object)
-        .collect())
+    let blocks = document.root_element().children();
+    let changed = blocks.flat_map(|block| {
+        let deleted = block.has_tag_name("delete");
+        block.children().filter_map(move |node| {
+            let object = object(node)?;
+            Some(Changed { object, deleted })
+        })
+    });
+    Ok(changed.collect())
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::osm::Member;
 
     #[test]
     fn everything_of_an_object_is_sent_back() {
@@ -205,7 +225,7 @@ mod tests {
             version: 4,
             ..node.clone()
         };
-        let document = change_document(&[node, way, relation], &[gone], 42);
+        let document = change_document(&[node, way.clone(), relation.clone()], &[gone], 42);
         assert_eq!(
             document,
             "<osmChange version=\"0.6\" generator=\"Pinhole\">\
@@ -218,8 +238,11 @@ mod tests {
              <delete><node id=\"6\" version=\"4\" changeset=\"42\" lat=\"52.1234568\" lon=\"21.0000000\">\
              </node></delete></osmChange>"
         );
-        let read = contents(document.as_bytes()).unwrap();
-        assert_eq!((read.len(), &read[0].tags), (4, &tags));
+        let read = changes(document.as_bytes()).unwrap();
+        assert_eq!((read.len(), &read[0].object.tags), (4, &tags));
+        assert_eq!((&read[1].object, &read[2].object), (&way, &relation));
+        let deleted: Vec<_> = read.iter().map(|changed| changed.deleted).collect();
+        assert_eq!(deleted, [false, false, false, true]);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, FinishSignIn, GENERATION, GENERATION_HEADER,
-    Places, Problem, PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, Decide, EditDetail, Edits, FinishSignIn, GENERATION,
+    GENERATION_HEADER, Places, Problem, PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::{
@@ -316,6 +316,25 @@ impl Server {
         )
     }
 
+    /// The mapper's edits on OpenStreetMap: the newest ones, or those from before a time.
+    pub fn edits(&self, before: Option<&str>) -> Result<Edits> {
+        let before = before.map_or_else(String::new, |time| format!("?before={time}"));
+        json(
+            self.agent
+                .get(format!("{}/edits{before}", self.address))
+                .call(),
+        )
+    }
+
+    /// What one of them changed.
+    pub fn edit(&self, id: i64) -> Result<EditDetail> {
+        json(
+            self.agent
+                .get(format!("{}/edits/{id}", self.address))
+                .call(),
+        )
+    }
+
     /// Reads the photos of a ticket again after a failure.
     pub fn retry(&self, ticket_id: &str) -> Result<()> {
         let url = format!("{}/tickets/{ticket_id}/retry", self.address);
@@ -360,6 +379,10 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
     let detail = match serde_json::from_slice::<Problem>(&body) {
         Ok(problem) if problem.code == "map_unavailable" => {
             return Err(Error::NoMap(problem.detail));
+        }
+        // Our server works, but OpenStreetMap does not. Nothing else has to wait for that.
+        Ok(problem) if problem.code == "edits_unavailable" => {
+            return Err(Error::Refused(problem.detail));
         }
         Ok(problem) => problem.detail,
         Err(_) => format!("the server answered {status}"),

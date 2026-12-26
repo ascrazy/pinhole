@@ -2,6 +2,7 @@
 
 mod auth;
 mod download;
+mod edits;
 mod error;
 mod map;
 mod tickets;
@@ -30,7 +31,7 @@ use crate::{
     accounts::Accounts,
     activity::Activity,
     config::Config,
-    osm,
+    osm::{self, history::History},
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
@@ -56,6 +57,8 @@ pub struct Context {
     app_dir: Option<PathBuf>,
     moved: bool,
     osm_url: Option<String>,
+    /// Of the same site.
+    history: Option<History>,
     max_per_user: u32,
 }
 
@@ -102,6 +105,7 @@ impl Context {
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             moved: config.moved,
+            history: config.osm_url.as_deref().map(History::new).transpose()?,
             osm_url: config.osm_url.clone(),
             max_per_user: config.max_readings_per_user,
         })
@@ -139,6 +143,7 @@ pub fn router(context: Shared) -> Router {
         let api = walks::routes()
             .merge(tickets::routes())
             .merge(map::routes())
+            .merge(edits::routes())
             .merge(auth::routes())
             .layer(session.clone());
         (api, auth::public_routes())

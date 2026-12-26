@@ -25,13 +25,14 @@ use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 use crate::{
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
+    edits::Log,
     map::{FARTHEST, Tile, TileId, View},
     outbox::new_id,
     review::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{account, locked, map, photo, walk, walks},
+    screens::{account, edits, locked, map, photo, walk, walks},
     server::{self, Act},
     session::Trouble,
     worker::{Command, Home, LocalPhoto, News, Status, Worker},
@@ -41,9 +42,19 @@ use crate::{
 pub enum Page {
     Walks,
     Account,
+    /// Everything that the mapper has changed on OpenStreetMap.
+    Edits,
+    /// One of those edits, by its number.
+    Edit(i64),
     Walk(String),
-    Photo { walk_id: String, ticket_id: String },
-    Map { ticket_id: String, what: Point },
+    Photo {
+        walk_id: String,
+        ticket_id: String,
+    },
+    Map {
+        ticket_id: String,
+        what: Point,
+    },
 }
 
 /// The menus behind the buttons with three dots.
@@ -191,6 +202,7 @@ pub struct State {
     /// Whether the app knows which walks there are.
     pub knows_walks: bool,
     pub details: HashMap<String, WalkDetail>,
+    pub log: Log,
     pub local: Vec<LocalPhoto>,
     /// Photos picked a moment ago that the worker is still copying, by walk.
     pub picked: HashMap<String, usize>,
@@ -247,6 +259,7 @@ impl State {
             walks: Vec::new(),
             knows_walks: false,
             details: HashMap::new(),
+            log: Log::default(),
             local: Vec::new(),
             picked: HashMap::new(),
             offline: None,
@@ -658,6 +671,9 @@ impl State {
         }
         if matches!(page, Page::Photo { .. }) {
             self.forget_inputs();
+        }
+        if matches!(page, Page::Edits | Page::Edit(_)) {
+            self.left_edits(page);
         }
     }
 
@@ -1246,25 +1262,34 @@ impl State {
     }
 
     /// The squares to draw. Until all of them are there, others stand in below them.
-    pub fn shown_tiles(&self) -> Vec<Tile> {
-        let mut right = self.map.tiles(self.map_size);
+    pub fn shown_tiles(&self, map: &View, size: (f32, f32)) -> Vec<Tile> {
+        let mut right = map.tiles(size);
         let all = right.len();
         right.retain(|tile| self.tiles.contains_key(&tile.id));
         if right.len() == all {
             return right;
         }
         let known = self.tiles.keys().copied();
-        let mut tiles = self.map.stand_ins(self.map_size, known);
+        let mut tiles = map.stand_ins(size, known);
         tiles.extend(right);
         tiles
     }
 
     pub fn want_tiles(&mut self) {
-        let shown = self.map.tiles(self.map_size);
+        self.fetch_tiles(&self.map.clone(), self.map_size);
+    }
+
+    /// Fetches what is missing on a map of this size, and forgets what other maps needed.
+    pub fn fetch_tiles(&mut self, map: &View, size: (f32, f32)) {
+        let shown = map.tiles(size);
         // Far more than one screen needs.
         if self.tiles.len() > 220 {
             let level = shown.first().map_or(0, |tile| tile.id.z);
-            let drawn: HashSet<_> = self.shown_tiles().iter().map(|tile| tile.id).collect();
+            let drawn: HashSet<_> = self
+                .shown_tiles(map, size)
+                .iter()
+                .map(|tile| tile.id)
+                .collect();
             self.tiles
                 .retain(|id, _| drawn.contains(id) || id.z == level && drawn.len() < 60);
             if self.tiles.len() > 220 {
@@ -1404,6 +1429,8 @@ impl State {
                     self.tiles.insert(tile, images.load(bytes));
                 }
             }
+            News::RememberedEdits(edits) => self.remember_edits(edits),
+            News::Edits(wish, answer) => self.got_edits(wish, answer),
             News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::Notice(text) => self.notice = Some(text),
@@ -1517,6 +1544,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Account",
                     account::screen(s, &ui),
                 ),
+                Page::Edits => ("edits-page".to_owned(), "Your edits", edits::list(s, &ui)),
+                Page::Edit(id) => (
+                    format!("edit-page-{id}"),
+                    "Edit",
+                    edits::detail(s, &ui, *id),
+                ),
                 Page::Walk(id) => (format!("walk-page-{id}"), "Walk", walk::screen(s, &ui, id)),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
@@ -1599,6 +1632,10 @@ mod tests {
     use rune::{Env, Runtime, TouchPhase};
 
     use super::*;
+    use crate::edits::{
+        Answer, Wish,
+        tests::{detail as edit_detail, page as edits_page},
+    };
 
     const EVENING: &str = "2026-12-24T19:58:03";
 
@@ -3051,5 +3088,114 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(rt.state.tab, Tab::ToDo);
+    }
+
+    fn wishes(rt: &Runtime<State>) -> Vec<Vec<Wish>> {
+        let wishes = commands(rt)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Edits(wishes) => Some(wishes),
+                _ => None,
+            });
+        wishes.collect()
+    }
+
+    fn open_edits(rt: &mut Runtime<State>) {
+        for key in ["account", "open-edits"] {
+            tap(rt, key);
+            settle(rt);
+        }
+    }
+
+    #[test]
+    fn older_edits_come_while_scrolling() {
+        let mut rt = runtime();
+        open_edits(&mut rt);
+        assert!(rt.find("edits-loading").is_some() && rt.find("no-edits").is_none());
+        assert_eq!(wishes(&rt), [[Wish::Newest]]);
+        let page = |ids, next| Answer::Edits(Ok(edits_page(ids, next)));
+        let news = News::Edits(Wish::Newest, page((51..=100).rev(), Some("a")));
+        tell(&mut rt, news);
+        settle(&mut rt);
+        assert!(rt.find("edit-100").is_some());
+        assert!(rt.find("edit-51").is_none(), "far below the screen");
+        assert!(wishes(&rt).is_empty(), "nobody is near the end");
+
+        rt.update(|_, tx| tx.scroll_to_y("edits-list", 1.0e6));
+        settle(&mut rt);
+        let older = Wish::Before("a".into());
+        assert_eq!(wishes(&rt), [[older.clone()]], "asked once");
+        // The list ends here, after only a few more.
+        tell(&mut rt, News::Edits(older, page((48..=51).rev(), None)));
+        settle(&mut rt);
+        assert!(rt.find("edit-48").is_some() && rt.find("more-edits").is_none());
+        assert!(wishes(&rt).is_empty());
+    }
+
+    #[test]
+    fn a_short_page_of_edits_is_not_the_end() {
+        let mut rt = runtime();
+        open_edits(&mut rt);
+        wishes(&rt);
+        for (wish, id, next) in [(Wish::Newest, 9, "a"), (Wish::Before("a".into()), 8, "b")] {
+            let answer = Answer::Edits(Ok(edits_page([id], Some(next))));
+            tell(&mut rt, News::Edits(wish, answer));
+            settle(&mut rt);
+            assert_eq!(wishes(&rt), [[Wish::Before(next.into())]]);
+        }
+        // After some trouble, the mapper decides when to go on.
+        let trouble = Answer::Edits(Err("no answer".into()));
+        tell(&mut rt, News::Edits(Wish::Before("b".into()), trouble));
+        settle(&mut rt);
+        assert!(wishes(&rt).is_empty());
+        tap(&mut rt, "retry-edits");
+        assert_eq!(wishes(&rt), [[Wish::Before("b".into())]]);
+    }
+
+    #[test]
+    fn an_edit_opens_at_once_and_its_details_follow() {
+        let mut rt = runtime();
+        open_edits(&mut rt);
+        let page = Answer::Edits(Ok(edits_page([9], None)));
+        tell(&mut rt, News::Edits(Wish::Newest, page));
+        settle(&mut rt);
+        wishes(&rt);
+        tap(&mut rt, "edit-9");
+        settle(&mut rt);
+        assert!(rt.find("edit-map").is_some() && rt.find("edit-loading").is_some());
+        let asked = commands(&rt);
+        let detail = Wish::Detail(9);
+        let is_detail = |c: &Command| matches!(c, Command::Edits(all) if *all == [detail.clone()]);
+        assert!(asked.iter().any(is_detail));
+        assert!(
+            asked
+                .iter()
+                .any(|c| matches!(c, Command::Tiles(tiles) if !tiles.is_empty()))
+        );
+
+        let trouble = Answer::Detail(Err("no answer".into()));
+        tell(&mut rt, News::Edits(detail.clone(), trouble));
+        settle(&mut rt);
+        tap(&mut rt, "retry-edit");
+        assert_eq!(wishes(&rt), [[detail.clone()]]);
+        let header = rt.presented("made-with").unwrap().0;
+        let known = Answer::Detail(Ok(Box::new(edit_detail(9))));
+        tell(&mut rt, News::Edits(detail, known));
+        settle(&mut rt);
+        assert!(rt.find("object-node/1").is_some() && rt.find("edit-loading").is_none());
+        assert_eq!(
+            rt.presented("made-with").unwrap().0,
+            header,
+            "nothing jumps"
+        );
+
+        // The second time, nothing is asked.
+        tap(&mut rt, "edit-back");
+        settle(&mut rt);
+        wishes(&rt);
+        tap(&mut rt, "edit-9");
+        settle(&mut rt);
+        assert_eq!(wishes(&rt), [Vec::new()]);
+        assert!(rt.find("object-node/1").is_some());
     }
 }

@@ -50,6 +50,18 @@ A busy place in Berlin was 390 KB. Each photo that arrived late used to load the
 | Ours | Ask for few permissions | `read_prefs` to know who it is, and `write_api` |
 | Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again |
 
+## Your edits
+
+The app shows what the mapper has changed, from the same API as above and under the same policy.
+
+| | Rule | How |
+| --- | --- | --- |
+| Must | The API is for editing, "not for read-only purposes or projects" | **A grey area** (ours): these pages only read, but they are a small part of an editor and show mappers their own work, as other editors do. Only the account's own edits, and only while someone looks at them |
+| Must | At most 2 downloads at once | One, whoever asks. The other one is left for sending places |
+| Must | A user agent with name and version | The same as for tiles, with the contact |
+
+The newest 50 edits are one request, and so are 50 older ones when the list is scrolled to its end. Opening an edit takes two to five requests, once until the app is closed. An edit with more than 1000 objects is not downloaded.
+
 **Automated edits** (ours): the code of conduct covers changes "without review individually by the person controlling the edits". Here, a model only suggests, and the mapper sees each place with its photo and sends it with its own tap. So it does not apply. It would, if there were a button for all places at once, if places were sent without a tap, or if mappers confirmed without looking. Checking dates (`check_date`) are added by the app, and are true because the mapper has just confirmed what the photo shows.
 
 **Organised editing** (ours): the guidelines, which are no policy, are about "sizeable, substantial, coordinated editing initiatives" of several people. A few invited people who map their own streets are not one. If someone tells people what to map, or pays them, they are.
@@ -71,6 +83,7 @@ What the model reads comes from the mapper's own photo of a sign, not from anoth
 - **Tiles:** another provider or our own, with its attribution in the app. The public server gives no guarantee, and can block us without notice.
 - **Overpass:** our own instance or a paid one. The public one must not be the backend of an app for everyone.
 - **Contact:** a public page and address that someone reads.
+- **Your edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
 - **Edits:** tell the community first, and watch what new mappers send. Consider one changeset for several places of a walk.
 
 ## Open questions

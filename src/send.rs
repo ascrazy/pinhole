@@ -31,6 +31,8 @@ use crate::{
 const ATTEMPTS: usize = 3;
 /// OpenStreetMap accepts no longer comment.
 const LONGEST: usize = 255;
+/// What this app calls itself on the map, and what it was called before.
+const NAMES: [&str; 2] = ["Pinhole", "OSM Companion"];
 /// How long to wait after the first failure.
 pub const PAUSE: Duration = Duration::from_secs(15);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10 * 60);
@@ -264,6 +266,14 @@ fn comment(approved: &Approved, tags: &Tags) -> String {
     words.chars().take(LONGEST).collect()
 }
 
+/// Whether an app that calls itself this is this one, in any version.
+pub fn is_ours(made_with: &str) -> bool {
+    let name = made_with
+        .rsplit_once(' ')
+        .map_or(made_with, |(name, _)| name);
+    NAMES.contains(&name)
+}
+
 /// Sends one ticket, if it is ready.
 pub async fn send(store: &Store, osm: &Osm, ticket_id: &str) -> Result<Outcome, SendError> {
     let sender = Sender {
@@ -434,7 +444,7 @@ impl Sender<'_> {
         tx.commit().await?;
         let tags = BTreeMap::from([
             ("comment", comment),
-            ("created_by", format!("Pinhole {}", crate::VERSION)),
+            ("created_by", format!("{} {}", NAMES[0], crate::VERSION)),
             ("source", "survey".to_owned()),
         ]);
         let osm_id = match self.osm.create_changeset(&tags).await {
@@ -557,6 +567,16 @@ mod tests {
             ),
         ] {
             assert_eq!(words(is_new, changes), expected);
+        }
+    }
+
+    #[test]
+    fn edits_of_this_app_are_known_by_its_names() {
+        for ours in ["Pinhole 0.1.60", "Pinhole", "OSM Companion 0.1.0"] {
+            assert!(is_ours(ours), "{ours}");
+        }
+        for other in ["iD 2.43.1", "Pinhole Camera 2", "StreetComplete 62.0", ""] {
+            assert!(!is_ours(other), "{other}");
         }
     }
 
