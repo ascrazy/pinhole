@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a backend as an app on Fly.io, which offers the phone app at /app/. The folder has the files of
-# build.sh and one signed APK. Needs FLY_API_TOKEN, flyctl and crane, but no Docker.
+# build.sh, pinhole.toml, fly.toml and one signed APK. Needs FLY_API_TOKEN, flyctl and crane, but no Docker.
 set -euo pipefail
 usage="usage: upload.sh <app> <folder>"
 app=${1:?"$usage"}

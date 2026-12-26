@@ -31,10 +31,15 @@ finish() {
 }
 
 deploy() {
-    local commit schema volume
+    local commit schema volume file
     gh release download "$tag" --dir "$work/release" || return 1
     commit=$(jq -er .commit "$work/release/release.json") &&
         schema=$(jq -er .schema "$work/release/release.json") || return 1
+    # How the service runs is nothing to download with a release, so it comes from the same commit.
+    for file in pinhole.toml fly.toml; do
+        gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/{owner}/{repo}/contents/deploy/fly/$file?ref=$commit" >"$work/release/$file" || return 1
+    done
     if [ -f "$deployed" ]; then
         # The database only moves forward, so older code must not come back.
         if [ "$(compare "$(jq -r .commit "$deployed")" "$commit")" != ahead ]; then

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the backend, and puts it into a folder with everything that upload.sh needs besides the phone
-# app. GitHub attaches these files to a release.
+# Builds the backend, and puts it into a folder with a note of what it is. GitHub attaches both files to
+# a release. upload.sh also needs the phone app and the settings in this folder, which are not attached.
 set -euo pipefail
 to=$(realpath -m "${1:?"usage: deploy/fly/build.sh <folder>"}")
 cd "$(dirname "$0")/../.."
@@ -14,7 +14,6 @@ cargo build --release --locked
 
 mkdir -p "$to"
 install -m 755 target/release/osm-companion "$to/pinhole"
-install -m 644 deploy/fly/pinhole.toml deploy/fly/fly.toml "$to/"
 # The schema is how many migrations there are. The last one says too little, because one with an earlier
 # time can arrive after it.
 jq -n --arg version "$PINHOLE_VERSION" --arg commit "$(git rev-parse HEAD)" --arg base "$base" \

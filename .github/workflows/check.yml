@@ -200,6 +200,6 @@ jobs:
               true) gh release delete "v$version" --yes ;; # left over from a run that failed
           esac
           gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Pinhole $version" \
-              --generate-notes "$(ls -d dist/*.apk)" dist/pinhole dist/pinhole.toml dist/fly.toml
+              --generate-notes "$(ls -d dist/*.apk)" dist/pinhole
           # The last file says that the draft is complete.
           gh release upload "v$version" release.json

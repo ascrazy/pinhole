@@ -8,6 +8,7 @@ app=${1:?"usage: deploy/fly/deploy.sh <app>"}
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 deploy/fly/build.sh "$folder"
+install -m 644 deploy/fly/pinhole.toml deploy/fly/fly.toml "$folder/"
 # The Android tools are in the settings of that folder.
 (
     cd phone
