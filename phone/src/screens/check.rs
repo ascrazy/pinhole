@@ -3,8 +3,8 @@
 
 use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
 use pinhole_design::{
-    BODY, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button, disabled, field, half,
-    menu_item, option, plain_button, send_button, times_row,
+    BODY, CARD_RADIUS, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button, disabled,
+    field, half, menu_item, option, plain_button, send_button, times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
@@ -22,8 +22,7 @@ use crate::{
 };
 
 const TAB: f32 = 108.0;
-/// Height of the main button, and the room below it.
-const MAIN: f32 = 52.0;
+/// The room below the main button.
 const BELOW: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
@@ -117,8 +116,8 @@ pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .radius(16.0)
-            .clip_rounded(16.0)
+            .radius(CARD_RADIUS)
+            .clip_rounded(CARD_RADIUS)
             .fill(t.card)
             .child(area.child(content)),
     )
@@ -653,7 +652,7 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
 /// the map, so nothing can be done with it until it is there.
 fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     if let Some(url) = ticket.map_url.clone() {
-        let look = half(t, "open-map", "See it on OpenStreetMap").h(MAIN);
+        let look = plain_button(t, "open-map", "See it on OpenStreetMap").w_full();
         return Some(
             row()
                 .w_full()
@@ -670,8 +669,6 @@ fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let words = "Check it after all";
     let id = ticket.id.clone();
     let words = if s.is_saving(&id) { "Saving…" } else { words };
-    let main = half(t, "reopen", words)
-        .h(MAIN)
-        .on_press(move |s: &mut State| s.reopen(&id));
+    let main = plain_button(t, "reopen", words).on_press(move |s: &mut State| s.reopen(&id));
     Some(last_row(main))
 }

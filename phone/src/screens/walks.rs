@@ -2,7 +2,8 @@
 
 use osm_companion_api::{Cover, Walk};
 use pinhole_design::{
-    BODY, HEADING, NAME, Theme, button, centered, icons::LOGO, middle, pill, soft,
+    BODY, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO, middle, pill,
+    soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -74,7 +75,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         ));
     el().w_full().h_full().child(page).child(
         col()
-            .pin(Some(16.0), None, Some(16.0), Some(82.0))
+            .pin(Some(MARGIN), None, Some(MARGIN), Some(82.0))
             .gap(8.0)
             .child(messages(s, ui, "walks", true))
             .children(countdown(s, ui, "walks")),
@@ -151,7 +152,7 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
         .w_full()
         .padding(14.0)
         .gap(4.0)
-        .radius(16.0)
+        .radius(CARD_RADIUS)
         .fill(t.card)
         .press_scale(0.99)
         .child(heading)

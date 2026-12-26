@@ -2,8 +2,8 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    BODY, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered, filled, icons::LOGO,
-    portrait, quiet_button, soft,
+    BODY, CARD_RADIUS, COMPACT_HEIGHT, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered,
+    filled, icons::LOGO, portrait, quiet_button, soft,
 };
 use rune::{BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -150,7 +150,7 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
             "OpenStreetMap no longer lets Pinhole edit for you. Sign in again to send them.",
         ),
     };
-    let again = button(t, "sign-in-again", "Sign in again").h(44.0);
+    let again = button(t, "sign-in-again", "Sign in again").h(COMPACT_HEIGHT);
     let strip = el()
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(5.0)
@@ -162,7 +162,7 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
             .padding(14.0)
             .pl(19.0)
             .gap(6.0)
-            .clip_rounded(16.0)
+            .clip_rounded(CARD_RADIUS)
             .fill(t.card)
             .child(strip)
             .child(text(title).font(NAME).color(t.text))
@@ -179,7 +179,7 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let Me::In(name) = &s.me else { return el() };
-    let card = || col().w_full().radius(16.0).fill(t.card);
+    let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
     let head = col()
         .w_full()
         .pt(6.0)
@@ -257,7 +257,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .label(words.to_owned())
             .w_full()
             .h(54.0)
-            .px(18.0)
+            .px(14.0)
             .items_center()
             .child(text(words.to_owned()).font(BODY).color(color))
     };

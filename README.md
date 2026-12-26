@@ -43,7 +43,7 @@ GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Cli
 
 ### The design gallery
 
-Colours, text styles, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. As a web page:
+Colours, text styles, sizes, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. As a web page:
 
 ```sh
 cd phone && mise exec -- rustup target add wasm32-unknown-unknown   # once

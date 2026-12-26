@@ -2,7 +2,8 @@
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use pinhole_design::{
-    BODY, CHOSEN_PIN, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Theme, button, floating,
+    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, ROW_RADIUS,
+    SMALL, Theme, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
     place_pin, plain_button, raised,
 };
@@ -26,8 +27,7 @@ const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
 /// Size of a button with only an icon.
 const TOOL: f32 = 44.0;
-/// Heights of the card's buttons.
-const USE: f32 = 46.0;
+/// Height of the card's button with two lines.
 const REPLACE: f32 = 56.0;
 /// The map's own colour, until its pieces are there.
 pub fn paper() -> Color {
@@ -69,7 +69,7 @@ pub fn room(place: &Place, messages: usize) -> [f32; 4] {
     } else {
         0.0
     };
-    let card = 28.0 + 12.0 + USE + replace + lines * LINE + rules as f32 * 12.0;
+    let card = 28.0 + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
     let top = TOP + messages as f32 * MESSAGE;
     [48.0, top + card + CHOSEN_PIN / 2.0 + 12.0, 48.0, 90.0]
 }
@@ -200,7 +200,7 @@ fn tool(key: &str, words: &str, sign: &'static Icon, back: Color, front: Color) 
         .label(words.to_owned())
         .size(TOOL, TOOL)
         .center()
-        .radius(13.0)
+        .radius(ROW_RADIUS)
         .fill(back)
         .press_scale(0.94)
         .child(icon(sign, 22.0).color(front))
@@ -239,7 +239,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         .grow(1.0)
         .h_full()
         .min_h(0.0)
-        .clip_rounded(if inline { 16.0 } else { 0.0 })
+        .clip_rounded(if inline { CARD_RADIUS } else { 0.0 })
         .fill(paper())
         .on_layout(move |s: &mut State, [_, _, w, h]| {
             s.size_map(&layout_id, inline, (w, h));
@@ -509,7 +509,7 @@ fn replace_button(t: &Theme) -> El {
         .h(REPLACE)
         .center()
         .gap(1.0)
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.control_track)
         .press_scale(0.98)
         .child(text(words).font(BODY).color(t.text))
@@ -552,7 +552,7 @@ fn card(
                 .w(CARD.min((size.0 - EDGE * 2.0).max(0.0)))
                 .px(12.0)
                 .py(8.0)
-                .radius(13.0),
+                .radius(CARD_RADIUS),
         )
         .child(
             row()
@@ -648,7 +648,7 @@ fn card(
     } else {
         "Use this place"
     };
-    let content = raised(t, col().w(CARD).padding(14.0).gap(12.0).radius(18.0))
+    let content = raised(t, col().w(CARD).padding(14.0).gap(12.0).radius(CARD_RADIUS))
         .child(lines)
         .child(
             col()
@@ -656,7 +656,7 @@ fn card(
                 .gap(8.0)
                 .child(
                     button(t, "use-place", words)
-                        .h(USE)
+                        .h(COMPACT_HEIGHT)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
                 )
                 .children(can_replace(place).then(|| {

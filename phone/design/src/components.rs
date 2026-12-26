@@ -8,6 +8,7 @@ use rune_kit::{Kit, Spinner};
 
 use crate::{
     icons::NEXT,
+    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ROW_RADIUS},
     theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
 };
 
@@ -32,9 +33,9 @@ pub fn filled(key: &str, words: &str, back: Color, front: Color) -> El {
     el().key(key.to_owned())
         .label(words.to_owned())
         .w_full()
-        .h(52.0)
+        .h(BUTTON_HEIGHT)
         .center()
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(back)
         .press_scale(0.98)
         .child(text(words.to_owned()).font(NAME).color(front))
@@ -65,9 +66,9 @@ pub fn half(t: &Theme, key: &str, words: &str) -> El {
         .label(words.to_owned())
         .grow(1.0)
         .flex_basis(0.0)
-        .h(46.0)
+        .h(COMPACT_HEIGHT)
         .center()
-        .radius(13.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.98)
         .child(text(words.to_owned()).font(BODY).color(t.text))
@@ -78,9 +79,9 @@ pub fn half(t: &Theme, key: &str, words: &str) -> El {
 pub fn plain_button(t: &Theme, key: &str, words: &str) -> El {
     el().key(key.to_owned())
         .label(words.to_owned())
-        .h(52.0)
+        .h(BUTTON_HEIGHT)
         .center()
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.98)
         .child(text(words.to_owned()).font(BODY).color(t.text))

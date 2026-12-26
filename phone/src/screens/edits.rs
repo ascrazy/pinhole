@@ -6,7 +6,8 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    BODY, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, empty,
+    BODY, CARD_RADIUS, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, Theme, arrow, button,
+    empty,
     icons::{LOGO, MINUS, PENCIL, PLUS},
     plain_button, soft,
 };
@@ -90,7 +91,7 @@ pub fn list(s: &State, ui: &Ui) -> El {
 fn with_messages(s: &State, ui: &Ui, name: &str, page: El) -> El {
     el().w_full().h_full().child(page).child(
         col()
-            .pin(Some(16.0), None, Some(16.0), Some(24.0))
+            .pin(Some(MARGIN), None, Some(MARGIN), Some(24.0))
             .child(messages(s, ui, name, true)),
     )
 }
@@ -186,7 +187,7 @@ fn entry(t: &Theme, edit: &Edit) -> El {
         .items_center()
         .gap(12.0)
         .padding(12.0)
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.99)
         .child(sign(t, edit, SIGN))
@@ -305,8 +306,8 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
         .label("Map")
         .w_full()
         .h(MAP_HEIGHT)
-        .clip_rounded(16.0)
-        .radius(16.0)
+        .clip_rounded(CARD_RADIUS)
+        .radius(CARD_RADIUS)
         .fill(super::map::paper())
         .children(super::map::squares(s, &view, size));
     let corner = |lat, lon| view.position(size, osm_companion_api::Location { lat, lon });
@@ -471,7 +472,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         .w_full()
         .padding(14.0)
         .gap(12.0)
-        .radius(16.0)
+        .radius(CARD_RADIUS)
         .fill(t.card)
         .child(heading)
         .children(line)

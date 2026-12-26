@@ -3,7 +3,9 @@
 //! Each number on the photo is where its fact was found.
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
-use pinhole_design::{NAME, SMALL, button, empty, quiet_button, soft, times_row};
+use pinhole_design::{
+    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, quiet_button, soft, times_row,
+};
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
 use super::{back, check, countdown, messages, waiting};
@@ -169,8 +171,8 @@ fn viewer(
         .key("viewer")
         .w_full()
         .h(size.1)
-        .radius(16.0)
-        .clip_rounded(16.0)
+        .radius(CARD_RADIUS)
+        .clip_rounded(CARD_RADIUS)
         .fill(Color::BLACK);
     let Some(photo) = ticket.photos.first() else {
         return frame;
@@ -330,7 +332,7 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
         .padding(12.0)
         .gap(12.0)
         .items_start()
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .child(mark)
         .child(words);

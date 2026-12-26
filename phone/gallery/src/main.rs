@@ -1,10 +1,10 @@
 //! Everything in pinhole-design on one page, for a browser or a desktop window.
 
 use pinhole_design::{
-    BODY, CHOSEN_PIN, DOT, HEADING, NAME, PIN, PlaceKind, SMALL, TEXT_STYLES, TITLE, Theme, arrow,
-    button, contrast, disabled, empty, field, filled, half, icons, loading, menu_item, middle,
-    option, pill, place_pin, plain_button, portrait, quiet_button, raised, send_button, soft,
-    times_row,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, HEADING, MARGIN, NAME, PIN,
+    PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme, arrow, button, contrast, disabled,
+    empty, field, filled, half, icons, loading, menu_item, middle, option, pill, place_pin,
+    plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -66,6 +66,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(top(s, t))
         .child(colors(t, width))
         .child(text_styles(t))
+        .child(sizes(t, width))
         .child(buttons(t, width))
         .child(inputs(s, t, width))
         .child(parts(t, width))
@@ -225,7 +226,7 @@ fn colors(t: &Theme, width: f32) -> El {
             .child(
                 el().w_full()
                     .h(64.0)
-                    .radius(14.0)
+                    .radius(ROW_RADIUS)
                     .fill(color)
                     .border(1.0, t.control_track),
             )
@@ -266,6 +267,61 @@ fn text_styles(t: &Theme) -> El {
     list
 }
 
+/// Each size as a shape that has it.
+fn sizes(t: &Theme, width: f32) -> El {
+    let button = |height: f32| el().w_full().h(height).radius(ROW_RADIUS).fill(t.text);
+    let corners = |radius: f32| el().w_full().h(64.0).radius(radius).fill(t.card);
+    // Something that floats, and the edges of the screen next to it.
+    let margin = el()
+        .w_full()
+        .h(64.0)
+        .px(MARGIN)
+        .center()
+        .fill(t.card)
+        .child(el().w_full().h(32.0).radius(CARD_RADIUS).fill(t.text));
+    let all = [
+        (
+            "BUTTON_HEIGHT",
+            BUTTON_HEIGHT,
+            "Main buttons",
+            button(BUTTON_HEIGHT),
+        ),
+        (
+            "COMPACT_HEIGHT",
+            COMPACT_HEIGHT,
+            "Buttons next to each other or on a card",
+            button(COMPACT_HEIGHT),
+        ),
+        (
+            "ROW_RADIUS",
+            ROW_RADIUS,
+            "Buttons and rows",
+            corners(ROW_RADIUS),
+        ),
+        (
+            "CARD_RADIUS",
+            CARD_RADIUS,
+            "Cards, and what floats",
+            corners(CARD_RADIUS),
+        ),
+        (
+            "MARGIN",
+            MARGIN,
+            "From the edge of the screen to what floats",
+            margin,
+        ),
+    ];
+    let cells = all.into_iter().map(|(name, size, job, shown)| {
+        col()
+            .gap(3.0)
+            .child(el().w_full().h(64.0).child(shown))
+            .child(text(name).font(NAME).color(t.text).pt(4.0))
+            .child(soft(t, job))
+            .child(text(size.to_string()).font(SMALL).color(t.text_secondary))
+    });
+    section(t, "Sizes").child(grid(width, 170.0, cells.collect()))
+}
+
 fn buttons(t: &Theme, width: f32) -> El {
     let pressed = |button: El| button.on_press(|_: &mut State| {});
     let halves = row()
@@ -287,7 +343,7 @@ fn buttons(t: &Theme, width: f32) -> El {
             pressed(send_button(t, "send", "Done, next photo")),
         ),
         example(t, "filled, with danger", pressed(danger)),
-        example(t, "half, two next to each other", halves),
+        example(t, "half, two next to each other, compact", halves),
         example(
             t,
             "plain_button, as high as button",
@@ -348,7 +404,7 @@ fn inputs(s: &State, t: &Theme, width: f32) -> El {
 }
 
 fn parts(t: &Theme, width: f32) -> El {
-    let card = || col().w_full().radius(16.0).fill(t.card);
+    let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
     let walk = card()
         .padding(14.0)
         .gap(4.0)
@@ -361,7 +417,7 @@ fn parts(t: &Theme, width: f32) -> El {
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
-    let menu = raised(t, col().w_full().radius(16.0))
+    let menu = raised(t, col().w_full().radius(CARD_RADIUS))
         .max_w(230.0)
         .border(1.0, t.control_track)
         .child(menu_item("skip", "Skip this photo", t.text))
@@ -382,7 +438,7 @@ fn parts(t: &Theme, width: f32) -> El {
         .padding(14.0)
         .items_center()
         .justify_between()
-        .radius(14.0)
+        .radius(ROW_RADIUS)
         .fill(t.card)
         .child(text("Corner Bakery").font(NAME).color(t.text))
         .child(arrow(t));
@@ -406,7 +462,7 @@ fn pages(t: &Theme, kit: &Kit, width: f32) -> El {
     let page = |content: El| {
         el().w_full()
             .h(150.0)
-            .radius(16.0)
+            .radius(CARD_RADIUS)
             .border(1.0, t.control_track)
             .child(content)
     };
@@ -463,7 +519,7 @@ fn pins(t: &Theme, width: f32) -> El {
     let map = col()
         .w_full()
         .padding(16.0)
-        .radius(16.0)
+        .radius(CARD_RADIUS)
         .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
         .child(grid(width - 32.0, 120.0, cells.collect()));
     section(t, "Pins: far away, near, chosen").child(map)

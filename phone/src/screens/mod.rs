@@ -11,7 +11,8 @@ pub mod walk;
 pub mod walks;
 
 use pinhole_design::{
-    BODY, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, raised, soft,
+    BODY, CARD_RADIUS, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, raised,
+    soft,
 };
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -72,7 +73,7 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
     let card = col()
         .key("menu-card")
         .w(230.0)
-        .radius(16.0)
+        .radius(CARD_RADIUS)
         .border(1.0, t.control_track);
     vec![
         el().key("menu-away")
@@ -221,7 +222,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                 .pl(14.0)
                 .pr(10.0)
                 .gap(12.0)
-                .radius(16.0)
+                .radius(CARD_RADIUS)
                 .fill(t.text),
         )
         .transition(rising())
