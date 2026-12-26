@@ -346,7 +346,7 @@ pub struct Change {
     pub fact_id: Option<String>,
     /// An extra, which is left out unless the mapper adds it.
     pub optional: bool,
-    /// Why to look twice: `unsure`, `from_capitals`, `spelling`, `replaces`, `unusual_notation`,
+    /// Why to look twice: `unsure`, `from_capitals`, `spelling`, `replaces`, `unusual_notation`, `days_guessed`,
     /// `kind_guess` or `too_long`.
     pub issues: Vec<String>,
     /// For opening hours: `old` and `value` as on a sign, if they are easy to read.
@@ -451,6 +451,9 @@ pub struct Fact {
     /// What it says. For hours that do not fit `hours`, the text on the sign.
     pub text: Option<String>,
     pub hours: Option<Vec<HoursRule>>,
+    /// The sign gives times without days. Those in `hours` are a guess, and `text` is what it says.
+    #[serde(default)]
+    pub days_guessed: bool,
     /// Exactly as written on the sign.
     pub quote: Option<String>,
     pub owner: Owner,

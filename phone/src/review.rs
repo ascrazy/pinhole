@@ -433,7 +433,7 @@ pub fn sort(ticket: &Ticket) -> Sorted {
         let (extras, changes): (Vec<_>, Vec<_>) =
             take(&is).into_iter().partition(|change| change.optional);
         let is_contact = CONTACT.contains(&row.kind.as_str());
-        let compared = row.kind == "name" || is_contact || matches!(row.value, Value::Hours(_));
+        let compared = row.kind == "name" || is_contact || row.is_hours;
         if !extras.is_empty() {
             sorted.extras.push(Extra {
                 title: row.label.into(),
@@ -795,15 +795,31 @@ pub fn check_note(ticket: &Ticket) -> Option<String> {
     ))
 }
 
-/// Why the mapper should look twice, in words.
-pub fn explain(issue: &str) -> Option<&'static str> {
+/// Why the mapper should look twice at a step. What they wrote themselves needs no second look.
+pub fn warnings(step: &Step) -> Option<String> {
+    let suggested = step.changes.iter();
+    let suggested =
+        suggested.filter(|change| change.value.is_none() || change.value == change.suggested);
+    let mut all = Vec::new();
+    for words in suggested
+        .flat_map(|change| &change.issues)
+        .filter_map(|issue| explain(issue))
+    {
+        if !all.contains(&words) {
+            all.push(words);
+        }
+    }
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
+fn explain(issue: &str) -> Option<&'static str> {
     Some(match issue {
         "unsure" => "The sign was hard to read, so look twice.",
+        "days_guessed" => "The sign gives no days, so check them.",
         "from_capitals" => "The sign is in capitals, so check upper and lower case.",
         "unusual_notation" => "The app can't compare the map's hours with the sign.",
-        "kind_guess" => "Guessed from the sign.",
         "too_long" => "Too long for OpenStreetMap. Shorten it.",
-        // The old value stands next to the new one.
+        // The old value stands next to the new one, and a guessed kind is nothing unusual.
         _ => return None,
     })
 }
@@ -840,6 +856,7 @@ pub mod tests {
             kind: kind.into(),
             text: Some(text.into()),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,
@@ -1070,6 +1087,52 @@ pub mod tests {
         );
         done.state = TicketState::NeedsReview;
         assert_eq!(reason(&done), "No answer.");
+    }
+
+    #[test]
+    fn warnings_are_said_once_and_only_about_suggestions() {
+        let of = |key: &str, value: Option<&str>, issues: &[&str]| Change {
+            value: value.map(str::to_owned),
+            suggested: Some("suggested".into()),
+            issues: issues.iter().map(|issue| (*issue).to_owned()).collect(),
+            ..change(key, Some("suggested"), Pending)
+        };
+        let words = |changes: Vec<Change>| {
+            let mut step = Step::new("s", "S", Ask::Fact, Open);
+            step.changes = changes;
+            warnings(&step)
+        };
+        let hard = "The sign was hard to read, so look twice.";
+        let twice = vec![
+            of("phone", Some("suggested"), &["replaces", "unsure"]),
+            of("website", Some("suggested"), &["unsure"]),
+        ];
+        assert_eq!(words(twice).as_deref(), Some(hard));
+        assert_eq!(words(vec![of("name", Some("mine"), &["unsure"])]), None);
+        assert_eq!(
+            words(vec![of("shop", Some("suggested"), &["kind_guess"])]),
+            None
+        );
+        assert!(words(vec![of("name", None, &["too_long"])]).is_some());
+    }
+
+    #[test]
+    fn hours_without_days_are_a_step() {
+        let hours = Fact {
+            hours: Some(vec![open(&[Day::Mo, Day::Tu], "07:30", "18:00")]),
+            days_guessed: true,
+            ..fact("h", "hours", "7:30 - 18:00")
+        };
+        // The map has them already.
+        let mut ticket = answered("t", PlaceAnswer::Same, vec![]);
+        ticket.facts.push(hours);
+        let sorted = sort(&ticket);
+        let step = sorted.steps.iter().find(|step| step.id == "hours").unwrap();
+        assert_eq!(
+            (step.progress, &*step.value),
+            (Recorded("same"), "7:30 - 18:00")
+        );
+        assert!(sorted.unused.is_empty());
     }
 
     #[test]

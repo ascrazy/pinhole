@@ -5,7 +5,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, ROW_RADIUS,
     SMALL, Theme, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    place_pin, plain_button, raised,
+    place_pin, plain_button, raised, warning,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
@@ -514,9 +514,11 @@ fn replace_button(t: &Theme) -> El {
         .press_scale(0.98)
         .child(text(words).font(BODY).color(t.text))
         .child(
-            text("Deletes this pin and adds a new one")
-                .font(SMALL)
-                .color(t.text_secondary),
+            row().gap(5.0).items_center().child(warning(t, 13.0)).child(
+                text("Deletes this pin and adds a new one")
+                    .font(SMALL)
+                    .color(t.text),
+            ),
         )
 }
 

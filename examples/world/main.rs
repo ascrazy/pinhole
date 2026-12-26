@@ -161,9 +161,9 @@ impl World {
     }
 }
 
-/// `Mo-Fr 09:00-17:00` as the model would answer it.
+/// `Mo-Fr 09:00-17:00` as the model would answer it. Without days, it assumes Monday to Friday.
 fn rules(hours: &str) -> Value {
-    let (days, times) = hours.split_once(' ').unwrap();
+    let (days, times) = hours.split_once(' ').unwrap_or(("Mo-Fr", hours));
     let (first, last) = days.split_once('-').unwrap();
     let (open, close) = times.split_once('-').unwrap();
     let day = |name| DAYS.iter().position(|day| *day == name).unwrap();
@@ -192,7 +192,8 @@ async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Valu
                       "box": frame(165, 265) },
             "category": shop.category,
             "hours": { "quote": shop.hours, "certainty": certainty, "box": frame(385, 465),
-                       "not_representable": null, "rules": rules(&shop.hours) },
+                       "not_representable": null,
+                       "days_guessed": !shop.hours.contains(' '), "rules": rules(&shop.hours) },
             "facts": phone.into_iter().collect::<Vec<_>>(),
             "notices": [],
         })

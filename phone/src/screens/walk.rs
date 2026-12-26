@@ -4,7 +4,7 @@
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, Theme, arrow, empty,
-    floating, menu_item, raised, soft,
+    floating, menu_item, notice, raised, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
@@ -244,13 +244,7 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
         // The reason is mostly the same for all of them.
         let problem = group.tickets[0].problem.as_ref();
         if let Some(problem) = problem.filter(|_| group.outcome == Outcome::NotSent) {
-            list = list.child(
-                text(problem.clone())
-                    .font(SMALL)
-                    .color(t.text_secondary)
-                    .w_full()
-                    .wrap(),
-            );
+            list = list.child(notice(t, problem.clone()));
         }
         for ticket in &group.tickets {
             list = list.child(line(s, ui, ticket));

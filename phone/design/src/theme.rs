@@ -68,7 +68,7 @@ pub struct Theme {
     pub action_text: Color,
     /// Finished.
     pub done: Color,
-    /// Has to wait.
+    /// Has to wait, or has to be looked at twice.
     pub waiting: Color,
     /// Cannot be undone, or went wrong.
     pub danger: Color,

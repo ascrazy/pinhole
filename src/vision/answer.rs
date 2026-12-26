@@ -9,6 +9,8 @@ pub struct NewFact {
     pub kind: String,
     pub text: Option<String>,
     pub hours: Option<Vec<HoursRule>>,
+    /// As in [`osm_companion_api::Fact`].
+    pub days_guessed: bool,
     pub quote: Option<String>,
     pub owner: Owner,
     pub certain: bool,
@@ -41,6 +43,8 @@ struct Hours {
     #[serde(rename = "box")]
     frame: Frame,
     not_representable: Option<String>,
+    #[serde(default)]
+    days_guessed: bool,
     rules: Vec<HoursRule>,
 }
 
@@ -115,7 +119,8 @@ pub fn schema() -> Value {
         "category": or_null(text.clone()),
         "hours": or_null(object(json!({
             "quote": text, "certainty": certainty, "box": frame,
-            "not_representable": or_null(text.clone()), "rules": list(rule)
+            "not_representable": or_null(text.clone()),
+            "days_guessed": { "type": "boolean" }, "rules": list(rule)
         }))),
         "facts": list(object(json!({
             "kind": one_of(&KINDS), "value": text, "quote": text,
@@ -141,6 +146,7 @@ pub fn facts(answer: &str) -> Result<Vec<NewFact>, serde_json::Error> {
             kind: "category".into(),
             text: Some(category),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,
@@ -163,6 +169,7 @@ pub fn facts(answer: &str) -> Result<Vec<NewFact>, serde_json::Error> {
                 kind: "notice".into(),
                 text: Some(quote.clone()),
                 hours: None,
+                days_guessed: false,
                 quote: Some(quote),
                 owner: Owner::Business,
                 certain: true,
@@ -184,6 +191,7 @@ fn found(kind: &str, owner: Owner, found: Found) -> Option<NewFact> {
         kind: kind.into(),
         text: Some(filled(Some(found.value))?),
         hours: None,
+        days_guessed: false,
         quote: filled(Some(found.quote)),
         owner,
         certain: found.certainty == Certainty::Clear,
@@ -195,10 +203,12 @@ fn found(kind: &str, owner: Owner, found: Found) -> Option<NewFact> {
 fn hours(found: Hours) -> Option<NewFact> {
     let rules = usable(found.rules);
     let quote = filled(Some(found.quote));
-    // Times that make no sense are shown as text, for the mapper to sort out.
+    let days_guessed = found.days_guessed && rules.is_some();
+    // Times that make no sense are shown as text, for the mapper to sort out. With guessed days, only
+    // the text is what the sign says.
     let text = filled(found.not_representable).or_else(|| match &rules {
-        Some(_) => None,
-        None => quote.clone(),
+        Some(_) if !days_guessed => None,
+        _ => quote.clone(),
     });
     if rules.is_none() && text.is_none() {
         return None;
@@ -208,6 +218,7 @@ fn hours(found: Hours) -> Option<NewFact> {
         certain: found.certainty == Certainty::Clear && rules.is_some(),
         text,
         hours: rules,
+        days_guessed,
         quote,
         owner: Owner::Business,
         temporary: false,
@@ -319,6 +330,25 @@ mod tests {
                 "the sign's text remains"
             );
         }
+    }
+
+    #[test]
+    fn guessed_days_keep_the_text_on_the_sign() {
+        let hours = |rules: Value| {
+            let hours = json!({ "quote": "7:30 - 18:00", "certainty": "clear",
+                "not_representable": null, "days_guessed": true, "rules": rules,
+                "box": { "left": 0, "top": 0, "right": 9, "bottom": 9 } });
+            read(
+                json!({ "name": null, "category": null, "hours": hours, "facts": [],
+                "notices": [] }),
+            )
+            .remove(0)
+        };
+        let fact = hours(json!([{ "days": ["Mo", "Tu"], "closed": false,
+            "intervals": [{ "open": "7:30", "close": "18:00" }] }]));
+        assert!(fact.days_guessed && fact.certain && fact.hours.is_some());
+        assert_eq!(fact.text.as_deref(), Some("7:30 - 18:00"));
+        assert!(!hours(json!([])).days_guessed, "there are no days");
     }
 
     #[test]

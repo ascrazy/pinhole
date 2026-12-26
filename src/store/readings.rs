@@ -94,6 +94,8 @@ struct Content {
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     hours: Option<Vec<HoursRule>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    days_guessed: bool,
 }
 
 pub async fn add_fact(
@@ -105,6 +107,7 @@ pub async fn add_fact(
     let content = Content {
         text: fact.text.clone(),
         hours: fact.hours.clone(),
+        days_guessed: fact.days_guessed,
     };
     let content = to_json(&content)?;
     sqlx::query(
@@ -192,6 +195,7 @@ async fn facts(
             kind: row.kind,
             text: content.text,
             hours: content.hours,
+            days_guessed: content.days_guessed,
             quote: row.quote,
             owner: row.owner,
             certain: row.certain,

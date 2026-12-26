@@ -80,6 +80,9 @@ pub fn sign(facts: &[Fact]) -> Map<String, Value> {
         let Some(mut value) = hours.or_else(|| fact.text.clone()) else {
             continue;
         };
+        if fact.days_guessed {
+            value.push_str(" (days guessed)");
+        }
         if !fact.certain {
             value.push_str(" (not sure)");
         }
@@ -296,6 +299,7 @@ mod tests {
             kind: kind.into(),
             text: Some(text.into()),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,

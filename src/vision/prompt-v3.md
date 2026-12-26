@@ -13,6 +13,7 @@ Quotes and certainty
 Opening hours
 - hours holds only the regular weekly hours, as 24-hour HH:MM. Use null if there are none.
 - Include a day only if the sign covers it. A missing day is not a closed day.
+- If the sign gives times but no days at all, assume the usual days for this kind of business in its country, such as Mo-Fr for a kindergarten or an office, and set days_guessed to true. The person sees that the days are a guess. Never guess times, and set days_guessed to false if the sign says anything about days.
 - Polish shops may open only on trading Sundays ("niedziela handlowa"). Use the day "TradingSu" for those, and "Su" only for hours that apply to every Sunday.
 - Dated, seasonal and holiday hours are never regular hours. Put them in notices.
 - If the hours do not fit the rules, copy them to not_representable and leave rules empty.
