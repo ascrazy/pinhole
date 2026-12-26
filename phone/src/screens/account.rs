@@ -16,6 +16,8 @@ use crate::{
     session::Trouble,
 };
 
+/// Room for what went wrong with signing in.
+const PROBLEM: f32 = 36.0;
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 
 fn centered(t: &Theme, words: impl Into<String>, font: rune::TextStyle) -> El {
@@ -80,10 +82,17 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
             Some(Trouble::Failed(why)) => Some(format!("Signing in did not work: {why}")),
         };
         let words = words.map(|words| {
-            centered(t, words, SMALL)
-                .key("sign-in-problem")
-                .color(t.danger)
+            col()
+                .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .items_center()
+                .child(
+                    centered(t, words, SMALL)
+                        .key("sign-in-problem")
+                        .color(t.danger_text),
+                )
         });
+        // There is always room for two lines. A longer text grows upwards, and moves nothing.
+        let problem = el().w_full().h(PROBLEM).children(words);
         let hint = "An AI service reads your photos. Other mappers can't see them. What you send to \
                     the map is public, under your OpenStreetMap name.";
         (
@@ -96,7 +105,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
                     "Photograph shop doors on a walk, and turn them into pins on OpenStreetMap.",
                     BODY,
                 )),
-            foot.children(words).child(centered(t, hint, SMALL)).child(
+            foot.child(problem).child(centered(t, hint, SMALL)).child(
                 button(t, "sign-in", "Sign in with OpenStreetMap")
                     .on_press(|s: &mut State| s.sign_in()),
             ),
@@ -107,14 +116,13 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         .h_full()
         .px(16.0)
         .pb(16.0)
-        .child(
-            col()
-                .w_full()
-                .pt(16.0)
-                .child(messages(s, ui, "sign-in", true)),
-        )
         .child(middle)
         .child(foot)
+        .child(
+            col()
+                .pin(Some(16.0), Some(ui.top + 16.0), Some(16.0), None)
+                .child(messages(s, ui, "sign-in", true)),
+        )
 }
 
 /// While the app gets its session.
@@ -206,7 +214,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .h(40.0)
             .px(14.0)
             .center()
-            .child(text("Profile on OpenStreetMap").font(BODY).color(t.action))
+            .child(
+                text("Profile on OpenStreetMap")
+                    .font(BODY)
+                    .color(t.action_text),
+            )
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
     let edits = card().child(
@@ -266,8 +278,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .child(el().w_full().h(1.0).fill(t.control_track))
         .child(
-            action("delete-account", "Delete my account and photos", t.danger)
-                .on_press(|s: &mut State| s.ask = Some(Ask::Delete)),
+            action(
+                "delete-account",
+                "Delete my account and photos",
+                t.danger_text,
+            )
+            .on_press(|s: &mut State| s.ask = Some(Ask::Delete)),
         );
     let page = col()
         .w_full()
@@ -328,7 +344,7 @@ fn about_the_map(t: &Theme) -> El {
                 .w_full()
                 .child(
                     small("Map data © OpenStreetMap contributors, under the Open Database License")
-                        .color(t.action),
+                        .color(t.action_text),
                 )
                 .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx)),
         )
@@ -383,7 +399,7 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             .pb(16.0)
             .gap(12.0)
             .radius(22.0)
-            .fill(t.card)
+            .fill(t.raised)
             .transition(rising())
             .child(text(title).font(TITLE).color(t.text))
             .child(soft(t, words))

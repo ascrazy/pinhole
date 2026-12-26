@@ -49,6 +49,8 @@ pub struct Theme {
     /// Behind everything.
     pub bg: Color,
     pub card: Color,
+    /// What floats above cards. A shadow alone does not show in the dark.
+    pub raised: Color,
     /// Text, and the main buttons.
     pub text: Color,
     pub text_secondary: Color,
@@ -62,12 +64,16 @@ pub struct Theme {
     pub brand: Color,
     /// Sends something to OpenStreetMap, or leads there.
     pub action: Color,
+    /// The same as words, which have to be lighter in the dark.
+    pub action_text: Color,
     /// Finished.
     pub done: Color,
     /// Has to wait.
     pub waiting: Color,
     /// Cannot be undone, or went wrong.
     pub danger: Color,
+    /// The same as words.
+    pub danger_text: Color,
     /// Where a photo was taken.
     pub photo_point: Color,
     /// The pin that the mapper moves.
@@ -78,21 +84,55 @@ impl Theme {
     #[must_use]
     pub fn new(dark: bool) -> Self {
         let base = tok::theme(dark);
+        let action = Color::srgb_u8(0x1a, 0x73, 0xe8);
+        let danger = Color::srgb_u8(0xe0, 0x31, 0x31);
+        let or = |light: Color, in_the_dark: Color| if dark { in_the_dark } else { light };
         Self {
             bg: base.bg,
             card: base.card,
+            raised: or(base.card, Color::srgb_u8(0x2e, 0x30, 0x34)),
             text: base.text,
             text_secondary: base.text_secondary,
             control_track: base.control_track,
             indicator: base.indicator,
             on_color: Color::WHITE,
             brand: Color::srgb_u8(0x1f, 0x5b, 0x41),
-            action: Color::srgb_u8(0x1a, 0x73, 0xe8),
+            action,
+            action_text: or(action, Color::srgb_u8(0x74, 0xa9, 0xff)),
             done: Color::srgb_u8(0x2b, 0x8a, 0x3e),
             waiting: Color::srgb_u8(0xe6, 0x7e, 0x00),
-            danger: Color::srgb_u8(0xe0, 0x31, 0x31),
+            danger,
+            danger_text: or(danger, Color::srgb_u8(0xff, 0x7b, 0x74)),
             photo_point: Color::srgb_u8(0x1a, 0x73, 0xe8),
             moving_pin: Color::srgb_u8(0xd9, 0x30, 0x25),
+        }
+    }
+}
+
+/// How readable one colour is on another, from 1 to 21. Text needs 4.5.
+#[must_use]
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (a.luminance(), b.luminance());
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_readable_in_the_dark() {
+        let t = Theme::new(true);
+        for (back, on) in [("bg", t.bg), ("card", t.card), ("raised", t.raised)] {
+            for (name, color) in [
+                ("text", t.text),
+                ("text_secondary", t.text_secondary),
+                ("action_text", t.action_text),
+                ("danger_text", t.danger_text),
+            ] {
+                let contrast = contrast(color, on);
+                assert!(contrast >= 4.5, "{name} on {back}: {contrast}");
+            }
         }
     }
 }

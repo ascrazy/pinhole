@@ -556,7 +556,7 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let mut items = vec![
         menu_item("ask-chatgpt", "Ask in ChatGPT", t.text)
             .on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)),
-        menu_item("remove", "Remove this photo", t.danger).on_press(act(Act::Remove)),
+        menu_item("remove", "Remove this photo", t.danger_text).on_press(act(Act::Remove)),
     ];
     if to_check(ticket) {
         items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));

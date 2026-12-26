@@ -3,7 +3,7 @@
 
 use osm_companion_api::{Outcome, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, floating, icons::NEXT, menu_item, soft,
+    BODY, CHOSEN, HEADING, NAME, SMALL, Theme, floating, icons::NEXT, menu_item, raised, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -371,14 +371,14 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
                 .color(t.text_secondary),
         );
     }
-    floating(
+    raised(
+        t,
         col()
             .key("uploads")
             .w_full()
             .py(13.0)
             .gap(10.0)
-            .radius(18.0)
-            .fill(t.card),
+            .radius(18.0),
     )
     .transition(rising())
     .child(heading)
