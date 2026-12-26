@@ -13,9 +13,9 @@ use crate::{
 pub use answer::{NewFact, facts};
 
 /// Change the number with the prompt or the schema.
-pub const PROMPT_VERSION: i64 = 2;
-pub const SCHEMA_VERSION: i64 = 2;
-const PROMPT: &str = include_str!("prompt-v2.md");
+pub const PROMPT_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 3;
+const PROMPT: &str = include_str!("prompt-v3.md");
 const QUESTION: &str = "Read this photo.";
 const MAX_OUTPUT_TOKENS: u32 = 8000;
 

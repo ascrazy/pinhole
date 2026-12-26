@@ -61,8 +61,8 @@ fn same_hours(facts: &[json::Fact], tags: &json::Tags) -> Option<bool> {
     let sign = facts
         .iter()
         .filter(is_ours)
-        .find_map(|fact| fact.hours.as_ref())?;
-    match hours::compare(sign, Some(tags.get("opening_hours")?))? {
+        .find(|fact| fact.hours.is_some())?;
+    match hours::compare_fact(sign, Some(tags.get("opening_hours")?))? {
         Comparison::Same => Some(true),
         Comparison::Different(_) => Some(false),
         Comparison::Unclear(_) => None,

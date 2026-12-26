@@ -3,7 +3,7 @@
 //! Only the ordinary part of the notation is understood: weekdays, clock times, public holidays
 //! and Polish trading Sundays. Anything else is left for the mapper to compare.
 
-use osm_companion_api::{Day, HoursRule, Interval};
+use osm_companion_api::{Day, Fact, HoursRule, Interval};
 
 const WEEK: [Day; 7] = [
     Day::Mo,
@@ -41,8 +41,44 @@ pub enum Comparison {
     Unclear(String),
 }
 
+/// Compares the hours of a fact with the current tag. None if they cannot be written down.
+pub fn compare_fact(fact: &Fact, tag: Option<&str>) -> Option<Comparison> {
+    let sign = fact.hours.as_deref()?;
+    if fact.days_guessed
+        && let Some(current) = tag.and_then(read)
+    {
+        return compare_times(sign, current);
+    }
+    compare(sign, tag)
+}
+
+/// Compares a sign without days. The map knows better than a guess on which days a place is open.
+fn compare_times(sign: &[HoursRule], current: Schedule) -> Option<Comparison> {
+    let guess = from_sign(sign)?;
+    let mut on_sign = guess.week.iter().filter(|times| !times.is_empty());
+    let times = on_sign.next()?;
+    if !on_sign.all(|other| other == times) {
+        return compare(sign, Some(&write(&current)));
+    }
+    if current.week.contains(times) {
+        return Some(Comparison::Same);
+    }
+    let mut open = current.week.iter().filter(|times| !times.is_empty());
+    let first = open.next();
+    let is_uniform = first.is_some() && open.all(|other| Some(other) == first);
+    let mut wanted = current.clone();
+    // Without one time for all days, only the guessed days change.
+    let days = if is_uniform { &current } else { &guess };
+    for (day, known) in wanted.week.iter_mut().zip(&days.week) {
+        if !known.is_empty() {
+            day.clone_from(times);
+        }
+    }
+    Some(Comparison::Different(write(&wanted)))
+}
+
 /// Compares a sign with the current tag. None if the sign's hours cannot be written down.
-pub fn compare(sign: &[HoursRule], tag: Option<&str>) -> Option<Comparison> {
+fn compare(sign: &[HoursRule], tag: Option<&str>) -> Option<Comparison> {
     let mut wanted = from_sign(sign)?;
     let Some(tag) = tag else {
         return Some(Comparison::Different(write(&wanted)));
@@ -499,6 +535,41 @@ mod tests {
         );
         // Open on Sundays before, and no longer on the sign.
         different("Mo-Su 08:00-20:00", "Mo-Fr 08:00-20:00; Sa 08:00-18:00");
+    }
+
+    #[test]
+    fn guessed_days_give_way_to_those_on_the_map() {
+        let fact = Fact {
+            id: String::new(),
+            photo_id: String::new(),
+            kind: "hours".into(),
+            text: Some("7:30 - 18:00".into()),
+            hours: Some(vec![rule(WEEKDAYS, &[("07:30", "18:00")])]),
+            days_guessed: true,
+            quote: None,
+            owner: osm_companion_api::Owner::Business,
+            certain: true,
+            temporary: false,
+            area: None,
+        };
+        for (tag, expected) in [
+            (None, Some("Mo-Fr 07:30-18:00")),
+            (Some("Mo-Sa 07:30-18:00"), None),
+            (Some("Mo-Fr 07:30-18:00; Sa 09:00-14:00"), None),
+            (
+                Some("Mo-Sa 08:00-17:00; PH off"),
+                Some("Mo-Sa 07:30-18:00; PH off"),
+            ),
+            (
+                Some("Mo-Fr 08:00-17:00; Sa 09:00-14:00"),
+                Some("Mo-Fr 07:30-18:00; Sa 09:00-14:00"),
+            ),
+        ] {
+            let expected = expected.map_or(Comparison::Same, |new| {
+                Comparison::Different(new.to_owned())
+            });
+            assert_eq!(compare_fact(&fact, tag), Some(expected), "{tag:?}");
+        }
     }
 
     #[test]

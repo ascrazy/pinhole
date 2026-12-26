@@ -433,7 +433,7 @@ pub fn sort(ticket: &Ticket) -> Sorted {
         let (extras, changes): (Vec<_>, Vec<_>) =
             take(&is).into_iter().partition(|change| change.optional);
         let is_contact = CONTACT.contains(&row.kind.as_str());
-        let compared = row.kind == "name" || is_contact || matches!(row.value, Value::Hours(_));
+        let compared = row.kind == "name" || is_contact || row.is_hours;
         if !extras.is_empty() {
             sorted.extras.push(Extra {
                 title: row.label.into(),
@@ -799,6 +799,7 @@ pub fn check_note(ticket: &Ticket) -> Option<String> {
 pub fn explain(issue: &str) -> Option<&'static str> {
     Some(match issue {
         "unsure" => "The sign was hard to read, so look twice.",
+        "days_guessed" => "The sign gives no days, so check them.",
         "from_capitals" => "The sign is in capitals, so check upper and lower case.",
         "unusual_notation" => "The app can't compare the map's hours with the sign.",
         "kind_guess" => "Guessed from the sign.",
@@ -840,6 +841,7 @@ pub mod tests {
             kind: kind.into(),
             text: Some(text.into()),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,
@@ -1070,6 +1072,25 @@ pub mod tests {
         );
         done.state = TicketState::NeedsReview;
         assert_eq!(reason(&done), "No answer.");
+    }
+
+    #[test]
+    fn hours_without_days_are_a_step() {
+        let hours = Fact {
+            hours: Some(vec![open(&[Day::Mo, Day::Tu], "07:30", "18:00")]),
+            days_guessed: true,
+            ..fact("h", "hours", "7:30 - 18:00")
+        };
+        // The map has them already.
+        let mut ticket = answered("t", PlaceAnswer::Same, vec![]);
+        ticket.facts.push(hours);
+        let sorted = sort(&ticket);
+        let step = sorted.steps.iter().find(|step| step.id == "hours").unwrap();
+        assert_eq!(
+            (step.progress, &*step.value),
+            (Recorded("same"), "7:30 - 18:00")
+        );
+        assert!(sorted.unused.is_empty());
     }
 
     #[test]

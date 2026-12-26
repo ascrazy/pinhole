@@ -335,6 +335,10 @@ fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
             .child(small(t, "On the sign").pt(4.0))
             .children(lines.iter().map(line));
     }
+    // Hours without days.
+    if let Some(Value::Text(words)) = step.sign.first().filter(|_| step.id == "hours") {
+        content = content.child(small(t, format!("On the sign: {words}")).pt(4.0));
+    }
     content
 }
 

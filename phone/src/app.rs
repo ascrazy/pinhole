@@ -2277,6 +2277,7 @@ mod tests {
                 kind: kind.into(),
                 text: Some(text.into()),
                 hours: None,
+                days_guessed: false,
                 quote: None,
                 owner: Owner::Business,
                 certain: true,

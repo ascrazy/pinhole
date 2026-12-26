@@ -131,6 +131,7 @@ Rules for every fact:
 - It points to its place in the photo and quotes the text.
 - It says whose it is. Doors also show numbers for franchise sales, security companies and data-protection contacts. Those are never suggested as the business's own.
 - A dated notice, such as holiday hours, is not a regular fact.
+- If a sign gives times without days, the model assumes the usual days, and the app says that they are a guess. Days that the map already has win over the guess.
 - If the app does not know how to map a fact, it stays a note.
 - A fact missing from the photo is a reason to doubt what the map says only if the name has changed too.
 

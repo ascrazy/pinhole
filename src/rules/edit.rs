@@ -322,22 +322,19 @@ impl Builder<'_> {
             return false;
         };
         let (id, certain) = (fact.id.clone(), fact.certain);
-        let Some(rules) = fact.hours.clone() else {
-            return false;
-        };
-        match hours::compare(&rules, self.current("opening_hours")) {
+        let mut issues = Vec::new();
+        if fact.days_guessed {
+            issues.push("days_guessed");
+        }
+        match hours::compare_fact(fact, self.current("opening_hours")) {
             None => return false,
             Some(Comparison::Same) => self.confirmed.push("opening_hours"),
             Some(Comparison::Different(value)) => {
-                self.suggest("opening_hours", value, (id, certain), Vec::new());
+                self.suggest("opening_hours", value, (id, certain), issues);
             }
             Some(Comparison::Unclear(value)) => {
-                self.suggest(
-                    "opening_hours",
-                    value,
-                    (id, certain),
-                    vec!["unusual_notation"],
-                );
+                issues.push("unusual_notation");
+                self.suggest("opening_hours", value, (id, certain), issues);
             }
         }
         true
@@ -521,6 +518,7 @@ mod tests {
             kind: kind.into(),
             text: Some(text.into()),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,
@@ -844,6 +842,21 @@ mod tests {
         assert!(only_confirms(
             changes.iter().map(|c| (c.source, c.optional))
         ));
+    }
+
+    #[test]
+    fn guessed_days_need_a_look() {
+        let guess = Fact {
+            text: Some("7:30 - 18:00".into()),
+            days_guessed: true,
+            ..weekdays("07:30", "18:00")
+        };
+        let changes = build(PlaceAnswer::Same, &tags(&[("name", "A")]), &[guess], None);
+        let hours = changes.iter().find(|c| c.key == "opening_hours").unwrap();
+        assert_eq!(
+            (hours.new.as_deref(), hours.decision, &hours.issues[..]),
+            (Some("Mo-Fr 07:30-18:00"), Pending, &["days_guessed"][..])
+        );
     }
 
     #[test]

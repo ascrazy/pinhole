@@ -18,5 +18,8 @@
     "kind": "amenity=cafe", "phone": null, "hours": "Mo-Su 08:30-23:00",
     "map": { "amenity": "cafe", "name": "Cafe Anchor", "opening_hours": "Mo-Su 09:00-22:00" } },
   { "photo": "2-3-no-location", "north": null, "wall": "#1f7f86", "name": "Tea Corner", "category": "tea shop",
-    "kind": "shop=tea", "phone": null, "hours": "We-Su 11:00-17:00", "map": null }
+    "kind": "shop=tea", "phone": null, "hours": "We-Su 11:00-17:00", "map": null },
+  { "photo": "2-4-hours-without-days", "north": 210, "wall": "#3f9c8f", "name": "Little Hippo", "category": "kindergarten",
+    "kind": "amenity=kindergarten", "phone": null, "hours": "07:30-18:00",
+    "map": { "amenity": "kindergarten", "name": "Little Hippo" } }
 ]

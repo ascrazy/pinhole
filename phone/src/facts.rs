@@ -12,6 +12,8 @@ pub struct Row {
     pub ids: Vec<String>,
     pub label: &'static str,
     pub value: Value,
+    /// Hours that the app can compare with the map.
+    pub is_hours: bool,
     pub certain: bool,
     /// Where it is on the photo.
     pub area: Option<Area>,
@@ -66,6 +68,8 @@ pub fn rows(facts: &[Fact]) -> Rows {
             .find(|(kind, _)| *kind == fact.kind)
             .map_or("Other", |(_, label)| label);
         let value = match (&fact.hours, &fact.text) {
+            // The days are not on the sign.
+            (Some(_), Some(text)) if fact.days_guessed => Value::Text(text.clone()),
             (Some(rules), _) => Value::Hours(hours(rules)),
             (None, Some(text)) => Value::Text(text.clone()),
             (None, None) => continue,
@@ -75,6 +79,7 @@ pub fn rows(facts: &[Fact]) -> Rows {
             ids: vec![fact.id.clone()],
             label,
             value,
+            is_hours: fact.hours.is_some(),
             certain: fact.certain,
             area: fact.area,
             number: None,
@@ -200,6 +205,7 @@ mod tests {
             kind: kind.into(),
             text: Some(text.into()),
             hours: None,
+            days_guessed: false,
             quote: None,
             owner: Owner::Business,
             certain: true,
