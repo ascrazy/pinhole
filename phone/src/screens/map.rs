@@ -5,7 +5,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, ROW_RADIUS,
     SMALL, Theme, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    place_pin, plain_button, raised, warning,
+    place_pin, plain_button, raised,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
@@ -27,8 +27,6 @@ const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
 /// Size of a button with only an icon.
 const TOOL: f32 = 44.0;
-/// Height of the card's button with two lines.
-const REPLACE: f32 = 56.0;
 /// The map's own colour, until its pieces are there.
 pub fn paper() -> Color {
     Color::srgb_u8(0xf2, 0xef, 0xe9)
@@ -65,7 +63,7 @@ pub fn room(place: &Place, messages: usize) -> [f32; 4] {
     let lines = name + (2 + hours + hint + contact) as f32;
     let rules = usize::from(hours > 0) + usize::from(contact > 0);
     let replace = if can_replace(place) {
-        REPLACE + 8.0
+        COMPACT_HEIGHT + 8.0
     } else {
         0.0
     };
@@ -499,29 +497,6 @@ fn mark(t: &Theme, size: (f32, f32)) -> El {
         .child(el().size(3.5, 18.0).fill(red))
 }
 
-/// Says what it does, because the old place is gone for everyone.
-fn replace_button(t: &Theme) -> El {
-    let words = "Replace this place";
-    col()
-        .key("replace-place")
-        .label(words)
-        .w_full()
-        .h(REPLACE)
-        .center()
-        .gap(1.0)
-        .radius(ROW_RADIUS)
-        .fill(t.control_track)
-        .press_scale(0.98)
-        .child(text(words).font(BODY).color(t.text))
-        .child(
-            row().gap(5.0).items_center().child(warning(t, 13.0)).child(
-                text("Deletes this pin and adds a new one")
-                    .font(SMALL)
-                    .color(t.text),
-            ),
-        )
-}
-
 /// More about the marked place, with the buttons to use or replace it.
 fn card(
     s: &State,
@@ -662,9 +637,13 @@ fn card(
                         .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
                 )
                 .children(can_replace(place).then(|| {
-                    replace_button(t).on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.replace_place(&old, object, tx)
-                    })
+                    plain_button(t, "replace-place", "Replace this place")
+                        .w_full()
+                        .h(COMPACT_HEIGHT)
+                        .fill(t.control_track)
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.replace_place(&old, object, tx)
+                        })
                 })),
         )
         // A tap on the card is not a tap on the map.
