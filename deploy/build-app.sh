@@ -1,26 +1,19 @@
 #!/usr/bin/env bash
-# Builds the phone app for the server in OSM_COMPANION_SERVER, and prints where the APK is. Needs the
-# tools of phone/mise.toml.
+# Builds the phone app for the server in OSM_COMPANION_SERVER, and prints where the APK is. Android
+# does not install it before sign-app.sh has signed it. Needs the tools of phone/mise.toml.
 #
-# The version counts commits up to the last change of the app. If only the server changes, the app
-# keeps its version and is not built again, so nobody has to update.
+# A version that is there already is not built again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${OSM_COMPANION_SERVER:?is missing}"
-key=~/.config/osm-companion/android.keystore
-parts=(phone api deploy/build-app.sh)
-if [ ! -f "$key" ]; then
-    echo "Missing $key. Android only installs updates signed with the same key." >&2
-    exit 1
-fi
-if [ -n "$(git status --porcelain -- "${parts[@]}")" ]; then
+if [ -n "$(git status --porcelain -- phone api deploy/build-app.sh)" ]; then
     echo "Commit first: the version number counts commits." >&2
     exit 1
 fi
-code=$(git rev-list --count "$(git log -1 --first-parent --format=%H -- "${parts[@]}")")
+code=$(deploy/app-version.sh)
 version=0.1.$code
 folder=$PWD/phone/target/publish/$(printf %s "$OSM_COMPANION_SERVER" | sha256sum | cut -c 1-12)
-apk=$folder/osm-companion-$version.apk
+apk=$folder/osm-companion-$version-unsigned.apk
 if [ -f "$apk" ]; then
     echo "$apk"
     exit
@@ -31,17 +24,16 @@ sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$code\"/" \
     phone/AndroidManifest.xml >"$folder/AndroidManifest.xml"
 
 ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
-# Everyone may download the app, so it must not name the folders of this computer. The password of
-# the key is no secret: it is the one that Android's tools use for development.
+# Everyone may download the app, so it must not name the folders of this computer.
 (
     cd phone
     PINHOLE_APP_VERSION=$version RUSTFLAGS="--remap-path-prefix=$HOME=/build" \
-        ANDROID_NDK_LATEST_HOME=$ndk RUNE_ANDROID_STORE_PASS=android \
-        rune android build --abi arm64-v8a --release --android-manifest "$folder/AndroidManifest.xml" \
-        --keystore "$key" --key-alias androiddebugkey
+        ANDROID_NDK_LATEST_HOME=$ndk \
+        rune android build --abi arm64-v8a --release --android-manifest "$folder/AndroidManifest.xml"
 ) >&2
 
-built=phone/target/android/osm-companion-phone/osm-companion-phone-arm64-v8a.apk
+# Rune also signs it, with a key that it made up. This is its last step before.
+built=phone/target/android/osm-companion-phone/work/aligned-arm64-v8a.apk
 inside=$(mktemp -d)
 trap 'rm -rf "$inside"' EXIT
 unzip -q "$built" -d "$inside"

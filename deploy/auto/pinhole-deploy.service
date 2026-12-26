@@ -4,14 +4,17 @@ Description=Deploy the newest release of Pinhole
 
 [Service]
 Type=oneshot
+WorkingDirectory=%h/.local/share/pinhole-deploy
 # FLY_APP and FLY_API_TOKEN
 EnvironmentFile=%h/.config/osm-companion/deploy.env
+Environment=GH_REPO=ascrazy/osm-companion
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=MISE_TRUSTED_CONFIG_PATHS=%h/.local/share/pinhole-deploy
 StateDirectory=pinhole-deploy
-ExecStart=%h/.local/share/osm-companion/releases/deploy/auto/deploy-release.sh
-TimeoutStartSec=1h
-Nice=10
+ExecStart=/usr/bin/env mise exec -- ./deploy-release.sh
+TimeoutStartSec=30min
 NoNewPrivileges=yes
+PrivateTmp=yes
 # Otherwise the journal gets two lines every minute, even if there is nothing to do.
 SyslogLevel=notice
 LogLevelMax=notice

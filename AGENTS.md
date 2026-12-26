@@ -15,3 +15,4 @@ Before making changes, run `git worktree list` to identify where the session sta
 - Only push or merge to `main` what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
 - Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
 - To take a change back, revert it on `main`.
+- The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.

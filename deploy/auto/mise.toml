@@ -1,0 +1,9 @@
+# What deploy-release.sh needs. Keep the versions the same as in the other mise.toml files.
+[tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+android-sdk = "24.0"
+flyctl = "0.5.41"
+crane = "0.22.1"
+
+[settings]
+lockfile = false
