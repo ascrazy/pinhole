@@ -1,15 +1,29 @@
 package app.osmcompanion
 
+import android.app.Activity
+import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.SurfaceView
 import dev.rune.RuneActivity
 
 /**
- * Rune's activity, whose photo picker also asks to keep each photo's location, and which shares with
- * ChatGPT.
+ * Rune's activity, whose photo picker also asks to keep each photo's location, whose links open over
+ * the app, and which shares with ChatGPT.
  */
 class CompanionActivity : RuneActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Keeps the last picture while something covers the app. Otherwise it is black for a moment
+        // when that slides away.
+        if (Build.VERSION.SDK_INT >= 34) {
+            runeView.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
+        }
+    }
+
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
         if (intent.action == "android.provider.action.PICK_IMAGES") {
             // MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS. Older Android versions ignore it
@@ -20,6 +34,23 @@ class CompanionActivity : RuneActivity() {
             return
         }
         super.startActivityForResult(intent, requestCode, options)
+    }
+
+    /**
+     * Web pages slide in like the app's own, as a Custom Tab: the mapper's browser shows them, with
+     * its passwords and cookies, and this app cannot see what happens there. Browsers without
+     * Custom Tabs ignore all of this and open the page as usual.
+     */
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        if (intent.action != Intent.ACTION_VIEW || intent.scheme !in listOf("https", "http")) {
+            return super.startActivity(intent, options)
+        }
+        // The names are those of androidx.browser's CustomTabsIntent. The session has to be there,
+        // even without one.
+        intent.putExtras(Bundle().apply { putBinder("$TABS.SESSION", null) })
+        intent.putExtra("$TABS.TOOLBAR_COLOR", getColor(resource("page", "color")))
+        intent.putExtra("$TABS.EXIT_ANIMATION_BUNDLE", slide("page_back", "page_out"))
+        super.startActivity(intent, slide("page_in", "page_behind"))
     }
 
     /**
@@ -40,4 +71,33 @@ class CompanionActivity : RuneActivity() {
             false
         }
     }
+
+    private companion object {
+        const val TABS = "android.support.customtabs.extra"
+    }
 }
+
+/**
+ * Receives the link with which signing in ends, and hands it to the app, which closes the web page
+ * above it. Without this step, the browser would choose how that looks.
+ */
+class ReturnActivity : Activity() {
+    /** Android only lets an activity that is in front choose the animation. */
+    override fun onResume() {
+        super.onResume()
+        startActivity(Intent(Intent.ACTION_VIEW, intent.data, this, CompanionActivity::class.java))
+        // Android puts the app on top of the page at once, so the app pushes it out instead of
+        // coming from behind.
+        @Suppress("DEPRECATION")
+        overridePendingTransition(resource("page_push", "anim"), resource("page_out", "anim"))
+        finish()
+    }
+}
+
+private fun Context.slide(enter: String, exit: String): Bundle =
+    ActivityOptions.makeCustomAnimation(this, resource(enter, "anim"), resource(exit, "anim"))
+        .toBundle()
+
+/** Rune's build does not make an R class. */
+private fun Context.resource(name: String, type: String) =
+    resources.getIdentifier(name, type, packageName)

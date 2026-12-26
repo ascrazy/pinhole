@@ -14,11 +14,11 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
+    Form, Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
-    http::{StatusCode, header},
-    response::{IntoResponse, Response},
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -303,6 +303,37 @@ async fn download(State(world): State<Shared>, Path(id): Path<usize>) -> Respons
     }
 }
 
+#[derive(Deserialize)]
+struct Authorize {
+    redirect_uri: String,
+    state: String,
+}
+
+/// Asks for permission. Like OpenStreetMap, it goes straight back for those who gave it before.
+async fn authorize(Query(ask): Query<Authorize>, headers: HeaderMap) -> Response {
+    let back = format!("{}?code=example&state={}", ask.redirect_uri, ask.state);
+    if headers.contains_key(header::COOKIE) {
+        return Redirect::to(&back).into_response();
+    }
+    let page = format!(
+        "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
+         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as Developer?</p>\
+         <form method=post action='/oauth2/allow'><input type=hidden name=back value='{back}'>\
+         <button style='font-size:2rem'>Authorize</button></form>"
+    );
+    Html(page).into_response()
+}
+
+#[derive(Deserialize)]
+struct Allow {
+    back: String,
+}
+
+async fn allow(Form(allow): Form<Allow>) -> Response {
+    let cookie = [(header::SET_COOKIE, "allowed=yes; Path=/oauth2")];
+    (cookie, Redirect::to(&allow.back)).into_response()
+}
+
 #[tokio::main]
 async fn main() {
     let port: u16 = env::args()
@@ -317,6 +348,17 @@ async fn main() {
             post(async |state, _: Bytes| search(state).await),
         )
         .route("/tiles/{z}/{x}/{y}", get(tile))
+        .route("/oauth2/authorize", get(authorize))
+        .route("/oauth2/allow", post(allow))
+        .route(
+            "/oauth2/token",
+            post(async || Json(json!({ "access_token": "fake" }))),
+        )
+        .route("/oauth2/revoke", post(async || ()))
+        .route(
+            "/api/0.6/user/details.json",
+            get(async || Json(json!({ "user": { "id": 1, "display_name": "Developer" } }))),
+        )
         .route("/api/0.6/changeset/create", put(create))
         .route("/api/0.6/changeset/{id}/upload", post(upload))
         .route("/api/0.6/changeset/{id}/close", put(async || ()))

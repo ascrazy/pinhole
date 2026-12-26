@@ -76,6 +76,8 @@ bind = ["127.0.0.1:$port"]
 osm_url = "$world"
 overpass_url = "$world/overpass"
 tiles_url = "$world/tiles/{z}/{x}/{y}.png"
+osm_client_id = "pinhole"
+public_url = "$backend"
 END
     # A copy, so that the next build does not disturb it.
     install -D target/debug/osm-companion "$state/bin/osm-companion"
@@ -207,8 +209,9 @@ phone() {
     serial=$(cat "$state/serial")
     "$adb" -s "$serial" install -r \
         "$root/phone/target/android/osm-companion-phone/osm-companion-phone-x86_64.apk" >/dev/null
-    # On the emulator, this address leads to this worktree's backend.
+    # On the emulator, these addresses lead to this worktree's backend and stand-in.
     "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
+    "$adb" -s "$serial" reverse "tcp:$((port + 1))" "tcp:$((port + 1))" >/dev/null
     "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
         -d 'app.osmcompanion://signed-in?session=$(cat "$state/session")'" >/dev/null
     echo "The app runs on $serial."
