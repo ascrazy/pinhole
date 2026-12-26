@@ -447,6 +447,8 @@ async fn an_account_is_deleted_with_everything_in_it() {
         "INSERT INTO changesets (id, walk_id, osm_id, status, comment, created_at)
          SELECT 'c', id, 1, 'uploading', '', 1 FROM walks",
         "INSERT INTO sends VALUES ('c', 'a')",
+        "INSERT INTO handled_commands SELECT id, '0193f0c2-0000-7000-8000-000000000002', 1, 1
+         FROM tickets",
     ] {
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
     }
@@ -482,6 +484,7 @@ async fn an_account_is_deleted_with_everything_in_it() {
         "results",
         "changesets",
         "ticket_events",
+        "handled_commands",
     ] {
         assert_eq!(service.count(table).await, 0, "{table}");
     }

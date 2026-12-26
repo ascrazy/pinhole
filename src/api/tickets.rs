@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::State,
-    http::StatusCode,
+    extract::{FromRequestParts, State},
+    http::{StatusCode, request::Parts},
     routing::{delete, get, post, put},
 };
-use osm_companion_api as json;
+use osm_companion_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
+use uuid::Uuid;
 
 use super::{
     Shared,
@@ -245,11 +246,45 @@ async fn places_near(
     Ok(Json(json::Places { places }))
 }
 
+/// The ID that the app gave a decision, if it did.
+struct CommandId(Option<String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for CommandId {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Problem> {
+        let Some(id) = parts.headers.get(COMMAND_HEADER) else {
+            return Ok(Self(None));
+        };
+        let id = id.to_str().ok().and_then(|id| Uuid::parse_str(id).ok());
+        let id = id.ok_or_else(|| Problem::malformed("the ID of a decision must be a UUID"))?;
+        Ok(Self(Some(id.to_string())))
+    }
+}
+
+impl CommandId {
+    fn at(&self, expected_revision: i64) -> review::Command<'_> {
+        review::Command {
+            id: self.0.as_deref(),
+            expected_revision,
+        }
+    }
+}
+
+/// The ticket after a decision, and the revision that the decision led to.
+type Decided = ([(&'static str, String); 1], Json<json::Ticket>);
+
+async fn decided(context: &Shared, id: &str, revision: i64) -> Result<Decided, Problem> {
+    let ticket = view(context, id).await?;
+    Ok(([(REVISION_HEADER, revision.to_string())], ticket))
+}
+
 async fn answer_place(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::AnswerPlace>,
-) -> Result<Json<json::Ticket>, Problem> {
+) -> Result<Decided, Problem> {
     let answer = review::Answer {
         answer: body.answer,
         object: body.object,
@@ -257,73 +292,96 @@ async fn answer_place(
         location: body.location.map(|location| (location.lat, location.lon)),
         kind: body.kind,
     };
-    let revision = body.expected_revision;
-    review::answer_place(&context.store, &id, revision, &answer, app::now()).await?;
-    view(&context, &id).await
+    let command = command.at(body.expected_revision);
+    let revision = review::answer_place(&context.store, &id, command, &answer, app::now()).await?;
+    decided(&context, &id, revision).await
 }
 
 async fn set_location(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::SetLocation>,
-) -> Result<Json<json::Ticket>, Problem> {
+) -> Result<Decided, Problem> {
     let point = (body.location.lat, body.location.lon);
-    review::set_location(
+    let revision = review::set_location(
         &context.store,
         &id,
-        body.expected_revision,
+        command.at(body.expected_revision),
         point,
         app::now(),
     )
     .await?;
     context.wake.notify_waiters();
-    view(&context, &id).await
+    decided(&context, &id, revision).await
 }
 
 async fn decide(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::Decide>,
-) -> Result<Json<json::Ticket>, Problem> {
-    review::decide(
+) -> Result<Decided, Problem> {
+    let revision = review::decide(
         &context.store,
         &id,
-        body.expected_revision,
+        command.at(body.expected_revision),
         &body.key,
         body.decision,
         body.value.as_deref(),
         app::now(),
     )
     .await?;
-    view(&context, &id).await
+    decided(&context, &id, revision).await
 }
 
 async fn done(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::AtRevision>,
-) -> Result<Json<json::Ticket>, Problem> {
-    review::done(&context.store, &id, body.expected_revision, app::now()).await?;
+) -> Result<Decided, Problem> {
+    let revision = review::done(
+        &context.store,
+        &id,
+        command.at(body.expected_revision),
+        app::now(),
+    )
+    .await?;
     context.send.notify_one();
-    view(&context, &id).await
+    decided(&context, &id, revision).await
 }
 
 async fn skip(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::AtRevision>,
-) -> Result<Json<json::Ticket>, Problem> {
-    review::skip(&context.store, &id, body.expected_revision, app::now()).await?;
-    view(&context, &id).await
+) -> Result<Decided, Problem> {
+    let revision = review::skip(
+        &context.store,
+        &id,
+        command.at(body.expected_revision),
+        app::now(),
+    )
+    .await?;
+    decided(&context, &id, revision).await
 }
 
 async fn reopen(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
+    command: CommandId,
     Body(body): Body<json::AtRevision>,
-) -> Result<Json<json::Ticket>, Problem> {
-    review::reopen(&context.store, &id, body.expected_revision, app::now()).await?;
-    view(&context, &id).await
+) -> Result<Decided, Problem> {
+    let revision = review::reopen(
+        &context.store,
+        &id,
+        command.at(body.expected_revision),
+        app::now(),
+    )
+    .await?;
+    decided(&context, &id, revision).await
 }
 
 async fn retry(

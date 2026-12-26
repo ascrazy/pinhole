@@ -4,6 +4,7 @@ pub mod app;
 pub mod batch;
 pub mod cache;
 pub mod cells;
+pub mod decisions;
 pub mod edits;
 pub mod facts;
 pub mod labels;

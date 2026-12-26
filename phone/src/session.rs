@@ -98,6 +98,11 @@ impl Proof {
     }
 }
 
+/// The name of the folder for everything of one mapper.
+pub fn folder(osm_id: i64) -> String {
+    format!("user-{osm_id}")
+}
+
 pub fn load(credentials: &Credentials) -> Result<Option<SignedIn>, CredentialError> {
     // For development, where the browser cannot open the app: `osm-companion dev-session`.
     #[cfg(not(target_os = "android"))]

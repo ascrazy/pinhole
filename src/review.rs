@@ -1,4 +1,5 @@
-//! What the mapper decides: which place a photo shows, and what to change about it.
+//! What the mapper decides: which place a photo shows, and what to change about it. Each decision
+//! returns the ticket's revision right afterwards.
 
 use osm_companion_api::{
     Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
@@ -11,7 +12,7 @@ use crate::{
     places::{self, Element, Point},
     rules::{edit, hours},
     store::{
-        Store, Tx, edits,
+        Store, Tx, commands, edits,
         jobs::{self, JobKind},
         places as stored, readings,
         sending::{self, ApprovedChange, Payload},
@@ -27,16 +28,55 @@ pub const IN_USE: &str = "in_use";
 /// The longest value OpenStreetMap accepts.
 const LONGEST: usize = 255;
 
-/// The ticket, if nobody changed it since the mapper last saw it.
-async fn at_revision(tx: &mut Tx, id: &str, expected: i64) -> Result<Ticket> {
+/// What comes with every decision of the mapper.
+#[derive(Debug, Clone, Copy)]
+pub struct Command<'a> {
+    /// The same each time the phone sends this decision. Older apps have none.
+    pub id: Option<&'a str>,
+    /// What the mapper saw when they decided.
+    pub expected_revision: i64,
+}
+
+impl From<i64> for Command<'_> {
+    fn from(expected_revision: i64) -> Self {
+        Self {
+            id: None,
+            expected_revision,
+        }
+    }
+}
+
+enum Begun {
+    /// The ticket, which nobody changed since the mapper last saw it.
+    Now(Box<Ticket>),
+    /// This was carried out before, which led to this revision. Only the answer got lost.
+    Before(i64),
+}
+
+async fn begin(tx: &mut Tx, id: &str, command: Command<'_>) -> Result<Begun> {
     let ticket = tickets::get(tx, id).await?.ok_or(Error::NoTicket)?;
-    if ticket.revision != expected {
+    if let Some(command_id) = command.id
+        && let Some(revision) = commands::revision_after(tx, id, command_id).await?
+    {
+        return Ok(Begun::Before(revision));
+    }
+    if ticket.revision != command.expected_revision {
         return Err(Error::RevisionConflict {
-            expected,
+            expected: command.expected_revision,
             current: ticket.revision,
         });
     }
-    Ok(ticket)
+    Ok(Begun::Now(Box::new(ticket)))
+}
+
+/// Commits a decision, together with the fact that it was carried out. Returns the new revision.
+async fn finish(mut tx: Tx, id: &str, command: Command<'_>, now: i64) -> Result<i64> {
+    let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
+    if let Some(command_id) = command.id {
+        commands::add(&mut tx, id, command_id, ticket.revision, now).await?;
+    }
+    tx.commit().await?;
+    Ok(ticket.revision)
 }
 
 fn in_state(ticket: &Ticket, allowed: &[TicketState]) -> Result<()> {
@@ -168,12 +208,15 @@ pub async fn refresh(store: &Store, now: i64) -> sqlx::Result<usize> {
 pub async fn answer_place(
     store: &Store,
     id: &str,
-    expected_revision: i64,
+    command: Command<'_>,
     answer: &Answer,
     now: i64,
-) -> Result<()> {
+) -> Result<i64> {
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     in_state(
         &ticket,
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
@@ -224,8 +267,7 @@ pub async fn answer_place(
     }
     let detail = json!({ "answer": answer.answer.as_str() });
     tickets::add_event(&mut tx, id, Actor::User, "answer_place", &detail, now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 /// What the mapper chose from the list is no question any more.
@@ -308,14 +350,17 @@ pub async fn places_near(store: &Store, id: &str, radius: f64) -> Result<Vec<(El
 pub async fn decide(
     store: &Store,
     id: &str,
-    expected_revision: i64,
+    command: Command<'_>,
     key: &str,
     decision: Decision,
     value: Option<&str>,
     now: i64,
-) -> Result<()> {
+) -> Result<i64> {
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     in_state(&ticket, &[TicketState::NeedsReview])?;
     let changes = edits::changes_of_ticket(&mut tx, id).await?;
     let edit = edits::current(&mut tx, id).await?;
@@ -352,8 +397,7 @@ pub async fn decide(
         }
     }
     tickets::set_state(&mut tx, id, ticket.state, now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 fn check(key: &str, value: &str) -> Result<()> {
@@ -374,9 +418,12 @@ fn check(key: &str, value: &str) -> Result<()> {
 }
 
 /// The mapper has checked everything. What was accepted is frozen, and will be sent right away.
-pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+pub async fn done(store: &Store, id: &str, command: Command<'_>, now: i64) -> Result<i64> {
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     in_state(&ticket, &[TicketState::NeedsReview])?;
     let edit = edits::current(&mut tx, id).await?;
     let (Some(edit), Some(place)) = (edit, &ticket.place) else {
@@ -420,8 +467,7 @@ pub async fn done(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     tickets::set_send_problem(&mut tx, id, None).await?;
     tickets::set_state(&mut tx, id, TicketState::Ready, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 /// Whether another ticket of the walk adds a new place with the same name nearby, or has done so.
@@ -497,9 +543,12 @@ pub async fn refused(tx: &mut Tx, ticket_id: &str, now: i64) -> sqlx::Result<()>
 }
 
 /// The mapper skips a photo.
-pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+pub async fn skip(store: &Store, id: &str, command: Command<'_>, now: i64) -> Result<i64> {
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     in_state(
         &ticket,
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
@@ -507,14 +556,16 @@ pub async fn skip(store: &Store, id: &str, expected_revision: i64, now: i64) -> 
     tickets::set_send_problem(&mut tx, id, None).await?;
     tickets::set_state(&mut tx, id, TicketState::Skipped, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "skip", &json!({}), now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 /// Takes back "skip". What is done is on its way to the map, so it stays as it is.
-pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -> Result<()> {
+pub async fn reopen(store: &Store, id: &str, command: Command<'_>, now: i64) -> Result<i64> {
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     if matches!(ticket.state, TicketState::Ready | TicketState::Sent) {
         return Err(Error::AlreadySent);
     }
@@ -526,21 +577,23 @@ pub async fn reopen(store: &Store, id: &str, expected_revision: i64, now: i64) -
     };
     tickets::set_state(&mut tx, id, state, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "reopen", &json!({}), now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 /// The mapper says where the photo was taken, which starts a new search.
 pub async fn set_location(
     store: &Store,
     id: &str,
-    expected_revision: i64,
+    command: Command<'_>,
     location: Point,
     now: i64,
-) -> Result<()> {
+) -> Result<i64> {
     let location = valid(Some(location))?;
     let mut tx = store.write().await?;
-    let ticket = at_revision(&mut tx, id, expected_revision).await?;
+    let ticket = match begin(&mut tx, id, command).await? {
+        Begun::Now(ticket) => ticket,
+        Begun::Before(revision) => return Ok(revision),
+    };
     in_state(
         &ticket,
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
@@ -549,8 +602,7 @@ pub async fn set_location(
     tickets::set_location(&mut tx, id, location, now).await?;
     jobs::enqueue(&mut tx, &new_id(), id, JobKind::FindPlace, &json!({}), now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "set_location", &json!({}), now).await?;
-    tx.commit().await?;
-    Ok(())
+    finish(tx, id, command, now).await
 }
 
 #[cfg(test)]

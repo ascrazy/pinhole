@@ -7,17 +7,18 @@ use std::{
 };
 
 use osm_companion_api::{
-    AddedPhoto, AnswerPlace, AtRevision, Decide, EditDetail, Edits, FinishSignIn, GENERATION,
-    GENERATION_HEADER, Places, Problem, PutWalk, SetLocation, SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits, FinishSignIn,
+    GENERATION, GENERATION_HEADER, Places, Problem, PutWalk, REVISION_HEADER, SetLocation,
+    SignedIn, Ticket, WalkDetail, Walks,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ureq::{
     Agent, Body, SendBody,
     http::{HeaderValue, Request, Response},
     middleware::MiddlewareNext,
 };
 
-use crate::map::TileId;
+use crate::{decisions::Decided, map::TileId};
 
 /// Such as `0.1.50`, for the server. Unknown in builds for development.
 const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
@@ -84,7 +85,7 @@ pub enum Error {
 }
 
 /// Something the mapper decided about a ticket. The revision is filled in when it is sent.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Act {
     Place(AnswerPlace),
     Decide(Decide),
@@ -238,41 +239,30 @@ impl Server {
         bytes(self.agent.get(url).call())
     }
 
-    /// Carries out what the mapper decided, and returns the ticket as it is then, if there still is
-    /// one.
-    pub fn act(
-        &self,
-        ticket_id: &str,
-        expected_revision: i64,
-        act: &Act,
-    ) -> Result<Option<Ticket>> {
+    /// Carries out what the mapper decided. Returns the ticket as it is then, if there still is one,
+    /// and the revision that the decision led to. Safe to repeat.
+    pub fn act(&self, decided: &Decided, expected_revision: i64) -> Result<Option<(Ticket, i64)>> {
         let plain = AtRevision { expected_revision };
-        let ticket = match act {
+        let ticket_id = &decided.ticket_id;
+        let answer = match &decided.act {
             Act::Place(place) => {
                 let mut place = place.clone();
                 place.expected_revision = expected_revision;
-                self.command(ticket_id, "place", &place)
+                self.command(decided, "place", &place)
             }
             Act::Decide(decide) => {
                 let mut decide = decide.clone();
                 decide.expected_revision = expected_revision;
-                self.command(ticket_id, "decision", &decide)
+                self.command(decided, "decision", &decide)
             }
             Act::Locate(place) => {
                 let mut place = *place;
                 place.expected_revision = expected_revision;
-                let body = serde_json::to_vec(&place).map_err(unreadable)?;
-                let url = format!("{}/tickets/{ticket_id}/location", self.address);
-                let request = self.agent.put(url);
-                json(
-                    request
-                        .header("content-type", "application/json")
-                        .send(body),
-                )
+                self.command(decided, "location", &place)
             }
-            Act::Done => self.command(ticket_id, "done", &plain),
-            Act::Skip => self.command(ticket_id, "skip", &plain),
-            Act::Reopen => self.command(ticket_id, "reopen", &plain),
+            Act::Done => self.command(decided, "done", &plain),
+            Act::Skip => self.command(decided, "skip", &plain),
+            Act::Reopen => self.command(decided, "reopen", &plain),
             Act::Remove => {
                 let url = format!(
                     "{}/tickets/{ticket_id}?expected_revision={expected_revision}",
@@ -286,18 +276,33 @@ impl Server {
                 return Ok(None);
             }
         };
-        ticket.map(Some)
+        answer.map(Some)
     }
 
-    fn command(&self, ticket_id: &str, name: &str, body: &impl Serialize) -> Result<Ticket> {
+    fn command(
+        &self,
+        decided: &Decided,
+        name: &str,
+        body: &impl Serialize,
+    ) -> Result<(Ticket, i64)> {
         let body = serde_json::to_vec(body).map_err(unreadable)?;
-        let url = format!("{}/tickets/{ticket_id}/{name}", self.address);
-        let request = self.agent.post(url);
-        json(
-            request
-                .header("content-type", "application/json")
-                .send(body),
-        )
+        let url = format!("{}/tickets/{}/{name}", self.address, decided.ticket_id);
+        let request = match decided.act {
+            Act::Locate(_) => self.agent.put(url),
+            _ => self.agent.post(url),
+        };
+        let answer = request
+            .header("content-type", "application/json")
+            .header(COMMAND_HEADER, &decided.id)
+            .send(body);
+        let revision = answer.as_ref().ok().and_then(|answer| {
+            let revision = answer.headers().get(REVISION_HEADER)?;
+            revision.to_str().ok()?.parse().ok()
+        });
+        let ticket: Ticket = json(answer)?;
+        // Older servers do not say it.
+        let revision = revision.unwrap_or(ticket.revision);
+        Ok((ticket, revision))
     }
 
     /// Everything on the map around a ticket's photo.

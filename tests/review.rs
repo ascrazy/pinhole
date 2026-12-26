@@ -25,7 +25,8 @@ use osm_companion::{
     vision,
 };
 use osm_companion_api::{
-    Decision, HoursRule, Outcome, PlaceAnswer, Ticket, TicketState, WalkDetail,
+    COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, REVISION_HEADER, Ticket,
+    TicketState, WalkDetail,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -173,20 +174,37 @@ impl Service {
     }
 
     async fn call(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let (status, _, body) = self.send(method, path, body, None).await;
+        (status, body)
+    }
+
+    /// With the ID that the phone gave a decision. Also returns the revision that it led to.
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: &Value,
+        command: Option<&str>,
+    ) -> (u16, Option<i64>, Value) {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("/api/v1{path}"))
             .header("host", "localhost")
             .header("authorization", common::BEARER)
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
+            .header("content-type", "application/json");
+        if let Some(command) = command {
+            request = request.header(COMMAND_HEADER, command);
+        }
+        let mut request = request.body(Body::from(body.to_string())).unwrap();
         let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
         request.extensions_mut().insert(ConnectInfo(address));
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
+        let revision = response.headers().get(REVISION_HEADER);
+        let revision = revision.map(|value| value.to_str().unwrap().parse().unwrap());
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+        let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        (status, revision, body)
     }
 
     async fn ticket(&self, id: &str) -> Ticket {
@@ -624,4 +642,107 @@ async fn two_photos_do_not_add_the_same_place_twice() {
     let (status, problem) = service.try_act(&ids[1], "done", json!({})).await;
     assert_eq!(status, 422, "{problem}");
     service.act(&ids[2], "done", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_decision_that_is_repeated_counts_once() {
+    let shop = json!({ "shop": "massage", "name": "Tao", "phone": "+48 22 111 11 11" });
+    let places = [place(1, 0.001, shop)];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    let start = service.found(&id).await.revision;
+    let ids: Vec<_> = (0..9).map(|_| app::new_id()).collect();
+    let send = async |command: &str, n: usize, mut body: Value, revision: i64| {
+        body["expected_revision"] = json!(revision);
+        let method = if command == "location" { "PUT" } else { "POST" };
+        let path = format!("/tickets/{id}/{command}");
+        service.send(method, &path, &body, Some(&ids[n])).await
+    };
+    let count = async |sql: &'static str| -> i64 {
+        let mut tx = service.store.read().await.unwrap();
+        sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
+    };
+
+    // Every kind of decision, each sent again after its answer got lost.
+    let same = json!({ "answer": "same", "object": "node/1" });
+    let decide = |key: &str| json!({ "key": key, "decision": "rejected" });
+    let mut revision = start;
+    for (n, (command, body)) in [
+        ("place", same),
+        ("skip", json!({})),
+        ("reopen", json!({})),
+        ("decision", decide("phone")),
+        ("decision", decide("opening_hours")),
+        ("done", json!({})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, after, first) = send(command, n, body.clone(), revision).await;
+        assert_eq!((status, after), (200, Some(revision + 1)), "{first}");
+        let again = send(command, n, body, revision).await;
+        assert_eq!(again, (200, after, first), "{command}");
+        revision += 1;
+    }
+    assert_eq!(service.ticket(&id).await.revision, revision);
+    assert_eq!(count("SELECT count(*) FROM approvals").await, 1);
+    let events = "SELECT count(*) FROM ticket_events WHERE kind IN ('skip', 'reopen', 'done')";
+    assert_eq!(count(events).await, 3);
+
+    // It also succeeds when much has happened since, and says which revision it had led to.
+    let (status, after, ticket) = send("skip", 1, json!({}), start + 1).await;
+    assert_eq!((status, after), (200, Some(start + 2)));
+    assert_eq!(ticket["revision"], json!(revision));
+    // Another decision at that revision is a real conflict.
+    let (status, after, problem) = send("reopen", 6, json!({}), start + 2).await;
+    assert_eq!((status, after), (409, None));
+    assert_eq!(problem["code"], "revision_conflict");
+    // What was refused did not happen, so it is refused again.
+    let again = send("reopen", 6, json!({}), start + 2).await;
+    assert_eq!(again, (409, None, problem));
+
+    let path = format!("/tickets/{id}/skip");
+    let body = json!({ "expected_revision": revision });
+    let (status, _, problem) = service.send("POST", &path, &body, Some("x")).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (400, &json!("malformed_request"))
+    );
+}
+
+#[tokio::test]
+async fn the_ids_of_decisions_belong_to_a_ticket() {
+    let service = Service::new(&[], json!({ "none": 1.0 }), "same").await;
+    let first = service.add(1, &sign("Tao", "10:00")).await;
+    let second = service.add(2, &sign("Zen", "11:00")).await;
+    let command = app::new_id();
+    let mut revisions = Vec::new();
+    for id in [&first, &second] {
+        let revision = service.found(id).await.revision;
+        let body = json!({ "expected_revision": revision });
+        let path = format!("/tickets/{id}/skip");
+        let (status, after, _) = service.send("POST", &path, &body, Some(&command)).await;
+        assert_eq!((status, after), (200, Some(revision + 1)));
+        assert_eq!(service.ticket(id).await.state, TicketState::Skipped);
+        revisions.push(revision + 1);
+    }
+    // They go with their ticket.
+    let path = format!("/tickets/{first}?expected_revision={}", revisions[0]);
+    let remove = async || {
+        service
+            .send("DELETE", &path, &Value::Null, Some(&command))
+            .await
+    };
+    assert_eq!(remove().await.0, 204);
+    assert_eq!(
+        remove().await.0,
+        404,
+        "the phone knows that it is gone then"
+    );
+    let mut tx = service.store.read().await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT ticket_id FROM handled_commands")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(left, [second]);
 }
