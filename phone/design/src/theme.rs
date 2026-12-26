@@ -68,12 +68,18 @@ pub struct Theme {
     pub action_text: Color,
     /// Finished.
     pub done: Color,
+    /// The same as words.
+    pub done_text: Color,
     /// Has to wait, or has to be looked at twice.
     pub waiting: Color,
     /// Cannot be undone, or went wrong.
     pub danger: Color,
     /// The same as words.
     pub danger_text: Color,
+    /// Behind words about what is added, changed or removed.
+    pub done_back: Color,
+    pub action_back: Color,
+    pub danger_back: Color,
     /// Where a photo was taken.
     pub photo_point: Color,
     /// The pin that the mapper moves.
@@ -100,9 +106,25 @@ impl Theme {
             action,
             action_text: or(action, Color::srgb_u8(0x74, 0xa9, 0xff)),
             done: Color::srgb_u8(0x2b, 0x8a, 0x3e),
+            done_text: or(
+                Color::srgb_u8(0x23, 0x74, 0x3a),
+                Color::srgb_u8(0x73, 0xcf, 0x88),
+            ),
             waiting: Color::srgb_u8(0xe6, 0x7e, 0x00),
             danger,
             danger_text: or(danger, Color::srgb_u8(0xff, 0x7b, 0x74)),
+            done_back: or(
+                Color::srgb_u8(0xe9, 0xf5, 0xec),
+                Color::srgb_u8(0x1c, 0x31, 0x23),
+            ),
+            action_back: or(
+                Color::srgb_u8(0xe8, 0xf1, 0xfd),
+                Color::srgb_u8(0x1b, 0x2b, 0x43),
+            ),
+            danger_back: or(
+                Color::srgb_u8(0xfd, 0xec, 0xeb),
+                Color::srgb_u8(0x3b, 0x20, 0x20),
+            ),
             photo_point: Color::srgb_u8(0x1a, 0x73, 0xe8),
             moving_pin: Color::srgb_u8(0xd9, 0x30, 0x25),
         }
@@ -128,10 +150,33 @@ mod tests {
                 ("text", t.text),
                 ("text_secondary", t.text_secondary),
                 ("action_text", t.action_text),
+                ("done_text", t.done_text),
                 ("danger_text", t.danger_text),
             ] {
                 let contrast = contrast(color, on);
                 assert!(contrast >= 4.5, "{name} on {back}: {contrast}");
+            }
+        }
+    }
+
+    #[test]
+    fn words_are_readable_on_their_colour() {
+        for dark in [false, true] {
+            let t = Theme::new(dark);
+            for (back, on, word) in [
+                ("done_back", t.done_back, t.done_text),
+                ("action_back", t.action_back, t.action_text),
+                ("danger_back", t.danger_back, t.danger_text),
+            ] {
+                for (name, color, least) in [
+                    ("text", t.text, 4.5),
+                    ("text_secondary", t.text_secondary, 4.5),
+                    // Next to an icon that says the same.
+                    ("its word", word, 3.5),
+                ] {
+                    let contrast = contrast(color, on);
+                    assert!(contrast >= least, "{name} on {back}, {dark}: {contrast}");
+                }
             }
         }
     }

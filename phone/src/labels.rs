@@ -32,14 +32,6 @@ pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String
     }
 }
 
-/// "24 Dec" for "2026-12-24".
-pub fn day(date: &str) -> String {
-    date.parse::<NaiveDate>().map_or_else(
-        |_| date.to_owned(),
-        |date| date.format("%-d %b").to_string(),
-    )
-}
-
 /// "24 Dec 2026" for "2026-12-24".
 pub fn full_date(date: &str) -> String {
     date.parse::<NaiveDate>().map_or_else(

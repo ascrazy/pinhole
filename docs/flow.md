@@ -73,7 +73,7 @@ Below the photo is a strip with one tab for each fact, and below that the open f
 - **Recorded by itself:** everything for which the sign and the map agree. If nothing differs, the photo needs one tap.
 - **One by one:** everything else. A fact is accepted, edited or rejected, its tab gets a tick and its value, and the next one opens. Nothing is accepted without a tap.
 - **Back:** tapping a tab opens it again.
-- **At the end:** everything recorded in one list, and the extras on the sign with a button to add them.
+- **At the end:** the place as it will be, with everything the map says about it, always in the same order. What the edit changes, adds or removes has a colour, a mark and dark words, with the old value crossed out. What stays is grey, and says so if it matches the sign or if the mapper kept it. The counts at the top show only one of these when tapped. A tap on a detail opens its step again. Below are the extras on the sign, with a button to add them.
 
 The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: ask in ChatGPT, skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
 
