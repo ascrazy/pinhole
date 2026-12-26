@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and reviewing offline after the app was closed.
+**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and everything that reviewing offline for longer needs. Decisions already wait on the phone, also after the app was closed.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
@@ -41,7 +41,7 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
 - **Daily limit:** the panel with the new photos says that the rest are read later.
-- **Signing out** asks only if photos are not uploaded yet. They stay on the phone until the same mapper signs in again.
+- **Signing out** asks only if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
 - **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap.
 
 ## Your edits
@@ -81,7 +81,7 @@ The main button stays in the same place through all steps. It is blue only where
 
 ## Done means sent
 
-"Done" opens the next photo at once. A bar at the bottom counts down five seconds, and a tap on it takes "Done" back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away, because Android may stop the app at any time.
+"Done" opens the next photo at once. A bar at the bottom counts down five seconds, and a tap on it takes "Done" back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, "Done" is sent after the next start. What was taken back is never sent.
 
 There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 

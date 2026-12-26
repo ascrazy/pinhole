@@ -95,7 +95,11 @@ impl Decisions {
     pub fn remove_all(&self, ticket_id: &str) -> io::Result<()> {
         let files = self.files()?;
         let about = |path: &&PathBuf| ticket_of(path) == ticket_id;
-        files.iter().filter(about).rev().try_for_each(|p| remove(p))
+        for path in files.iter().filter(about).rev() {
+            remove(path)?;
+            self.sync()?;
+        }
+        Ok(())
     }
 
     /// Deletes everything, together with the account.
@@ -120,26 +124,28 @@ impl Decisions {
         Ok(files)
     }
 
-    /// What is not confirmed yet, and how many files could not be used. Without one decision, the
-    /// later ones about its ticket could mean something else, so they are given up as well.
+    /// What is not confirmed yet, and how many decisions could not be understood. Without one of them,
+    /// the later ones about its ticket could mean something else, so all of those are given up.
     pub fn waiting(&self) -> io::Result<(Vec<Decided>, usize)> {
-        let (mut waiting, mut broken, mut lost) = (Vec::new(), HashSet::new(), 0);
-        for path in self.files()? {
-            let ticket_id = ticket_of(&path);
-            let decided = fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Decided>(&bytes).ok())
-                .filter(|decided| decided.osm_id == self.osm_id && decided.ticket_id == ticket_id)
-                .filter(|_| !broken.contains(&ticket_id));
-            match decided {
+        let (mut waiting, mut broken) = (Vec::new(), HashSet::new());
+        let files = self.files()?;
+        for path in &files {
+            // If the phone cannot read it now, it may be able to later.
+            let decided = serde_json::from_slice::<Decided>(&fs::read(path)?).ok();
+            let ticket_id = ticket_of(path);
+            let is_right = |one: &Decided| one.osm_id == self.osm_id && one.ticket_id == ticket_id;
+            match decided.filter(is_right) {
                 Some(decided) => waiting.push(decided),
                 None => {
-                    remove(&path)?;
                     broken.insert(ticket_id);
-                    lost += 1;
                 }
             }
         }
+        for ticket_id in &broken {
+            self.remove_all(ticket_id)?;
+        }
+        waiting.retain(|decided| !broken.contains(&decided.ticket_id));
+        let lost = files.len() - waiting.len();
         Ok((waiting, lost))
     }
 

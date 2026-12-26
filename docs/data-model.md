@@ -192,11 +192,22 @@ CREATE TABLE changes (
 
 The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
 
-Reviewing offline will need more. These come with it, as new tables:
+**Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
+
+- A decision counts as saved once its file is on the disk. A thread that never waits for the network writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
+- "Done" is saved at once as well, but sent only after the countdown. If the app is killed before that, it is sent after the next start. "Undo" deletes the file first, and only then shows the photo again.
+- After a restart, what is unsent is shown on top of what the phone remembers or the server says.
+- Each has an ID that stays the same when it is sent again, in the header `x-command-id`. `handled_commands` keeps the IDs of those that were carried out, by ticket, written in the same transaction as the change. A repeated one succeeds without doing anything. IDs are deleted with their ticket, and so with the account. Removing a ticket needs none: if it is gone, that is a success.
+- The answer says in `x-command-revision` to which revision the decision led. The next one in the queue expects that revision, so a change by someone else in between is still a conflict, also after a lost answer.
+- If the server refuses one, the later ones about the same ticket are given up as well, because they were made in the belief that it counts. "Done" could publish something else without it.
+- Signing out and a session that ends leave the files where they are, until the same mapper signs in again. Deleting the account deletes them.
+
+Both headers are optional, so older apps and older servers keep working, without the protection against lost answers.
+
+Reviewing offline for longer will need more. These come with it, as new tables:
 
 - `sync_feed`: one row per walk and ticket, with an ever-increasing number and a "deleted" mark. The phone asks for everything after the last number it saw.
 - `sync_source`: a database ID that changes when a backup is restored, which tells the phone to reload everything.
-- `handled_commands`: IDs of commands already carried out, so the phone can safely repeat one after a lost connection.
 
 ## Finding the place
 
