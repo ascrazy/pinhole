@@ -171,6 +171,14 @@ pub async fn unfinished(
     .await
 }
 
+/// Whether one of OpenStreetMap's changesets is from here, as far as this database knows.
+pub async fn is_known(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM changesets WHERE osm_id = ?1)")
+        .bind(osm_id)
+        .fetch_one(db)
+        .await
+}
+
 /// The objects on the map that were sent, by ticket.
 pub async fn objects_of_walk(
     db: &mut SqliteConnection,

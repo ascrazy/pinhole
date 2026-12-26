@@ -152,6 +152,20 @@ pub async fn owner_can_send(db: &mut SqliteConnection, walk_id: &str) -> sqlx::R
     Ok(can.unwrap_or(false))
 }
 
+/// The number that OpenStreetMap knows a ticket's mapper by.
+pub async fn osm_id_of_ticket(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT u.osm_id FROM tickets t JOIN walks w ON w.id = t.walk_id
+         JOIN users u ON u.id = w.user_id WHERE t.id = ?1",
+    )
+    .bind(ticket_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// Gives someone the walks from before there were accounts.
 pub async fn claim_walks(db: &mut SqliteConnection, id: &str) -> sqlx::Result<u64> {
     let walks = sqlx::query("UPDATE walks SET user_id = ?1 WHERE user_id IS NULL")

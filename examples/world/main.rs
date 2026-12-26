@@ -23,7 +23,7 @@ use axum::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use image::{Rgb, RgbImage, imageops::FilterType};
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::sleep};
@@ -62,8 +62,43 @@ struct World {
     shops: Vec<(Shop, RgbImage)>,
     /// OpenStreetMap's objects by ID. All of them are nodes.
     nodes: Mutex<BTreeMap<i64, Value>>,
-    /// What was uploaded in each changeset.
-    changesets: Mutex<Vec<String>>,
+    changesets: Mutex<Vec<Changeset>>,
+}
+
+/// All of them belong to the made-up mapper.
+struct Changeset {
+    created_at: String,
+    tags: BTreeMap<String, String>,
+    is_open: bool,
+    /// What was uploaded.
+    contents: String,
+}
+
+fn tags(node: Node) -> BTreeMap<String, String> {
+    let tags = node.descendants();
+    tags.filter_map(|tag| Some((tag.attribute("k")?.into(), tag.attribute("v")?.into())))
+        .collect()
+}
+
+impl Changeset {
+    /// As OpenStreetMap's API shows it.
+    fn view(&self, id: usize) -> Value {
+        let contents = Document::parse(&self.contents).unwrap();
+        let nodes = || {
+            contents
+                .descendants()
+                .filter(|node| node.has_tag_name("node"))
+        };
+        let all = |key| nodes().filter_map(move |node| node.attribute(key)?.parse::<f64>().ok());
+        let least = |key| all(key).reduce(f64::min);
+        let most = |key| all(key).reduce(f64::max);
+        json!({
+            "id": id, "uid": 1, "created_at": self.created_at, "open": self.is_open,
+            "changes_count": nodes().count(), "tags": self.tags,
+            "min_lat": least("lat"), "min_lon": least("lon"),
+            "max_lat": most("lat"), "max_lon": most("lon"),
+        })
+    }
 }
 
 type Shared = Arc<World>;
@@ -233,17 +268,76 @@ async fn object(State(world): State<Shared>, Path((_, id)): Path<(String, String
     }
 }
 
-async fn create(State(world): State<Shared>) -> String {
+async fn create(State(world): State<Shared>, body: String) -> String {
     let mut changesets = world.changesets.lock().unwrap();
-    changesets.push(r#"<osmChange version="0.6"/>"#.into());
+    changesets.push(Changeset {
+        created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        tags: tags(Document::parse(&body).unwrap().root()),
+        is_open: true,
+        contents: r#"<osmChange version="0.6"/>"#.into(),
+    });
     changesets.len().to_string()
+}
+
+async fn close(State(world): State<Shared>, Path(id): Path<usize>) {
+    if let Some(changeset) = world.changesets.lock().unwrap().get_mut(id.wrapping_sub(1)) {
+        changeset.is_open = false;
+    }
+}
+
+#[derive(Deserialize)]
+struct Filter {
+    open: Option<bool>,
+    /// West, south, east and north.
+    bbox: Option<String>,
+}
+
+/// Newest first.
+async fn list(State(world): State<Shared>, Query(filter): Query<Filter>) -> Json<Value> {
+    let area = filter.bbox.map(|area| {
+        let sides = area.split(',').map(|side| side.parse::<f64>().unwrap());
+        sides.collect::<Vec<_>>()
+    });
+    let is_there = |shown: &Value| {
+        area.as_ref().is_none_or(|area| {
+            // One without changes is nowhere.
+            let side = |key: &str| shown[key].as_f64().unwrap_or(f64::NAN);
+            side("min_lon") < area[2]
+                && side("max_lon") > area[0]
+                && side("min_lat") < area[3]
+                && side("max_lat") > area[1]
+        })
+    };
+    let changesets = world.changesets.lock().unwrap();
+    let found = changesets
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, changeset)| filter.open.is_none_or(|open| changeset.is_open == open))
+        .map(|(n, changeset)| changeset.view(n + 1))
+        .filter(is_there);
+    Json(json!({ "changesets": found.collect::<Vec<_>>() }))
+}
+
+async fn show(State(world): State<Shared>, Path(id): Path<String>) -> Response {
+    let id: usize = id.trim_end_matches(".json").parse().unwrap_or(0);
+    match world.changesets.lock().unwrap().get(id.wrapping_sub(1)) {
+        Some(changeset) => Json(json!({ "changeset": changeset.view(id) })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn upload(State(world): State<Shared>, Path(id): Path<usize>, body: String) -> Response {
     sleep(Duration::from_millis(500)).await;
     let document = Document::parse(&body).unwrap();
+    let mut changesets = world.changesets.lock().unwrap();
+    let Some(changeset) = changesets.get_mut(id.wrapping_sub(1)).filter(|c| c.is_open) else {
+        return (StatusCode::CONFLICT, "The changeset was closed").into_response();
+    };
     let mut nodes = world.nodes.lock().unwrap();
     let mut results = String::new();
+    // The download shows the numbers and versions from after the upload.
+    let mut contents = body.clone();
     for block in document
         .root_element()
         .children()
@@ -269,10 +363,11 @@ async fn upload(State(world): State<Shared>, Path(id): Path<usize>, body: String
             } else {
                 nodes.keys().max().unwrap() + 1
             };
-            let tags: BTreeMap<_, _> = node
-                .children()
-                .filter_map(|tag| tag.attribute("k").zip(tag.attribute("v")))
-                .collect();
+            let tags = tags(node);
+            contents = contents.replace(
+                &format!(r#"id="{old}" version="{version}""#),
+                &format!(r#"id="{new}" version="{}""#, version + 1),
+            );
             println!("node {new}, version {}: {tags:?}", version + 1);
             let position = |key| {
                 node.attribute(key)
@@ -289,16 +384,14 @@ async fn upload(State(world): State<Shared>, Path(id): Path<usize>, body: String
             );
         }
     }
-    if let Some(changeset) = world.changesets.lock().unwrap().get_mut(id.wrapping_sub(1)) {
-        changeset.clone_from(&body);
-    }
+    changeset.contents = contents;
     format!(r#"<diffResult version="0.6">{results}</diffResult>"#).into_response()
 }
 
 async fn download(State(world): State<Shared>, Path(id): Path<usize>) -> Response {
     let changesets = world.changesets.lock().unwrap();
     match changesets.get(id.wrapping_sub(1)) {
-        Some(changeset) => changeset.clone().into_response(),
+        Some(changeset) => changeset.contents.clone().into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -361,8 +454,10 @@ async fn main() {
         )
         .route("/api/0.6/changeset/create", put(create))
         .route("/api/0.6/changeset/{id}/upload", post(upload))
-        .route("/api/0.6/changeset/{id}/close", put(async || ()))
+        .route("/api/0.6/changeset/{id}/close", put(close))
         .route("/api/0.6/changeset/{id}/download", get(download))
+        .route("/api/0.6/changeset/{id}", get(show))
+        .route("/api/0.6/changesets.json", get(list))
         .route("/api/0.6/{kind}/{id}", get(object))
         .layer(DefaultBodyLimit::disable())
         .with_state(Arc::new(World::new()));
