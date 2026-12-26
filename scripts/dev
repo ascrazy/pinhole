@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Runs Pinhole for this worktree only: with its own ports, data and emulator, so that several worktrees
+# can do so at once. Nothing here reaches a real service. See "Trying things out" in README.md.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+state=$root/target/dev
+id=$(printf %s "$root" | sha256sum | cut -c 1-6)
+unit=pinhole-dev-$id
+avd=pinhole-dev
+# A new worktree is not trusted yet.
+export MISE_TRUSTED_CONFIG_PATHS=$root
+
+usage() {
+    cat >&2 <<'END'
+scripts/dev up                              start a backend with example data, from scratch
+scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator
+scripts/dev phone                           start an emulator, and install and open the app on it
+scripts/dev screen <out.png>                picture of the emulator
+scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
+scripts/dev adb <arguments>                 adb for this worktree's emulator
+scripts/dev log                             what the backend and the stand-in say
+scripts/dev list                            what runs, for all worktrees
+scripts/dev down                            stop everything of this worktree and delete its data
+END
+    exit 1
+}
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+runs() { systemctl --user --quiet is-active "$1"; }
+
+stop() { systemctl --user stop "$@" 2>/dev/null || true; }
+
+# start <name> <option>... -- <command>: runs it in the background. It ends by itself some day.
+start() {
+    local name=$unit-$1 options=()
+    shift
+    while [ "$1" != -- ]; do
+        options+=("$1")
+        shift
+    done
+    shift
+    systemd-run --user --quiet --collect --unit "$name" --description "$root" \
+        -p "StandardOutput=append:$state/$name.log" -p "StandardError=append:$state/$name.log" \
+        -p RuntimeMaxSec=12h "${options[@]}" -- "$@"
+}
+
+# Worktrees can be deleted without "down".
+sweep() {
+    local name folder
+    for name in $(systemctl --user list-units 'pinhole-dev-*' --plain --no-legend | cut -d ' ' -f 1); do
+        folder=$(systemctl --user show "$name" --property Description --value)
+        [ -d "$folder" ] || stop "$name"
+    done
+}
+
+taken() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
+
+up() {
+    sweep
+    down
+    mkdir -p "$state"
+    cd "$root"
+    mise exec -- cargo build --locked --bins --examples
+    # Mostly the same each time, because the address is built into the app.
+    port=$((20000 + 0x$id % 10000 * 2))
+    while taken $port || taken $((port + 1)); do port=$((port + 2)); done
+    echo $port >"$state/port"
+    local world=http://127.0.0.1:$((port + 1)) backend=http://127.0.0.1:$port
+    cat >"$state/config.toml" <<END
+data_dir = "$state/data"
+bind = ["127.0.0.1:$port"]
+osm_url = "$world"
+overpass_url = "$world/overpass"
+tiles_url = "$world/tiles/{z}/{x}/{y}.png"
+END
+    # A copy, so that the next build does not disturb it.
+    install -D target/debug/osm-companion "$state/bin/osm-companion"
+    install -D target/debug/examples/world "$state/bin/world"
+    start world -- "$state/bin/world" $((port + 1))
+    start backend --setenv=PINHOLE_AI_STAND_IN="$world/ai" -- \
+        "$state/bin/osm-companion" --config "$state/config.toml" serve
+    local service
+    for service in "$world" "$backend/healthz"; do
+        curl --silent --output /dev/null --retry 60 --retry-delay 1 --retry-connrefused "$service" ||
+            fail "$service does not answer. See scripts/dev log."
+    done
+    "$state/bin/osm-companion" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
+    local walk walk_id photo
+    for walk in 1 2; do
+        walk_id=00000000-0000-7000-8000-00000000000$walk
+        api PUT "/walks/$walk_id" --json '{}'
+        for photo in examples/world/photos/"$walk"-*.jpg; do
+            api POST "/walks/$walk_id/photos" --header 'content-type: application/octet-stream' \
+                --data-binary "@$photo"
+        done
+    done
+    echo "The backend runs at $backend, with two example walks. It reads them in a few seconds."
+}
+
+# api <method> <path> <curl option>...
+api() {
+    local method=$1 path=$2
+    shift 2
+    curl --silent --show-error --fail --output /dev/null --request "$method" "$@" \
+        --header "authorization: Bearer $(cat "$state/session")" \
+        "http://127.0.0.1:$(cat "$state/port")/api/v1$path"
+}
+
+need_backend() {
+    runs "$unit-backend" || fail "Run scripts/dev up first."
+    port=$(cat "$state/port")
+    server=http://127.0.0.1:$port
+}
+
+shot() {
+    [ $# -ge 1 ] || usage
+    need_backend
+    local out script=()
+    out=$(realpath "$1")
+    [ -z "${2:-}" ] || script=(--script "$(realpath "$2")")
+    # Like the tests, so that nothing has to be compiled twice.
+    (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
+        cargo build --locked --quiet --profile test --bin osm-companion-phone)
+    # Its own folder, new each time, so that it finds neither old photos nor another worktree's.
+    local home
+    home=$(mktemp -d "$state/home.XXXXXX")
+    env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
+        XDG_CACHE_HOME="$home/cache" OSM_COMPANION_SESSION="$(cat "$state/session")" \
+        "$root/phone/target/debug/osm-companion-phone" --realtime --theme light --size 411x880 \
+        "${script[@]}" --at "${3:-5}" --snap "$out" 2>"$state/shot.log" ||
+        fail "$(tail -5 "$state/shot.log")"
+    echo "$out"
+}
+
+# Sets where the Android tools are.
+android() {
+    ANDROID_HOME=$(mise -C "$root/phone" where android-sdk)
+    adb=$ANDROID_HOME/platform-tools/adb
+}
+
+# The emulator that all others are read-only copies of.
+make_avd() {
+    local folder=${ANDROID_AVD_HOME:-$HOME/.android/avd}/$avd.avd
+    [ ! -f "$folder/ready" ] || return 0
+    echo "Making the emulator that all worktrees share. This happens only once."
+    # shellcheck disable=SC2016 # mise sets the variable.
+    echo no | mise -C "$root/phone" exec -- bash -c '"$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager \
+        --silent create avd --force --name "$1" --device pixel_6 \
+        --package "system-images;android-36;google_apis;x86_64"' - $avd >/dev/null
+    boot
+    # Until Android has settled, and has written everything to its disk.
+    sleep 60
+    "$adb" -s "$serial" shell sync
+    "$adb" -s "$serial" emu kill >/dev/null
+    while runs "$unit-emulator"; do sleep 1; done
+    touch "$folder/ready"
+}
+
+# boot <option>...: starts an emulator on a free port, and waits until it can be used.
+boot() {
+    local console=5556
+    while taken $console || taken $((console + 1)); do console=$((console + 2)); done
+    serial=emulator-$console
+    # Intel's graphics: with NVIDIA's the app hangs, and without either it is too slow. The emulator
+    # goes before builds, which would otherwise make it stutter. It needs 4 GB, so it ends earlier.
+    local icd=/usr/share/vulkan/icd.d/intel_icd.json
+    start emulator -p CPUWeight=1000 -p RuntimeMaxSec=4h --setenv=ANDROID_HOME="$ANDROID_HOME" \
+        --setenv=VK_DRIVER_FILES=$icd --setenv=VK_ICD_FILENAMES=$icd -- \
+        "$ANDROID_HOME/emulator/emulator" -avd $avd -port $console -cores 2 -no-window \
+        -no-audio -no-boot-anim -no-snapshot -gpu host "$@"
+    while ! taken $console; do
+        runs "$unit-emulator" || fail "$(tail -5 "$state/$unit-emulator.log")"
+        sleep 1
+    done
+    # shellcheck disable=SC2016 # Runs on the emulator.
+    timeout 240 "$adb" -s "$serial" wait-for-device shell \
+        'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+}
+
+phone() {
+    need_backend
+    android
+    echo "Building the app. The first time in a worktree takes several minutes."
+    (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
+        rune android build --abi x86_64) >"$state/android.log" 2>&1 ||
+        fail "$(tail -30 "$state/android.log")"
+    if ! runs "$unit-emulator"; then
+        local free
+        free=$(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)
+        [ "$free" -ge 7000 ] || fail "Only $free MB of memory are available, and an emulator needs 4000 besides what builds need. scripts/dev list shows what runs. scripts/dev shot needs no emulator."
+        # Before taking the lock, because this server stays, and would keep it.
+        "$adb" start-server 2>/dev/null
+        # One worktree after the other, so that they don't choose the same port.
+        exec 9>"${XDG_RUNTIME_DIR:-/tmp}/pinhole-dev.lock"
+        flock 9
+        make_avd
+        boot -read-only
+        exec 9>&-
+        # On a busy computer, Android's own windows would cover the app.
+        "$adb" -s "$serial" shell settings put global hide_error_dialogs 1
+        echo "$serial" >"$state/serial"
+    fi
+    serial=$(cat "$state/serial")
+    "$adb" -s "$serial" install -r \
+        "$root/phone/target/android/osm-companion-phone/osm-companion-phone-x86_64.apk" >/dev/null
+    # On the emulator, this address leads to this worktree's backend.
+    "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
+    "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
+        -d 'app.osmcompanion://signed-in?session=$(cat "$state/session")'" >/dev/null
+    echo "The app runs on $serial."
+}
+
+on_phone() {
+    runs "$unit-emulator" || fail "Run scripts/dev phone first."
+    android
+    "$adb" -s "$(cat "$state/serial")" "$@"
+}
+
+tap() {
+    [ $# = 2 ] || usage
+    # 420 dots per inch
+    on_phone shell input tap "$(($1 * 2625 / 1000))" "$(($2 * 2625 / 1000))"
+}
+
+list() {
+    sweep
+    systemctl --user list-units 'pinhole-dev-*' --plain --no-legend |
+        while read -r name _ _ _ folder; do
+            echo "$name $(($(systemctl --user show "$name" --property MemoryCurrent --value) / 1048576)) MB $folder"
+        done
+}
+
+down() {
+    stop "$unit-emulator" "$unit-backend" "$unit-world"
+    rm -rf "${root:?}/target/dev"
+}
+
+command=${1:-}
+shift || usage
+case "$command" in
+    up | shot | phone | tap | list | down) "$command" "$@" ;;
+    screen)
+        [ $# = 1 ] || usage
+        on_phone exec-out screencap -p >"$1"
+        ;;
+    adb) on_phone "$@" ;;
+    log) tail -n 40 "$state/$unit-world.log" "$state/$unit-backend.log" ;;
+    *) usage ;;
+esac

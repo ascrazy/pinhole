@@ -1,0 +1,22 @@
+[
+  { "photo": "1-1-hours-changed", "north": 0, "wall": "#8c3b2a", "name": "Bakery Sunrise", "category": "bakery",
+    "kind": "shop=bakery", "phone": "+31 20 555 0101", "hours": "Mo-Fr 07:00-18:00",
+    "map": { "shop": "bakery", "name": "Bakery Sunrise", "opening_hours": "Mo-Fr 08:00-17:00" } },
+  { "photo": "1-2-new-place", "north": 30, "wall": "#2f6b3f", "name": "Flowers Rosa", "category": "florist",
+    "kind": "shop=florist", "phone": "+31 20 555 0102", "hours": "Tu-Sa 10:00-18:00", "map": null },
+  { "photo": "1-3-another-name", "north": 60, "wall": "#d9b23c", "name": "Hair by Kim", "category": "hairdresser",
+    "kind": "shop=hairdresser", "phone": null, "hours": "Tu-Sa 09:00-17:30",
+    "map": { "shop": "hairdresser", "name": "Salon Bella", "opening_hours": "Mo-Fr 09:00-18:00" } },
+  { "photo": "1-4-up-to-date", "north": 90, "wall": "#27528c", "name": "Harbour Books", "category": "book shop",
+    "kind": "shop=books", "phone": null, "hours": "Mo-Sa 10:00-18:00",
+    "map": { "shop": "books", "name": "Harbour Books", "opening_hours": "Mo-Sa 10:00-18:00" } },
+  { "photo": "1-5-unreadable", "north": 120, "wall": "#1b1b1f", "fails": true, "name": "?", "map": null },
+  { "photo": "2-1-more-details", "north": 150, "wall": "#7a4b9c", "name": "Wheel House", "category": "bicycle shop",
+    "kind": "shop=bicycle", "phone": "+31 20 555 0106", "hours": "Mo-Sa 09:00-18:00",
+    "map": { "shop": "bicycle", "name": "Wheel House" } },
+  { "photo": "2-2-unsure", "north": 180, "wall": "#c9c4b8", "unsure": true, "name": "Cafe Anchor", "category": "cafe",
+    "kind": "amenity=cafe", "phone": null, "hours": "Mo-Su 08:30-23:00",
+    "map": { "amenity": "cafe", "name": "Cafe Anchor", "opening_hours": "Mo-Su 09:00-22:00" } },
+  { "photo": "2-3-no-location", "north": null, "wall": "#1f7f86", "name": "Tea Corner", "category": "tea shop",
+    "kind": "shop=tea", "phone": null, "hours": "We-Su 11:00-17:00", "map": null }
+]
