@@ -700,6 +700,7 @@ pub struct Draft {
     pub object: Option<ObjectId>,
     /// Whether the list of all kinds of businesses is open.
     pub all_kinds: bool,
+    /// Follows from what is on its way to the server.
     pub sent: Option<Sent>,
 }
 

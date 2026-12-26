@@ -349,13 +349,19 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
     let Some(ask) = s.ask else { return Vec::new() };
     let (title, words, yes, no) = match ask {
         Ask::SignOut => {
-            let left = s.waiting_photos();
-            let (are, they) = if left == 1 { ("is", "It stays") } else { ("are", "They stay") };
+            let (left, decided) = (s.waiting_photos(), s.stranded());
+            let are = |n| if n == 1 { "is" } else { "are" };
+            let photos = (left > 0)
+                .then(|| format!("{} {} not uploaded yet. ", count(left, "photo"), are(left)));
+            let decisions = (decided > 0)
+                .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
+            let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
             (
                 "Sign out?",
                 format!(
-                    "{} {are} not uploaded yet. {they} on this phone until you sign in as {name} again.",
-                    count(left, "photo")
+                    "{}{}{they} on this phone until you sign in as {name} again.",
+                    photos.unwrap_or_default(),
+                    decisions.unwrap_or_default(),
                 ),
                 filled("confirm", "Sign out", t.text, t.bg),
                 "Stay signed in",

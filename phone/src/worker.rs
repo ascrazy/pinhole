@@ -5,11 +5,12 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{Receiver, RecvTimeoutError},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -21,10 +22,11 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     cache,
+    decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     map::TileId,
     outbox::{Outbox, Waiting},
-    server::{Act, Error, Server},
+    server::{Error, Server},
     session::{self, Proof, Trouble, read_dev_link, read_link},
     thumbnails,
     tile_queue::TileQueue,
@@ -47,12 +49,15 @@ pub enum Command {
         sha256: String,
         photo_id: String,
     },
-    /// Something the mapper decided about a ticket, which they saw at this revision.
-    Act {
-        ticket_id: String,
-        revision: i64,
-        act: Act,
-    },
+    /// Something the mapper decided. It is saved before anything else happens with it.
+    Act(Decided),
+    /// The same, but it is not sent yet, because the mapper can still take it back. If the app is
+    /// closed before that, it is sent after the next start.
+    Hold(Decided),
+    /// The time to take it back is over.
+    Release(Decided),
+    /// The mapper took it back, so it must never be sent.
+    TakeBack(Decided),
     /// List all places around a ticket's photo.
     Places(String),
     /// Fetch pieces of the map.
@@ -107,6 +112,10 @@ pub enum News {
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too, with the file that has it.
     Large(String, PathBuf, Vec<u8>),
+    /// What the mapper decided before the app was closed and the server has not confirmed yet.
+    Unsent(Vec<Decided>),
+    /// The decision with this ID is not saved any more.
+    TakenBack(String),
     /// A ticket after a decision of the mapper was carried out.
     Saved(Box<Ticket>),
     /// A ticket is gone, as the mapper wanted.
@@ -130,7 +139,10 @@ pub enum News {
     /// The server only works with newer versions of the app. Photos wait until the update.
     TooOld,
     /// Who is signed in now.
-    SignedIn(String),
+    SignedIn {
+        name: String,
+        osm_id: i64,
+    },
     /// Nobody is, perhaps because something went wrong.
     SignedOut(Option<Trouble>),
 }
@@ -176,10 +188,15 @@ pub struct Worker {
     ask_again: Option<Instant>,
     /// Large photos to fetch, as hash and photo ID.
     enlarge: VecDeque<(String, String)>,
-    /// Decisions to send, in this order, with the ticket and the revision that the mapper saw.
-    acts: VecDeque<(String, i64, Act)>,
+    decisions: Decisions,
+    /// Decisions to send, in this order. All of them are saved.
+    acts: VecDeque<Decided>,
     /// The latest revision of tickets that this phone changed.
     revisions: HashMap<String, i64>,
+    /// The IDs of decisions that the server refused, and of those that built on them.
+    refused: HashSet<String>,
+    /// Whose account was deleted a moment ago.
+    deleted: Option<i64>,
     /// Tickets whose surroundings to list.
     places: VecDeque<String>,
     tiles: TileQueue,
@@ -194,6 +211,39 @@ pub struct Worker {
     offline: bool,
     pause: Duration,
     retry_at: Option<Instant>,
+}
+
+/// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for the
+/// network.
+fn keep(files: &Path, commands: &Receiver<Command>, next: &Sender<Command>, tell: &Tell) {
+    for command in commands {
+        let mut taken_back = None;
+        match &command {
+            Command::Act(decided) | Command::Hold(decided) => {
+                let saved = Decisions::new(files, decided.osm_id).save(decided);
+                if let Err(error) = saved {
+                    let text = format!("Keep the app open, this phone cannot save: {error}");
+                    tell(News::Notice(text));
+                }
+            }
+            Command::TakeBack(decided) => {
+                let removed = Decisions::new(files, decided.osm_id).remove(decided);
+                if let Err(error) = removed {
+                    tell(News::Notice(format!(
+                        "cannot take it back for good: {error}"
+                    )));
+                }
+                taken_back = Some(decided.id.clone());
+            }
+            _ => {}
+        }
+        if next.send(command).is_err() {
+            return;
+        }
+        if let Some(id) = taken_back {
+            tell(News::TakenBack(id));
+        }
+    }
 }
 
 /// An answer that the mapper has to hear of, also if it is a refusal. Everything else is an error,
@@ -219,10 +269,8 @@ impl Worker {
     /// Everyone who signs in on this phone has folders of their own.
     pub fn new(home: Home, session: Option<SignedIn>) -> Self {
         let token = session.as_ref().map(|session| session.token.as_str());
-        let own = session
-            .as_ref()
-            .map(|session| format!("user-{}", session.osm_id));
-        let own = own.unwrap_or_else(|| "nobody".into());
+        let osm_id = session.as_ref().map(|session| session.osm_id);
+        let own = osm_id.map_or_else(|| "nobody".into(), session::folder);
         Self {
             server: Server::new(&home.address, token),
             outbox: Outbox::new(home.files.join(&own).join("outbox")),
@@ -240,8 +288,12 @@ impl Worker {
             visible: true,
             ask_again: None,
             enlarge: VecDeque::new(),
+            // OpenStreetMap has nobody with the number 0.
+            decisions: Decisions::new(&home.files, osm_id.unwrap_or_default()),
             acts: VecDeque::new(),
             revisions: HashMap::new(),
+            refused: HashSet::new(),
+            deleted: None,
             places: VecDeque::new(),
             tiles: TileQueue::default(),
             wishes: VecDeque::new(),
@@ -257,8 +309,18 @@ impl Worker {
         }
     }
 
-    /// Runs until the app drops its end of the channel.
+    /// Runs until the app drops its end of the channel. All commands go through this thread, which
+    /// saves decisions at once, and then on to another one, which can take long for each of them.
     pub fn run(home: Home, commands: &Receiver<Command>) {
+        let (saved, next) = channel();
+        let (files, tell) = (home.files.clone(), Arc::clone(&home.tell));
+        let worker = thread::spawn(move || Self::start(home, &next));
+        keep(&files, commands, &saved, &tell);
+        drop(saved);
+        let _ = worker.join();
+    }
+
+    fn start(home: Home, commands: &Receiver<Command>) {
         let session = session::load(&home.credentials).unwrap_or_else(|error| {
             (home.tell)(News::Notice(format!(
                 "cannot read who is signed in: {error}"
@@ -276,12 +338,34 @@ impl Worker {
             (self.tell)(News::SignedOut(trouble));
             return;
         };
-        (self.tell)(News::SignedIn(session.name.clone()));
+        (self.tell)(News::SignedIn {
+            name: session.name.clone(),
+            osm_id: session.osm_id,
+        });
         self.move_in();
+        self.look_for_decisions();
         self.look_in_outbox(None);
         if let Some(Walks { walks, .. }) = self.recall("walks") {
             self.show(None, walks, Vec::new());
         }
+    }
+
+    /// Finds what the server has not confirmed before the app was closed or the mapper signed out.
+    fn look_for_decisions(&mut self) {
+        let (waiting, lost) = match self.decisions.waiting() {
+            Ok(found) => found,
+            Err(error) => {
+                self.notice(format!("cannot read what you decided: {error}"));
+                return;
+            }
+        };
+        if lost > 0 {
+            let lost = crate::labels::count(lost, "decision");
+            self.notice(format!("Not saved: {lost} could not be read"));
+        }
+        self.revisions = self.decisions.revisions(&waiting);
+        self.acts = waiting.clone().into();
+        (self.tell)(News::Unsent(waiting));
     }
 
     /// Before there were accounts, everything was in the folders themselves. It belongs to the
@@ -315,11 +399,13 @@ impl Worker {
         }
     }
 
-    /// Starts over with someone else, or nobody. Photos that wait stay in their owner's folder.
+    /// Starts over with someone else, or nobody. Photos and decisions that wait stay in their owner's
+    /// folder.
     fn change_session(&mut self, session: Option<SignedIn>, trouble: Option<Trouble>) {
-        let visible = self.visible;
+        let (visible, deleted) = (self.visible, self.deleted);
         *self = Self::new(self.home.clone(), session);
         self.visible = visible;
+        self.deleted = deleted.filter(|_| self.session.is_none());
         self.enter(trouble);
     }
 
@@ -401,10 +487,11 @@ impl Worker {
         Ok(())
     }
 
-    /// What the mapper decided a moment ago still counts when they leave.
+    /// What the mapper decided a moment ago still counts when they leave. What cannot be sent now
+    /// waits until they sign in again.
     fn send_acts(&mut self) {
-        while let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
-            if self.act(ticket_id, revision, &act).is_err() {
+        while let Some(decided) = self.acts.front().cloned() {
+            if self.act(&decided).is_err() {
                 break;
             }
         }
@@ -421,6 +508,8 @@ impl Worker {
         match self.server.delete_account() {
             Ok(()) => {
                 let _ = fs::remove_dir_all(self.outbox.folder());
+                self.decisions.delete();
+                self.deleted = self.session.as_ref().map(|session| session.osm_id);
                 let _ = fs::remove_dir_all(&self.cache);
                 self.signed_out();
             }
@@ -530,6 +619,15 @@ impl Worker {
             }
             Command::Return(_) => {}
             Command::Visible(visible) if self.session.is_none() => self.visible = visible,
+            Command::Act(decided) | Command::Release(decided) | Command::Hold(decided)
+                if self.session.as_ref().map(|session| session.osm_id) != Some(decided.osm_id) =>
+            {
+                // It waits in its owner's folder, unless there is no such account any more.
+                if self.deleted == Some(decided.osm_id) {
+                    Decisions::new(&self.home.files, decided.osm_id).delete();
+                }
+                return;
+            }
             _ if self.session.is_none() => return,
             Command::SignOut => return self.sign_out(),
             Command::DeleteAccount => return self.delete_account(),
@@ -566,11 +664,14 @@ impl Worker {
                     Err(_) => self.enlarge.push_back((sha256, photo_id)),
                 }
             }
-            Command::Act {
-                ticket_id,
-                revision,
-                act,
-            } => self.acts.push_back((ticket_id, revision, act)),
+            Command::Act(decided) | Command::Release(decided) => {
+                // After signing in again, it may be known from its file.
+                if !self.acts.iter().any(|known| known.id == decided.id) {
+                    self.acts.push_back(decided);
+                }
+            }
+            Command::Hold(_) => {}
+            Command::TakeBack(decided) => self.acts.retain(|known| known.id != decided.id),
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
             Command::Tiles(tiles) => self.tiles.want(tiles, Instant::now()),
             Command::Edits(wishes) => {
@@ -648,8 +749,8 @@ impl Worker {
     fn step(&mut self) {
         let done = if let Some(code) = self.code.clone() {
             self.finish_sign_in(&code)
-        } else if let Some((ticket_id, revision, act)) = self.acts.front().cloned() {
-            self.act(ticket_id, revision, &act)
+        } else if let Some(decided) = self.acts.front().cloned() {
+            self.act(&decided)
         } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
         } else if let Some(ticket_id) = self.places.front().cloned() {
@@ -812,32 +913,85 @@ impl Worker {
         Ok(())
     }
 
-    fn act(&mut self, ticket_id: String, seen: i64, act: &Act) -> Result<(), Error> {
+    /// Sends the first decision.
+    fn act(&mut self, decided: &Decided) -> Result<(), Error> {
+        let builds_on = |id: &String| self.refused.contains(id);
+        if decided.after.as_ref().is_some_and(builds_on) {
+            // The mapper has heard of it already.
+            self.refuse(&decided.ticket_id);
+            return Ok(());
+        }
         // Several quick decisions were all made at the first one's revision.
-        let revision = self
-            .revisions
-            .get(&ticket_id)
-            .map_or(seen, |own| seen.max(*own));
-        let answer = match self.server.act(&ticket_id, revision, act) {
+        let own = self.revisions.get(&decided.ticket_id);
+        let revision = own.map_or(decided.revision, |own| decided.revision.max(*own));
+        match self.server.act(decided, revision) {
             Err(error) if error.is_general() => return Err(error),
-            answer => answer,
-        };
-        self.acts.pop_front();
-        match answer {
-            Ok(Some(ticket)) => {
-                self.revisions.insert(ticket_id, ticket.revision);
-                (self.tell)(News::Saved(Box::new(ticket)));
-            }
-            Ok(None) => (self.tell)(News::Removed(ticket_id)),
+            Ok(answer) => self.confirm(decided, answer),
             Err(error) => {
                 self.notice(format!("Not saved: {error}"));
-                (self.tell)(News::NotSaved(ticket_id));
-                self.refresh = true;
+                self.refuse(&decided.ticket_id);
             }
         }
         // The numbers on the other screens changed too.
         self.refresh |= self.acts.is_empty();
         Ok(())
+    }
+
+    /// The server carried out the first decision.
+    fn confirm(&mut self, decided: &Decided, answer: Option<(Ticket, i64)>) {
+        let ticket_id = &decided.ticket_id;
+        let ticket = answer.map(|(ticket, revision)| {
+            self.revisions.insert(ticket_id.clone(), revision);
+            ticket
+        });
+        // From here on, the phone remembers the result instead of the decision.
+        self.remember_ticket(decided, ticket.as_ref());
+        // The file goes last. If it stays, the decision is sent again, which does nothing.
+        let _ = self
+            .decisions
+            .save_revisions(&self.revisions)
+            .and_then(|()| self.decisions.remove(decided));
+        self.acts.pop_front();
+        (self.tell)(match ticket {
+            Some(ticket) => News::Saved(Box::new(ticket)),
+            None => News::Removed(ticket_id.clone()),
+        });
+    }
+
+    /// The server refused the first decision, which is about this ticket. The later ones about it
+    /// were made in the belief that this one counts. "Done" would publish something else without it.
+    fn refuse(&mut self, ticket_id: &str) {
+        if let Err(error) = self.decisions.remove_all(ticket_id) {
+            self.notice(format!("cannot forget what was not saved: {error}"));
+        }
+        let all = std::mem::take(&mut self.acts);
+        let (gone, left): (VecDeque<_>, _) = all
+            .into_iter()
+            .partition(|decided| decided.ticket_id == ticket_id);
+        self.acts = left;
+        for decided in gone {
+            self.refused.insert(decided.id);
+            (self.tell)(News::NotSaved(decided.ticket_id));
+        }
+        self.refresh = true;
+    }
+
+    /// Updates what is shown after the next start until the server answers.
+    fn remember_ticket(&self, decided: &Decided, ticket: Option<&Ticket>) {
+        let name = format!("walk-{}", decided.walk_id);
+        let Some(mut detail) = self.recall::<WalkDetail>(&name) else {
+            return;
+        };
+        let all = &mut detail.tickets;
+        match ticket {
+            Some(ticket) => {
+                for known in all.iter_mut().filter(|known| known.id == ticket.id) {
+                    known.clone_from(ticket);
+                }
+            }
+            None => all.retain(|known| known.id != decided.ticket_id),
+        }
+        self.remember(&name, &detail);
     }
 
     fn fetch_places(&mut self, ticket_id: String) -> Result<(), Error> {
