@@ -25,6 +25,15 @@ pub const GENERATION: u32 = 1;
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
 
+/// The header with the ID of a decision, a UUID that stays the same when the app sends it again. What
+/// was carried out already then succeeds without doing anything. It is no field of the body, because
+/// older servers refuse fields that they do not know.
+pub const COMMAND_HEADER: &str = "x-command-id";
+
+/// The header of the answer to a decision with the ticket's revision right after it was carried out.
+/// The ticket itself can be newer.
+pub const REVISION_HEADER: &str = "x-command-revision";
+
 /// An object's tags in OpenStreetMap.
 pub type Tags = BTreeMap<String, String>;
 

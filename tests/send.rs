@@ -445,7 +445,7 @@ impl Service {
             kind: Some("shop=tea".into()),
         };
         let revision = self.ticket(&id).await.revision;
-        review::answer_place(&self.store, &id, revision, &answer, 2)
+        review::answer_place(&self.store, &id, revision.into(), &answer, 2)
             .await
             .unwrap();
         id
@@ -455,7 +455,9 @@ impl Service {
     async fn finish(&self, id: &str) -> app::Result<()> {
         self.decide_all(id).await;
         let revision = self.ticket(id).await.revision;
-        review::done(&self.store, id, revision, 4).await
+        review::done(&self.store, id, revision.into(), 4)
+            .await
+            .map(drop)
     }
 
     async fn decide_all(&self, id: &str) {
@@ -468,16 +470,26 @@ impl Service {
             if change.decision == Decision::Pending {
                 let revision = self.ticket(id).await.revision;
                 let accept = Decision::Accepted;
-                review::decide(&self.store, id, revision, &change.key, accept, None, 3)
-                    .await
-                    .unwrap();
+                review::decide(
+                    &self.store,
+                    id,
+                    revision.into(),
+                    &change.key,
+                    accept,
+                    None,
+                    3,
+                )
+                .await
+                .unwrap();
             }
         }
     }
 
     async fn reopen(&self, id: &str) -> app::Result<()> {
         let revision = self.ticket(id).await.revision;
-        review::reopen(&self.store, id, revision, 5).await
+        review::reopen(&self.store, id, revision.into(), 5)
+            .await
+            .map(drop)
     }
 
     async fn delete(&self, id: &str) -> app::Result<()> {
@@ -1003,7 +1015,7 @@ async fn only_a_single_pin_can_be_replaced() {
     };
     let try_it = async |answer: &Answer| {
         let revision = service.ticket(&id).await.revision;
-        review::answer_place(&service.store, &id, revision, answer, 5).await
+        review::answer_place(&service.store, &id, revision.into(), answer, 5).await
     };
     assert!(matches!(
         try_it(&answer).await,
