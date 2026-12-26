@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 752 374" width="752" height="374" role="img" aria-label="The phone app only talks to the backend on Fly.io. The backend asks AI models and OpenStreetMap, and sends the finished edits." font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+<defs><marker id="use-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#1f2328"/></marker></defs>
+<rect x="-12" y="-12" width="752" height="374" rx="12" fill="#ffffff"/>
+<rect x="4" y="4" width="132" height="300" rx="10" fill="#1f2328" fill-opacity=".05" stroke="#1f2328" stroke-opacity=".35" stroke-dasharray="4 3"/>
+<text x="16" y="24" font-size="12" font-weight="600" fill="#1f2328">Phone</text>
+<rect x="16" y="40" width="108" height="96" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="70" y="77" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Pinhole app</text>
+<text x="70" y="92" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">keeps photos</text>
+<text x="70" y="107" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">while offline</text>
+<rect x="16" y="232" width="108" height="56" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="70" y="256.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Browser</text>
+<text x="70" y="271.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">only to sign in</text>
+<rect x="246" y="4" width="176" height="300" rx="10" fill="#1f2328" fill-opacity=".05" stroke="#1f2328" stroke-opacity=".35" stroke-dasharray="4 3"/>
+<text x="258" y="24" font-size="12" font-weight="600" fill="#1f2328">Fly.io<tspan dx="6" font-weight="400" fill-opacity=".75">Frankfurt</tspan></text>
+<rect x="258" y="40" width="152" height="96" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="334" y="77" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Backend</text>
+<text x="334" y="92" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">one small machine,</text>
+<text x="334" y="107" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">sleeps when unused</text>
+<rect x="258" y="166" width="152" height="50" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="334" y="187.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Disk, 3 GB</text>
+<text x="334" y="202.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">database with photos</text>
+<rect x="258" y="246" width="152" height="46" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="334" y="265.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Copies of the disk</text>
+<text x="334" y="280.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">kept for 14 days</text>
+<rect x="572" y="4" width="152" height="60" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="648" y="30.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Cloudflare</text>
+<text x="648" y="45.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">AI Gateway: reads signs</text>
+<rect x="572" y="84" width="152" height="52" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="648" y="106.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Overpass</text>
+<text x="648" y="121.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">places on the map</text>
+<rect x="572" y="156" width="152" height="52" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="648" y="178.5" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Tile server</text>
+<text x="648" y="193.5" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">pictures of the map</text>
+<rect x="572" y="236" width="152" height="68" rx="6" fill="#ffffff" stroke="#1f2328" stroke-opacity=".8"/>
+<text x="648" y="259" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">openstreetmap.org</text>
+<text x="648" y="274" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">accounts, and the map</text>
+<text x="648" y="289" text-anchor="middle" font-size="11" fill="#1f2328" fill-opacity=".75">that everyone sees</text>
+<path d="M124 66 L258 66" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="191" y="59" font-size="11" text-anchor="middle" fill="#1f2328">photos, checks</text>
+<path d="M258 104 L124 104" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="191" y="97" font-size="11" text-anchor="middle" fill="#1f2328">suggestions, map</text>
+<text x="191" y="119" font-size="11" text-anchor="middle" fill="#1f2328">new app version</text>
+<path d="M70 136 L70 232" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="78" y="188" font-size="11" text-anchor="start" fill="#1f2328">opens</text>
+<path d="M334 136 L334 166" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="342" y="155" font-size="11" text-anchor="start" fill="#1f2328">saves</text>
+<path d="M334 216 L334 246" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="342" y="235" font-size="11" text-anchor="start" fill="#1f2328">every day</text>
+<path d="M410 56 L460 56 L460 34 L572 34" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="518" y="27" font-size="11" text-anchor="middle" fill="#1f2328">photo, sign text</text>
+<path d="M410 80 L460 80 L460 110 L572 110" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="518" y="103" font-size="11" text-anchor="middle" fill="#1f2328">area, to 10 m</text>
+<path d="M410 104 L448 104 L448 182 L572 182" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="518" y="175" font-size="11" text-anchor="middle" fill="#1f2328">asks for tiles</text>
+<path d="M410 124 L436 124 L436 270 L572 270" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="518" y="263" font-size="11" text-anchor="middle" fill="#1f2328">finished edits</text>
+<path d="M70 288 L70 336 L648 336 L648 304" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-linejoin="round" marker-end="url(#use-arrow)"/>
+<text x="359" y="329" font-size="11" text-anchor="middle" fill="#1f2328">signs in, and allows Pinhole to edit in the mapper&#x27;s name</text>
+</svg>
