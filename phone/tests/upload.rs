@@ -986,7 +986,7 @@ fn a_removal_whose_answer_got_lost_is_a_success() {
 #[test]
 fn done_is_sent_after_a_restart_unless_it_was_taken_back() {
     let (checking, phone) = Checking::new();
-    // These reach the server while "Done" can still be taken back.
+    // These reach the server while "Publish" can still be taken back.
     let first = checking.decide(0, Act::Skip, None);
     let second = checking.decide(0, Act::Reopen, Some(&first));
     let kept = checking.decide(0, Act::Done, Some(&second));
@@ -1026,6 +1026,16 @@ fn done_is_sent_after_a_restart_unless_it_was_taken_back() {
         )
     });
     assert_eq!(checking.count("SELECT count(*) FROM approvals"), 1);
+}
+
+#[test]
+fn publishing_is_explained_only_once_on_a_phone() {
+    let (checking, phone) = Checking::new();
+    phone.commands.send(Command::KnowsPublishing).unwrap();
+    phone.stop();
+    let phone = checking.start();
+    let news = phone.until("decisions", is_unsent);
+    assert!(news.contains(&News::KnowsPublishing), "{news:?}");
 }
 
 #[test]

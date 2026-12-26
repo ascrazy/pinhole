@@ -4,7 +4,7 @@ use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, HEADING, MARGIN, NAME, PIN,
     PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme, arrow, button, contrast, disabled,
     empty, field, filled, half, icons, loading, menu_item, middle, notice, option, pill, place_pin,
-    plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
+    plain_button, portrait, question, quiet_button, raised, send_button, soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -364,7 +364,7 @@ fn buttons(t: &Theme, width: f32) -> El {
         example(
             t,
             "send_button, only for sending",
-            pressed(send_button(t, "send", "Done, next photo")),
+            pressed(send_button(t, "send", "Publish")),
         ),
         example(t, "filled, with danger", pressed(danger)),
         example(t, "half, two next to each other, compact", halves),
@@ -479,6 +479,13 @@ fn parts(t: &Theme, width: f32) -> El {
             t,
             "OpenStreetMap did not answer. The app keeps trying.",
         ));
+    let asked = question(
+        t,
+        "Delete everything?",
+        "This cannot be undone.",
+        filled("yes", "Delete my account", t.danger, t.on_color),
+        quiet_button("no", "Keep my account", t.text_secondary),
+    );
     let cells = vec![
         example(t, "notice, on a card", notices),
         example(t, "pill and soft, on a card", walk),
@@ -486,6 +493,7 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "times_row, changed and not", hours),
         example(t, "arrow, on a line that opens a page", line),
         example(t, "portrait", people),
+        example(t, "question, at the bottom of the screen", asked.w_full()),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
 }

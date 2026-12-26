@@ -5,10 +5,10 @@ use pinhole_design::{
     BODY, CARD_RADIUS, COMPACT_HEIGHT, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered,
     filled, icons::LOGO, portrait, quiet_button, soft,
 };
-use rune::{BackGestureEvent, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, messages, rising};
+use super::{back, messages};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
@@ -344,9 +344,9 @@ fn about_the_map(t: &Theme) -> El {
         ))
 }
 
-/// A question that has to be answered first.
+/// What has to be confirmed before leaving.
 fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
-    let Some(ask) = s.ask else { return Vec::new() };
+    let Some(ask) = &s.ask else { return Vec::new() };
     let (title, words, yes, no) = match ask {
         Ask::SignOut => {
             let (left, decided) = (s.waiting_photos(), s.stranded());
@@ -375,33 +375,8 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             filled("confirm", "Delete my account and photos", t.danger, t.on_color),
             "Keep my account",
         ),
+        // The page of the photo asks this.
+        Ask::Publish(_) => return Vec::new(),
     };
-    vec![
-        el().key("ask-away")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.45))
-            .on_press(|s: &mut State| s.ask = None)
-            .on_back_gesture(|s: &mut State, event, _| {
-                if matches!(event, BackGestureEvent::Committed) {
-                    s.ask = None;
-                }
-                true
-            }),
-        col()
-            .key("ask")
-            .pin(Some(0.0), None, Some(0.0), Some(0.0))
-            .px(16.0)
-            .pt(22.0)
-            .pb(16.0)
-            .gap(12.0)
-            .radius(22.0)
-            .fill(t.raised)
-            .transition(rising())
-            .child(text(title).font(TITLE).color(t.text))
-            .child(soft(t, words))
-            .child(yes.on_press(move |s: &mut State| s.confirm(ask)))
-            .child(
-                quiet_button("cancel", no, t.text_secondary).on_press(|s: &mut State| s.ask = None),
-            ),
-    ]
+    super::ask(t, ask, title, words, yes, no)
 }

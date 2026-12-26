@@ -11,14 +11,16 @@ pub mod walk;
 pub mod walks;
 
 use pinhole_design::{
-    BODY, CARD_RADIUS, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, raised,
-    soft,
+    BODY, CARD_RADIUS, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, question,
+    quiet_button, raised, soft,
 };
-use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
+use rune::{
+    BackGestureEvent, Color, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text,
+};
 use rune_kit::Spinner;
 
 use crate::{
-    app::{Menu, State, Ui},
+    app::{Ask, Menu, State, Ui},
     cells::Cell,
     review::title,
 };
@@ -91,6 +93,31 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
     ]
 }
 
+/// Asks before something happens, with everything else out of reach. A tap elsewhere means no, and so
+/// does going back.
+fn ask(t: &Theme, ask: &Ask, title: &str, words: String, yes: El, no: &str) -> Vec<El> {
+    let ask = ask.clone();
+    let yes = yes.on_press(move |s: &mut State, tx: &mut Tx| s.confirm(&ask, tx));
+    let no = quiet_button("cancel", no, t.text_secondary)
+        .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx));
+    vec![
+        el().key("ask-away")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.45))
+            .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx))
+            .on_back_gesture(|s: &mut State, event, _| {
+                if matches!(event, BackGestureEvent::Committed) {
+                    s.ask = None;
+                }
+                true
+            }),
+        question(t, title, words, yes, no)
+            .key("ask")
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .transition(rising()),
+    ]
+}
+
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
@@ -160,7 +187,7 @@ fn rising() -> Transition {
     Transition::offset(0.0, 60.0).combined(Transition::opacity())
 }
 
-/// What the mapper was done with last, and the seconds until it is sent. Tapping it takes "Done"
+/// What the mapper was done with last, and the seconds until it is sent. Tapping it takes "Publish"
 /// back. When the time is over, it stays a little longer without a use.
 fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
     let t = &ui.theme;

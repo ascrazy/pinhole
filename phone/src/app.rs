@@ -81,17 +81,19 @@ pub enum Me {
 }
 
 /// What the mapper has to confirm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// While photos wait to be uploaded.
     SignOut,
     Delete,
+    /// The first time on this phone, with the ticket.
+    Publish(String),
 }
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
 pub const APP_NAME: &str = "Pinhole";
 
-/// How long the mapper can take "Done" back, in seconds. Until then, only this phone knows of it. If
+/// How long the mapper can take "Publish" back, in seconds. Until then, only this phone knows of it. If
 /// the app is closed, it is sent after the next start.
 const TIME_TO_UNDO: f64 = 5.0;
 /// How long the bar stays afterwards. A tap that comes a little late must not hit what is below it.
@@ -166,6 +168,8 @@ pub struct State {
     /// None until the server has answered.
     pub account: Option<Account>,
     pub ask: Option<Ask>,
+    /// Whether someone on this phone has confirmed what publishing means.
+    knows_publishing: bool,
     /// Whether the server needs a newer app. Then this is shown instead of the pages.
     pub is_too_old: bool,
     pub pages: NavigationStackState<Page>,
@@ -260,6 +264,7 @@ impl State {
             osm_id: 0,
             account: None,
             ask: None,
+            knows_publishing: false,
             is_too_old: false,
             pages: NavigationStackState::new(Page::Walks),
             commands,
@@ -321,6 +326,7 @@ impl State {
             images,
             start,
             is_too_old: self.is_too_old,
+            knows_publishing: self.knows_publishing,
             ..Self::empty(self.commands.clone())
         };
     }
@@ -375,15 +381,31 @@ impl State {
     }
 
     /// Signs out, but asks first if something would be left behind.
-    pub fn leave(&mut self, _: &mut Tx) {
+    pub fn leave(&mut self, tx: &mut Tx) {
         if self.waiting_photos() + self.stranded() > 0 {
             self.ask = Some(Ask::SignOut);
         } else {
-            self.confirm(Ask::SignOut);
+            self.confirm(&Ask::SignOut, tx);
         }
     }
 
-    pub fn confirm(&mut self, ask: Ask) {
+    /// Whether the question on the screen can be answered. The second half of a double tap on "Publish"
+    /// is no answer to the one that it opened.
+    fn can_answer(&self, tx: &Tx) -> bool {
+        !matches!(self.ask, Some(Ask::Publish(_))) || self.has_been_seen(tx)
+    }
+
+    /// The answer is no.
+    pub fn decline(&mut self, tx: &mut Tx) {
+        if self.can_answer(tx) {
+            self.ask = None;
+        }
+    }
+
+    pub fn confirm(&mut self, ask: &Ask, tx: &mut Tx) {
+        if !self.can_answer(tx) {
+            return;
+        }
         self.ask = None;
         self.notice = None;
         match ask {
@@ -392,6 +414,11 @@ impl State {
                 self.send(Command::SignOut);
             }
             Ask::Delete => self.send(Command::DeleteAccount),
+            Ask::Publish(ticket_id) => {
+                self.knows_publishing = true;
+                self.send(Command::KnowsPublishing);
+                self.finish(ticket_id, Act::Done, tx);
+            }
         }
     }
 
@@ -594,6 +621,10 @@ impl State {
 
     /// Brings the tab of a new step into view, and remembers since when it is on the screen.
     fn follow(&mut self, tx: &mut Tx) {
+        // News can take away what the question is about.
+        if matches!(&self.ask, Some(Ask::Publish(id)) if !self.can_publish(id)) {
+            self.ask = None;
+        }
         let Page::Photo { ticket_id, .. } = self.pages.top() else {
             return;
         };
@@ -728,9 +759,9 @@ impl State {
         all.any(|held| held.before.id == ticket_id)
     }
 
-    /// Takes back the last "Done".
+    /// Takes back the last "Publish".
     pub fn undo(&mut self, tx: &mut Tx) {
-        // The second half of a double tap on "Done" does not count.
+        // The second half of a double tap on "Publish" does not count.
         let can_undo = |held: &Held| {
             held.left > 0 && held.since.is_some_and(|since| tx.clock() - since >= MOMENT)
         };
@@ -741,7 +772,7 @@ impl State {
         self.undoing.push(held);
     }
 
-    /// Returns to the photo, now that its "Done" will never be sent.
+    /// Returns to the photo, now that its "Publish" will never be sent.
     fn taken_back(&mut self, id: &str, tx: &mut Tx) {
         let Some(n) = self.undoing.iter().position(|held| held.done.id == id) else {
             return;
@@ -931,6 +962,30 @@ impl State {
             }
         }
         self.go_on(tx);
+    }
+
+    /// Whether this photo is on the screen with nothing left to decide.
+    fn can_publish(&self, ticket_id: &str) -> bool {
+        let is_open =
+            matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id);
+        is_open
+            && self.draft(ticket_id).sent.is_none()
+            && self
+                .any_ticket(ticket_id)
+                .is_some_and(|ticket| to_check(ticket) && self.current_step(ticket).is_none())
+    }
+
+    /// Sends a photo to the map and opens the next one. The first time, it asks before that.
+    pub fn publish(&mut self, ticket_id: &str, tx: &mut Tx) {
+        if self.knows_publishing {
+            return self.finish(ticket_id, Act::Done, tx);
+        }
+        if self.has_been_seen(tx) && self.can_publish(ticket_id) {
+            self.menu = None;
+            self.ask = Some(Ask::Publish(ticket_id.to_owned()));
+            // From now on, the question is what has to be seen.
+            self.shown.1 = None;
+        }
     }
 
     /// Finishes a photo and opens the next one. If it was finished before, this goes back.
@@ -1626,6 +1681,7 @@ impl State {
             News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::Notice(text) => self.notice = Some(text),
+            News::KnowsPublishing => self.knows_publishing = true,
             News::TooOld => self.is_too_old = true,
             News::SignedIn { name, osm_id } => {
                 self.start_over(Me::In(name));
@@ -1913,6 +1969,7 @@ mod tests {
 
     fn signed_in(mut state: State) -> State {
         state.me = Me::In("anna".into());
+        state.knows_publishing = true;
         state
     }
 
@@ -3498,6 +3555,72 @@ mod tests {
     }
 
     #[test]
+    fn publishing_is_explained_until_it_is_confirmed_once() {
+        let mut rt = open_checkable();
+        rt.state.knows_publishing = false;
+        open_last(&mut rt);
+        let page = rt.state.pages.top().clone();
+        let is_known = |command: &Command| matches!(command, Command::KnowsPublishing);
+        commands(&rt);
+
+        // Every way to say no leaves everything as it was, and the next tap asks again.
+        for way in ["cancel", "beside", "back"] {
+            tap(&mut rt, "done");
+            pass(&mut rt, 0.05);
+            assert!(rt.find("ask").is_some(), "{way}");
+            // The second half of a double tap is no answer.
+            for answer in ["cancel", "confirm"] {
+                tap(&mut rt, answer);
+            }
+            assert!(rt.state.ask.is_some() && rt.state.held.is_empty(), "{way}");
+            pass(&mut rt, 0.5);
+            match way {
+                "cancel" => tap(&mut rt, "cancel"),
+                "beside" => rt.update(|s, tx| s.decline(tx)),
+                _ => {
+                    assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+                }
+            }
+            pass(&mut rt, 0.5);
+            assert!(rt.find("ask").is_none(), "{way}");
+            assert_eq!(rt.state.pages.top(), &page);
+            assert!(
+                rt.state.held.is_empty() && commands(&rt).is_empty(),
+                "{way}"
+            );
+        }
+
+        // It goes away with what it was about.
+        tap(&mut rt, "done");
+        pass(&mut rt, 0.5);
+        let mut gone = checkable();
+        gone.tickets[2].state = TicketState::Sent;
+        tell(&mut rt, server(gone));
+        assert_eq!(rt.state.ask, None);
+        tell(&mut rt, server(checkable()));
+        pass(&mut rt, 0.5);
+        assert!(rt.find("ask").is_none());
+
+        tap(&mut rt, "done");
+        pass(&mut rt, 0.5);
+        tap(&mut rt, "confirm");
+        pass(&mut rt, 0.5);
+        assert!(rt.find("ask").is_none() && *rt.state.pages.top() != page);
+        assert_eq!(state(&rt, "t2"), TicketState::Ready);
+        let all = commands(&rt);
+        assert_eq!(all.iter().filter(|command| is_known(command)).count(), 1);
+        assert!(
+            all.iter()
+                .any(|command| matches!(command, Command::Hold(_)))
+        );
+
+        // Never again on this phone, whoever is signed in.
+        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, signed("tom"));
+        assert!(rt.state.knows_publishing);
+    }
+
+    #[test]
     fn done_can_be_taken_back_in_time() {
         let mut rt = open_checkable();
         open_last(&mut rt);
@@ -3581,7 +3704,7 @@ mod tests {
         let whose = (done.osm_id, done.walk_id.as_str(), done.ticket_id.as_str());
         assert_eq!((whose, &done.act), ((7, "a", "t0"), &Act::Done));
 
-        // One of them is refused, so "Done" would send something else.
+        // One of them is refused, so "Publish" would send something else.
         tell(&mut rt, News::NotSaved("t0".into()));
         assert_eq!(steps_of(&rt), [("take back", done)]);
         assert!(rt.state.held.is_empty());
@@ -3699,7 +3822,10 @@ mod tests {
         assert_eq!(rt.state.stranded(), 0, "it is saved in a moment");
         tell(&mut rt, News::Offline(Some("no route".into())));
         rt.update(|s, tx| s.leave(tx));
-        assert_eq!((rt.state.stranded(), rt.state.ask), (1, Some(Ask::SignOut)));
+        assert_eq!(
+            (rt.state.stranded(), &rt.state.ask),
+            (1, &Some(Ask::SignOut))
+        );
     }
 
     #[test]

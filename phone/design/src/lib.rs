@@ -10,8 +10,8 @@ mod theme;
 
 pub use components::{
     TIMES_WIDTH, arrow, button, centered, disabled, empty, field, filled, floating, half, loading,
-    menu_item, middle, notice, option, pill, plain_button, portrait, quiet_button, raised,
-    send_button, soft, times_row, warning,
+    menu_item, middle, notice, option, pill, plain_button, portrait, question, quiet_button,
+    raised, send_button, soft, times_row, warning,
 };
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, place_pin};
 pub use sizes::{BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, MARGIN, ROW_RADIUS};

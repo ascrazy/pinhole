@@ -58,6 +58,8 @@ pub enum Command {
     Release(Decided),
     /// The mapper took it back, so it must never be sent.
     TakeBack(Decided),
+    /// The mapper confirmed what publishing means, so this phone does not ask again.
+    KnowsPublishing,
     /// List all places around a ticket's photo.
     Places(String),
     /// Fetch pieces of the map.
@@ -136,6 +138,8 @@ pub enum News {
     Notice(String),
     /// The page on which signing in goes on.
     Browse(String),
+    /// Someone on this phone has confirmed what publishing means.
+    KnowsPublishing,
     /// The server only works with newer versions of the app. Photos wait until the update.
     TooOld,
     /// Who is signed in now.
@@ -213,6 +217,12 @@ pub struct Worker {
     retry_at: Option<Instant>,
 }
 
+/// An empty file that is there once someone has confirmed what publishing means. It is about the
+/// phone, so it is in nobody's folder.
+fn knows_publishing(files: &Path) -> PathBuf {
+    files.join("knows-publishing")
+}
+
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for the
 /// network.
 fn keep(files: &Path, commands: &Receiver<Command>, next: &Sender<Command>, tell: &Tell) {
@@ -235,6 +245,8 @@ fn keep(files: &Path, commands: &Receiver<Command>, next: &Sender<Command>, tell
                 }
                 taken_back = Some(decided.id.clone());
             }
+            // Without the file, the app only asks once more.
+            Command::KnowsPublishing => cache::write(&knows_publishing(files), &[]),
             _ => {}
         }
         if next.send(command).is_err() {
@@ -314,6 +326,9 @@ impl Worker {
     pub fn run(home: Home, commands: &Receiver<Command>) {
         let (saved, next) = channel();
         let (files, tell) = (home.files.clone(), Arc::clone(&home.tell));
+        if knows_publishing(&files).exists() {
+            tell(News::KnowsPublishing);
+        }
         let worker = thread::spawn(move || Self::start(home, &next));
         keep(&files, commands, &saved, &tell);
         drop(saved);
@@ -670,7 +685,7 @@ impl Worker {
                     self.acts.push_back(decided);
                 }
             }
-            Command::Hold(_) => {}
+            Command::Hold(_) | Command::KnowsPublishing => {}
             Command::TakeBack(decided) => self.acts.retain(|known| known.id != decided.id),
             Command::Places(ticket_id) => self.places.push_back(ticket_id),
             Command::Tiles(tiles) => self.tiles.want(tiles, Instant::now()),
@@ -959,7 +974,7 @@ impl Worker {
     }
 
     /// The server refused the first decision, which is about this ticket. The later ones about it
-    /// were made in the belief that this one counts. "Done" would publish something else without it.
+    /// were made in the belief that this one counts. "Publish" would send something else without it.
     fn refuse(&mut self, ticket_id: &str) {
         if let Err(error) = self.decisions.remove_all(ticket_id) {
             self.notice(format!("cannot forget what was not saved: {error}"));

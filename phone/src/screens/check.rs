@@ -16,7 +16,7 @@ use super::{
     menu, waiting,
 };
 use crate::{
-    app::{Look, Menu, Point, State, Ui, tab_key},
+    app::{Ask as Confirm, Look, Me, Menu, Point, State, Ui, tab_key},
     details::{Detail, Fate, details},
     facts::Value,
     review::{
@@ -612,9 +612,29 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     menu(t, place, Vec2::new(1.0, 0.0), items)
 }
 
+/// Explains what publishing means, before the first time.
+pub fn explain(s: &State, t: &Theme, ticket: &Ticket) -> Vec<El> {
+    let Some(ask @ Confirm::Publish(id)) = &s.ask else {
+        return Vec::new();
+    };
+    if *id != ticket.id {
+        return Vec::new();
+    }
+    let name = match &s.me {
+        Me::In(name) => format!(", {name}"),
+        _ => String::new(),
+    };
+    let words = format!(
+        "What you checked goes on the map for everyone to see, under your OpenStreetMap name{name}. \
+         You can still undo it for five seconds. Pinhole asks this only once."
+    );
+    let yes = send_button(t, "confirm", "Publish");
+    super::ask(t, ask, "Publish on OpenStreetMap?", words, yes, "Not now")
+}
+
 /// The buttons of the open step. The main one is always in the same place, and the others are above
 /// it.
-pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: bool) -> El {
+pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let area = col().w_full().px(16.0).pb(BELOW).gap(8.0);
     let id = ticket.id.clone();
@@ -627,9 +647,8 @@ pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>, is_last: 
         return area.child(last_row(main));
     }
     let Some(step) = now else {
-        let words = if is_last { "Done" } else { "Done, next photo" };
-        let main = send_button(t, "done", words)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.finish(&id, Act::Done, tx));
+        let main = send_button(t, "done", "Publish")
+            .on_press(move |s: &mut State, tx: &mut Tx| s.publish(&id, tx));
         return area.child(last_row(main));
     };
     if !s.editing.is_empty() {

@@ -1,4 +1,4 @@
-//! Files that can be made or fetched again.
+//! Files that can be made or fetched again, or that the app can do without.
 
 use std::{fs, path::Path};
 
