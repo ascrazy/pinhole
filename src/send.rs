@@ -2,7 +2,8 @@
 //!
 //! The object is read again right before. If someone changed the same details in the meantime, the
 //! ticket goes back to the mapper. An upload whose answer got lost is looked up before anything
-//! else is sent for that ticket, so nothing is sent twice.
+//! else is sent for that ticket, so nothing is sent twice. A new place is also looked for among what
+//! this app sent before, in case that our database does not know everything.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -17,18 +18,22 @@ use tokio::{sync::Notify, time::sleep};
 use crate::{
     accounts::Accounts,
     app::{new_id, now},
-    osm::{Object, Osm, Uploaded, change_document},
+    osm::{Object, Osm, Uploaded, change_document, history::Changeset},
+    places::distance,
     remote::{RemoteError, Retry},
     review,
     store::{
         Store, places,
         sending::{self, Approved, ApprovedChange, Unfinished},
         tickets::{self, Actor},
+        users,
     },
 };
 
 /// How often to start over because someone else was faster.
 const ATTEMPTS: usize = 3;
+/// How far apart one place can be from itself, in metres, because OpenStreetMap rounds positions.
+const SAME: f64 = 0.5;
 /// OpenStreetMap accepts no longer comment.
 const LONGEST: usize = 255;
 /// What this app calls itself on the map, and what it was called before.
@@ -296,6 +301,10 @@ pub async fn send(store: &Store, osm: &Osm, ticket_id: &str) -> Result<Outcome, 
     {
         return Ok(Outcome::Sent);
     }
+    // Only something new can be on the map twice. OpenStreetMap checks the version of the rest.
+    if approved.payload.object.is_none() && sender.was_sent_before(&approved).await? {
+        return Ok(Outcome::Sent);
+    }
     for _ in 0..ATTEMPTS {
         if let Some(outcome) = sender.send(&approved).await? {
             return Ok(outcome);
@@ -357,9 +366,7 @@ impl Sender<'_> {
     ) -> Result<bool, SendError> {
         let contents = match changeset.osm_id {
             Some(osm_id) => {
-                // After closing it, an upload that is still on its way cannot arrive any more.
-                self.osm.close(osm_id).await.map_err(SendError::Uncertain)?;
-                let contents = self.osm.contents(osm_id).await;
+                let contents = self.close_and_read(osm_id).await;
                 contents.map_err(SendError::Uncertain)?
             }
             None => Vec::new(),
@@ -373,11 +380,90 @@ impl Sender<'_> {
             .iter()
             .find(|object| match approved.payload.object {
                 Some(name) => object.name() == name,
-                None => object.version == 1 && object.tags == new_tags(approved),
+                None => is_new_place(object, approved),
             });
         self.arrived(approved, Some(&changeset.id), found.cloned())
             .await?;
         Ok(true)
+    }
+
+    async fn close_and_read(&self, osm_id: i64) -> Result<Vec<Object>, RemoteError> {
+        // After closing it, an upload that is still on its way cannot arrive any more.
+        self.osm.close(osm_id).await?;
+        let changeset = self.osm.history.changeset(osm_id).await?;
+        let changeset = changeset.ok_or_else(|| RemoteError::unavailable("no such changeset"))?;
+        self.contents(&changeset).await
+    }
+
+    /// Everything in a closed changeset. An error if that is not certain.
+    async fn contents(&self, changeset: &Changeset) -> Result<Vec<Object>, RemoteError> {
+        if changeset.open {
+            return Err(RemoteError::unavailable("the changeset is still open"));
+        }
+        if changeset.changes_count == 0 {
+            return Ok(Vec::new());
+        }
+        // OpenStreetMap reads downloads from a copy of its database, which can be a little behind.
+        let changes = self.osm.history.changes(changeset.id).await?;
+        if changes.is_empty() {
+            return Err(RemoteError::unavailable("the changes are not visible yet"));
+        }
+        Ok(changes.into_iter().map(|changed| changed.object).collect())
+    }
+
+    /// Looks for a new place among what this app has sent for the mapper without our database
+    /// knowing, because the service crashed or started with an older copy of it. Records what it
+    /// finds as if the answer had just arrived.
+    async fn was_sent_before(&self, approved: &Approved) -> Result<bool, SendError> {
+        let user = users::osm_id_of_ticket(&mut *self.store.read().await?, self.ticket_id).await?;
+        let (Some(user), Some(place)) = (user, approved.payload.location) else {
+            return Ok(false);
+        };
+        let history = &self.osm.history;
+        // What is still on its way cannot be found yet, so it must not arrive afterwards.
+        for changeset in self.unknown(history.open(user).await).await? {
+            self.osm.close(changeset.id).await?;
+        }
+        let there = history.at(user, (place.lat, place.lon)).await;
+        for changeset in self.unknown(there).await? {
+            let contents = self.contents(&changeset).await.map_err(unread)?;
+            let found = contents
+                .into_iter()
+                .find(|object| is_new_place(object, approved));
+            let Some(object) = found else {
+                continue;
+            };
+            tracing::warn!(
+                changeset = changeset.id,
+                "a place was on the map already, without a trace in the database"
+            );
+            let (id, comment) = (new_id(), comment(approved, &object.tags));
+            let mut tx = self.store.write().await?;
+            sending::add_changeset(&mut tx, &id, approved, &comment, now()).await?;
+            sending::start_upload(&mut tx, &id, changeset.id).await?;
+            tx.commit().await?;
+            self.arrived(approved, Some(&id), Some(object)).await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Those of someone's changesets that this app made, but that our database does not know.
+    async fn unknown(
+        &self,
+        changesets: Result<Vec<Changeset>, RemoteError>,
+    ) -> Result<Vec<Changeset>, SendError> {
+        let mut unknown = Vec::new();
+        let mut tx = self.store.read().await?;
+        for changeset in changesets.map_err(unread)? {
+            let made_with = changeset.tags.get("created_by");
+            if made_with.is_some_and(|name| is_ours(name))
+                && !sending::is_known(&mut tx, changeset.id).await?
+            {
+                unknown.push(changeset);
+            }
+        }
+        Ok(unknown)
     }
 
     async fn failed(&self, changeset_id: &str, why: &str) -> sqlx::Result<()> {
@@ -507,6 +593,27 @@ impl Sender<'_> {
             }
         }
     }
+}
+
+/// Everyone may read what was sent before. So if that does not work, it is neither the place nor its
+/// mapper that OpenStreetMap refuses, and the next attempt may work.
+fn unread(error: RemoteError) -> SendError {
+    let wait = match error.retry {
+        Retry::Later(wait) => wait,
+        _ => None,
+    };
+    SendError::Remote(RemoteError {
+        retry: Retry::Later(wait),
+        ..RemoteError::unavailable(error.detail)
+    })
+}
+
+/// Whether an uploaded object is the new place that the mapper approved.
+fn is_new_place(object: &Object, approved: &Approved) -> bool {
+    let position = object.lat.zip(object.lon).zip(approved.payload.location);
+    object.version == 1
+        && object.tags == new_tags(approved)
+        && position.is_some_and(|(there, wanted)| distance(there, (wanted.lat, wanted.lon)) < SAME)
 }
 
 fn new_tags(approved: &Approved) -> Tags {

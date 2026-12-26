@@ -597,7 +597,7 @@ fn fake_history(is_down: Arc<AtomicBool>) -> (String, tokio::runtime::Runtime) {
         .unwrap();
     let site = format!("http://{}", listener.local_addr().unwrap());
     let one = serde_json::json!({
-        "id": 5, "uid": 1, "created_at": "2026-12-24T18:58:03Z", "changes_count": 1,
+        "id": 5, "uid": 1, "created_at": "2026-12-24T18:58:03Z", "open": false, "changes_count": 1,
         "tags": { "comment": "Add Tea", "created_by": "Pinhole 0.1.60" },
     });
     let all = serde_json::json!({ "changesets": [one] });

@@ -13,6 +13,7 @@ use crate::{
     places::{Element, Point},
     remote::{self, RemoteError},
 };
+use history::History;
 pub use xml::{Changed, Uploaded, change_document};
 
 /// The site on which people edit, and whose accounts count.
@@ -20,11 +21,12 @@ const LIVE: &str = "https://www.openstreetmap.org";
 /// In the data folder, from before there were accounts.
 pub const TOKEN_FILE: &str = "osm-token";
 
-#[derive(Clone)]
 pub struct Osm {
     client: reqwest::Client,
     api: String,
     token: String,
+    /// What was sent before.
+    pub history: History,
 }
 
 /// A complete object. Whoever changes it must send all of it back.
@@ -112,10 +114,12 @@ fn api(site: &str) -> String {
 
 impl Osm {
     pub fn new(site: &str, token: &str) -> anyhow::Result<Self> {
-        let site = site.trim_end_matches('/');
+        let client = remote::osm_client(Duration::from_secs(60))?;
+        let api = api(site.trim_end_matches('/'));
         Ok(Self {
-            client: remote::osm_client(Duration::from_secs(60))?,
-            api: api(site),
+            history: History::with(client.clone(), api.clone()),
+            client,
+            api,
             token: token.trim().to_owned(),
         })
     }
@@ -180,12 +184,5 @@ impl Osm {
             Err(error) if error.status == Some(409) => Ok(()),
             answer => answer.map(drop),
         }
-    }
-
-    /// Everything that a changeset changed.
-    pub async fn contents(&self, changeset: i64) -> Result<Vec<Object>, RemoteError> {
-        let url = format!("{}/changeset/{changeset}/download", self.api);
-        let changes = xml::changes(&remote::bytes(self.client.get(url)).await?)?;
-        Ok(changes.into_iter().map(|changed| changed.object).collect())
     }
 }

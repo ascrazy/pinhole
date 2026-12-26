@@ -4,8 +4,10 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
+    fs,
     net::SocketAddr,
+    path::{Path as FilePath, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,8 +15,9 @@ use std::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{ConnectInfo, Path, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, Request, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -25,11 +28,12 @@ use osm_companion::{
     api::{self, Context},
     app,
     config::Config,
-    osm::Osm,
+    osm::{Object, Osm, change_document},
     places::Element,
+    remote::Retry,
     review::{self, Answer},
     send::{Courier, Outcome, SendError, send},
-    store::{Store, places, readings, tickets, users},
+    store::{Store, backup, database_path, places, readings, tickets, users},
     vault::Vault,
     vision,
 };
@@ -71,6 +75,89 @@ struct World {
     comments: Vec<String>,
     trouble: Trouble,
     uploads: usize,
+    /// Downloads do not show the newest changes yet, because they come from a copy of the database.
+    is_behind: bool,
+    /// What the list of changesets answers instead.
+    no_list: Option<StatusCode>,
+    /// What closing a changeset answers instead.
+    no_close: Option<StatusCode>,
+    /// The service's data folder, and where to put a copy of its database before each answer.
+    copies: Option<(PathBuf, PathBuf)>,
+}
+
+impl World {
+    /// A changeset as the API shows it. All of them belong to [`ME`].
+    fn changeset(&self, id: usize) -> Value {
+        let tags = Document::parse(&self.comments[id - 1]).unwrap();
+        let tags: BTreeMap<_, _> = tags
+            .descendants()
+            .filter_map(|tag| tag.attribute("k").zip(tag.attribute("v")))
+            .collect();
+        let mut shown = json!({
+            "id": id, "uid": 7, "created_at": "2026-12-24T18:58:03Z", "tags": tags,
+            "open": !self.closed[id - 1], "changes_count": 0,
+        });
+        if let Some(upload) = &self.changesets[id - 1] {
+            let upload = Document::parse(upload).unwrap();
+            let blocks = upload.root_element().children();
+            shown["changes_count"] = json!(blocks.flat_map(|block| block.children()).count());
+            for (key, sides) in [
+                ("lat", ["min_lat", "max_lat"]),
+                ("lon", ["min_lon", "max_lon"]),
+            ] {
+                let all = upload.descendants().filter_map(|node| node.attribute(key));
+                let all: Vec<f64> = all.map(|text| text.parse().unwrap()).collect();
+                if !all.is_empty() {
+                    shown[sides[0]] = json!(all.iter().copied().fold(f64::MAX, f64::min));
+                    shown[sides[1]] = json!(all.iter().copied().fold(f64::MIN, f64::max));
+                }
+            }
+        }
+        shown
+    }
+}
+
+async fn list(State(fake): State<Fake>, Query(query): Query<HashMap<String, String>>) -> Response {
+    let world = fake.lock().unwrap();
+    if let Some(status) = world.no_list {
+        return status.into_response();
+    }
+    let area = query.get("bbox").map(|area| {
+        let sides: Vec<f64> = area.split(',').map(|side| side.parse().unwrap()).collect();
+        <[f64; 4]>::try_from(sides).unwrap()
+    });
+    let is_there = |shown: &Value| {
+        area.is_none_or(|[west, south, east, north]| {
+            // One without changes is nowhere.
+            let side = |key: &str| shown[key].as_f64().unwrap_or(f64::NAN);
+            side("min_lon") < east
+                && side("max_lon") > west
+                && side("min_lat") < north
+                && side("max_lat") > south
+        })
+    };
+    let found: Vec<_> = (1..=world.changesets.len())
+        .rev()
+        .map(|id| world.changeset(id))
+        .filter(|_| query["user"] == "7")
+        .filter(|shown| !query.contains_key("open") || shown["open"] == true)
+        .filter(is_there)
+        .collect();
+    Json(json!({ "changesets": found })).into_response()
+}
+
+async fn show(State(fake): State<Fake>, Path(id): Path<String>) -> Json<Value> {
+    let id = id.trim_end_matches(".json").parse().unwrap();
+    Json(json!({ "changeset": fake.lock().unwrap().changeset(id) }))
+}
+
+/// Remembers what the service knew when it asked.
+async fn copy(State(fake): State<Fake>, request: Request<Body>, next: Next) -> Response {
+    let copies = fake.lock().unwrap().copies.clone();
+    if let Some((from, to)) = copies {
+        backup::run(&from, &to, None).await.unwrap();
+    }
+    next.run(request).await
 }
 
 type Fake = Arc<Mutex<World>>;
@@ -108,7 +195,9 @@ async fn upload(State(fake): State<Fake>, Path(id): Path<usize>, body: String) -
         }
         _ => {}
     }
-    assert!(!world.closed[id - 1], "the changeset is closed");
+    if world.closed[id - 1] {
+        return (StatusCode::CONFLICT, "The changeset was closed").into_response();
+    }
     let document = Document::parse(&body).unwrap();
     let mut objects = world.objects.clone();
     let mut results = String::new();
@@ -203,6 +292,9 @@ async fn close(State(fake): State<Fake>, Path(id): Path<usize>) -> StatusCode {
     if world.trouble == Trouble::Offline {
         return StatusCode::BAD_GATEWAY;
     }
+    if let Some(status) = world.no_close {
+        return status;
+    }
     if std::mem::replace(&mut world.closed[id - 1], true) {
         StatusCode::CONFLICT
     } else {
@@ -212,8 +304,9 @@ async fn close(State(fake): State<Fake>, Path(id): Path<usize>) -> StatusCode {
 
 async fn download(State(fake): State<Fake>, Path(id): Path<usize>) -> String {
     let world = fake.lock().unwrap();
+    let contents = world.changesets[id - 1].clone();
     let empty = || "<osmChange version=\"0.6\"/>".into();
-    world.changesets[id - 1].clone().unwrap_or_else(empty)
+    contents.filter(|_| !world.is_behind).unwrap_or_else(empty)
 }
 
 struct Service {
@@ -242,7 +335,10 @@ impl Service {
             .route("/api/0.6/changeset/{id}/upload", post(upload))
             .route("/api/0.6/changeset/{id}/close", put(close))
             .route("/api/0.6/changeset/{id}/download", get(download))
+            .route("/api/0.6/changeset/{id}", get(show))
+            .route("/api/0.6/changesets.json", get(list))
             .route("/api/0.6/{kind}/{id}", get(read))
+            .layer(middleware::from_fn_with_state(Arc::clone(&fake), copy))
             .with_state(Arc::clone(&fake));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
@@ -435,6 +531,40 @@ impl Service {
         send(&self.store, &self.osm, id).await
     }
 
+    /// Sends a ticket, and returns what the service knew each time it asked OpenStreetMap for
+    /// something: copies of its database, oldest first.
+    async fn send_with_copies(&self, id: &str) -> (TempDir, Vec<PathBuf>) {
+        let folder = tempfile::tempdir().unwrap();
+        let from = self.store.dir().to_owned();
+        self.fake.lock().unwrap().copies = Some((from, folder.path().to_owned()));
+        assert_eq!(self.send(id).await.unwrap(), Outcome::Sent);
+        self.fake.lock().unwrap().copies = None;
+        let files = fs::read_dir(folder.path()).unwrap();
+        let mut copies: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        copies.sort();
+        (folder, copies)
+    }
+
+    /// The service starts again with an older copy of its database.
+    async fn go_back(&mut self, copy: &FilePath) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        fs::copy(copy, database_path(&data)).unwrap();
+        self.store = Arc::new(Store::open(&data).await.unwrap());
+        self._dir = dir;
+    }
+
+    /// Uploads a point as this app would, without a trace in the database.
+    async fn upload_unnoticed(&self, made_with: &str, place: (f64, f64), tags: &Value) -> i64 {
+        let about = BTreeMap::from([("created_by", made_with.to_owned())]);
+        let changeset = self.osm.create_changeset(&about).await.unwrap();
+        let tags = serde_json::from_value(tags.clone()).unwrap();
+        let document = change_document(&[Object::new_node(-1, place, tags)], &[], changeset);
+        self.osm.upload(changeset, document).await.unwrap();
+        changeset
+    }
+
     fn trouble(&self, trouble: Trouble) {
         self.fake.lock().unwrap().trouble = trouble;
     }
@@ -554,6 +684,149 @@ async fn while_it_is_uncertain_nothing_is_sent_again() {
         2,
         "one shop was added, not two"
     );
+}
+
+/// After a crash, the service may start with a copy of its database from just before, or from days ago.
+#[tokio::test]
+async fn whatever_copy_of_the_database_it_goes_back_to_nothing_is_sent_twice() {
+    for (name, answer, object) in [
+        ("Coffee", New, None),
+        ("Coffee", New, Some("node/1")),
+        ("Tea", Same, Some("node/1")),
+    ] {
+        let mut service = Service::new(&[shop(1, "Tea"), shop(2, "Lira")]).await;
+        let id = service.done(1, name, answer, object).await;
+        let (_folder, copies) = service.send_with_copies(&id).await;
+        assert!(copies.len() >= 3, "{copies:?}");
+        let map = service.fake.lock().unwrap().objects.clone();
+        for copy in copies {
+            let step = format!("{name} in place of {object:?}, {}", copy.display());
+            service.go_back(&copy).await;
+            let before = service.ticket(&id).await.state;
+            let outcome = service.send(&id).await.unwrap();
+            if before == TicketState::Sent {
+                assert_eq!(outcome, Outcome::Nothing, "{step}");
+            } else {
+                assert_eq!(outcome, Outcome::Sent, "{step}");
+            }
+            assert_eq!(service.ticket(&id).await.state, TicketState::Sent, "{step}");
+            assert_eq!(service.fake.lock().unwrap().objects, map, "{step}");
+            assert_eq!(service.uploads(), 1, "{step}");
+            let known = service.count("results WHERE osm_id IS NOT NULL").await;
+            assert_eq!(known, 1, "{step}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_upload_from_before_a_crash_cannot_arrive_late() {
+    let service = Service::new(&[]).await;
+    let id = service.done(1, "Coffee", New, None).await;
+    let begin = async |made_with: &str| {
+        let about = BTreeMap::from([("created_by", made_with.to_owned())]);
+        service.osm.create_changeset(&about).await.unwrap()
+    };
+    let ours = begin("Pinhole 0.1.60").await;
+    let other = begin("iD 2.43.1").await;
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    let (name, coffee) = {
+        let world = service.fake.lock().unwrap();
+        let (name, coffee) = world.objects.first_key_value().unwrap();
+        (name.clone(), coffee.clone())
+    };
+    let late = Object {
+        id: -1,
+        ..serde_json::from_value(coffee).unwrap()
+    };
+    let late = |changeset| change_document(std::slice::from_ref(&late), &[], changeset);
+    let answer = service.osm.upload(ours, late(ours)).await;
+    assert_eq!(answer.unwrap_err().status, Some(409));
+    let names: Vec<_> = service
+        .fake
+        .lock()
+        .unwrap()
+        .objects
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(names, [name]);
+    // What the mapper does with another app is none of our business.
+    let closed = service.fake.lock().unwrap().closed.clone();
+    assert!(!closed[usize::try_from(other).unwrap() - 1]);
+}
+
+#[tokio::test]
+async fn whoever_has_to_sign_in_again_is_told_so() {
+    let service = Service::new(&[]).await;
+    let id = service.done(1, "Coffee", New, None).await;
+    let about = BTreeMap::from([("created_by", "Pinhole".to_owned())]);
+    service.osm.create_changeset(&about).await.unwrap();
+    service.fake.lock().unwrap().no_close = Some(StatusCode::UNAUTHORIZED);
+    let Err(SendError::Remote(error)) = service.send(&id).await else {
+        panic!("it was sent")
+    };
+    assert_eq!((error.code, service.uploads()), ("not_allowed", 0));
+}
+
+#[tokio::test]
+async fn only_the_same_place_counts_as_sent_before() {
+    let service = Service::new(&[]).await;
+    let id = service.done(1, "Coffee", New, None).await;
+    let mut tx = service.store.read().await.unwrap();
+    let approved = osm_companion::store::sending::ready(&mut tx, &id).await;
+    drop(tx);
+    let changes = approved.unwrap().unwrap().payload.changes;
+    let tags: BTreeMap<_, _> = changes.into_iter().map(|c| (c.key, c.new)).collect();
+    let (tags, mut fewer) = (json!(tags), json!(tags));
+    fewer.as_object_mut().unwrap().remove("opening_hours");
+    // Another branch down the street, one with other details, and one by another app.
+    let place = (52.5, 21.5);
+    service
+        .upload_unnoticed("Pinhole", (52.5002, 21.5), &tags)
+        .await;
+    service.upload_unnoticed("Pinhole", place, &fewer).await;
+    service.upload_unnoticed("iD 2.43.1", place, &tags).await;
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    assert_eq!(service.uploads(), 4);
+}
+
+#[tokio::test]
+async fn a_download_that_is_behind_does_not_mean_that_nothing_arrived() {
+    let service = Service::new(&[]).await;
+    let id = service.done(1, "Coffee", New, None).await;
+    service.fake.lock().unwrap().is_behind = true;
+    service.trouble(Trouble::AnswerLost);
+    for _ in 0..2 {
+        assert!(matches!(
+            service.send(&id).await,
+            Err(SendError::Uncertain(_))
+        ));
+    }
+    service.fake.lock().unwrap().is_behind = false;
+    assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);
+    assert_eq!(service.uploads(), 1);
+    assert_eq!(service.fake.lock().unwrap().objects.len(), 1);
+}
+
+#[tokio::test]
+async fn without_knowing_what_was_sent_before_no_place_is_added() {
+    let service = Service::new(&[shop(1, "Tea")]).await;
+    let added = service.done(1, "Coffee", New, None).await;
+    let changed = service.done(2, "Tea", Same, Some("node/1")).await;
+    // Whatever the reason, it is no refusal of the place or of the mapper.
+    for status in [500, 429, 404, 403, 401] {
+        service.fake.lock().unwrap().no_list = StatusCode::from_u16(status).ok();
+        let Err(SendError::Remote(error)) = service.send(&added).await else {
+            panic!("it was sent")
+        };
+        assert!(matches!(error.retry, Retry::Later(_)), "{error:?}");
+        assert_eq!(error.code, "unavailable");
+    }
+    assert_eq!(service.uploads(), 0);
+    // Existing places do not need it, because OpenStreetMap checks their version.
+    assert_eq!(service.send(&changed).await.unwrap(), Outcome::Sent);
+    service.fake.lock().unwrap().no_list = None;
+    assert_eq!(service.send(&added).await.unwrap(), Outcome::Sent);
 }
 
 #[tokio::test]

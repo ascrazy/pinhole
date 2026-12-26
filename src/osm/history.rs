@@ -8,10 +8,15 @@ use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
 use super::{Changed, Elements, Object, api, xml};
-use crate::remote::{self, RemoteError};
+use crate::{
+    places::Point,
+    remote::{self, RemoteError},
+};
 
 /// How many changesets to ask for. OpenStreetMap gives at most 100 at once.
 const PAGE: usize = 50;
+/// About a metre, in degrees.
+const METRE: f64 = 0.000_01;
 /// How many old versions fit into one address.
 const VERSIONS: usize = 300;
 
@@ -19,7 +24,7 @@ pub struct History {
     client: reqwest::Client,
     api: String,
     /// One request at a time, whoever asks. OpenStreetMap allows two, and the other one is for
-    /// sending places.
+    /// sending places, which has a history of its own.
     turn: Semaphore,
 }
 
@@ -30,7 +35,8 @@ pub struct Changeset {
     pub uid: Option<i64>,
     /// Such as `2026-12-24T18:58:03Z`.
     pub created_at: String,
-    #[serde(default)]
+    /// Whether more can be added to it.
+    pub open: bool,
     pub changes_count: u32,
     pub min_lat: Option<f64>,
     pub min_lon: Option<f64>,
@@ -64,11 +70,16 @@ fn seconds(time: DateTime<Utc>) -> String {
 
 impl History {
     pub fn new(site: &str) -> reqwest::Result<Self> {
-        Ok(Self {
-            client: remote::osm_client(Duration::from_secs(30))?,
+        let client = remote::osm_client(Duration::from_secs(30))?;
+        Ok(Self::with(client, api(site.trim_end_matches('/'))))
+    }
+
+    pub(super) fn with(client: reqwest::Client, api: String) -> Self {
+        Self {
+            client,
             turn: Semaphore::new(1),
-            api: api(site.trim_end_matches('/')),
-        })
+            api,
+        }
     }
 
     async fn get(&self, path: &str) -> Result<Vec<u8>, RemoteError> {
@@ -105,6 +116,24 @@ impl History {
             next: next.filter(|next| before.as_ref() != Some(next)),
             changesets,
         })
+    }
+
+    /// Someone's changesets to which more can be added.
+    pub async fn open(&self, user: i64) -> Result<Vec<Changeset>, RemoteError> {
+        let path = format!("changesets.json?user={user}&open=true");
+        Ok(self.json::<Many>(&path).await?.changesets)
+    }
+
+    /// Someone's newest changesets that changed something at this point, or on all sides of it.
+    pub async fn at(&self, user: i64, (lat, lon): Point) -> Result<Vec<Changeset>, RemoteError> {
+        let path = format!(
+            "changesets.json?user={user}&bbox={:.7},{:.7},{:.7},{:.7}",
+            lon - METRE,
+            lat - METRE,
+            lon + METRE,
+            lat + METRE
+        );
+        Ok(self.json::<Many>(&path).await?.changesets)
     }
 
     /// None if there is no such changeset.

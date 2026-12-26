@@ -48,7 +48,7 @@ A busy place in Berlin was 390 KB. Each photo that arrived late used to load the
 | Should | `created_by`, and a comment | `Pinhole <version>`, `source=survey`, and what changed, "as on its sign" |
 | Should | The mapper writes the comment, not the app | **Not met**: the app writes it. See the open questions |
 | Ours | Ask for few permissions | `read_prefs` to know who it is, and `write_api` |
-| Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again |
+| Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again, and a new place is looked for among the mapper's edits with this app before it is added. That takes two short requests for each new place |
 
 ## Your edits
 
