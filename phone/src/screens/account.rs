@@ -16,7 +16,6 @@ use crate::{
     session::Trouble,
 };
 
-const NEW_ACCOUNT: &str = "https://www.openstreetmap.org/user/new";
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 
 fn centered(t: &Theme, words: impl Into<String>, font: rune::TextStyle) -> El {
@@ -97,16 +96,10 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
                     "Photograph shop doors on a walk, and turn them into pins on OpenStreetMap.",
                     BODY,
                 )),
-            foot.children(words)
-                .child(centered(t, hint, SMALL))
-                .child(
-                    button(t, "sign-in", "Sign in with OpenStreetMap")
-                        .on_press(|s: &mut State| s.sign_in()),
-                )
-                .child(
-                    quiet_button(t, "new-account", "I don't have an account yet")
-                        .on_press(|s: &mut State, tx: &mut Tx| s.browse(NEW_ACCOUNT, tx)),
-                ),
+            foot.children(words).child(centered(t, hint, SMALL)).child(
+                button(t, "sign-in", "Sign in with OpenStreetMap")
+                    .on_press(|s: &mut State| s.sign_in()),
+            ),
         )
     };
     col()

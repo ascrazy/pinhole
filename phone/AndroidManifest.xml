@@ -29,6 +29,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <activity
+            android:name="app.osmcompanion.ReturnActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Invisible">
             <!-- The browser comes back here after signing in. src/session.rs has the address, too. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

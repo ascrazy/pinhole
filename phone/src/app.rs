@@ -297,7 +297,7 @@ impl State {
         self.send(Command::Return(link.to_owned()));
     }
 
-    /// Opens a page in the browser. Its address can be a secret.
+    /// Opens a page in the browser, which slides in over the app on Android. Its address can be a secret.
     pub fn browse(&mut self, address: &str, tx: &mut Tx) {
         let opened = tx.open_url_redacted_then(address, |s: &mut Self, result, _| {
             if result.is_err() {

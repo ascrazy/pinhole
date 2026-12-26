@@ -34,8 +34,9 @@ A walk is named by its day and time, and can be renamed. Reading continues on th
 
 ## Signing in
 
-The app opens OpenStreetMap in the browser, where the mapper allows it to edit in their name, and comes back signed in. That one permission is both the account and the way to send edits, so there is nothing to connect later. ([Screens](../phone/docs/accounts/screens.png))
+OpenStreetMap's page slides in over the app, the mapper allows it to edit in their name, and the page slides out again. The app is only for people who already map, so it does not offer to create an account. That one permission is both the account and the way to send edits, so there is nothing to connect later. ([Screens](../phone/docs/accounts/screens.png))
 
+- **In the mapper's own browser:** all web pages open as Android's Custom Tabs. Passwords and an earlier sign-in work there, the app cannot see what is typed, and no tab stays behind. A browser that has no Custom Tabs opens them as usual.
 - **By invitation:** someone who is not invited sees that, with their name, and can check again.
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.

@@ -6,4 +6,8 @@
         <item name="android:windowSplashScreenBackground">@color/page</item>
         <item name="android:windowLightStatusBar">@bool/is_light</item>
     </style>
+    <!-- For ReturnActivity, which is over before anyone could see it. -->
+    <style name="Invisible" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>
