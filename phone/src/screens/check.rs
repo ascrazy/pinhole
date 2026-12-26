@@ -4,7 +4,7 @@
 use osm_companion_api::{Change, Decision, HoursRule, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button, disabled,
-    field, half, menu_item, option, plain_button, send_button, times_row,
+    field, half, menu_item, notice, option, plain_button, send_button, times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
@@ -15,8 +15,8 @@ use crate::{
     app::{Look, Menu, Point, State, Ui, tab_key},
     facts::Value,
     review::{
-        Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, explain, key_title, kind_of,
-        plain, sort, steps, to_check,
+        Ask, Extra, Progress, Sorted, Step, check_note, compare_hours, key_title, kind_of, plain,
+        sort, steps, to_check, warnings,
     },
     server::Act,
 };
@@ -210,10 +210,12 @@ fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
             }
         }
     }
-    let mut issues: Vec<_> = step.changes.iter().flat_map(|c| &c.issues).collect();
-    issues.dedup();
-    let issues = issues.into_iter().filter_map(|issue| explain(issue));
-    content.children(issues.map(|words| small(t, words)))
+    let is_guess = step.changes.iter().any(|change| {
+        change.value == change.suggested && change.issues.iter().any(|issue| issue == "kind_guess")
+    });
+    content
+        .children(is_guess.then(|| small(t, "Guessed from the sign.")))
+        .children(warnings(step).map(|words| notice(t, words)))
 }
 
 /// The new value, and below it what the map says now.
@@ -335,6 +337,7 @@ fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
             .child(small(t, "On the sign").pt(4.0))
             .children(lines.iter().map(line));
     }
+    content = content.children(warnings(step).map(|words| notice(t, words)));
     // Hours without days.
     if let Some(Value::Text(words)) = step.sign.first().filter(|_| step.id == "hours") {
         content = content.child(small(t, format!("On the sign: {words}")).pt(4.0));
@@ -355,8 +358,9 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
         _ => "All recorded",
     };
     let mut list = col().gap(4.0).child(heading(t, title, "").pb(4.0));
-    let problem = ticket.problem.as_ref();
-    list = list.children(problem.map(|problem| small(t, problem.clone()).pb(4.0)));
+    // As long as there is something to check, the page shows it above every step.
+    let problem = ticket.problem.as_ref().filter(|_| !to_check(ticket));
+    list = list.children(problem.map(|problem| notice(t, problem.clone())));
     for step in all.iter().filter(|step| step.progress != Progress::Later) {
         list = list.child(record(t, ticket, step));
     }

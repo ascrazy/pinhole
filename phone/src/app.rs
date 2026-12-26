@@ -3219,6 +3219,20 @@ mod tests {
     }
 
     #[test]
+    fn what_came_back_says_why_from_the_first_step() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        walk.tickets[0].problem = Some("The map changed.".into());
+        let ticket = walk.tickets[0].clone();
+        tell(&mut rt, server(walk));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        assert!(rt.state.current_step(&ticket).is_some());
+        assert!(rt.find("problem").is_some());
+    }
+
+    #[test]
     fn what_is_done_shows_whether_it_was_sent() {
         let mut rt = runtime();
         let mut walk = checkable();

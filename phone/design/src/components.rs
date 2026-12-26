@@ -7,7 +7,7 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use crate::{
-    icons::NEXT,
+    icons::{NEXT, WARNING},
     sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ROW_RADIUS},
     theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
 };
@@ -147,6 +147,29 @@ pub fn soft(t: &Theme, words: impl Into<String>) -> El {
         .color(t.text_secondary)
         .w_full()
         .wrap()
+}
+
+/// Says what to look at twice, or what went wrong. What only explains something is `soft` instead, so
+/// that this stays rare enough to be noticed.
+#[must_use]
+pub fn notice(t: &Theme, words: impl Into<String>) -> El {
+    let words = text(words.into()).font(BODY).color(t.text);
+    row()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .items_center()
+        .radius(12.0)
+        .fill(t.waiting.alpha(0.14))
+        .child(warning(t, 18.0))
+        .child(words.grow(1.0).min_w(0.0).wrap())
+}
+
+/// The sign of a notice, for where there is no room for one.
+#[must_use]
+pub fn warning(t: &Theme, size: f32) -> El {
+    icon(&WARNING, size).color(t.waiting)
 }
 
 /// The same in the middle of a page.

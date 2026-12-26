@@ -3,7 +3,7 @@
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, HEADING, MARGIN, NAME, PIN,
     PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme, arrow, button, contrast, disabled,
-    empty, field, filled, half, icons, loading, menu_item, middle, option, pill, place_pin,
+    empty, field, filled, half, icons, loading, menu_item, middle, notice, option, pill, place_pin,
     plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
@@ -188,7 +188,7 @@ fn colors(t: &Theme, width: f32) -> El {
         ),
         (
             "waiting",
-            "Has to wait",
+            "Has to wait, or look twice",
             t.waiting,
             Some((t.on_color, "with on_color")),
         ),
@@ -447,7 +447,16 @@ fn parts(t: &Theme, width: f32) -> El {
         .items_center()
         .child(portrait(t, "Mapper", 40.0))
         .child(portrait(t, "Mapper", 84.0));
+    let notices = card()
+        .padding(14.0)
+        .gap(8.0)
+        .child(notice(t, "The sign gives no days, so check them."))
+        .child(notice(
+            t,
+            "OpenStreetMap did not answer. The app keeps trying.",
+        ));
     let cells = vec![
+        example(t, "notice, on a card", notices),
         example(t, "pill and soft, on a card", walk),
         example(t, "menu_item, in a raised menu", menu),
         example(t, "times_row, changed and not", hours),

@@ -4,7 +4,8 @@
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
-    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, quiet_button, soft, times_row,
+    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, notice, quiet_button, soft, times_row,
+    warning,
 };
 use rune::{Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
@@ -122,6 +123,18 @@ fn content(
         return page
             .child(photo(pins, area, SMALLER))
             .child(check::strip(s, ui, ticket, now))
+            // Why it is back. It stays there for all steps, so that nothing moves.
+            .children(
+                ticket
+                    .problem
+                    .as_ref()
+                    .filter(|_| to_check(ticket))
+                    .map(|problem| {
+                        el().w_full()
+                            .px(16.0)
+                            .child(notice(&ui.theme, problem.clone()).key("problem"))
+                    }),
+            )
             .child(check::card(s, ui, ticket, now))
             .child(check::footer(s, ui, ticket, now, is_last));
     }
@@ -254,7 +267,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
         };
         return list
             .child(text(what).font(NAME).color(t.text))
-            .child(soft(t, ticket.problem.clone().unwrap_or_default()))
+            .children(ticket.problem.clone().map(|problem| notice(t, problem)))
             .child(
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),
@@ -310,7 +323,13 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
         .justify_between()
         .child(text(fact.label).font(SMALL).color(t.text_secondary));
     if !fact.certain {
-        heading = heading.child(text("not sure").font(SMALL).color(t.text));
+        heading = heading.child(
+            row()
+                .gap(4.0)
+                .items_center()
+                .child(warning(t, 13.0))
+                .child(text("not sure").font(SMALL).color(t.text)),
+        );
     }
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(heading);
     match &fact.value {
