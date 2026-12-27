@@ -2,14 +2,14 @@
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, ROW_RADIUS,
-    SMALL, Theme, button, floating,
+    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, TOOL,
+    Theme, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    place_pin, plain_button, raised,
+    map_button, map_tool, place_pin, plain_button, raised,
 };
 use rune::{
-    Align, Color, Drag, El, GesturePhase, Icon, MagnifyEvent, Spring, SpringPair, TextStyle,
-    Transition, Tx, Vec2, col, el, icon, row, text,
+    Align, Color, Drag, El, GesturePhase, MagnifyEvent, Spring, SpringPair, TextStyle, Transition,
+    Tx, Vec2, col, el, icon, row, text,
 };
 
 use super::messages;
@@ -25,8 +25,6 @@ const ICONS: f64 = 17.2;
 const NAMES: f64 = 17.8;
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
-/// Size of a button with only an icon.
-const TOOL: f32 = 44.0;
 /// The map's own colour, until its pieces are there.
 pub fn paper() -> Color {
     Color::srgb_u8(0xf2, 0xef, 0xe9)
@@ -95,17 +93,15 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let buttons = match what {
         Point::Photo => Some(
             row().child(
-                floating(button(t, "use-position", "I was here"))
+                map_button("use-position", "I was here")
                     .on_press(move |s: &mut State, tx: &mut Tx| s.use_position(&id, tx)),
             ),
         ),
         Point::Place if draft.placing.is_some() => {
             let cancel = raised(t, plain_button(t, "stop-placing", "Cancel").px(22.0));
-            let put = floating(
-                button(t, "put-here", "Put it here")
-                    .grow(1.0)
-                    .flex_basis(0.0),
-            );
+            let put = map_button("put-here", "Put it here")
+                .grow(1.0)
+                .flex_basis(0.0);
             Some(
                 row()
                     .child(cancel.on_press(|s: &mut State| s.stop_placing()))
@@ -192,37 +188,25 @@ pub fn preview_room((w, h): (f32, f32)) -> [f32; 4] {
     [side, ABOVE.min((h - below).max(0.0)), side, below]
 }
 
-/// A button with only an icon. `words` say what it does to those who cannot see it.
-fn tool(key: &str, words: &str, sign: &'static Icon, back: Color, front: Color) -> El {
-    el().key(key.to_owned())
-        .label(words.to_owned())
-        .size(TOOL, TOOL)
-        .center()
-        .radius(ROW_RADIUS)
-        .fill(back)
-        .press_scale(0.94)
-        .child(icon(sign, 22.0).color(front))
-}
-
 /// The buttons on the map below a photo: a new pin, and the whole screen. They are at the bottom
 /// left, because cards open above their pins, and the bottom right names the map's authors.
 fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
     let (new, expand) = (ticket_id.to_owned(), ticket_id.to_owned());
     // In the other colours as long as a new place is being put on the map. Another tap ends that.
     let pin = if s.draft(ticket_id).placing.is_some() {
-        tool("cancel-pin", "Choose existing", &NEW_PIN, t.text, t.bg)
+        map_tool(t, "cancel-pin", "Choose existing", &NEW_PIN, true)
             .on_press(|s: &mut State| s.stop_placing())
     } else {
-        tool("new-pin", "New pin", &NEW_PIN, t.raised, t.text)
+        map_tool(t, "new-pin", "New pin", &NEW_PIN, false)
             .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&new, tx))
     };
-    let full = tool("on-map", "Full map", &EXPAND, t.raised, t.text)
+    let full = map_tool(t, "on-map", "Full map", &EXPAND, false)
         .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
     row()
         .pin(Some(EDGE), None, None, Some(EDGE))
         .gap(8.0)
-        .child(floating(pin))
-        .child(floating(full))
+        .child(pin)
+        .child(full)
 }
 
 /// The map itself, as large as there is room.

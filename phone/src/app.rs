@@ -1917,6 +1917,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             } else {
                 ui.top
             };
+            // This replaces what a page sets above and below its outermost element, so pages have such
+            // space further inside.
             NavigationPage::new(key, title, content.pt(top).pb(ui.keyboard))
                 .hide_bar(true)
                 .background(ui.theme.bg)
@@ -2232,6 +2234,25 @@ mod tests {
         say(&mut rt);
         assert!(rt.find("locked-notice").is_some());
         assert_eq!(page(&rt), before);
+    }
+
+    #[test]
+    fn the_lowest_button_of_a_page_is_above_androids_buttons() {
+        const ANDROID: f32 = 20.0;
+        let not_invited = News::SignedOut(Some(Trouble::NotInvited("tom".into())));
+        for (news, key) in [
+            (News::SignedOut(None), "sign-in"),
+            (not_invited, "other-account"),
+            (signed("anna"), "add"),
+            (News::TooOld, "get-update"),
+        ] {
+            let mut rt = runtime();
+            rt.set_safe_area([32.0, 0.0, ANDROID, 0.0]);
+            tell(&mut rt, news);
+            settle(&mut rt);
+            let [_, top, _, height] = place_of(&rt, key);
+            assert_eq!(844.0 - ANDROID - (top + height), 16.0, "{key}");
+        }
     }
 
     #[test]

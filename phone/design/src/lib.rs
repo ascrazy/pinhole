@@ -15,7 +15,7 @@ pub use components::{
     send_button, soft, times_row, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
-pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, place_pin};
+pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, map_button, map_tool, place_pin};
 pub use sizes::{BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, MARGIN, ROW_RADIUS};
 pub use theme::{
     BODY, CHOSEN, HEADING, INPUT, LABEL, LARGE, NAME, SMALL, STEP, TEXT_STYLES, TIMES, TIMES_BOLD,
