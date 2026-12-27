@@ -182,7 +182,7 @@ Once a place is on the map, the original of its photo is replaced by a copy of a
 1. A push to `main` starts the checks. Next to them, GitHub builds the backend and the phone app. If all of that works, it makes a release such as `v0.1.60`, as a draft.
 2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it to Fly.io.
 
-So a release holds exactly what was deployed. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
+So a release holds exactly the programs that were deployed. The settings in `deploy/fly` are not attached: the computer gets them from the repository, at the commit of the release. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
