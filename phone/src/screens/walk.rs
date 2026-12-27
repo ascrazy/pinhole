@@ -6,7 +6,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, ROW_RADIUS, SMALL, TOP_GAP, TextSize, Theme, arrow,
     empty, floating, menu_item, page_title, raised, shortened, soft,
 };
-use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
 use super::{
@@ -107,7 +107,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .justify_between()
                 .pr(8.0)
                 .child(back(t, "walk", "Walks"))
-                .child(dots(t, Menu::Walk).size(44.0, 44.0).mt(8.0).radius(22.0)),
+                .child(dots(t, Menu::Walk)),
         )
         .child(page_title(t, walk_name(title, captured), Some(details)))
         .child(tabs(s, ui, (!is_coming).then_some(&groups)))
@@ -533,6 +533,5 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
             pick(tx, Some(id.clone()));
         },
     );
-    let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
-    menu(ui, place, Vec2::new(1.0, 0.0), vec![add])
+    menu(ui, vec![add])
 }

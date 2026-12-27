@@ -8,7 +8,7 @@ use pinhole_design::{
     send_button, shortened, times_table,
 };
 use rune::{
-    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
+    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
 };
 
 use super::{
@@ -631,7 +631,7 @@ fn other_row() -> El {
 /// Opens the menu of the photo. It is there as long as something in the menu can be done.
 pub(crate) fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
     let is_open = to_check(ticket) || ticket.state == TicketState::Skipped;
-    is_open.then(|| dots(t, Menu::Photo).size(44.0, 44.0).mt(8.0).radius(22.0))
+    is_open.then(|| dots(t, Menu::Photo))
 }
 
 /// The menu of the photo, below its button.
@@ -653,8 +653,7 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     }
     let remove = menu_item(t, "remove", "Remove this photo", t.danger_text);
     items.push(remove.on_press(move |s: &mut State, tx: &mut Tx| s.remove(&removed, tx)));
-    let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
-    menu(ui, place, Vec2::new(1.0, 0.0), items)
+    menu(ui, items)
 }
 
 /// Asks before removing the photo, and before publishing for the first time.

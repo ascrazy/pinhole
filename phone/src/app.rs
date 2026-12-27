@@ -3686,6 +3686,50 @@ mod tests {
         assert_eq!(rt.state.tickets("a").len(), 3);
     }
 
+    /// Taps next to what is open, and swipes to go back, which Android first tells as a touch.
+    #[test]
+    fn only_what_is_open_can_be_reached_and_closed() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        let page = rt.state.pages.top().clone();
+        let mut time = 1.0;
+        for (key, name) in [("menu", "More"), ("ask", "Remove this photo?")] {
+            for goes_back in [false, true] {
+                tap(&mut rt, "photo-menu");
+                settle(&mut rt);
+                if key == "ask" {
+                    tap(&mut rt, "remove");
+                    settle(&mut rt);
+                }
+                let heard = rt.accessibility_json().to_string();
+                assert!(heard.contains(name) && heard.contains("modal"), "{heard}");
+                for behind in ["photo-back", "photo-menu", "accept", "-away"] {
+                    assert!(!heard.contains(behind), "{behind} is behind {key}");
+                }
+
+                time += 2.0;
+                rt.touch(1, TouchPhase::Started, 4.0, 300.0, time);
+                pass(&mut rt, 0.1);
+                assert!(
+                    rt.find(key).is_some(),
+                    "it is not known yet what this will be"
+                );
+                if goes_back {
+                    rt.touch(1, TouchPhase::Cancelled, 4.0, 300.0, time + 0.1);
+                    assert!(rt.back_gesture(rune::BackGestureEvent::Committed));
+                } else {
+                    rt.touch(1, TouchPhase::Ended, 4.0, 300.0, time + 0.1);
+                }
+                pass(&mut rt, 0.5);
+                assert!(rt.find(key).is_none());
+                assert_eq!(rt.state.pages.top(), &page);
+                let heard = rt.accessibility_json().to_string();
+                assert!(heard.contains("photo-back"));
+            }
+        }
+    }
+
     #[test]
     fn chatgpt_gets_the_photo_and_what_is_being_written() {
         let mut rt = open_checkable();
