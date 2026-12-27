@@ -5,14 +5,14 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Style,
     TOOL, TextSize, Theme, breaking, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    map_button, map_tool, place_pin, plain_button, raised, shortened,
+    map_button, map_tool, message_height, place_pin, plain_button, raised, shortened,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Spring, SpringPair, Transition,
     Tx, Vec2, col, el, icon, row, text,
 };
 
-use super::messages;
+use super::{MESSAGE_GAP, messages};
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -122,12 +122,8 @@ impl About {
 fn top_room(messages: &[&str], size: TextSize, map: f32) -> f32 {
     /// The clock and the way back.
     const TOP: f32 = 116.0;
-    /// A message with one line, and the space below it.
-    const MESSAGE: f32 = 48.0;
-    // Without its edges, and without the dot of the one about the connection.
-    let width = map - 2.0 * EDGE - 49.0;
-    let more = messages.iter().map(|words| size.more(words, SMALL, width));
-    TOP + top_height(size) - 46.0 + messages.len() as f32 * MESSAGE + more.sum::<f32>()
+    let height = |words: &&str| message_height(size, words, map - 2.0 * EDGE) + MESSAGE_GAP;
+    TOP + top_height(size) - 46.0 + messages.iter().map(height).sum::<f32>()
 }
 
 /// The most that a card gets, so that both the messages above it and its pin stay visible.

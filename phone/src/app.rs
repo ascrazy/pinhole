@@ -2328,6 +2328,64 @@ mod tests {
     }
 
     #[test]
+    fn the_line_about_the_connection_covers_nothing_for_good() {
+        /// What is last on a page is above the line, also when that comes and goes while the page is
+        /// scrolled to its end.
+        fn check(rt: &mut Runtime<State>, page: &str, scroll: &str, last: &str) {
+            tell(rt, News::Offline(None));
+            settle(rt);
+            rt.update(|_, tx| tx.scroll_to_y(scroll, 1.0e6));
+            settle(rt);
+            let before = place_of(rt, last);
+            tell(rt, News::Offline(Some("no route".into())));
+            settle(rt);
+            let line = place_of(rt, &format!("{page}-offline"))[1];
+            assert_eq!(place_of(rt, last), before, "{page}");
+            let end = before[1] + before[3];
+            assert!(end <= line, "{page}: {end} is below {line}");
+            assert!(line - end < 20.0, "{page} is scrolled to its end");
+            tell(rt, News::Offline(None));
+            settle(rt);
+            assert_eq!(place_of(rt, last), before, "{page}");
+        }
+
+        for scale in [1.0, 2.0] {
+            let mut rt = runtime();
+            rt.set_system_text_scale(scale);
+            let walks = (0..9).map(|n| walk(&format!("w{n}"), 1)).collect();
+            let news = News::Server {
+                account: Some(account(3, true)),
+                walks,
+                details: vec![read(detail("w0", 20))],
+                local: vec![],
+            };
+            tell(&mut rt, news);
+            settle(&mut rt);
+            check(&mut rt, "walks", "walks-list", "walk-w8");
+            rt.update(|s, tx| s.open_walk("w0".into(), tx));
+            settle(&mut rt);
+            check(&mut rt, "walk", "photos-w0-To do", "ticket-t19");
+
+            // A small phone, where the account has to scroll too.
+            let mut rt = runtime_of((360.0, 480.0));
+            rt.set_system_text_scale(scale);
+            rt.update(|s, tx| s.open_account(tx));
+            settle(&mut rt);
+            check(&mut rt, "account", "account-content", "about-the-map");
+            rt.update(|s, tx| s.open_edits(tx));
+            let page = Answer::Edits(Ok(edits_page((1..=20).rev(), None)));
+            tell(&mut rt, News::Edits(Wish::Newest, page));
+            settle(&mut rt);
+            check(&mut rt, "edits", "edits-list", "edit-1");
+            rt.update(|s, tx| s.open_edit(1, tx));
+            let answer = Answer::Detail(Ok(Box::new(edit_detail(1))));
+            tell(&mut rt, News::Edits(Wish::Detail(1), answer));
+            settle(&mut rt);
+            check(&mut rt, "edit", "edit-content-1", "open-edit");
+        }
+    }
+
+    #[test]
     fn the_main_button_stays_in_its_place_through_all_steps() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t0");

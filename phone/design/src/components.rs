@@ -8,13 +8,51 @@ use rune_kit::{Kit, Spinner};
 
 use crate::{
     icons::{ERROR, NEXT, WARNING},
-    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ROW_RADIUS},
-    text_size::Style,
-    theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
+    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS},
+    text_size::{Style, TextSize},
+    theme::{BODY, HEADING, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
 };
 
 /// Width of a column of opening hours, as long as there is room for it.
 const TIMES_WIDTH: f32 = 112.0;
+
+/// The edges of a message.
+const MESSAGE_SIDE: f32 = 16.0;
+const MESSAGE_TOP: f32 = 11.0;
+/// The dot in a message, and the space beside it.
+const MESSAGE_DOT: f32 = 8.0;
+const MESSAGE_GAP: f32 = 9.0;
+
+/// The way back at the top of a page, with the name of the page it leads to. Below it, there is
+/// `TOP_GAP`.
+#[must_use]
+pub fn back(t: &Theme, key: &str, to: &str) -> El {
+    let words = text(format!("‹ {to}"))
+        .font(t.font(NAME))
+        .color(t.text_secondary);
+    el().key(key.to_owned())
+        .label(format!("Back to {to}"))
+        .shrink()
+        .mx(8.0)
+        .mt(8.0)
+        // The largest text still fits.
+        .h(44.0)
+        .px(8.0)
+        .center()
+        .child(words.truncate())
+}
+
+/// The title of a page, with details below it if there are any.
+#[must_use]
+pub fn page_title(t: &Theme, words: impl Into<String>, details: Option<String>) -> El {
+    let title = text(words.into()).font(t.font(HEADING)).color(t.text);
+    col()
+        .w_full()
+        .px(MARGIN)
+        .gap(2.0)
+        .child(title.w_full().wrap())
+        .children(details.map(|details| soft(t, details)))
+}
 
 /// The main action.
 #[must_use]
@@ -469,6 +507,41 @@ pub fn menu_item(t: &Theme, key: &str, words: &str, color: Color) -> El {
                 .min_w(0.0)
                 .wrap(),
         )
+}
+
+/// Says something above a page. A `dot` in a colour is for what goes on. What is below a message that
+/// stays can never be read, so a list ends with room for it: see `message_height`.
+#[must_use]
+pub fn message(t: &Theme, key: &str, words: impl Into<String>, dot: Option<Color>) -> El {
+    let words = words.into();
+    let dot = dot.map(|color| {
+        el().size(MESSAGE_DOT, MESSAGE_DOT)
+            .radius(MESSAGE_DOT / 2.0)
+            .fill(color)
+    });
+    let card = row()
+        .key(key.to_owned())
+        .label(words.clone())
+        .max_w_full()
+        .px(MESSAGE_SIDE)
+        .py(MESSAGE_TOP)
+        .gap(MESSAGE_GAP)
+        .items_center()
+        .radius(20.0);
+    raised(t, card).children(dot).child(
+        text(words)
+            .font(t.font(SMALL))
+            .color(t.text)
+            .shrink()
+            .wrap(),
+    )
+}
+
+/// How high a message with a dot is in a place that is `width` wide. Without a dot, it is not higher.
+#[must_use]
+pub fn message_height(size: TextSize, words: &str, width: f32) -> f32 {
+    let width = width - 2.0 * MESSAGE_SIDE - MESSAGE_DOT - MESSAGE_GAP;
+    size.height_of(words, SMALL, width) + 2.0 * MESSAGE_TOP
 }
 
 /// Something that floats above the page, in the colour for it.

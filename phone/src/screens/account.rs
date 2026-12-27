@@ -3,13 +3,13 @@
 use osm_companion_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
-    TITLE, Theme, alert, alert_height, arrow, breaking, button, centered, icons::LOGO, portrait,
-    quiet_button, soft,
+    TITLE, TOP_GAP, Theme, alert, alert_height, arrow, breaking, button, centered, icons::LOGO,
+    portrait, quiet_button, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, covered, messages};
+use super::{back, message_room, messages};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
@@ -212,7 +212,6 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
     let head = col()
         .w_full()
-        .pt(6.0)
         .pb(14.0)
         .gap(8.0)
         .items_center()
@@ -318,6 +317,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let page = col()
         .w_full()
         .h_full()
+        .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "account", "Walks")))
         .child(
             col()
@@ -326,7 +326,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .px(16.0)
-                .pb(16.0 + covered(s, ui))
+                .pb(MARGIN + message_room(ui))
                 .gap(10.0)
                 // Small phones have no room for all of it.
                 .scroll(ScrollSpec::default())

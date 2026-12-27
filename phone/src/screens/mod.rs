@@ -12,8 +12,9 @@ pub mod walks;
 
 use osm_companion_api::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, TextSize, Theme, alert, confirmation, empty,
-    floating, icons::DOTS, loading, middle, raised, rising, shortened, soft,
+    BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
+    empty, floating, icons::DOTS, loading, message, message_height, middle, raised, rising,
+    shortened, soft,
 };
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -26,8 +27,10 @@ use crate::{
 
 const COVERS: usize = 6;
 
-/// Said on every page as long as it is true.
+/// Stays on every page for as long as it is true.
 pub const OFFLINE: &str = "No connection to the server";
+/// Between messages, and between them and what is next to them.
+const MESSAGE_GAP: f32 = 8.0;
 
 /// Who made the map, and under which licence.
 const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
@@ -38,24 +41,10 @@ fn problem(t: &Theme, ticket: &Ticket) -> Option<El> {
     Some(alert(t, problem_kind(ticket), words))
 }
 
-/// The way back, with the name of the page it leads to.
+/// The way back from a page.
 fn back(t: &Theme, page: &str, to: &str) -> El {
-    row().shrink().px(8.0).pt(8.0).child(
-        el().key(format!("{page}-back"))
-            .shrink()
-            .label(format!("Back to {to}"))
-            // The largest text still fits.
-            .h(44.0)
-            .px(8.0)
-            .center()
-            .child(
-                text(format!("‹ {to}"))
-                    .font(t.font(NAME))
-                    .color(t.text_secondary)
-                    .truncate(),
-            )
-            .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
-    )
+    pinhole_design::back(t, &format!("{page}-back"), to)
+        .on_press(|s: &mut State, tx: &mut Tx| s.back(tx))
 }
 
 /// Opens and closes a menu.
@@ -120,32 +109,11 @@ fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
     let t = &ui.theme;
-    let mut list = col().w_full().gap(8.0).items_center();
-    let card = |key: &str| {
-        raised(
-            t,
-            row()
-                .key(format!("{page}-{key}"))
-                .max_w_full()
-                .px(16.0)
-                .py(11.0)
-                .gap(9.0)
-                .items_center()
-                .radius(20.0),
-        )
-    };
-    let small = |words: String| {
-        text(words)
-            .font(t.font(SMALL))
-            .color(t.text)
-            .shrink()
-            .wrap()
-    };
+    let mut list = col().w_full().gap(MESSAGE_GAP).items_center();
     if let Some(notice) = &s.notice {
         list = list.child(
-            card("notice")
+            message(t, &format!("{page}-notice"), notice, None)
                 .label(format!("Hide: {notice}"))
-                .child(small(notice.clone()))
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
@@ -155,31 +123,19 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         } else {
             OFFLINE.into()
         };
-        let dot = el().size(8.0, 8.0).radius(4.0).fill(t.waiting);
         list = list.child(
-            card("offline")
-                .label(words.clone())
-                .child(dot)
-                .child(small(words))
+            message(t, &format!("{page}-offline"), words, Some(t.waiting))
                 .on_press(|s: &mut State| s.offline_details = !s.offline_details),
         );
     }
     list
 }
 
-/// How much of the lower end of a page is below messages and the countdown. A page with large text
-/// leaves that room at the end of what it scrolls, or some of it could never be read.
-fn covered(s: &State, ui: &Ui) -> f32 {
-    let size = ui.theme.size;
-    if !size.is_large() {
-        return 0.0;
-    }
-    // Without the edges of the screen and of the message, and without its dot.
-    let width = ui.width - 32.0 - 32.0 - 17.0;
-    let messages = s.messages().into_iter();
-    let messages = messages.map(|words| size.height_of(words, SMALL, width) + 22.0 + 8.0);
-    let countdown = s.held.last().map(|_| countdown_height(size) + 8.0);
-    messages.chain(countdown).sum()
+/// What the line about the connection covers, with the space between it and what is above. It stays
+/// for as long as there is no connection, so every list ends with this room. It is there all the time,
+/// because a list that is scrolled to its end would jump if it came and went.
+fn message_room(ui: &Ui) -> f32 {
+    message_height(ui.theme.size, OFFLINE, ui.width - 2.0 * MARGIN) + MESSAGE_GAP
 }
 
 /// Large text can need two lines for the name.

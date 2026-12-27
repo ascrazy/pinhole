@@ -3,14 +3,14 @@
 
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TextSize, Theme, arrow,
-    empty, floating, menu_item, raised, shortened, soft,
+    BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, ROW_RADIUS, SMALL, TOP_GAP, TextSize, Theme, arrow,
+    empty, floating, menu_item, page_title, raised, shortened, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    back, countdown, covered, dots, first_time, menu, messages, problem, rising, thumbnail,
+    back, countdown, dots, first_time, menu, message_room, messages, problem, rising, thumbnail,
     waiting_page,
 };
 use crate::{
@@ -74,8 +74,8 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 room + LIMIT + t.size.more(&words, BODY, width).min(resting_height(ui))
             }
             (Some(_), None) => room,
-            (None, _) => 24.0,
-        } + covered(s, ui));
+            (None, _) => MARGIN,
+        } + message_room(ui));
     let is_coming = detail.is_none() && listed.is_some();
     list = if is_coming {
         let later = "Its photos appear here once there is a connection.";
@@ -99,7 +99,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let page = col()
         .w_full()
         .h_full()
-        .gap(10.0)
+        .gap(TOP_GAP)
         .child(
             row()
                 .w_full()
@@ -109,20 +109,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .child(back(t, "walk", "Walks"))
                 .child(dots(t, Menu::Walk).size(44.0, 44.0).mt(8.0).radius(22.0)),
         )
-        .child(
-            col()
-                .w_full()
-                .px(16.0)
-                .gap(2.0)
-                .child(
-                    text(walk_name(title, captured))
-                        .font(t.font(HEADING))
-                        .color(t.text)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(soft(t, details)),
-        )
+        .child(page_title(t, walk_name(title, captured), Some(details)))
         .child(tabs(s, ui, (!is_coming).then_some(&groups)))
         .child(
             col()
