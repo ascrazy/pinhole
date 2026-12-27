@@ -83,11 +83,12 @@ pub enum Me {
 /// What the mapper has to confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
-    /// While photos wait to be uploaded.
     SignOut,
     Delete,
     /// The first time on this phone, with the ticket.
     Publish(String),
+    /// With the ticket.
+    Remove(String),
 }
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
@@ -380,30 +381,22 @@ impl State {
         tickets.len()
     }
 
-    /// Signs out, but asks first if something would be left behind.
-    pub fn leave(&mut self, tx: &mut Tx) {
-        if self.waiting_photos() + self.stranded() > 0 {
-            self.ask = Some(Ask::SignOut);
-        } else {
-            self.confirm(&Ask::SignOut, tx);
-        }
-    }
-
-    /// Whether the question on the screen can be answered. The second half of a double tap on "Publish"
-    /// is no answer to the one that it opened.
-    fn can_answer(&self, tx: &Tx) -> bool {
-        !matches!(self.ask, Some(Ask::Publish(_))) || self.has_been_seen(tx)
+    /// Asks before something happens. The second half of a double tap is no answer to the question that
+    /// it opened, so from now on, that is what has to be seen.
+    pub fn ask(&mut self, ask: Ask) {
+        self.ask = Some(ask);
+        self.shown.1 = None;
     }
 
     /// The answer is no.
     pub fn decline(&mut self, tx: &mut Tx) {
-        if self.can_answer(tx) {
+        if self.has_been_seen(tx) {
             self.ask = None;
         }
     }
 
     pub fn confirm(&mut self, ask: &Ask, tx: &mut Tx) {
-        if !self.can_answer(tx) {
+        if !self.has_been_seen(tx) {
             return;
         }
         self.ask = None;
@@ -419,6 +412,7 @@ impl State {
                 self.send(Command::KnowsPublishing);
                 self.finish(ticket_id, Act::Done, tx);
             }
+            Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
         }
     }
 
@@ -622,7 +616,12 @@ impl State {
     /// Brings the tab of a new step into view, and remembers since when it is on the screen.
     fn follow(&mut self, tx: &mut Tx) {
         // News can take away what the question is about.
-        if matches!(&self.ask, Some(Ask::Publish(id)) if !self.can_publish(id)) {
+        let is_over = match &self.ask {
+            Some(Ask::Publish(id)) => !self.can_publish(id),
+            Some(Ask::Remove(id)) => !self.can_remove(id),
+            Some(Ask::SignOut | Ask::Delete) | None => false,
+        };
+        if is_over {
             self.ask = None;
         }
         let Page::Photo { ticket_id, .. } = self.pages.top() else {
@@ -649,7 +648,7 @@ impl State {
         }
     }
 
-    /// False for a moment after a step appeared, so that tapping twice cannot accept something
+    /// False for a moment after a step or a question appeared, so that tapping twice cannot accept something
     /// that nobody has seen.
     fn has_been_seen(&self, tx: &Tx) -> bool {
         let since = self.shown.1;
@@ -964,11 +963,35 @@ impl State {
         self.go_on(tx);
     }
 
+    fn is_open(&self, ticket_id: &str) -> bool {
+        matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id)
+    }
+
+    /// Whether this photo is on the screen and not on its way to the map.
+    fn can_remove(&self, ticket_id: &str) -> bool {
+        self.is_open(ticket_id)
+            && self
+                .any_ticket(ticket_id)
+                .is_some_and(|ticket| to_check(ticket) || ticket.state == TicketState::Skipped)
+    }
+
+    /// Deletes a photo for good. It asks before that, unless the photo could not be read, because then
+    /// there is hardly anything to lose.
+    pub fn remove(&mut self, ticket_id: &str, tx: &mut Tx) {
+        self.menu = None;
+        if self
+            .any_ticket(ticket_id)
+            .is_some_and(|ticket| ticket.stuck)
+        {
+            self.finish(ticket_id, Act::Remove, tx);
+        } else if self.has_been_seen(tx) && self.can_remove(ticket_id) {
+            self.ask(Ask::Remove(ticket_id.to_owned()));
+        }
+    }
+
     /// Whether this photo is on the screen with nothing left to decide.
     fn can_publish(&self, ticket_id: &str) -> bool {
-        let is_open =
-            matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id);
-        is_open
+        self.is_open(ticket_id)
             && self.draft(ticket_id).sent.is_none()
             && self
                 .any_ticket(ticket_id)
@@ -982,9 +1005,7 @@ impl State {
         }
         if self.has_been_seen(tx) && self.can_publish(ticket_id) {
             self.menu = None;
-            self.ask = Some(Ask::Publish(ticket_id.to_owned()));
-            // From now on, the question is what has to be seen.
-            self.shown.1 = None;
+            self.ask(Ask::Publish(ticket_id.to_owned()));
         }
     }
 
@@ -2206,7 +2227,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_out_asks_only_if_photos_are_left() {
+    fn signing_out_and_deleting_the_account_always_ask() {
         let mut rt = runtime();
         let server = |local| News::Server {
             account: Some(account(42, true)),
@@ -2226,11 +2247,18 @@ mod tests {
         tap(&mut rt, "cancel");
         settle(&mut rt);
         assert!(rt.find("ask").is_none());
-        tell(&mut rt, server(vec![]));
-        tap(&mut rt, "sign-out");
-        assert!(commands(&rt).iter().any(is_out));
+        assert!(!commands(&rt).iter().any(is_out));
 
-        // Deleting always asks.
+        // Also if nothing is left behind.
+        tell(&mut rt, server(vec![]));
+        settle(&mut rt);
+        tap(&mut rt, "sign-out");
+        settle(&mut rt);
+        assert!(!commands(&rt).iter().any(is_out));
+        tap(&mut rt, "confirm");
+        assert!(commands(&rt).iter().any(is_out));
+        settle(&mut rt);
+
         tap(&mut rt, "delete-account");
         settle(&mut rt);
         assert!(commands(&rt).is_empty());
@@ -2242,6 +2270,27 @@ mod tests {
         tell(&mut rt, signed("tom"));
         settle(&mut rt);
         assert!(rt.find("walk-a").is_none() && *rt.state.pages.top() == Page::Walks);
+    }
+
+    #[test]
+    fn a_double_tap_does_not_answer_the_question_that_it_opens() {
+        for ask in [Ask::SignOut, Ask::Delete] {
+            let mut rt = runtime();
+            tell(&mut rt, signed("anna"));
+            settle(&mut rt);
+            tap(&mut rt, "account");
+            settle(&mut rt);
+            commands(&rt);
+            rt.update(|s, _| s.ask(ask.clone()));
+            pass(&mut rt, 0.1);
+            rt.update(|s, tx| s.confirm(&ask, tx));
+            rt.update(|s, tx| s.decline(tx));
+            assert_eq!(rt.state.ask, Some(ask.clone()));
+            assert!(commands(&rt).is_empty());
+            pass(&mut rt, 0.5);
+            rt.update(|s, tx| s.confirm(&ask, tx));
+            assert_eq!((&rt.state.ask, commands(&rt).len()), (&None, 1));
+        }
     }
 
     #[test]
@@ -3371,6 +3420,19 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_that_could_not_be_read_is_removed_without_a_question() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        walk.tickets[0].stuck = true;
+        tell(&mut rt, server(walk));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        rt.update(|s, tx| s.remove("t0", tx));
+        assert_eq!((&rt.state.ask, sent(&rt)), (&None, vec![Act::Remove]));
+    }
+
+    #[test]
     fn a_photo_can_be_removed_from_its_menu() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t0");
@@ -3391,9 +3453,31 @@ mod tests {
         assert!(rt.find("remove").is_none());
         assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t0"));
 
-        tap(&mut rt, "photo-menu");
+        // It asks, and "no" leaves everything as it was.
+        let ask = |rt: &mut Runtime<State>| {
+            tap(rt, "photo-menu");
+            settle(rt);
+            tap(rt, "remove");
+            settle(rt);
+            assert!(rt.find("ask").is_some() && rt.find("remove").is_none());
+        };
+        ask(&mut rt);
+        tap(&mut rt, "cancel");
         settle(&mut rt);
-        tap(&mut rt, "remove");
+        assert!(rt.find("ask").is_none() && rt.state.ticket("a", "t0").is_some());
+        assert_eq!(sent(&rt), []);
+
+        // The question goes away with what it was about.
+        ask(&mut rt);
+        let mut gone = checkable();
+        gone.tickets[0].state = TicketState::Sent;
+        tell(&mut rt, server(gone));
+        assert_eq!(rt.state.ask, None);
+        tell(&mut rt, server(checkable()));
+        settle(&mut rt);
+
+        ask(&mut rt);
+        tap(&mut rt, "confirm");
         assert!(rt.state.ticket("a", "t0").is_none());
         assert!(rt.state.leaving("t0").is_some(), "its page slides away");
         settle(&mut rt);
@@ -3857,16 +3941,12 @@ mod tests {
     }
 
     #[test]
-    fn signing_out_offline_asks_if_decisions_are_left() {
+    fn decisions_are_left_behind_only_without_a_connection() {
         let mut rt = open_checkable();
         rt.update(|s, _| s.decide("t0", &["name".into()], Decision::Accepted, None));
         assert_eq!(rt.state.stranded(), 0, "it is saved in a moment");
         tell(&mut rt, News::Offline(Some("no route".into())));
-        rt.update(|s, tx| s.leave(tx));
-        assert_eq!(
-            (rt.state.stranded(), &rt.state.ask),
-            (1, &Some(Ask::SignOut))
-        );
+        assert_eq!(rt.state.stranded(), 1);
     }
 
     #[test]
