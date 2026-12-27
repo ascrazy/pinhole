@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, points_json, radius_m AS \"radius_m: u32\", places_json FROM osm_areas",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "points_json",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "points_json"
+          }
+        }
+      },
+      {
+        "name": "radius_m: u32",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "radius_m"
+          }
+        }
+      },
+      {
+        "name": "places_json",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "places_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a01df28e8f2f4f644f49eac27b17b94bf8f737a0ed3fe313c177d57f84d38da9"
+}

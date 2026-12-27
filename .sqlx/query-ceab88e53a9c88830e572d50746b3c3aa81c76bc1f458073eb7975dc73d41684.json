@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO approvals (id, ticket_id, edit_id, payload_json, approved_at)\n         VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "ceab88e53a9c88830e572d50746b3c3aa81c76bc1f458073eb7975dc73d41684"
+}

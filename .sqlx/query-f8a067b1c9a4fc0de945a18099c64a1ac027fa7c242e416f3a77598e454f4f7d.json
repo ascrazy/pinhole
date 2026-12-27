@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO invites (name, invited_at) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f8a067b1c9a4fc0de945a18099c64a1ac027fa7c242e416f3a77598e454f4f7d"
+}

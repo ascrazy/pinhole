@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM sqlite_schema\n                          WHERE name = '_sqlx_migrations') AS \"tracked: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "tracked: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1c08692b77b0a23b86c69cc1006cf99e9abf86c2256b14fda82646c7b98d53b2"
+}

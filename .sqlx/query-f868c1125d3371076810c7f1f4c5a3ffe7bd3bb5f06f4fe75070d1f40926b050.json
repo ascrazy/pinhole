@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM logins WHERE rowid IN (\n             SELECT rowid FROM logins ORDER BY rowid DESC LIMIT -1 OFFSET ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f868c1125d3371076810c7f1f4c5a3ffe7bd3bb5f06f4fe75070d1f40926b050"
+}

@@ -159,15 +159,18 @@ pub async fn check(path: &Path) -> sqlx::Result<Vec<String>> {
         let parent: String = row.try_get(2)?;
         problems.push(format!("a row in {table} refers to a missing {parent}"));
     }
-    let tracked: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = '_sqlx_migrations')",
+    let tracked = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM sqlite_schema
+                          WHERE name = '_sqlx_migrations') AS "tracked: bool""#
     )
     .fetch_one(&mut connection)
     .await?;
-    let applied: Vec<i64> = if tracked {
-        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success ORDER BY version")
-            .fetch_all(&mut connection)
-            .await?
+    let applied = if tracked {
+        sqlx::query_scalar!(
+            r#"SELECT version AS "version!" FROM _sqlx_migrations WHERE success ORDER BY version"#
+        )
+        .fetch_all(&mut connection)
+        .await?
     } else {
         Vec::new()
     };

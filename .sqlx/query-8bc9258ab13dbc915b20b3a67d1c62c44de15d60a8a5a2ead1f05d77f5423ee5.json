@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM changesets c JOIN sends s ON s.changeset_id = c.id\n                        JOIN approvals a ON a.id = s.approval_id AND a.withdrawn_at IS NULL\n                        JOIN tickets t ON t.id = a.ticket_id AND t.state = 'ready'\n                        JOIN walks w ON w.id = t.walk_id\n                        WHERE w.user_id = ?1 AND c.status IN ('open', 'uploading'))\n                AS \"sending: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "sending: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8bc9258ab13dbc915b20b3a67d1c62c44de15d60a8a5a2ead1f05d77f5423ee5"
+}

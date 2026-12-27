@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE edits SET status = 'approved', updated_at = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d4ca475c326d448ebb5003de091a756ce91dba746f749593bf0d9cb0d7cf08bf"
+}

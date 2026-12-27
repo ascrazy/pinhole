@@ -8,11 +8,13 @@ pub async fn revision_after(
     ticket_id: &str,
     id: &str,
 ) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar("SELECT revision FROM handled_commands WHERE ticket_id = ?1 AND id = ?2")
-        .bind(ticket_id)
-        .bind(id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_scalar!(
+        "SELECT revision FROM handled_commands WHERE ticket_id = ?1 AND id = ?2",
+        ticket_id,
+        id
+    )
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn add(
@@ -22,13 +24,14 @@ pub async fn add(
     revision: i64,
     now: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO handled_commands (ticket_id, id, revision, handled_at) VALUES (?1, ?2, ?3, ?4)",
+    sqlx::query!(
+        "INSERT INTO handled_commands (ticket_id, id, revision, handled_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        ticket_id,
+        id,
+        revision,
+        now
     )
-    .bind(ticket_id)
-    .bind(id)
-    .bind(revision)
-    .bind(now)
     .execute(db)
     .await?;
     Ok(())

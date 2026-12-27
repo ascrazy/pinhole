@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT photo_id FROM ticket_photos tp WHERE ticket_id = ?1\n           AND NOT EXISTS (SELECT 1 FROM readings\n                           WHERE photo_id = tp.photo_id AND status = 'succeeded')\n         ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "photo_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_photos",
+            "name": "photo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "14c58fcaaf808b083965170937e8af4ebd84ba3230029b6a8400edc31358518b"
+}

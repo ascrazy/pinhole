@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(*) AS \"running: u32\" FROM jobs WHERE kind = ?1 AND status = 'running'",
+  "describe": {
+    "columns": [
+      {
+        "name": "running: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ead46a0f6a79e55424b98865061bfe44a27c56c858b44c08141a143074b02a8f"
+}

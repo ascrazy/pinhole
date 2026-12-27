@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE readings SET status = iif(?2 IS NULL, 'succeeded', 'failed'), error_code = ?2,\n             raw_response_json = ?3, provider_request_id = ?4, input_tokens = ?5,\n             output_tokens = ?6, finished_at = ?7\n         WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "0a90d0bd8156ef8a30776382f1a95dd111221e4a08564f6829ed4ac2a7ef0d7e"
+}

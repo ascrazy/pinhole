@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE invites SET osm_id = ?1 WHERE name = ?2 AND osm_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a556803016a9a00acd13f2f989fe241f21e3cd9d4e9767138e94990747e85c85"
+}

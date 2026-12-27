@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT points_json, radius_m AS \"radius_m: u32\", data_as_of, places_json FROM osm_areas\n         WHERE walk_id = ?1 AND fetched_at >= ?2 ORDER BY fetched_at DESC, id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "points_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "points_json"
+          }
+        }
+      },
+      {
+        "name": "radius_m: u32",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "radius_m"
+          }
+        }
+      },
+      {
+        "name": "data_as_of",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "data_as_of"
+          }
+        }
+      },
+      {
+        "name": "places_json",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_areas",
+            "name": "places_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "d3071211f99e80031d503d5dfedb07fe6fbab1cbbfdd78eabe47e7bb988d476a"
+}

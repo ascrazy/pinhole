@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO edits (id, ticket_id, snapshot_id, rules_version, status, created_at,\n             updated_at)\n         VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "dde8b7a8a27d63cf153e05a3ae753ae6191aef9eec408904fe6698694c8b8443"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO walks (id, title, created_at, user_id) VALUES (?1, ?2, ?3, ?4)\n         ON CONFLICT (id) DO UPDATE SET title = coalesce(excluded.title, title)\n         WHERE user_id = excluded.user_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "83ac6e9a0dfe07fc5b27b82f889c80bbad80fccf12217a584b2de48cf713cde2"
+}

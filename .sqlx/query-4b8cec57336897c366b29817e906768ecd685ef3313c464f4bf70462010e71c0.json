@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.suggested_kind FROM tickets t JOIN searches s ON s.id = t.current_search_id\n         WHERE t.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "suggested_kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "searches",
+            "name": "suggested_kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4b8cec57336897c366b29817e906768ecd685ef3313c464f4bf70462010e71c0"
+}

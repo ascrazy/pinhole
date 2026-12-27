@@ -3,7 +3,7 @@
 use osm_companion_api::{ReadingState, text_enum};
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{FromRow, SqliteConnection};
+use sqlx::SqliteConnection;
 
 text_enum!(JobKind {
     /// Read the ticket's photos with the vision model.
@@ -12,7 +12,7 @@ text_enum!(JobKind {
     FetchObject = "fetch_object",
 });
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct Job {
     pub id: String,
     pub ticket_id: String,
@@ -28,15 +28,16 @@ pub async fn enqueue(
     input: &Value,
     now: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after, created_at)
+    sqlx::query!(
+        "INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after,
+             created_at)
          SELECT ?1, id, ?3, generation, ?4, 'queued', ?5, ?5 FROM tickets WHERE id = ?2",
+        id,
+        ticket_id,
+        kind,
+        input.to_string(),
+        now
     )
-    .bind(id)
-    .bind(ticket_id)
-    .bind(kind)
-    .bind(input.to_string())
-    .bind(now)
     .execute(db)
     .await?;
     Ok(())
@@ -50,7 +51,8 @@ pub async fn claim(
     resting: &[String],
     now: i64,
 ) -> sqlx::Result<Option<Job>> {
-    sqlx::query_as(
+    sqlx::query_as!(
+        Job,
         "WITH owned AS (SELECT t.id AS ticket_id, w.user_id
                         FROM tickets t JOIN walks w ON w.id = t.walk_id),
               served AS (SELECT user_id, max(started_at) AS at
@@ -62,10 +64,10 @@ pub async fn claim(
                        AND user_id NOT IN (SELECT value FROM json_each(?3))
                      ORDER BY served.at, j.run_after, j.id LIMIT 1)
          RETURNING id, ticket_id, attempts",
+        kind,
+        now,
+        super::to_json(&resting)?
     )
-    .bind(kind)
-    .bind(now)
-    .bind(super::to_json(&resting)?)
     .fetch_optional(db)
     .await
 }
@@ -75,22 +77,26 @@ pub async fn users_waiting(
     db: &mut SqliteConnection,
     kind: JobKind,
 ) -> sqlx::Result<Vec<(String, u32)>> {
-    sqlx::query_as(
-        "SELECT w.user_id, count(*) FILTER (WHERE j.status = 'running')
+    sqlx::query!(
+        r#"SELECT w.user_id AS "user_id!",
+                count(*) FILTER (WHERE j.status = 'running') AS "running: u32"
          FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id
          WHERE j.kind = ?1 AND j.status IN ('queued', 'running') AND w.user_id IS NOT NULL
-         GROUP BY w.user_id",
+         GROUP BY w.user_id"#,
+        kind
     )
-    .bind(kind)
+    .map(|row| (row.user_id, row.running))
     .fetch_all(db)
     .await
 }
 
 pub async fn running(db: &mut SqliteConnection, kind: JobKind) -> sqlx::Result<u32> {
-    sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind = ?1 AND status = 'running'")
-        .bind(kind)
-        .fetch_one(db)
-        .await
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "running: u32" FROM jobs WHERE kind = ?1 AND status = 'running'"#,
+        kind
+    )
+    .fetch_one(db)
+    .await
 }
 
 /// When the next job of this kind is due, if any waits.
@@ -99,26 +105,27 @@ pub async fn next_due(
     kind: JobKind,
     resting: &[String],
 ) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar(
+    sqlx::query_scalar!(
         "SELECT min(j.run_after) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE j.kind = ?1 AND j.status = 'queued'
            AND w.user_id NOT IN (SELECT value FROM json_each(?2))",
+        kind,
+        super::to_json(&resting)?
     )
-    .bind(kind)
-    .bind(super::to_json(&resting)?)
     .fetch_one(db)
     .await
 }
 
 /// Ends a job. False if its result no longer matters: it was cancelled, or the ticket moved on.
 pub async fn succeed(db: &mut SqliteConnection, id: &str, now: i64) -> sqlx::Result<bool> {
-    let done = sqlx::query(
-        "UPDATE jobs SET status = 'succeeded', finished_at = ?2, error_code = NULL, error_detail = NULL
+    let done = sqlx::query!(
+        "UPDATE jobs SET status = 'succeeded', finished_at = ?2, error_code = NULL,
+             error_detail = NULL
          WHERE id = ?1 AND status = 'running'
            AND generation = (SELECT generation FROM tickets WHERE id = jobs.ticket_id)",
+        id,
+        now
     )
-    .bind(id)
-    .bind(now)
     .execute(db)
     .await?;
     Ok(done.rows_affected() == 1)
@@ -133,17 +140,17 @@ pub async fn retry_or_fail(
     detail: &str,
     now: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query!(
         "UPDATE jobs SET status = iif(?2 IS NULL, 'failed', 'queued'),
              run_after = coalesce(?2, run_after), finished_at = iif(?2 IS NULL, ?5, NULL),
              error_code = ?3, error_detail = ?4
          WHERE id = ?1 AND status = 'running'",
+        id,
+        next,
+        code,
+        detail,
+        now
     )
-    .bind(id)
-    .bind(next)
-    .bind(code)
-    .bind(detail)
-    .bind(now)
     .execute(db)
     .await?;
     Ok(())
@@ -151,17 +158,17 @@ pub async fn retry_or_fail(
 
 /// After a stop or a crash: work that was cut off starts over.
 pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
-    let jobs = sqlx::query(
+    let jobs = sqlx::query!(
         "UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = min(run_after, ?1)
          WHERE status = 'running'",
+        now
     )
-    .bind(now)
     .execute(&mut *db)
     .await?;
-    sqlx::query(
+    sqlx::query!(
         "UPDATE readings SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'",
+        now
     )
-    .bind(now)
     .execute(db)
     .await?;
     Ok(jobs.rows_affected())
@@ -172,20 +179,20 @@ pub async fn failed_kind(
     db: &mut SqliteConnection,
     ticket_id: &str,
 ) -> sqlx::Result<Option<JobKind>> {
-    let latest: Option<(JobKind, String)> = sqlx::query_as(
-        "SELECT kind, status FROM jobs WHERE ticket_id = ?1
-         ORDER BY created_at DESC, id DESC LIMIT 1",
+    let latest = sqlx::query!(
+        r#"SELECT kind AS "kind: JobKind", status FROM jobs WHERE ticket_id = ?1
+         ORDER BY created_at DESC, id DESC LIMIT 1"#,
+        ticket_id
     )
-    .bind(ticket_id)
     .fetch_optional(db)
     .await?;
     Ok(latest
-        .filter(|(_, status)| status == "failed")
-        .map(|(kind, _)| kind))
+        .filter(|job| job.status == "failed")
+        .map(|job| job.kind))
 }
 
 /// How the background work on a ticket is going.
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub struct Progress {
     pub ticket_id: String,
     kind: JobKind,
@@ -215,20 +222,21 @@ pub async fn progress_of_walk(
     db: &mut SqliteConnection,
     walk_id: &str,
 ) -> sqlx::Result<Vec<Progress>> {
-    sqlx::query_as(
-        "SELECT ticket_id, kind, status, error_code FROM (
+    sqlx::query_as!(
+        Progress,
+        r#"SELECT ticket_id, kind AS "kind: JobKind", status, error_code FROM (
              SELECT j.*, row_number() OVER (PARTITION BY j.ticket_id
                                             ORDER BY j.created_at DESC, j.id DESC) AS place
              FROM jobs j JOIN tickets t ON t.id = j.ticket_id
              WHERE t.walk_id = ?1)
-         WHERE place = 1",
+         WHERE place = 1"#,
+        walk_id
     )
-    .bind(walk_id)
     .fetch_all(db)
     .await
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct QueueStatus {
     pub queued: i64,
     pub running: i64,
@@ -238,12 +246,13 @@ pub struct QueueStatus {
 }
 
 pub async fn status(db: &mut SqliteConnection) -> sqlx::Result<QueueStatus> {
-    sqlx::query_as(
+    sqlx::query_as!(
+        QueueStatus,
         "SELECT count(*) FILTER (WHERE status = 'queued') AS queued,
                 count(*) FILTER (WHERE status = 'running') AS running,
                 count(*) FILTER (WHERE status = 'failed') AS failed,
                 min(run_after) FILTER (WHERE status = 'queued') AS oldest_due_at
-         FROM jobs",
+         FROM jobs"
     )
     .fetch_one(db)
     .await

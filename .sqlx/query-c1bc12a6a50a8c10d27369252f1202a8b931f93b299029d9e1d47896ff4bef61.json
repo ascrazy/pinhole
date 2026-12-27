@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET used_at = ?2 WHERE token_sha256 = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c1bc12a6a50a8c10d27369252f1202a8b931f93b299029d9e1d47896ff4bef61"
+}

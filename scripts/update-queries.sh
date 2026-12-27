@@ -5,8 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case ${1:-} in
-    "") ;;
-    --check) ;;
+    "" | --check) ;;
     *) echo "usage: scripts/update-queries.sh [--check]" >&2; exit 1 ;;
 esac
 
@@ -21,8 +20,12 @@ folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 export DATABASE_URL=sqlite:$folder/schema.db
 cargo sqlx database setup --no-dotenv >/dev/null
+
 if [ -z "${1:-}" ]; then
     cargo sqlx prepare --no-dotenv -- --all-targets --locked
-    exit
+# The tool only warns about files that no query needs any more, so compare them as well.
+elif ! cargo sqlx prepare --check --no-dotenv -- --all-targets --locked ||
+    ! diff -rq .sqlx "${CARGO_TARGET_DIR:-target}/sqlx-prepare-check"; then
+    echo "If the queries compile, .sqlx/ is out of date: run scripts/update-queries.sh and commit it." >&2
+    exit 1
 fi
-cargo sqlx prepare --check --no-dotenv -- --all-targets --locked

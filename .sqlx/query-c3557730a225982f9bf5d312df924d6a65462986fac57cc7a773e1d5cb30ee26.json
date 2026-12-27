@@ -1,0 +1,113 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH shown AS (\n                   SELECT t.walk_id, p.id, p.sha256, p.captured_local,\n                          row_number() OVER (PARTITION BY t.walk_id\n                              ORDER BY p.captured_local IS NULL, p.captured_local, p.sha256) AS place\n                   FROM tickets t\n                   JOIN ticket_photos tp ON tp.ticket_id = t.id\n                   JOIN photos p ON p.id = tp.photo_id)\n               SELECT w.id AS \"id!\", w.title, w.created_at AS \"created_at!\",\n                      min(s.captured_local) AS \"first_captured_local?: String\",\n                      count(DISTINCT s.id) AS \"photo_count: u32\",\n                      (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n                       WHERE t.walk_id = w.id AND j.status IN ('queued', 'running')) AS \"unread_count: u32\",\n                      (SELECT count(*) FROM tickets WHERE walk_id = w.id\n                         AND state IN ('needs_choice', 'needs_review')) AS \"to_check_count: u32\",\n                      (SELECT count(*) FROM tickets WHERE walk_id = w.id\n                         AND state = 'ready') AS \"ready_count: u32\",\n                      (SELECT count(*) FROM tickets WHERE walk_id = w.id\n                         AND state = 'ready' AND send_problem IS NULL) AS \"sending_count: u32\",\n                      (SELECT count(*) FROM tickets WHERE walk_id = w.id\n                         AND state = 'sent') AS \"sent_count: u32\",\n                      EXISTS (SELECT 1 FROM users WHERE id = w.user_id\n                                AND osm_token IS NOT NULL) AS \"can_send: bool\",\n                      json_group_array(json_object('id', s.id, 'sha256', s.sha256,\n                                                   'captured_local', s.captured_local) ORDER BY s.place)\n                          FILTER (WHERE s.place <= 6) AS \"covers!: String\"\n               FROM walks w LEFT JOIN shown s ON s.walk_id = w.id\n               WHERE w.user_id = ?1 AND EXISTS (SELECT 1 FROM tickets WHERE walk_id = w.id)\n               GROUP BY w.id\n               ORDER BY coalesce(min(s.captured_local), strftime('%Y-%m-%dT%H:%M:%S', w.created_at / 1000, 'unixepoch')) DESC, w.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "walks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "walks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "walks",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "first_captured_local?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "photo_count: u32",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "unread_count: u32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "to_check_count: u32",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "ready_count: u32",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "sending_count: u32",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "sent_count: u32",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "can_send: bool",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "covers!: String",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c3557730a225982f9bf5d312df924d6a65462986fac57cc7a773e1d5cb30ee26"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE osm_areas SET places_json = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0bfdd3f7e23738508e2ddfa663721883445e4cf5ce403185bb264e5bac36f053"
+}

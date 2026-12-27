@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE edits SET status = 'open', updated_at = ?2\n         WHERE ticket_id = ?1 AND status = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0ad2f7ea0d546feb90acaf8cd519c815c1c1443bf11889e6f877fa57fbc0c163"
+}

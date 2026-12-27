@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE photo_blobs SET original = ?2 WHERE photo_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8f91f174494739413ad65c05c47e29a818b25f515e67dddc97aabb0773b28d9c"
+}
