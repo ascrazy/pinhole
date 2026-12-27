@@ -21,13 +21,14 @@ use crate::{
     details::{Detail, Fate, details},
     facts::Value,
     review::{
-        Ask, Extra, Progress, Sorted, Step, compare_hours, hints, key_title, kind_of, plain, sort,
-        steps, title, to_check,
+        Ask, Extra, Progress, Sorted, Step, compare_hours, hints, kind_of, sort, steps, title,
+        to_check,
     },
     server::Act,
 };
 
-const TAB: f32 = 108.0;
+/// Wide enough for a ticked `opening_hours`.
+const TAB: f32 = 128.0;
 /// The room below the main button. It is the same for all steps.
 const BELOW: f32 = MARGIN;
 /// The same above the keyboard. That is no edge of the screen, and what is being written needs the
@@ -242,7 +243,7 @@ fn alerts(t: &Theme, step: &Step) -> impl Iterator<Item = El> {
 fn value(t: &Theme, change: &Change, titled: bool) -> El {
     let mut lines = col().w_full().gap(8.0);
     if titled && change.old.is_some() {
-        lines = lines.child(small(t, key_title(&change.key)));
+        lines = lines.child(small(t, change.key.clone()));
     }
     if let Some(new) = &change.new_hours {
         let edited = change.value != change.suggested;
@@ -258,7 +259,7 @@ fn value(t: &Theme, change: &Change, titled: bool) -> El {
         return lines.children(unreadable.map(|old| map_says(t, old)));
     }
     if let Some(new) = &change.value {
-        lines = lines.child(large(t, plain(new)));
+        lines = lines.child(large(t, new.clone()));
     }
     lines.children(change.old.as_ref().map(|old| map_says(t, old)))
 }
@@ -271,7 +272,7 @@ fn map_says(t: &Theme, old: &str) -> El {
         .child(line(t))
         .child(small(t, "The map says").pt(6.0))
         .child(
-            text(plain(old).to_owned())
+            text(old.to_owned())
                 .font(INPUT)
                 .color(t.text_secondary)
                 .w_full()
@@ -316,11 +317,11 @@ fn old_details(t: &Theme, ticket: &Ticket, step: &Step) -> Vec<El> {
     let shown = shown.filter(|change| !change.key.starts_with("check_date"));
     let mut lines: Vec<_> = shown
         .map(|change| {
-            let old = plain(change.old.as_deref().unwrap_or_default()).to_owned();
+            let old = change.old.clone().unwrap_or_default();
             col()
                 .w_full()
                 .gap(1.0)
-                .child(small(t, key_title(&change.key)))
+                .child(small(t, change.key.clone()))
                 .child(text(old).font(NAME).color(t.text).w_full().wrap_anywhere())
         })
         .collect();
@@ -341,20 +342,12 @@ const EDITS: [fn(&mut State) -> &mut TextEdit; 3] = [
 fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
     let mut content = col().gap(10.0).child(heading(t, &step.title, ""));
     for (n, (key, lens)) in s.editing.iter().zip(EDITS).enumerate() {
-        let title = key_title(key);
         if s.editing.len() > 1 {
-            content = content.child(small(t, title.clone()));
+            content = content.child(small(t, key.clone()));
         }
         let id = ticket.id.clone();
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
-        content = content.child(field(
-            t,
-            &format!("edit-{n}"),
-            &title,
-            &s.edits[n],
-            lens,
-            save,
-        ));
+        content = content.child(field(t, &format!("edit-{n}"), key, &s.edits[n], lens, save));
     }
     if let Some(Value::Hours(lines)) = step.sign.first() {
         let line = |(days, times): &(String, String)| times_row(t, days, None, times, false);
@@ -460,7 +453,7 @@ fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
             detail.note.unwrap_or_default(),
         ),
     };
-    let title = text(detail.title.clone())
+    let title = text(detail.key.clone())
         .font(SMALL)
         .color(t.text_secondary)
         .shrink()
@@ -491,7 +484,7 @@ fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
     let values = values.map(String::as_str).collect::<Vec<_>>().join(", ");
     let line = row()
         .key(format!("detail-{}", detail.key))
-        .label(format!("{}, {word}: {values}", detail.title))
+        .label(format!("{}, {word}: {values}", detail.key))
         .w_full()
         .px(EDGE)
         .py(if deed.is_some() { 8.0 } else { 6.0 })

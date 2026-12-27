@@ -201,10 +201,10 @@ mod tests {
              Photo location, roughly: 52.000000, 21.000000\n\
              \n\
              On the sign:\n\
-             - Name: THAIM\n\
+             - name: THAIM\n\
              \n\
              Also on the photo, but temporary or about someone else:\n\
-             - Phone: +48 800 1 (hard to read)\n\
+             - phone: +48 800 1 (hard to read)\n\
              \n\
              On the map now, https://www.openstreetmap.org/node/1:\n\
              - name=Thaim Massage\n\

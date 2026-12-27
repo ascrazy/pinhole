@@ -17,7 +17,7 @@ use crate::{
     app::{Point, State, Ui},
     facts,
     map::{Tile, View},
-    review::{place_details, place_hint, place_name, plain},
+    review::{place_details, place_hint, place_name},
 };
 
 /// From here on, there is room for pins with icons. Farther out, places are dots.
@@ -373,7 +373,7 @@ fn places(
         }
         let name = match place.tags.get("name") {
             Some(name) => name.clone(),
-            None => kinds::place_label(&place.tags).unwrap_or_default(),
+            None => on_pin(kinds::place_tag(&place.tags).unwrap_or_default()),
         };
         if name.is_empty() {
             continue;
@@ -394,6 +394,15 @@ fn places(
     // The most important one is drawn last, above the others.
     names.extend(pins.into_iter().rev());
     names
+}
+
+/// A tag has no spaces, so a long one goes on below its key.
+fn on_pin(tag: String) -> String {
+    if label_size(&tag).0 < LABEL_WIDTH {
+        tag
+    } else {
+        tag.replacen('=', "=\n", 1)
+    }
 }
 
 /// About how much room a name takes, in one or two lines.
@@ -554,7 +563,7 @@ fn card(
         let number = place.tags.get("addr:housenumber");
         number.map_or_else(|| street.clone(), |number| format!("{street} {number}"))
     });
-    let what: Vec<_> = kinds::place_label(&place.tags)
+    let what: Vec<_> = kinds::place_tag(&place.tags)
         .into_iter()
         .chain(street)
         .collect();
@@ -595,7 +604,7 @@ fn card(
     let contact: Vec<_> = contact
         .iter()
         .filter_map(|key| place.tags.get(*key))
-        .map(|value| plain(value).to_owned())
+        .cloned()
         .collect();
     if !contact.is_empty() {
         lines = lines.child(line(t));

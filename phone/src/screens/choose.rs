@@ -80,12 +80,12 @@ pub(crate) fn kinds(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
     let mut list =
         question(t, &step.title, "What is it?").child(search(s, t, "Search, for example bakery"));
     let found = find_kinds(&s.filter.text);
-    for (kind, label, meaning) in found.iter().take(MOST) {
+    for (kind, meaning) in found.iter().take(MOST) {
         let id = ticket.id.clone();
         let kind: &'static str = kind;
         let more = (!meaning.is_empty()).then_some(*meaning);
         list = list.child(
-            answer(t, format!("kind-{kind}"), label, more)
+            answer(t, format!("kind-{kind}"), kind, more)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.choose_kind(&id, kind, tx)),
         );
     }
