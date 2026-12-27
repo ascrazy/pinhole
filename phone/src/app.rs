@@ -14,7 +14,7 @@ use osm_companion_api::{
     Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
     SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
 };
-use pinhole_design::{MARGIN, Theme};
+use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Share,
     Spring, TextEdit, Tx, credentials::Credentials,
@@ -34,7 +34,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{account, edits, locked, map, photo, walk, walks},
+    screens::{OFFLINE, account, edits, locked, map, photo, walk, walks},
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
@@ -235,6 +235,8 @@ pub struct State {
     pinched: Option<(f32, f32)>,
     /// Size of the map on the screen.
     pub map_size: (f32, f32),
+    /// The text size that the map has room for.
+    map_text: TextSize,
     pub tiles: HashMap<TileId, Image>,
     pub walks: Vec<Walk>,
     /// Whether the app knows which walks there are.
@@ -301,6 +303,7 @@ impl State {
             grabbed: None,
             pinched: None,
             map_size: (0.0, 0.0),
+            map_text: TextSize::NORMAL,
             tiles: HashMap::new(),
             walks: Vec::new(),
             knows_walks: false,
@@ -432,6 +435,10 @@ impl State {
 
     /// Takes in news from the worker.
     fn hear(&mut self, news: News, tx: &mut Tx) {
+        if matches!(news, News::SignedOut(Some(_))) {
+            // Large text can push it off the screen.
+            tx.scroll_into_view("sign-in-problem");
+        }
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
@@ -1205,16 +1212,23 @@ impl State {
     }
 
     /// Only the visible map owns the viewport during a page transition.
-    pub fn size_map(&mut self, id: &str, inline: bool, size: (f32, f32)) {
+    pub fn size_map(&mut self, id: &str, inline: bool, size: (f32, f32), text: TextSize) {
         let active = match self.pages.top() {
             Page::Photo { ticket_id, .. } => inline && ticket_id == id,
             Page::Map { ticket_id, .. } => !inline && ticket_id == id,
             _ => false,
         };
-        if active && self.map_size != size {
+        if active && (self.map_size, self.map_text) != (size, text) {
             self.map_size = size;
+            self.map_text = text;
             self.mark_place(id, self.draft(id).object);
         }
+    }
+
+    /// What floats at the top of the map.
+    pub fn messages(&self) -> Vec<&str> {
+        let offline = self.offline.as_ref().map(|_| OFFLINE);
+        self.notice.as_deref().into_iter().chain(offline).collect()
     }
 
     /// Marks a place on the map, which opens its card. It is not an answer yet.
@@ -1226,11 +1240,9 @@ impl State {
             .find(|place| Some(place.object) == object)
         {
             let room = if matches!(self.pages.top(), Page::Photo { .. }) {
-                map::preview_room(self.map_size)
+                map::preview_room(self.map_size, self.map_text)
             } else {
-                let messages =
-                    usize::from(self.notice.is_some()) + usize::from(self.offline.is_some());
-                map::room(place, messages)
+                map::room(place, &self.messages(), self.map_text, self.map_size)
             };
             self.map = self.map.with_room(self.map_size, place.location, room);
         }
@@ -1852,6 +1864,8 @@ pub struct Ui {
     pub bottom: f32,
     /// Width of the window.
     pub width: f32,
+    /// Height of the window.
+    pub height: f32,
     /// Height of the on-screen keyboard, or 0.
     pub keyboard: f32,
 }
@@ -1859,11 +1873,12 @@ pub struct Ui {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let ui = Ui {
-        theme: Theme::new(dark),
+        theme: Theme::new(dark, TextSize::new(cx.system_text_scale())),
         kit: Kit::neutral(dark),
         top: cx.safe_area()[0],
         bottom: cx.safe_area()[2],
         width: cx.window_size().0,
+        height: cx.window_size().1,
         // Where it will end, so that the page moves once and not with every frame. While a photo is
         // checked, the keyboard only counts for a line that is being written.
         keyboard: match s.pages.top() {
@@ -3826,6 +3841,119 @@ mod tests {
         tell(&mut rt, News::SignedOut(None));
         tell(&mut rt, signed("tom"));
         assert!(rt.state.knows_publishing);
+    }
+
+    /// The smallest phone there is, with the largest text, on the first photo.
+    fn small_phone(text_scale: f32) -> Runtime<State> {
+        let mut rt = runtime_of((360.0, 640.0));
+        rt.set_safe_area([32.0, 0.0, 20.0, 0.0]);
+        rt.set_system_text_scale(text_scale);
+        tell(&mut rt, server(checkable()));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        rt
+    }
+
+    /// Top and bottom.
+    fn ends(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+        let [_, y, _, height] = rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+        (y, y + height)
+    }
+
+    #[test]
+    fn the_main_button_stays_in_place_at_every_text_size() {
+        for scale in [0.85, 1.0, 1.3, 2.0] {
+            let mut rt = small_phone(scale);
+            let ticket = rt.state.any_ticket("t0").unwrap().clone();
+            let steps = crate::review::steps(&ticket, &rt.state.draft("t0"));
+            assert!(steps.len() > 3);
+            let mut places = Vec::new();
+            for step in steps {
+                rt.update(|s, tx| s.open_step("t0", &step.id, tx));
+                settle(&mut rt);
+                // Changing the place opens the map, whose button is the same one.
+                places.push(ends(&rt, "last-row"));
+                let shown = ["card", "place-map"].into_iter();
+                let mut shown = shown.filter(|key| rt.presented(key).is_some());
+                let (top, bottom) = ends(&rt, shown.next().unwrap());
+                assert!(bottom - top > 60.0, "{} at {scale}", step.id);
+            }
+            assert!(
+                places.iter().all(|place| *place == places[0]),
+                "{places:?} at {scale}"
+            );
+            assert!(places[0].1 <= 640.0 - 20.0, "{places:?} at {scale}");
+        }
+    }
+
+    #[test]
+    fn what_is_being_written_stays_visible_with_large_text() {
+        let mut rt = small_phone(2.0);
+        rt.update(|s, tx| {
+            let ticket = s.any_ticket("t0").unwrap().clone();
+            let step = s.current_step(&ticket).unwrap();
+            s.start_editing(&step, tx);
+        });
+        settle(&mut rt);
+        rt.set_keyboard_inset(300.0);
+        settle(&mut rt);
+        let (field, card, save) = (
+            ends(&rt, "edit-0"),
+            ends(&rt, "card"),
+            ends(&rt, "save-edit"),
+        );
+        assert!(
+            card.0 <= field.0 && field.1 <= card.1,
+            "{field:?} in {card:?}"
+        );
+        assert!(save.1 <= 640.0 - 300.0, "{save:?}");
+    }
+
+    #[test]
+    fn a_new_text_size_counts_at_once() {
+        let mut rt = small_phone(1.0);
+        let height = |rt: &Runtime<State>| {
+            let (top, bottom) = ends(rt, "last-row");
+            bottom - top
+        };
+        let (before, buttons) = (height(&rt), ends(&rt, "last-row").1);
+        rt.set_system_text_scale(2.0);
+        settle(&mut rt);
+        assert!(height(&rt) > before + 10.0);
+        assert!((ends(&rt, "last-row").1 - buttons).abs() < 0.5);
+        rt.set_system_text_scale(1.0);
+        settle(&mut rt);
+        assert_eq!(height(&rt), before);
+    }
+
+    #[test]
+    fn choosing_a_place_moves_nothing_and_its_card_fits() {
+        for scale in [1.0, 2.0] {
+            let mut rt = small_phone(scale);
+            rt.update(|s, tx| {
+                s.back(tx);
+            });
+            settle(&mut rt);
+            reach(&mut rt, "ticket-t1");
+            let map = ends(&rt, "place-map");
+            let places = rt.state.map_places("t1").to_vec();
+            for chosen in [None, Some(places[0].object)] {
+                rt.update(|s, _| s.mark_place("t1", chosen));
+                settle(&mut rt);
+                assert_eq!(ends(&rt, "place-map"), map, "{chosen:?} at {scale}");
+            }
+            rt.update(|s, tx| {
+                s.open_map("t1", Point::Place, tx);
+            });
+            settle(&mut rt);
+            rt.update(|s, _| s.mark_place("t1", Some(places[0].object)));
+            settle(&mut rt);
+            let card = ends(&rt, &format!("card-{}", places[0].object));
+            assert!(card.0 >= 32.0 && card.1 <= 620.0, "{card:?} at {scale}");
+            let button = ends(&rt, "use-place");
+            assert!(card.0 < button.0 && button.1 < card.1);
+        }
     }
 
     #[test]

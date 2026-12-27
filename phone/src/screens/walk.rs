@@ -3,14 +3,15 @@
 
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, Theme, arrow, empty,
-    floating, menu_item, raised, soft,
+    BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TextSize, Theme, arrow,
+    empty, floating, menu_item, raised, shortened, soft,
 };
-use rune::{Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    back, countdown, dots, first_time, menu, messages, problem, rising, thumbnail, waiting_page,
+    back, countdown, covered, dots, first_time, menu, messages, problem, rising, thumbnail,
+    waiting_page,
 };
 use crate::{
     app::{Menu, State, Ui, pick, preview_key},
@@ -21,10 +22,14 @@ use crate::{
     worker::{Status, is_at_limit},
 };
 
-/// Room below the list, so that the panel hides nothing for good.
+/// Room below the list, so that the panel hides nothing for good. This is for normal text.
 const PANEL: f32 = 150.0;
 /// The panel is higher while it explains the daily limit.
 const LIMIT: f32 = 72.0;
+/// Between the edge of the panel and its words.
+const INSIDE: f32 = 14.0;
+/// The longest that the panel says while photos are on their way.
+const LONGEST: &str = "Waiting for the server, 88 of 88 uploaded";
 const PREVIEW: f32 = 40.0;
 const ROUND: f32 = 10.0;
 
@@ -55,11 +60,22 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         }
     });
 
-    let mut list = col().w_full().px(16.0).gap(12.0).pb(match &panel {
-        Some(_) if s.account.as_ref().is_some_and(is_at_limit) => PANEL + LIMIT,
-        Some(_) => PANEL,
-        None => 24.0,
-    });
+    let width = panel_width(ui);
+    let grown = panel_line(ui) - TextSize::NORMAL.line(BODY);
+    let room = PANEL + grown.max(0.0);
+    let limited = s.account.as_ref().filter(|account| is_at_limit(account));
+    let mut list = col()
+        .w_full()
+        .px(16.0)
+        .gap(12.0)
+        .pb(match (&panel, limited) {
+            (Some(_), Some(account)) => {
+                let words = resting_words(account.photos_limit);
+                room + LIMIT + t.size.more(&words, BODY, width).min(resting_height(ui))
+            }
+            (Some(_), None) => room,
+            (None, _) => 24.0,
+        } + covered(s, ui));
     let is_coming = detail.is_none() && listed.is_some();
     list = if is_coming {
         let later = "Its photos appear here once there is a connection.";
@@ -100,14 +116,14 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                 .gap(2.0)
                 .child(
                     text(walk_name(title, captured))
-                        .font(HEADING)
+                        .font(t.font(HEADING))
                         .color(t.text)
                         .w_full()
                         .wrap(),
                 )
                 .child(soft(t, details)),
         )
-        .child(tabs(s, t, (!is_coming).then_some(&groups)))
+        .child(tabs(s, ui, (!is_coming).then_some(&groups)))
         .child(
             col()
                 .key(format!("photos-{id}-{}", s.tab.title()))
@@ -136,8 +152,20 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
 }
 
 /// Switches between the lists. The numbers are missing until the photos are known.
-fn tabs(s: &State, t: &Theme, groups: Option<&Vec<Group>>) -> El {
+fn tabs(s: &State, ui: &Ui, groups: Option<&Vec<Group>>) -> El {
+    let t = &ui.theme;
     let share = 1.0 / Tab::ALL.len() as f32;
+    // With large text, the numbers go below the names. That does not depend on the numbers, so that
+    // nothing moves when they change.
+    let number = t.size.width_of("88", BODY);
+    let widest = Tab::ALL.map(|tab| 5.0 + 13.0 + number + t.size.width_of(tab.title(), CHOSEN));
+    let room = (ui.width - 38.0) * share;
+    let is_high = t.size.is_large() && widest.into_iter().any(|width| width > room);
+    let height = if is_high {
+        2.0 * t.size.line(BODY) + 8.0
+    } else {
+        t.size.high(40.0, BODY)
+    };
     let mut all = row().w_full().h_full();
     for (n, tab) in Tab::ALL.into_iter().enumerate() {
         let is_now = tab == s.tab;
@@ -149,15 +177,23 @@ fn tabs(s: &State, t: &Theme, groups: Option<&Vec<Group>>) -> El {
         let has_trouble = own.clone().any(|group| group.outcome == Outcome::NotSent);
         let color = if is_now { t.text } else { t.text_secondary };
         let font = if is_now { CHOSEN } else { BODY };
-        let mut words = row()
-            .gap(5.0)
-            .items_center()
-            .child(text(tab.title()).font(font).color(color));
+        let name = text(tab.title()).font(t.font(font)).color(color);
+        let number = text(total.to_string())
+            .font(t.font(BODY))
+            .color(t.text_secondary);
+        let mut words = row().gap(5.0).items_center();
+        if !is_high {
+            words = words.child(name.clone());
+        }
         if groups.is_some() {
-            words = words.child(text(total.to_string()).font(BODY).color(t.text_secondary));
+            words = words.child(number);
         }
         if has_trouble {
             words = words.child(el().size(8.0, 8.0).radius(4.0).fill(t.waiting));
+        }
+        if is_high {
+            let below = words.h(t.size.line(BODY));
+            words = col().items_center().child(name).child(below);
         }
         let trouble = if has_trouble { ", not all sent" } else { "" };
         all = all.child(
@@ -184,7 +220,7 @@ fn tabs(s: &State, t: &Theme, groups: Option<&Vec<Group>>) -> El {
             .padding(3.0)
             .radius(13.0)
             .fill(t.text.alpha(0.08))
-            .child(el().w_full().h(40.0).child(now).child(all)),
+            .child(el().w_full().h(height).child(now).child(all)),
     )
 }
 
@@ -235,10 +271,17 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
                     .justify_between()
                     .items_center()
                     .pt(8.0)
-                    .child(text(group.title).font(NAME).color(t.text))
+                    .gap(8.0)
+                    .child(
+                        text(group.title)
+                            .font(t.font(NAME))
+                            .color(t.text)
+                            .shrink()
+                            .wrap(),
+                    )
                     .child(
                         text(group.tickets.len().to_string())
-                            .font(SMALL)
+                            .font(t.font(SMALL))
                             .color(t.text_secondary),
                     ),
             );
@@ -278,21 +321,37 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
                 .child(thumbnail(s, t, "small", &cell, ROUND)),
         );
     }
-    let mut words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(text(name).font(NAME).color(t.text).w_full().truncate());
-    words = words.child(
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(shortened(
+        t,
+        text(name).font(t.font(NAME)).color(t.text).w_full(),
+    ));
+    words = words.child(shortened(
+        t,
         text(reason(ticket))
-            .font(SMALL)
+            .font(t.font(SMALL))
             .color(t.text_secondary)
-            .w_full()
-            .truncate(),
-    );
+            .w_full(),
+    ));
     line = line.child(words).child(arrow(t));
     let id = ticket.id.clone();
     line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+}
+
+/// Width of the words on the panel.
+fn panel_width(ui: &Ui) -> f32 {
+    ui.width - 2.0 * (MARGIN + INSIDE)
+}
+
+/// Height of what the panel says. With large text there is always room for a second line if that can
+/// be necessary, because the words change while photos are sent and read.
+fn panel_line(ui: &Ui) -> f32 {
+    let size = ui.theme.size;
+    let lines = if size.is_large() && size.width_of(LONGEST, BODY) > panel_width(ui) {
+        2.0
+    } else {
+        1.0
+    };
+    lines * size.line(BODY)
 }
 
 /// How far the photos on their way have come.
@@ -332,15 +391,21 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
     };
     let mut heading = row()
         .w_full()
-        .px(14.0)
+        .px(INSIDE)
         .justify_between()
         .gap(8.0)
-        .child(text(words).font(BODY).color(t.text).shrink().truncate());
+        .child(shortened(
+            t,
+            text(words).font(t.font(BODY)).color(t.text).shrink(),
+        ));
+    if t.size.is_large() {
+        heading = heading.h(panel_line(ui));
+    }
     let ready = view.finished - view.failed;
     if ready > 0 {
         heading = heading.child(
             text(format!("{ready} ready"))
-                .font(BODY)
+                .font(t.font(BODY))
                 .color(t.text_secondary),
         );
     }
@@ -356,11 +421,16 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
     .transition(rising())
     .child(heading)
     .children(limit.map(|limit| {
-        let words = format!(
-            "You reached the limit of {limit} photos in 24 hours. The rest are read by themselves, \
-             also with the app closed."
-        );
-        col().w_full().px(14.0).key("limit").child(soft(t, words))
+        let words = soft(t, resting_words(limit));
+        let place = col().w_full().px(INSIDE).key("limit");
+        if !t.size.is_large() {
+            return place.child(words);
+        }
+        // On a small screen, the panel would cover the tabs.
+        place
+            .max_h(resting_height(ui))
+            .scroll(ScrollSpec::default())
+            .child(words)
     }))
     .child(col().w_full().px(14.0).child(bar))
     .child(
@@ -370,6 +440,18 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
             .scroll_margin(60.0)
             .child(previews),
     )
+}
+
+fn resting_words(limit: u32) -> String {
+    format!(
+        "You reached the limit of {limit} photos in 24 hours. The rest are read by themselves, \
+         also with the app closed."
+    )
+}
+
+/// The most that these words get when text is large. The rest can be scrolled to.
+fn resting_height(ui: &Ui) -> f32 {
+    (0.2 * ui.height).max(2.5 * ui.theme.size.line(BODY))
 }
 
 /// The daily limit, if the photos wait for nothing else.
@@ -401,7 +483,11 @@ fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
             .radius(8.0)
             .center()
             .fill(color)
-            .child(text(words.to_owned()).font(SMALL).color(Color::WHITE))
+            .child(
+                text(words.to_owned())
+                    .font(SMALL.fixed())
+                    .color(Color::WHITE),
+            )
     };
     let photo = match stage {
         Stage::Waiting => photo.child(cover(0.0, 0.55)),
@@ -430,13 +516,23 @@ fn good_news(t: &Theme, view: &View) -> El {
         row()
             .key("uploads-done")
             .w_full()
-            .h(52.0)
+            .min_h(t.size.high(52.0, NAME))
+            .px(12.0)
+            .py(6.0)
             .center()
             .radius(CARD_RADIUS)
             .fill(t.done),
     )
     .transition(rising())
-    .child(text(words).font(NAME).color(Color::WHITE))
+    .child(
+        text(words)
+            .font(t.font(NAME))
+            .color(Color::WHITE)
+            .align(Align::Center)
+            .shrink()
+            .min_w(0.0)
+            .wrap(),
+    )
 }
 
 fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
@@ -444,12 +540,12 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
         return Vec::new();
     }
     let id = id.to_owned();
-    let add = menu_item("add-more", "Add more photos", ui.theme.text).on_press(
+    let add = menu_item(&ui.theme, "add-more", "Add more photos", ui.theme.text).on_press(
         move |s: &mut State, tx: &mut Tx| {
             s.menu = None;
             pick(tx, Some(id.clone()));
         },
     );
     let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
-    menu(&ui.theme, place, Vec2::new(1.0, 0.0), vec![add])
+    menu(ui, place, Vec2::new(1.0, 0.0), vec![add])
 }

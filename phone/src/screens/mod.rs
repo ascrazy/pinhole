@@ -12,8 +12,8 @@ pub mod walks;
 
 use osm_companion_api::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, Theme, alert, confirmation, empty, floating,
-    icons::DOTS, loading, middle, raised, rising, soft,
+    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, TextSize, Theme, alert, confirmation, empty,
+    floating, icons::DOTS, loading, middle, raised, rising, shortened, soft,
 };
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -25,6 +25,9 @@ use crate::{
 };
 
 const COVERS: usize = 6;
+
+/// Said on every page as long as it is true.
+pub const OFFLINE: &str = "No connection to the server";
 
 /// Who made the map, and under which licence.
 const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
@@ -41,12 +44,13 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
         el().key(format!("{page}-back"))
             .shrink()
             .label(format!("Back to {to}"))
+            // The largest text still fits.
             .h(44.0)
             .px(8.0)
             .center()
             .child(
                 text(format!("‹ {to}"))
-                    .font(NAME)
+                    .font(t.font(NAME))
                     .color(t.text_secondary)
                     .truncate(),
             )
@@ -76,10 +80,11 @@ fn dots(t: &Theme, menu: Menu) -> El {
 
 /// An open menu. `place` puts it next to its button, from whose corner it grows. A tap elsewhere
 /// closes it, and so does going back.
-fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Vec<El> {
+fn menu(ui: &Ui, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Vec<El> {
+    let t = &ui.theme;
     let card = col()
         .key("menu-card")
-        .w(230.0)
+        .w(t.size.wide(230.0, BODY).min(ui.width - 32.0))
         .radius(CARD_RADIUS)
         .border(1.0, t.control_track);
     vec![
@@ -129,7 +134,13 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
                 .radius(20.0),
         )
     };
-    let small = |words: String| text(words).font(SMALL).color(t.text).shrink().wrap();
+    let small = |words: String| {
+        text(words)
+            .font(t.font(SMALL))
+            .color(t.text)
+            .shrink()
+            .wrap()
+    };
     if let Some(notice) = &s.notice {
         list = list.child(
             card("notice")
@@ -140,9 +151,9 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
     }
     if let Some(why) = s.offline.as_ref().filter(|_| with_offline) {
         let words = if s.offline_details {
-            format!("No connection to the server: {why}")
+            format!("{OFFLINE}: {why}")
         } else {
-            "No connection to the server".into()
+            OFFLINE.into()
         };
         let dot = el().size(8.0, 8.0).radius(4.0).fill(t.waiting);
         list = list.child(
@@ -154,6 +165,30 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
         );
     }
     list
+}
+
+/// How much of the lower end of a page is below messages and the countdown. A page with large text
+/// leaves that room at the end of what it scrolls, or some of it could never be read.
+fn covered(s: &State, ui: &Ui) -> f32 {
+    let size = ui.theme.size;
+    if !size.is_large() {
+        return 0.0;
+    }
+    // Without the edges of the screen and of the message, and without its dot.
+    let width = ui.width - 32.0 - 32.0 - 17.0;
+    let messages = s.messages().into_iter();
+    let messages = messages.map(|words| size.height_of(words, SMALL, width) + 22.0 + 8.0);
+    let countdown = s.held.last().map(|_| countdown_height(size) + 8.0);
+    messages.chain(countdown).sum()
+}
+
+/// Large text can need two lines for the name.
+fn countdown_height(size: TextSize) -> f32 {
+    if size.is_large() {
+        (2.0 * size.line(BODY) + 8.0).max(54.0)
+    } else {
+        54.0
+    }
 }
 
 /// A spinner with what the app is `doing`. Without a connection nothing comes, so the words about
@@ -171,7 +206,7 @@ fn waiting_page(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
     if s.offline.is_some() {
         empty(&ui.theme, None, later)
     } else {
-        middle().child(loading(&ui.theme, &ui.kit, doing))
+        middle(&ui.theme).child(loading(&ui.theme, &ui.kit, doing))
     }
 }
 
@@ -202,38 +237,40 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                         .color(t.text_secondary)
                         .build(&ui.kit),
                 )
-                .child(text("Sending").font(SMALL).color(t.text_secondary))
+                .child(text("Sending").font(t.font(SMALL)).color(t.text_secondary))
         } else {
+            // The way back needs some of the row too.
+            let mut words = format!("Sending in {}s", held.left);
+            if t.size.width_of(&words, SMALL) > 0.35 * ui.width {
+                words = format!("{}s", held.left);
+            }
             status
-                .child(
-                    text(format!("Sending in {}s", held.left))
-                        .font(SMALL)
-                        .color(t.text_secondary),
-                )
-                .child(text("Undo").font(SMALL).color(t.text))
+                .child(text(words).font(t.font(SMALL)).color(t.text_secondary))
+                .child(text("Undo").font(t.font(SMALL)).color(t.text))
         });
     }
-    let seconds = el().size(26.0, 26.0).center();
+    let round = t.size.high(26.0, SMALL);
+    let seconds = el().size(round, round).center();
     let seconds = if is_over {
         seconds.child(Spinner::new().size(20.0).color(t.bg).build(&ui.kit))
     } else {
-        let number = text(held.left.to_string()).font(SMALL).color(t.bg);
+        let number = text(held.left.to_string()).font(t.font(SMALL)).color(t.bg);
         seconds
-            .radius(13.0)
+            .radius(round / 2.0)
             .border(2.0, t.bg.alpha(0.55))
             .child(number)
     };
     let undo = el()
-        .h(34.0)
+        .h(t.size.high(34.0, NAME))
         .px(14.0)
         .center()
         .radius(10.0)
         .fill(t.bg.alpha(0.18))
-        .child(text("Undo").font(NAME).color(t.bg));
+        .child(text("Undo").font(t.font(NAME)).color(t.bg));
     Some(
         floating(
             bar.w_full()
-                .h(54.0)
+                .h(countdown_height(t.size))
                 .pl(14.0)
                 .pr(10.0)
                 .gap(12.0)
@@ -242,14 +279,14 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
         )
         .transition(rising())
         .child(seconds)
-        .child(
+        .child(shortened(
+            t,
             text(format!("Sending {name}"))
-                .font(BODY)
+                .font(t.font(BODY))
                 .color(t.bg)
                 .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
+                .min_w(0.0),
+        ))
         .children((!is_over).then_some(undo)),
     )
 }

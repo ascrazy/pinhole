@@ -4,8 +4,8 @@
 use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, MARGIN, NAME, SMALL, STEP,
-    TIMES_WIDTH, Theme, alert, button, disabled, field, half, menu_item, option, plain_button,
-    send_button, times_row,
+    Theme, Times, alert, breaking, button, disabled, field, half, menu_item, option, plain_button,
+    send_button, shortened, times_table,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
@@ -27,13 +27,15 @@ use crate::{
     server::Act,
 };
 
-/// Wide enough for a ticked `opening_hours`.
+/// Wide enough for a ticked `opening_hours`, with normal text.
 const TAB: f32 = 128.0;
+/// Between the edges of the screen and the card, and between those of the card and its words.
+const SIDE: f32 = 16.0;
 /// The room below the main button. It is the same for all steps.
-const BELOW: f32 = MARGIN;
+pub(crate) const BELOW: f32 = MARGIN;
 /// The same above the keyboard. That is no edge of the screen, and what is being written needs the
 /// room.
-const ABOVE_KEYBOARD: f32 = 8.0;
+pub(crate) const ABOVE_KEYBOARD: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 /// How far the colour behind a detail goes beyond its words.
@@ -55,7 +57,7 @@ pub(crate) fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
         let mut tab = col()
             .key(tab_key(&ticket.id, &step.id))
             .label(format!("{above}: {below}"))
-            .w(TAB)
+            .w(t.size.wide(TAB, BODY))
             .min_h(50.0)
             .px(10.0)
             .py(6.0)
@@ -63,12 +65,18 @@ pub(crate) fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
             .radius(12.0)
             .child(
                 text(above)
-                    .font(SMALL)
+                    .font(t.font(SMALL))
                     .color(t.text_secondary)
                     .w_full()
                     .truncate(),
             )
-            .child(text(below).font(BODY).color(color).w_full().truncate());
+            .child(
+                text(below)
+                    .font(t.font(BODY))
+                    .color(color)
+                    .w_full()
+                    .truncate(),
+            );
         tab = if is_now {
             tab.fill(t.card).border(2.0, t.text)
         } else if step.is_recorded() {
@@ -103,10 +111,10 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         }
         Some(step) if step.ask == Ask::Place => return super::map::picker(s, ui, &ticket.id),
         Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
-            ("kinds", choose::kinds(s, t, ticket, step))
+            ("kinds", choose::kinds(s, ui, ticket, step))
         }
-        Some(step) if !s.editing.is_empty() => ("edit", editor(s, t, ticket, step)),
-        Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
+        Some(step) if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
+        Some(step) => (step.id.as_str(), fact(ui, ticket, step, is_new)),
         None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
             let later = "It is compared with the map once there is a connection.";
             ("sent", waiting(s, ui, "Comparing with the map…", later))
@@ -116,7 +124,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
     let content = content
         .key(format!("step-{}-{key}", ticket.id))
         .w_full()
-        .px(if key == "all" { 16.0 - EDGE } else { 16.0 })
+        .px(if key == "all" { SIDE - EDGE } else { SIDE })
         .py(16.0);
     let area = col()
         .key(format!("area-{}-{key}", ticket.id))
@@ -125,7 +133,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         .min_h(0.0)
         .transition(appear(if key == "sent" { 0.0 } else { SLIDE }))
         .scroll(ScrollSpec::default());
-    col().w_full().grow(1.0).min_h(0.0).px(16.0).child(
+    col().w_full().grow(1.0).min_h(0.0).px(SIDE).child(
         col()
             .key("card")
             .w_full()
@@ -147,30 +155,37 @@ fn appear(slide: f32) -> Transition {
 
 /// What a step is about, and one word about it.
 pub(crate) fn heading(t: &Theme, title: &str, word: &str) -> El {
-    row()
+    breaking(t, row())
         .w_full()
         .justify_between()
         .gap(8.0)
         .child(
             text(title.to_owned())
-                .font(STEP)
+                .font(t.font(STEP))
                 .color(t.text_secondary)
                 .shrink()
                 .truncate(),
         )
-        .child(text(word.to_owned()).font(SMALL).color(t.text_secondary))
+        .child(
+            text(word.to_owned())
+                .font(t.font(SMALL))
+                .color(t.text_secondary),
+        )
 }
 
 fn small(t: &Theme, words: impl Into<String>) -> El {
     text(words.into())
-        .font(SMALL)
+        .font(t.font(SMALL))
         .color(t.text_secondary)
         .w_full()
         .wrap()
 }
 
 fn large(t: &Theme, words: impl Into<String>) -> El {
-    let words = text(words.into()).font(LARGE).color(t.text).w_full();
+    let words = text(words.into())
+        .font(t.font(LARGE))
+        .color(t.text)
+        .w_full();
     words.wrap_anywhere()
 }
 
@@ -178,7 +193,24 @@ fn line(t: &Theme) -> El {
     el().w_full().h(1.0).fill(t.control_track)
 }
 
-fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
+/// Width of what is written on the card.
+pub(crate) fn inside(ui: &Ui) -> f32 {
+    ui.width - 4.0 * SIDE
+}
+
+/// What the sign says, as lines of a table.
+fn on_sign(lines: &[(String, String)], is_bold: bool) -> Vec<Times> {
+    let line = |(days, times): &(String, String)| Times {
+        days: days.clone(),
+        old: None,
+        new: times.clone(),
+        is_bold,
+    };
+    lines.iter().map(line).collect()
+}
+
+fn fact(ui: &Ui, ticket: &Ticket, step: &Step, is_new: bool) -> El {
+    let t = &ui.theme;
     let recorded;
     let word = match step.ask {
         Ask::Nothing => "same",
@@ -199,10 +231,7 @@ fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
                 content = content.child(match sign {
                     Value::Text(words) => large(t, words.clone()),
                     Value::Hours(lines) => {
-                        let line = |(days, times): &(String, String)| {
-                            times_row(t, days, None, times, true)
-                        };
-                        col().w_full().gap(6.0).children(lines.iter().map(line))
+                        times_table(t, inside(ui), 6.0, None, &on_sign(lines, true))
                     }
                 });
             }
@@ -221,7 +250,7 @@ fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
         }
         _ => {
             for change in &step.changes {
-                content = content.child(value(t, change, step.changes.len() > 1));
+                content = content.child(value(ui, change, step.changes.len() > 1));
             }
         }
     }
@@ -240,7 +269,8 @@ fn alerts(t: &Theme, step: &Step) -> impl Iterator<Item = El> {
 }
 
 /// The new value, and below it what the map says now.
-fn value(t: &Theme, change: &Change, titled: bool) -> El {
+fn value(ui: &Ui, change: &Change, titled: bool) -> El {
+    let t = &ui.theme;
     let mut lines = col().w_full().gap(8.0);
     if titled && change.old.is_some() {
         lines = lines.child(small(t, change.key.clone()));
@@ -250,6 +280,7 @@ fn value(t: &Theme, change: &Change, titled: bool) -> El {
         let old = change.old_hours.as_deref();
         lines = lines.child(hours(
             t,
+            inside(ui),
             old,
             new,
             ["Map", if edited { "New" } else { "Sign" }],
@@ -273,7 +304,7 @@ fn map_says(t: &Theme, old: &str) -> El {
         .child(small(t, "The map says").pt(6.0))
         .child(
             text(old.to_owned())
-                .font(INPUT)
+                .font(t.font(INPUT))
                 .color(t.text_secondary)
                 .w_full()
                 .wrap_anywhere(),
@@ -281,35 +312,23 @@ fn map_says(t: &Theme, old: &str) -> El {
 }
 
 /// Days below each other, with what the map says and what is new, each with its title. Equal times
-/// are not repeated.
+/// are not repeated. `width` is what there is for all of it.
 pub(crate) fn hours(
     t: &Theme,
+    width: f32,
     old: Option<&[HoursRule]>,
     new: &[HoursRule],
     titles: [&str; 2],
 ) -> El {
-    let rows = compare_hours(old, new);
     let has_old = old.is_some();
-    let mut table = col().w_full().gap(8.0);
-    if has_old {
-        let title = |words: &str| {
-            row()
-                .w(TIMES_WIDTH)
-                .justify_end()
-                .child(text(words.to_owned()).font(SMALL).color(t.text_secondary))
-        };
-        table = table.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .justify_end()
-                .children(titles.map(title)),
-        );
-    }
-    table.children(rows.iter().map(|row| {
-        let is_new = !has_old || row.old.is_some();
-        times_row(t, &row.days, row.old.as_deref(), &row.new, is_new)
-    }))
+    let rows = compare_hours(old, new).into_iter().map(|row| Times {
+        is_bold: !has_old || row.old.is_some(),
+        days: row.days,
+        old: row.old,
+        new: row.new,
+    });
+    let rows: Vec<_> = rows.collect();
+    times_table(t, width, 8.0, has_old.then_some(titles), &rows)
 }
 
 fn old_details(t: &Theme, ticket: &Ticket, step: &Step) -> Vec<El> {
@@ -322,7 +341,13 @@ fn old_details(t: &Theme, ticket: &Ticket, step: &Step) -> Vec<El> {
                 .w_full()
                 .gap(1.0)
                 .child(small(t, change.key.clone()))
-                .child(text(old).font(NAME).color(t.text).w_full().wrap_anywhere())
+                .child(
+                    text(old)
+                        .font(t.font(NAME))
+                        .color(t.text)
+                        .w_full()
+                        .wrap_anywhere(),
+                )
         })
         .collect();
     let place = ticket.place.as_ref();
@@ -339,7 +364,8 @@ const EDITS: [fn(&mut State) -> &mut TextEdit; 3] = [
     |s| &mut s.edits[2],
 ];
 
-fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
+fn editor(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
+    let t = &ui.theme;
     let mut content = col().gap(10.0).child(heading(t, &step.title, ""));
     for (n, (key, lens)) in s.editing.iter().zip(EDITS).enumerate() {
         if s.editing.len() > 1 {
@@ -350,10 +376,10 @@ fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
         content = content.child(field(t, &format!("edit-{n}"), key, &s.edits[n], lens, save));
     }
     if let Some(Value::Hours(lines)) = step.sign.first() {
-        let line = |(days, times): &(String, String)| times_row(t, days, None, times, false);
+        let lines = on_sign(lines, false);
         content = content
             .child(small(t, "On the sign").pt(4.0))
-            .children(lines.iter().map(line));
+            .child(times_table(t, inside(ui), 10.0, None, &lines));
     }
     content = content.children(alerts(t, step));
     // Hours without days.
@@ -374,7 +400,11 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
         TicketState::Skipped => "Skipped".into(),
         _ => format!("{}, after this edit", title(ticket)),
     };
-    let heading = text(heading).font(NAME).color(t.text).w_full().wrap();
+    let heading = text(heading)
+        .font(t.font(NAME))
+        .color(t.text)
+        .w_full()
+        .wrap();
     let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
     // As long as there is something to check, the page shows it above every step.
     top = top.children(problem(t, ticket).filter(|_| !to_check(ticket)));
@@ -423,19 +453,20 @@ fn number_of(t: &Theme, fate: Fate, count: usize, chosen: bool) -> El {
     };
     let words = format!("{count} {word}");
     let mark = fate.deed().map(|deed| mark(t, deed, MARK));
+    let height = t.size.high(30.0, SMALL);
     row()
         .key(format!("only-{word}"))
         .label(words.clone())
-        .h(30.0)
+        .h(height)
         .pl(if mark.is_some() { 5.0 } else { 10.0 })
         .pr(10.0)
         .gap(5.0)
         .items_center()
-        .radius(15.0)
+        .radius(height / 2.0)
         .fill(t.bg)
         .border(2.0, if chosen { t.text } else { Color::TRANSPARENT })
         .children(mark)
-        .child(text(words).font(SMALL).color(t.text))
+        .child(text(words).font(t.font(SMALL)).color(t.text))
         .press_scale(0.97)
         .on_press(move |s: &mut State| s.only = (!chosen).then_some(fate))
 }
@@ -454,22 +485,22 @@ fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
         ),
     };
     let title = text(detail.key.clone())
-        .font(SMALL)
+        .font(t.font(SMALL))
         .color(t.text_secondary)
         .shrink()
         .truncate();
-    let top = row()
+    let top = breaking(t, row())
         .w_full()
         .justify_between()
         .gap(8.0)
         .child(title)
-        .child(text(word).font(SMALL).color(color));
+        .child(text(word).font(t.font(SMALL)).color(color));
     let (font, color) = match deed {
         Some(_) => (CHOSEN, t.text),
         None => (BODY, t.text_secondary),
     };
     let new = detail.new.as_ref().map(|new| {
-        let words = text(new.clone()).font(font).color(color);
+        let words = text(new.clone()).font(t.font(font)).color(color);
         words.w_full().wrap_anywhere()
     });
     let words = col()
@@ -512,8 +543,10 @@ fn word_of(step: &Step) -> &'static str {
 
 /// A step of a skipped photo.
 fn record(t: &Theme, step: &Step) -> El {
-    let title = text(step.title.clone()).font(SMALL).color(t.text_secondary);
-    let value = text(step.value.clone()).font(BODY).color(t.text);
+    let title = text(step.title.clone())
+        .font(t.font(SMALL))
+        .color(t.text_secondary);
+    let value = text(step.value.clone()).font(t.font(BODY)).color(t.text);
     row()
         .key(format!("record-{}", step.id))
         .label(format!("{}: {}", step.title, step.value))
@@ -526,9 +559,13 @@ fn record(t: &Theme, step: &Step) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(title)
-                .child(value.w_full().truncate()),
+                .child(shortened(t, value.w_full())),
         )
-        .child(text(word_of(step)).font(SMALL).color(t.text_secondary))
+        .child(
+            text(word_of(step))
+                .font(t.font(SMALL))
+                .color(t.text_secondary),
+        )
 }
 
 /// An extra, with a button to add it.
@@ -538,12 +575,14 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
         .min_w(0.0)
         .child(
             text(extra.title.clone())
-                .font(SMALL)
-                .color(t.text_secondary),
+                .font(t.font(SMALL))
+                .color(t.text_secondary)
+                .w_full()
+                .wrap(),
         )
         .child(
             text(extra.value.clone())
-                .font(BODY)
+                .font(t.font(BODY))
                 .color(t.text)
                 .w_full()
                 .wrap(),
@@ -603,19 +642,19 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let t = &ui.theme;
     let (id, skipped, removed) = (ticket.id.clone(), ticket.id.clone(), ticket.id.clone());
     let mut items = vec![
-        menu_item("ask-chatgpt", "Ask in ChatGPT", t.text)
+        menu_item(t, "ask-chatgpt", "Ask in ChatGPT", t.text)
             .on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)),
     ];
     if to_check(ticket) {
-        let skip = menu_item("skip", "Skip this photo", t.text);
+        let skip = menu_item(t, "skip", "Skip this photo", t.text);
         items.push(skip.on_press(move |s: &mut State, tx: &mut Tx| {
             s.finish(&skipped, Act::Skip, tx);
         }));
     }
-    let remove = menu_item("remove", "Remove this photo", t.danger_text);
+    let remove = menu_item(t, "remove", "Remove this photo", t.danger_text);
     items.push(remove.on_press(move |s: &mut State, tx: &mut Tx| s.remove(&removed, tx)));
     let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
-    menu(t, place, Vec2::new(1.0, 0.0), items)
+    menu(ui, place, Vec2::new(1.0, 0.0), items)
 }
 
 /// Asks before removing the photo, and before publishing for the first time.
@@ -724,7 +763,11 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
                 button(t, "accept", words)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.accept_place(&id, tx))
             } else {
-                disabled(button(t, "pick-pin", "Tap a place on the map"))
+                // A second line would move the map as soon as a place is tapped.
+                let words = "Tap a place on the map";
+                let fits = t.size.width_of(words, NAME) <= inside(ui) + 2.0 * SIDE - 16.0;
+                let words = if fits { words } else { "Tap a place" };
+                disabled(button(t, "pick-pin", words))
             };
             area.child(last_row(main))
         }

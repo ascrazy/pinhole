@@ -3,9 +3,9 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
-    TITLE, Theme, alert, arrow, button, confirmation, contrast, disabled, drawer, empty, field,
-    filled, half, icons, loading, map_button, map_tool, menu_item, middle, option, pill, place_pin,
-    plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
+    TITLE, TextSize, Theme, Times, alert, arrow, button, confirmation, contrast, disabled, drawer,
+    empty, field, filled, half, icons, loading, map_button, map_tool, menu_item, middle, option,
+    pill, place_pin, plain_button, portrait, quiet_button, raised, send_button, soft, times_table,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -25,6 +25,8 @@ enum Look {
 
 struct State {
     look: Look,
+    /// Instead of the text size of the system.
+    size: Option<f32>,
     empty: TextEdit,
     filled: TextEdit,
     answer: usize,
@@ -34,6 +36,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             look: Look::System,
+            size: None,
             empty: TextEdit::new(""),
             filled: TextEdit::new("Corner Bakery"),
             answer: 0,
@@ -57,7 +60,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         Look::Light => false,
         Look::Dark => true,
     };
-    let (t, kit) = (&Theme::new(dark), &Kit::neutral(dark));
+    let size = TextSize::new(s.size.unwrap_or(cx.system_text_scale()));
+    let (t, kit) = (&Theme::new(dark, size), &Kit::neutral(dark));
     let window = cx.window_size().0;
     let width = (window - 32.0).min(WIDE);
     let page = col()
@@ -91,6 +95,15 @@ fn top(s: &State, t: &Theme) -> El {
         ("Light", Look::Light),
         ("Dark", Look::Dark),
     ];
+    // Android offers these, and some between them.
+    let sizes = [
+        ("System's text", None),
+        ("85 %", Some(0.85)),
+        ("100 %", Some(1.0)),
+        ("130 %", Some(1.3)),
+        ("150 %", Some(1.5)),
+        ("200 %", Some(2.0)),
+    ];
     col()
         .w_full()
         .gap(16.0)
@@ -100,7 +113,7 @@ fn top(s: &State, t: &Theme) -> El {
                 .gap(14.0)
                 .items_center()
                 .child(icon(&icons::LOGO, 52.0))
-                .child(text("Pinhole design").font(HEADING).color(t.text)),
+                .child(text("Pinhole design").font(t.font(HEADING)).color(t.text)),
         )
         .child(
             row()
@@ -110,13 +123,23 @@ fn top(s: &State, t: &Theme) -> El {
                         .on_press(move |s: &mut State| s.look = look)
                 })),
         )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .children(sizes.into_iter().map(|(words, size)| {
+                    option(t, format!("size-{words}"), words, s.size == size)
+                        .on_press(move |s: &mut State| s.size = size)
+                })),
+        )
 }
 
 fn section(t: &Theme, title: &str) -> El {
     col()
         .w_full()
         .gap(16.0)
-        .child(text(title.to_owned()).font(TITLE).color(t.text))
+        .child(text(title.to_owned()).font(t.font(TITLE)).color(t.text))
 }
 
 /// Rows of cells that are about `least` wide or wider.
@@ -141,7 +164,11 @@ fn example(t: &Theme, name: &str, shown: El) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(text(name.to_owned()).font(SMALL).color(t.text_secondary))
+        .child(
+            text(name.to_owned())
+                .font(t.font(SMALL))
+                .color(t.text_secondary),
+        )
         .child(col().w_full().max_w(PHONE).child(shown))
 }
 
@@ -269,11 +296,11 @@ fn colors(t: &Theme, width: f32) -> El {
                     .fill(color)
                     .border(1.0, t.control_track),
             )
-            .child(text(name).font(NAME).color(t.text).pt(4.0))
+            .child(text(name).font(t.font(NAME)).color(t.text).pt(4.0))
             .child(soft(t, job))
             .child(
                 text(details)
-                    .font(SMALL)
+                    .font(t.font(SMALL))
                     .color(t.text_secondary)
                     .w_full()
                     .wrap(),
@@ -291,14 +318,14 @@ fn text_styles(t: &Theme) -> El {
                 .gap(2.0)
                 .child(
                     text("Corner Bakery, Mo–Fr 08:00–18:30")
-                        .font(style)
+                        .font(t.font(style))
                         .color(t.text)
                         .w_full()
                         .wrap(),
                 )
                 .child(
                     text(format!("{name} · {} / {}", style.size, style.weight))
-                        .font(SMALL)
+                        .font(t.font(SMALL))
                         .color(t.text_secondary),
                 ),
         );
@@ -360,9 +387,13 @@ fn sizes(t: &Theme, width: f32) -> El {
         col()
             .gap(3.0)
             .child(el().w_full().h(64.0).child(shown))
-            .child(text(name).font(NAME).color(t.text).pt(4.0))
+            .child(text(name).font(t.font(NAME)).color(t.text).pt(4.0))
             .child(soft(t, job))
-            .child(text(size.to_string()).font(SMALL).color(t.text_secondary))
+            .child(
+                text(size.to_string())
+                    .font(t.font(SMALL))
+                    .color(t.text_secondary),
+            )
     });
     section(t, "Sizes").child(grid(width, 170.0, cells.collect()))
 }
@@ -374,7 +405,7 @@ fn buttons(t: &Theme, width: f32) -> El {
         .gap(8.0)
         .child(pressed(half(t, "half-1", "Edit")))
         .child(pressed(half(t, "half-2", "Leave out")));
-    let danger = filled("danger", "Delete my account", t.danger, t.on_color);
+    let danger = filled(t, "danger", "Delete my account", t.danger, t.on_color);
     let cells = vec![
         example(t, "button", pressed(button(t, "main", "Accept"))),
         example(
@@ -398,6 +429,7 @@ fn buttons(t: &Theme, width: f32) -> El {
             t,
             "quiet_button",
             pressed(quiet_button(
+                t,
                 "quiet",
                 "Use another account",
                 t.text_secondary,
@@ -406,7 +438,12 @@ fn buttons(t: &Theme, width: f32) -> El {
         example(
             t,
             "quiet_button, with danger_text",
-            pressed(quiet_button("remove", "Remove this photo", t.danger_text)),
+            pressed(quiet_button(
+                t,
+                "remove",
+                "Remove this photo",
+                t.danger_text,
+            )),
         ),
     ];
     section(t, "Buttons").child(grid(width, 300.0, cells))
@@ -458,26 +495,31 @@ fn parts(t: &Theme, width: f32) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Friday morning").font(NAME).color(t.text))
+                .child(text("Friday morning").font(t.font(NAME)).color(t.text))
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
     let menu = raised(t, col().w_full().radius(CARD_RADIUS))
-        .max_w(230.0)
+        .max_w(t.size.wide(230.0, BODY))
         .border(1.0, t.control_track)
-        .child(menu_item("skip", "Skip this photo", t.text))
-        .child(menu_item("remove", "Remove this photo", t.danger_text));
-    let hours = card()
-        .padding(14.0)
-        .gap(8.0)
-        .child(times_row(
-            t,
-            "Mon–Fri",
-            Some("9:00–18:00"),
-            "8:00–20:00",
-            true,
-        ))
-        .child(times_row(t, "Sat", None, "10:00–14:00", false));
+        .child(menu_item(t, "skip", "Skip this photo", t.text))
+        .child(menu_item(t, "remove", "Remove this photo", t.danger_text));
+    let times = |days: &str, old: Option<&str>, new: &str| Times {
+        days: days.into(),
+        old: old.map(Into::into),
+        new: new.into(),
+        is_bold: old.is_some(),
+    };
+    let lines = [
+        times("Mon–Fri", Some("9:00–18:00"), "8:00–20:00"),
+        times("Sat", None, "10:00–14:00"),
+    ];
+    let inside = PHONE.min(width) - 28.0;
+    let table = |titles| {
+        let table = times_table(t, inside, 8.0, titles, &lines);
+        card().padding(14.0).child(table)
+    };
+    let hours = table(Some(["Map", "Sign"]));
     let line = row()
         .w_full()
         .padding(14.0)
@@ -485,7 +527,7 @@ fn parts(t: &Theme, width: f32) -> El {
         .justify_between()
         .radius(ROW_RADIUS)
         .fill(t.card)
-        .child(text("Corner Bakery").font(NAME).color(t.text))
+        .child(text("Corner Bakery").font(t.font(NAME)).color(t.text))
         .child(arrow(t));
     let people = row()
         .gap(12.0)
@@ -513,7 +555,7 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
         example(t, "menu_item, in a raised menu", menu),
-        example(t, "times_row, changed and not", hours),
+        example(t, "times_table, changed and not", hours),
         example(t, "arrow, on a line that opens a page", line),
         example(t, "portrait", people),
     ];
@@ -531,7 +573,7 @@ fn drawers(t: &Theme, width: f32) -> El {
             .children(open)
     };
     let anything = vec![
-        text("Settings").font(TITLE).color(t.text),
+        text("Settings").font(t.font(TITLE)).color(t.text),
         soft(t, "Any content goes here."),
         plain_button(t, "any-button", "A button"),
     ];
@@ -601,7 +643,7 @@ fn pages(t: &Theme, kit: &Kit, width: f32) -> El {
         example(
             t,
             "loading, in the middle",
-            page(middle().child(loading(t, kit, "Loading photos…"))),
+            page(middle(t).child(loading(t, kit, "Loading photos…"))),
         ),
         example(t, "empty", page(empty(t, None, "Nothing skipped."))),
         example(
@@ -624,7 +666,7 @@ fn signs(t: &Theme, width: f32) -> El {
             .gap(6.0)
             .items_center()
             .child(icon(sign, 28.0).color(t.text))
-            .child(text(sign.name).font(SMALL).color(t.text_secondary))
+            .child(text(sign.name).font(t.font(SMALL)).color(t.text_secondary))
     });
     section(t, "Icons").child(grid(width, 64.0, cells.collect()))
 }
@@ -643,7 +685,11 @@ fn pins(t: &Theme, width: f32) -> El {
                     .child(place_pin(kind, PIN, false))
                     .child(place_pin(kind, CHOSEN_PIN, true)),
             )
-            .child(text(format!("{kind:?}")).font(BODY).color(Color::BLACK))
+            .child(
+                text(format!("{kind:?}"))
+                    .font(t.font(BODY))
+                    .color(Color::BLACK),
+            )
     });
     let pins = grid(width - 32.0, 120.0, cells.collect());
     section(t, "Pins: far away, near, chosen").child(paper().child(pins))
@@ -674,7 +720,7 @@ fn on_the_map(t: &Theme, width: f32) -> El {
             plain_button(t, "map-cancel", "Cancel").px(22.0),
         )))
         .child(pressed(
-            map_button("map-put", "Put it here")
+            map_button(t, "map-put", "Put it here")
                 .grow(1.0)
                 .flex_basis(0.0),
         ));
@@ -682,7 +728,7 @@ fn on_the_map(t: &Theme, width: f32) -> El {
         example(
             t,
             "map_button",
-            paper().child(pressed(map_button("map-main", "I was here"))),
+            paper().child(pressed(map_button(t, "map-main", "I was here"))),
         ),
         example(
             t,
