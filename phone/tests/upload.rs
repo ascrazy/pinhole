@@ -22,6 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use companion::{
+    background::Transfer,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     outbox::new_id,
@@ -166,6 +167,7 @@ struct Phone {
     commands: Sender<Command>,
     news: Receiver<News>,
     worker: JoinHandle<()>,
+    transfer: Arc<Transfer>,
 }
 
 impl Phone {
@@ -186,7 +188,9 @@ impl Phone {
         let (commands, receiver) = channel();
         let (tell, news) = channel();
         let tell = Arc::new(move |item| drop(tell.send(item)));
+        let transfer = Arc::<Transfer>::default();
         let home = Home {
+            transfer: Arc::clone(&transfer),
             address: format!("http://{address}"),
             files: storage.join("files"),
             cache: storage.join("cache"),
@@ -198,6 +202,7 @@ impl Phone {
             commands,
             news,
             worker,
+            transfer,
         }
     }
 
@@ -293,7 +298,12 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         .iter()
         .position(|n| matches!(n, News::Local { added_to: Some(id), .. } if *id == walk_id))
         .unwrap();
-    // From then on, none of the three is ever missing.
+    // Android can stop the app now.
+    let mut left = phone.transfer.now().packed();
+    while left != 0 {
+        left = phone.transfer.next(left);
+    }
+    // Once all are in the list, none of the three is ever missing.
     let counts = known(&news[added..]);
     assert!(counts.iter().all(|n| *n == 3), "{counts:?}");
     // Nobody has to wait for the last one to see the first.

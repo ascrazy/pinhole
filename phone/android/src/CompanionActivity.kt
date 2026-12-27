@@ -22,6 +22,17 @@ class CompanionActivity : RuneActivity() {
         if (Build.VERSION.SDK_INT >= 34) {
             runeView.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
         }
+        Uploads.watch(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Uploads.appears(this)
+    }
+
+    override fun onStop() {
+        Uploads.disappears()
+        super.onStop()
     }
 
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
@@ -99,5 +110,5 @@ private fun Context.slide(enter: String, exit: String): Bundle =
         .toBundle()
 
 /** Rune's build does not make an R class. */
-private fun Context.resource(name: String, type: String) =
+internal fun Context.resource(name: String, type: String) =
     resources.getIdentifier(name, type, packageName)

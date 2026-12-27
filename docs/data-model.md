@@ -192,6 +192,8 @@ CREATE TABLE changes (
 
 The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
 
+While photos wait, a [job](../phone/android/src/Uploads.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust uploads as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
+
 **Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
 
 - A decision counts as saved once its file is on the disk. A thread that never waits for the network writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
