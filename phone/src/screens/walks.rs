@@ -2,8 +2,8 @@
 
 use osm_companion_api::{Cover, Walk};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO,
-    middle, page_title, pill, soft,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, breaking, button, centered,
+    icons::LOGO, middle, page_title, pill, soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -57,7 +57,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             col().w_full().pt(16.0).pr(16.0).child(
                 row()
                     .w_full()
-                    .h(44.0)
+                    .h(t.size.high(44.0, HEADING))
                     .items_center()
                     .child(page_title(t, "Walks", None).shrink())
                     .children(opener(s, t)),
@@ -75,7 +75,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(col().w_full().px(MARGIN).pb(MARGIN).child(
             button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
         ));
-    let above_button = MARGIN + BUTTON_HEIGHT + GAP;
+    let above_button = MARGIN + t.size.high(BUTTON_HEIGHT, NAME) + GAP;
     el().w_full().h_full().child(page).child(
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(above_button))
@@ -89,11 +89,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 fn welcome(t: &Theme) -> El {
     let words = "Photograph shop doors on a walk. Then add the photos here, and turn them into \
                  pins on OpenStreetMap.";
-    middle()
+    middle(t)
         .key("welcome")
         .gap(14.0)
         .child(icon(&LOGO, 104.0))
-        .child(text(APP_NAME).font(HEADING).color(t.text))
+        .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
         .child(centered(t, words, BODY))
 }
 
@@ -103,14 +103,14 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
     let photos = cells(walk.map_or(no_covers, |walk| &walk.covers), s.local(id));
     let captured = first_time(&photos);
     let name = walk_name(walk.and_then(|walk| walk.title.as_deref()), captured);
-    let mut heading = row()
+    let mut heading = breaking(t, row())
         .w_full()
         .items_center()
         .justify_between()
         .gap(8.0)
         .child(
             text(name.clone())
-                .font(NAME)
+                .font(t.font(NAME))
                 .color(t.text)
                 .shrink()
                 .truncate(),

@@ -87,8 +87,8 @@ pub fn place_pin(kind: PlaceKind, side: f32, is_chosen: bool) -> El {
 /// The main action, directly on the map. It is dark in dark mode too, because a light one would hardly
 /// show there.
 #[must_use]
-pub fn map_button(key: &str, words: &str) -> El {
-    floating(button(&Theme::new(false), key, words))
+pub fn map_button(t: &Theme, key: &str, words: &str) -> El {
+    floating(button(&Theme::new(false, t.size), key, words))
 }
 
 /// A button on the map with only an icon. `words` say what it does to those who cannot see it. While
@@ -112,7 +112,7 @@ pub fn map_tool(t: &Theme, key: &str, words: &str, sign: &'static Icon, is_on: b
     // In dark mode, the other colours are light like the map, so the edge has the colour of
     // `map_button`. In light mode, the whole button has it already.
     floating(if is_on {
-        tool.border(3.0, Theme::new(false).text)
+        tool.border(3.0, Theme::new(false, t.size).text)
     } else {
         tool
     })

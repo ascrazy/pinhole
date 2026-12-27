@@ -2,33 +2,35 @@
 
 use rune::{Color, TextStyle, tok};
 
+use crate::text_size::{Style, TextSize};
+
 /// The name of a page.
-pub const HEADING: TextStyle = TextStyle::new(28.0, 700.0);
+pub const HEADING: Style = Style::new(28.0, 700.0);
 /// The value that is being checked.
-pub const LARGE: TextStyle = TextStyle::new(23.0, 600.0);
+pub const LARGE: Style = Style::new(23.0, 600.0);
 /// The title of a question, and the mapper's name.
-pub const TITLE: TextStyle = TextStyle::new(21.0, 600.0);
+pub const TITLE: Style = Style::new(21.0, 600.0);
 /// Names of things, and the main buttons.
-pub const NAME: TextStyle = TextStyle::new(17.0, 600.0);
+pub const NAME: Style = Style::new(17.0, 600.0);
 /// What someone writes.
-pub const INPUT: TextStyle = TextStyle::new(17.0, 400.0);
+pub const INPUT: Style = Style::new(17.0, 400.0);
 /// Opening hours.
-pub const TIMES: TextStyle = TextStyle::new(16.0, 400.0);
+pub const TIMES: Style = Style::new(16.0, 400.0);
 /// Opening hours that change.
-pub const TIMES_BOLD: TextStyle = TextStyle::new(16.0, 700.0);
+pub const TIMES_BOLD: Style = Style::new(16.0, 700.0);
 /// The open tab.
-pub const CHOSEN: TextStyle = TextStyle::new(15.0, 600.0);
+pub const CHOSEN: Style = Style::new(15.0, 600.0);
 /// Sentences, and the smaller buttons.
-pub const BODY: TextStyle = TextStyle::new(15.0, 400.0);
+pub const BODY: Style = Style::new(15.0, 400.0);
 /// What a step is about.
-pub const STEP: TextStyle = TextStyle::new(14.0, 600.0);
+pub const STEP: Style = Style::new(14.0, 600.0);
 /// Details.
-pub const SMALL: TextStyle = TextStyle::new(13.0, 500.0);
+pub const SMALL: Style = Style::new(13.0, 500.0);
 /// Names on the map.
-pub const LABEL: TextStyle = TextStyle::new(11.0, 600.0);
+pub const LABEL: Style = Style::new(11.0, 600.0);
 
 /// All text styles, from large to small.
-pub const TEXT_STYLES: [(&str, TextStyle); 12] = [
+pub const TEXT_STYLES: [(&str, Style); 12] = [
     ("Heading", HEADING),
     ("Large", LARGE),
     ("Title", TITLE),
@@ -43,9 +45,10 @@ pub const TEXT_STYLES: [(&str, TextStyle); 12] = [
     ("Label", LABEL),
 ];
 
-/// The colours for light or dark.
+/// The colours for light or dark, and the size of text.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    pub size: TextSize,
     /// Behind everything.
     pub bg: Color,
     pub card: Color,
@@ -92,13 +95,14 @@ pub struct Theme {
 
 impl Theme {
     #[must_use]
-    pub fn new(dark: bool) -> Self {
+    pub fn new(dark: bool, size: TextSize) -> Self {
         let base = tok::theme(dark);
         let action = Color::srgb_u8(0x1a, 0x73, 0xe8);
         let waiting = Color::srgb_u8(0xe6, 0x7e, 0x00);
         let danger = Color::srgb_u8(0xe0, 0x31, 0x31);
         let or = |light: Color, in_the_dark: Color| if dark { in_the_dark } else { light };
         Self {
+            size,
             bg: base.bg,
             card: base.card,
             raised: or(base.card, Color::srgb_u8(0x2e, 0x30, 0x34)),
@@ -136,6 +140,12 @@ impl Theme {
             moving_pin: Color::srgb_u8(0xd9, 0x30, 0x25),
         }
     }
+
+    /// The style at the size that is set in Android.
+    #[must_use]
+    pub fn font(&self, style: Style) -> TextStyle {
+        self.size.font(style)
+    }
 }
 
 /// How readable one colour is on another, from 1 to 21. Text needs 4.5.
@@ -152,7 +162,7 @@ mod tests {
 
     #[test]
     fn words_are_readable_in_the_dark() {
-        let t = Theme::new(true);
+        let t = Theme::new(true, TextSize::NORMAL);
         for (back, on) in [("bg", t.bg), ("card", t.card), ("raised", t.raised)] {
             for (name, color) in [
                 ("text", t.text),
@@ -181,7 +191,7 @@ mod tests {
     #[test]
     fn alerts_are_readable_on_cards_and_on_the_page() {
         for dark in [false, true] {
-            let t = Theme::new(dark);
+            let t = Theme::new(dark, TextSize::NORMAL);
             for (below, page) in [("bg", t.bg), ("card", t.card)] {
                 for (name, back) in [
                     ("warning_back", t.warning_back),
@@ -199,7 +209,7 @@ mod tests {
     #[test]
     fn words_are_readable_on_their_colour() {
         for dark in [false, true] {
-            let t = Theme::new(dark);
+            let t = Theme::new(dark, TextSize::NORMAL);
             for (back, on, word) in [
                 ("done_back", t.done_back, t.done_text),
                 ("action_back", t.action_back, t.action_text),

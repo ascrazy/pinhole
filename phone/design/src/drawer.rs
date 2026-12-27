@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use rune::{BackGestureEvent, Color, El, Transition, Tx, col, el, text};
+use rune::{BackGestureEvent, Color, El, ScrollSpec, Transition, Tx, col, el, text};
 
 use crate::{
     components::{button, filled, quiet_button, send_button, soft},
@@ -47,6 +47,7 @@ pub fn drawer<S: 'static>(
         col()
             .key(key.to_owned())
             .pin(Some(0.0), None, Some(0.0), edge)
+            .max_h_full()
             .px(MARGIN)
             .pt(22.0)
             .pb(MARGIN + below)
@@ -99,13 +100,28 @@ pub fn confirmation<S: 'static>(
     let yes = match asked.effect {
         Effect::Plain => button(t, "confirm", asked.confirm),
         Effect::Send => send_button(t, "confirm", asked.confirm),
-        Effect::Destroy => filled("confirm", asked.confirm, t.danger, t.on_color),
+        Effect::Destroy => filled(t, "confirm", asked.confirm, t.danger, t.on_color),
     };
+    let title = text(asked.title.to_owned())
+        .font(t.font(TITLE))
+        .color(t.text);
     let content = vec![
-        text(asked.title.to_owned()).font(TITLE).color(t.text),
-        soft(t, asked.words),
+        // The buttons stay on the screen, however much there is to read.
+        col()
+            .key(format!("{key}-words"))
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .gap(12.0)
+                    .child(title.w_full().wrap())
+                    .child(soft(t, asked.words)),
+            ),
         yes.on_press(confirm),
-        quiet_button("cancel", asked.cancel, t.text_secondary)
+        quiet_button(t, "cancel", asked.cancel, t.text_secondary)
             .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx)),
     ];
     drawer(

@@ -7,18 +7,21 @@ mod drawer;
 pub mod icons;
 mod places;
 mod sizes;
+mod text_size;
 mod theme;
 
 pub use components::{
-    Alert, TIMES_WIDTH, alert, arrow, back, button, centered, disabled, empty, field, filled,
-    floating, half, loading, menu_item, message, message_height, middle, option, page_title, pill,
-    plain_button, portrait, quiet_button, raised, send_button, soft, times_row, warning,
+    Alert, Times, alert, alert_height, arrow, back, breaking, button, centered, disabled, empty,
+    field, filled, floating, half, loading, menu_item, message, message_height, middle, option,
+    page_title, pill, plain_button, portrait, quiet_button, raised, send_button, shortened, soft,
+    times_table, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, map_button, map_tool, place_pin};
 pub use sizes::{
     BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, MARGIN, ROW_RADIUS, TOP_GAP,
 };
+pub use text_size::{Style, TextSize};
 pub use theme::{
     BODY, CHOSEN, HEADING, INPUT, LABEL, LARGE, NAME, SMALL, STEP, TEXT_STYLES, TIMES, TIMES_BOLD,
     TITLE, Theme, contrast,
