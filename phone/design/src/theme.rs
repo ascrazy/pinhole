@@ -62,7 +62,8 @@ pub struct Theme {
     pub on_color: Color,
     /// The green of the logo.
     pub brand: Color,
-    /// Sends something to OpenStreetMap, or leads there.
+    /// Sends something to OpenStreetMap, or leads there. On the mark of a detail or an object, it
+    /// means "changed", next to `done` for added and `danger` for removed.
     pub action: Color,
     /// The same as words, which have to be lighter in the dark.
     pub action_text: Color,

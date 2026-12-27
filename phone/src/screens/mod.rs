@@ -203,7 +203,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                         .font(SMALL)
                         .color(t.text_secondary),
                 )
-                .child(text("Undo").font(SMALL).color(t.action_text))
+                .child(text("Undo").font(SMALL).color(t.text))
         });
     }
     let seconds = el().size(26.0, 26.0).center();
