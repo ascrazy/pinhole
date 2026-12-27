@@ -41,7 +41,7 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
 - **Daily limit:** the panel with the new photos says that the rest are read later.
-- **Signing out** asks only if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
+- **Signing out** always asks. The question also says if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
 - **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap.
 
 ## Your edits

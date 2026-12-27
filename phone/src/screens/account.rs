@@ -262,10 +262,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .child(text(words.to_owned()).font(BODY).color(color))
     };
     let ways_out = card()
-        .child(
-            action("sign-out", "Sign out", t.text)
-                .on_press(|s: &mut State, tx: &mut Tx| s.leave(tx)),
-        )
+        .child(action("sign-out", "Sign out", t.text).on_press(|s: &mut State| s.ask(Ask::SignOut)))
         .child(el().w_full().h(1.0).fill(t.control_track))
         .child(
             action(
@@ -273,7 +270,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 "Delete my account and photos",
                 t.danger_text,
             )
-            .on_press(|s: &mut State| s.ask = Some(Ask::Delete)),
+            .on_press(|s: &mut State| s.ask(Ask::Delete)),
         );
     let page = col()
         .w_full()
@@ -344,7 +341,7 @@ fn about_the_map(t: &Theme) -> El {
         ))
 }
 
-/// What has to be confirmed before leaving.
+/// Asks before signing out or deleting the account.
 fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
     let Some(ask) = &s.ask else { return Vec::new() };
     let asked = match ask {
@@ -356,13 +353,18 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             let decisions = (decided > 0)
                 .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
             let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
-            Confirmation {
-                title: "Sign out?",
-                words: format!(
+            let words = if left + decided == 0 {
+                format!("Your walks and photos are here again when you sign in as {name}.")
+            } else {
+                format!(
                     "{}{}{they} on this phone until you sign in as {name} again.",
                     photos.unwrap_or_default(),
                     decisions.unwrap_or_default(),
-                ),
+                )
+            };
+            Confirmation {
+                title: "Sign out?",
+                words,
                 confirm: "Sign out",
                 cancel: "Stay signed in",
                 effect: Effect::Plain,
