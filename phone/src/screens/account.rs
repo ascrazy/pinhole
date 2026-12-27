@@ -2,8 +2,8 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    BODY, CARD_RADIUS, COMPACT_HEIGHT, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered,
-    filled, icons::LOGO, portrait, quiet_button, soft,
+    BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, NAME, SMALL, TITLE, Theme,
+    arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -312,7 +312,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .pin(Some(16.0), None, Some(16.0), Some(24.0))
                 .child(messages(s, ui, "account", true)),
         )
-        .children(question(s, t, name))
+        .children(question(s, ui, name))
 }
 
 /// What OpenStreetMap's licence and its trademark policy ask an app to say.
@@ -345,9 +345,9 @@ fn about_the_map(t: &Theme) -> El {
 }
 
 /// What has to be confirmed before leaving.
-fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
+fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
     let Some(ask) = &s.ask else { return Vec::new() };
-    let (title, words, yes, no) = match ask {
+    let asked = match ask {
         Ask::SignOut => {
             let (left, decided) = (s.waiting_photos(), s.stranded());
             let are = |n| if n == 1 { "is" } else { "are" };
@@ -356,27 +356,29 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             let decisions = (decided > 0)
                 .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
             let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
-            (
-                "Sign out?",
-                format!(
+            Confirmation {
+                title: "Sign out?",
+                words: format!(
                     "{}{}{they} on this phone until you sign in as {name} again.",
                     photos.unwrap_or_default(),
                     decisions.unwrap_or_default(),
                 ),
-                filled("confirm", "Sign out", t.text, t.bg),
-                "Stay signed in",
-            )
+                confirm: "Sign out",
+                cancel: "Stay signed in",
+                effect: Effect::Plain,
+            }
         }
-        Ask::Delete => (
-            "Delete everything?",
-            "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
-             This cannot be undone. Your edits stay on OpenStreetMap."
+        Ask::Delete => Confirmation {
+            title: "Delete everything?",
+            words: "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
+                    This cannot be undone. Your edits stay on OpenStreetMap."
                 .to_owned(),
-            filled("confirm", "Delete my account and photos", t.danger, t.on_color),
-            "Keep my account",
-        ),
+            confirm: "Delete my account and photos",
+            cancel: "Keep my account",
+            effect: Effect::Destroy,
+        },
         // The page of the photo asks this.
         Ask::Publish(_) => return Vec::new(),
     };
-    super::ask(t, ask, title, words, yes, no)
+    super::ask(ui, ask, asked)
 }

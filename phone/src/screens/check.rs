@@ -3,8 +3,9 @@
 
 use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH, Theme, button,
-    disabled, field, half, menu_item, notice, option, plain_button, send_button, times_row,
+    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH,
+    Theme, button, disabled, field, half, menu_item, notice, option, plain_button, send_button,
+    times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
@@ -613,7 +614,7 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
 }
 
 /// Explains what publishing means, before the first time.
-pub fn explain(s: &State, t: &Theme, ticket: &Ticket) -> Vec<El> {
+pub fn explain(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let Some(ask @ Confirm::Publish(id)) = &s.ask else {
         return Vec::new();
     };
@@ -624,12 +625,15 @@ pub fn explain(s: &State, t: &Theme, ticket: &Ticket) -> Vec<El> {
         Me::In(name) => format!(", {name}"),
         _ => String::new(),
     };
-    let words = format!(
-        "What you checked goes on the map for everyone to see, under your OpenStreetMap name{name}. \
-         You can still undo it for five seconds. Pinhole asks this only once."
-    );
-    let yes = send_button(t, "confirm", "Publish");
-    super::ask(t, ask, "Publish on OpenStreetMap?", words, yes, "Not now")
+    let words = format!("Everyone will see it on the map, under your OpenStreetMap name{name}.");
+    let asked = Confirmation {
+        title: "Publish on OpenStreetMap?",
+        words,
+        confirm: "Publish",
+        cancel: "Not now",
+        effect: Effect::Send,
+    };
+    super::ask(ui, ask, asked)
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above

@@ -1824,6 +1824,8 @@ pub struct Ui {
     pub kit: Kit,
     /// Height of the clock and the battery at the top.
     pub top: f32,
+    /// Height of Android's own buttons at the bottom, which every page ends above.
+    pub bottom: f32,
     /// Width of the window.
     pub width: f32,
     /// Height of the on-screen keyboard, or 0.
@@ -1836,6 +1838,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme: Theme::new(dark),
         kit: Kit::neutral(dark),
         top: cx.safe_area()[0],
+        bottom: cx.safe_area()[2],
         width: cx.window_size().0,
         // Where it will end, so that the page moves once and not with every frame. While a photo is
         // checked, the keyboard only counts for a line that is being written.
@@ -1846,7 +1849,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.is_too_old {
         // The other pages get this space from their container.
-        return locked::screen(s, &ui).pb(cx.safe_area()[2] + 16.0);
+        return locked::screen(s, &ui).pb(ui.bottom + 16.0);
     }
     NavigationStack::new("pages", &s.pages)
         .with_cx(cx)
@@ -3618,6 +3621,44 @@ mod tests {
         tell(&mut rt, News::SignedOut(None));
         tell(&mut rt, signed("tom"));
         assert!(rt.state.knows_publishing);
+    }
+
+    #[test]
+    fn a_question_reaches_the_edge_of_the_screen_behind_androids_buttons() {
+        let mut rt = open_checkable();
+        rt.set_safe_area([24.0, 0.0, 48.0, 0.0]);
+        rt.state.knows_publishing = false;
+        open_last(&mut rt);
+        tap(&mut rt, "done");
+        pass(&mut rt, 1.0);
+        let ends = |key: &str| {
+            let [_, y, _, height] = rt.presented(key).unwrap().0;
+            y + height
+        };
+        assert!((ends("ask") - 844.0).abs() < 0.5);
+        assert!((ends("ask-away") - 844.0).abs() < 0.5);
+        // Its own buttons stay above them.
+        assert!(ends("cancel") <= 844.0 - 48.0);
+    }
+
+    #[test]
+    fn only_a_tap_beside_a_drawer_closes_it() {
+        let mut rt = open_checkable();
+        rt.state.knows_publishing = false;
+        open_last(&mut rt);
+        tap(&mut rt, "done");
+        pass(&mut rt, 1.0);
+        let [x, y, ..] = rt.presented("ask").unwrap().0;
+        let mut touch = |y: f32, time: f64| {
+            rt.touch(1, TouchPhase::Started, x + 100.0, y, time);
+            rt.frame(1.0 / 60.0);
+            rt.touch(1, TouchPhase::Ended, x + 100.0, y, time + 0.05);
+            pass(&mut rt, 0.5);
+            rt.find("ask").is_some()
+        };
+        // Between its edge and its words.
+        assert!(touch(y + 8.0, 1.0));
+        assert!(!touch(y - 20.0, 3.0));
     }
 
     #[test]

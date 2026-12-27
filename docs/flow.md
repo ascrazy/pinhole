@@ -85,7 +85,7 @@ The main button stays in the same place through all steps. It is blue only where
 
 "Publish" opens the next photo at once, and says the same on every photo, also if only the date of the check is sent. A bar at the bottom counts down five seconds, and a tap on it takes it back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, it is sent after the next start. What was taken back is never sent.
 
-**The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see, and that it can be undone for five seconds. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
+**The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
 
 There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 

@@ -48,7 +48,7 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     page.child(content(s, ui, walk_id, ticket, 0, sending))
         .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
-        .children(ticket.map_or_else(Vec::new, |ticket| check::explain(s, &ui.theme, ticket)))
+        .children(ticket.map_or_else(Vec::new, |ticket| check::explain(s, ui, ticket)))
 }
 
 /// `finished` is how many photos the mapper finished since the page was open.
