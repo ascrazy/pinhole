@@ -11,12 +11,10 @@ pub mod walk;
 pub mod walks;
 
 use pinhole_design::{
-    BODY, CARD_RADIUS, MARGIN, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle,
-    question, quiet_button, raised, soft,
+    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, Theme, confirmation, empty, floating,
+    icons::DOTS, loading, middle, raised, rising, soft,
 };
-use rune::{
-    BackGestureEvent, Color, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text,
-};
+use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use crate::{
@@ -93,32 +91,17 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
     ]
 }
 
-/// Asks before something happens, with everything else out of reach. A tap elsewhere means no, and so
-/// does going back. It reaches below the page, behind Android's own buttons.
-fn ask(ui: &Ui, ask: &Ask, title: &str, words: String, yes: El, no: &str) -> Vec<El> {
-    let t = &ui.theme;
-    let below = Some(-ui.bottom);
+/// Asks before something happens. What the answers do is up to the state.
+fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
     let ask = ask.clone();
-    let yes = yes.on_press(move |s: &mut State, tx: &mut Tx| s.confirm(&ask, tx));
-    let no = quiet_button("cancel", no, t.text_secondary)
-        .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx));
-    vec![
-        el().key("ask-away")
-            .pin(Some(0.0), Some(0.0), Some(0.0), below)
-            .fill(Color::BLACK.alpha(0.45))
-            .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx))
-            .on_back_gesture(|s: &mut State, event, _| {
-                if matches!(event, BackGestureEvent::Committed) {
-                    s.ask = None;
-                }
-                true
-            }),
-        question(t, title, words, yes, no)
-            .key("ask")
-            .pb(MARGIN + ui.bottom)
-            .pin(Some(0.0), None, Some(0.0), below)
-            .transition(rising()),
-    ]
+    confirmation(
+        &ui.theme,
+        "ask",
+        ui.bottom,
+        asked,
+        move |s: &mut State, tx: &mut Tx| s.confirm(&ask, tx),
+        |s: &mut State, tx: &mut Tx| s.decline(tx),
+    )
 }
 
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
@@ -183,11 +166,6 @@ fn waiting_page(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
     } else {
         middle().child(loading(&ui.theme, &ui.kit, doing))
     }
-}
-
-/// Slides in from below, and leaves the same way.
-fn rising() -> Transition {
-    Transition::offset(0.0, 60.0).combined(Transition::opacity())
 }
 
 /// What the mapper was done with last, and the seconds until it is sent. Tapping it takes "Publish"

@@ -3642,6 +3642,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_tap_beside_a_drawer_closes_it() {
+        let mut rt = open_checkable();
+        rt.state.knows_publishing = false;
+        open_last(&mut rt);
+        tap(&mut rt, "done");
+        pass(&mut rt, 1.0);
+        let [x, y, ..] = rt.presented("ask").unwrap().0;
+        let mut touch = |y: f32, time: f64| {
+            rt.touch(1, TouchPhase::Started, x + 100.0, y, time);
+            rt.frame(1.0 / 60.0);
+            rt.touch(1, TouchPhase::Ended, x + 100.0, y, time + 0.05);
+            pass(&mut rt, 0.5);
+            rt.find("ask").is_some()
+        };
+        // Between its edge and its words.
+        assert!(touch(y + 8.0, 1.0));
+        assert!(!touch(y - 20.0, 3.0));
+    }
+
+    #[test]
     fn done_can_be_taken_back_in_time() {
         let mut rt = open_checkable();
         open_last(&mut rt);

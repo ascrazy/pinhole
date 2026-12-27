@@ -1,0 +1,118 @@
+//! What comes up from the bottom of the screen: a drawer for anything, and one that asks for a
+//! confirmation.
+
+use std::rc::Rc;
+
+use rune::{BackGestureEvent, Color, El, Transition, Tx, col, el, text};
+
+use crate::{
+    components::{button, filled, quiet_button, send_button, soft},
+    sizes::{DRAWER_RADIUS, MARGIN},
+    theme::{TITLE, Theme},
+};
+
+/// Slides in from below, and leaves the same way.
+#[must_use]
+pub fn rising() -> Transition {
+    Transition::offset(0.0, 60.0).combined(Transition::opacity())
+}
+
+/// A drawer with any `content`, and everything else dark and out of reach. A tap beside it calls
+/// `close`, and so does going back.
+///
+/// Both elements go at the end of a page that fills the screen down to Android's own buttons. `below`
+/// is the height of those: the drawer reaches behind them, and its content stays above them.
+#[must_use]
+pub fn drawer<S: 'static>(
+    t: &Theme,
+    key: &str,
+    below: f32,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
+    content: Vec<El>,
+) -> Vec<El> {
+    let close = Rc::new(close);
+    let back = Rc::clone(&close);
+    let edge = Some(-below);
+    vec![
+        el().key(format!("{key}-away"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), edge)
+            .fill(Color::BLACK.alpha(0.45))
+            .on_press(move |s: &mut S, tx: &mut Tx| close(s, tx))
+            .on_back_gesture(move |s: &mut S, event, tx: &mut Tx| {
+                if matches!(event, BackGestureEvent::Committed) {
+                    back(s, tx);
+                }
+                true
+            }),
+        col()
+            .key(key.to_owned())
+            .pin(Some(0.0), None, Some(0.0), edge)
+            .px(MARGIN)
+            .pt(22.0)
+            .pb(MARGIN + below)
+            .gap(12.0)
+            .corners([DRAWER_RADIUS, DRAWER_RADIUS, 0.0, 0.0])
+            .fill(t.raised)
+            // A tap between its parts would otherwise go to what is behind it, and close it.
+            .on_hover(|_: &mut S| {})
+            .transition(rising())
+            .children(content),
+    ]
+}
+
+/// What confirming does, which decides the colour of the button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Nothing special.
+    Plain,
+    /// Something is sent to OpenStreetMap.
+    Send,
+    /// Something is lost for good.
+    Destroy,
+}
+
+/// What a confirmation drawer says.
+#[derive(Clone, Debug)]
+pub struct Confirmation<'a> {
+    pub title: &'a str,
+    pub words: String,
+    /// On the main button.
+    pub confirm: &'a str,
+    /// On the quiet button below it.
+    pub cancel: &'a str,
+    pub effect: Effect,
+}
+
+/// A drawer that asks before something happens. It has only words, one button to confirm and one to
+/// cancel, with the keys "confirm" and "cancel". For anything else, there is `drawer`.
+#[must_use]
+pub fn confirmation<S: 'static>(
+    t: &Theme,
+    key: &str,
+    below: f32,
+    asked: Confirmation<'_>,
+    confirm: impl Fn(&mut S, &mut Tx) + 'static,
+    cancel: impl Fn(&mut S, &mut Tx) + 'static,
+) -> Vec<El> {
+    let cancel = Rc::new(cancel);
+    let close = Rc::clone(&cancel);
+    let yes = match asked.effect {
+        Effect::Plain => button(t, "confirm", asked.confirm),
+        Effect::Send => send_button(t, "confirm", asked.confirm),
+        Effect::Destroy => filled("confirm", asked.confirm, t.danger, t.on_color),
+    };
+    let content = vec![
+        text(asked.title.to_owned()).font(TITLE).color(t.text),
+        soft(t, asked.words),
+        yes.on_press(confirm),
+        quiet_button("cancel", asked.cancel, t.text_secondary)
+            .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx)),
+    ];
+    drawer(
+        t,
+        key,
+        below,
+        move |s: &mut S, tx: &mut Tx| close(s, tx),
+        content,
+    )
+}

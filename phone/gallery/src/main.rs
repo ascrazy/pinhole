@@ -1,12 +1,13 @@
 //! Everything in pinhole-design on one page, for a browser or a desktop window.
 
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, HEADING, MARGIN, NAME, PIN,
-    PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme, arrow, button, contrast, disabled,
-    empty, field, filled, half, icons, loading, menu_item, middle, notice, option, pill, place_pin,
-    plain_button, portrait, question, quiet_button, raised, send_button, soft, times_row,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT, DRAWER_RADIUS,
+    Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme,
+    arrow, button, confirmation, contrast, disabled, drawer, empty, field, filled, half, icons,
+    loading, menu_item, middle, notice, option, pill, place_pin, plain_button, portrait,
+    quiet_button, raised, send_button, soft, times_row,
 };
-use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, col, el, icon, row, text};
+use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
 
 /// The widest that the page gets.
@@ -70,6 +71,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(buttons(t, width))
         .child(inputs(s, t, width))
         .child(parts(t, width))
+        .child(drawers(t, width))
         .child(pages(t, kit, width))
         .child(signs(t, width))
         .child(pins(t, width));
@@ -329,6 +331,12 @@ fn sizes(t: &Theme, width: f32) -> El {
             corners(CARD_RADIUS),
         ),
         (
+            "DRAWER_RADIUS",
+            DRAWER_RADIUS,
+            "Upper corners of a drawer",
+            corners(DRAWER_RADIUS),
+        ),
+        (
             "MARGIN",
             MARGIN,
             "From the edge of the screen to what floats",
@@ -479,13 +487,6 @@ fn parts(t: &Theme, width: f32) -> El {
             t,
             "OpenStreetMap did not answer. The app keeps trying.",
         ));
-    let asked = question(
-        t,
-        "Delete everything?",
-        "This cannot be undone.",
-        filled("yes", "Delete my account", t.danger, t.on_color),
-        quiet_button("no", "Keep my account", t.text_secondary),
-    );
     let cells = vec![
         example(t, "notice, on a card", notices),
         example(t, "pill and soft, on a card", walk),
@@ -493,9 +494,75 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "times_row, changed and not", hours),
         example(t, "arrow, on a line that opens a page", line),
         example(t, "portrait", people),
-        example(t, "question, at the bottom of the screen", asked.w_full()),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
+}
+
+/// Drawers at the bottom of small screens. Here they stay open.
+fn drawers(t: &Theme, width: f32) -> El {
+    let stay = |_: &mut State, _: &mut Tx| {};
+    let screen = |open: Vec<El>| {
+        el().w_full()
+            .h(300.0)
+            .fill(t.bg)
+            .clip_rounded(CARD_RADIUS)
+            .children(open)
+    };
+    let anything = vec![
+        text("Settings").font(TITLE).color(t.text),
+        soft(t, "Any content goes here."),
+        plain_button(t, "any-button", "A button"),
+    ];
+    let ask = |key: &str, effect, title, words: &str, confirm, cancel| {
+        let asked = Confirmation {
+            title,
+            words: words.to_owned(),
+            confirm,
+            cancel,
+            effect,
+        };
+        screen(confirmation(t, key, 0.0, asked, stay, stay))
+    };
+    let cells = vec![
+        example(t, "drawer", screen(drawer(t, "any", 0.0, stay, anything))),
+        example(
+            t,
+            "confirmation, Plain",
+            ask(
+                "plain",
+                Effect::Plain,
+                "Sign out?",
+                "Your photos stay on this phone.",
+                "Sign out",
+                "Stay signed in",
+            ),
+        ),
+        example(
+            t,
+            "confirmation, Send",
+            ask(
+                "send",
+                Effect::Send,
+                "Publish on OpenStreetMap?",
+                "Everyone will see it on the map.",
+                "Publish",
+                "Not now",
+            ),
+        ),
+        example(
+            t,
+            "confirmation, Destroy",
+            ask(
+                "destroy",
+                Effect::Destroy,
+                "Delete everything?",
+                "This cannot be undone.",
+                "Delete my account",
+                "Keep my account",
+            ),
+        ),
+    ];
+    section(t, "Drawers").child(grid(width, 300.0, cells))
 }
 
 /// What a page says instead of its content, always at the same height.
