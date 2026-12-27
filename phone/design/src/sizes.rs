@@ -10,5 +10,6 @@ pub const ROW_RADIUS: f32 = 14.0;
 pub const CARD_RADIUS: f32 = 16.0;
 /// Upper corners of a drawer.
 pub const DRAWER_RADIUS: f32 = 22.0;
-/// Between the edge of the screen and what floats above a page.
+/// Between the edge of the screen and what floats above a page, and below the main button. At the
+/// bottom, the edge is where Android's own buttons begin.
 pub const MARGIN: f32 = 16.0;

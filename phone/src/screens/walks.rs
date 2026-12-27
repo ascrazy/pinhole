@@ -2,8 +2,8 @@
 
 use osm_companion_api::{Cover, Walk};
 use pinhole_design::{
-    BODY, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO, middle, pill,
-    soft,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO,
+    middle, pill, soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -18,6 +18,9 @@ use crate::{
     labels::{walk_details, walk_name},
     worker::WALKS_WITH_COVERS,
 };
+
+/// Between what floats, and between that and the button.
+const GAP: f32 = 8.0;
 
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
@@ -70,13 +73,14 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .scroll(ScrollSpec::default())
                 .child(list),
         )
-        .child(col().w_full().px(16.0).pb(16.0).child(
+        .child(col().w_full().px(MARGIN).pb(MARGIN).child(
             button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
         ));
+    let above_button = MARGIN + BUTTON_HEIGHT + GAP;
     el().w_full().h_full().child(page).child(
         col()
-            .pin(Some(MARGIN), None, Some(MARGIN), Some(82.0))
-            .gap(8.0)
+            .pin(Some(MARGIN), None, Some(MARGIN), Some(above_button))
+            .gap(GAP)
             .child(messages(s, ui, "walks", true))
             .children(countdown(s, ui, "walks")),
     )

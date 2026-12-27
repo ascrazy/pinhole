@@ -93,7 +93,7 @@ pub fn list(s: &State, ui: &Ui) -> El {
 fn with_messages(s: &State, ui: &Ui, name: &str, page: El) -> El {
     el().w_full().h_full().child(page).child(
         col()
-            .pin(Some(MARGIN), None, Some(MARGIN), Some(24.0))
+            .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
             .child(messages(s, ui, name, true)),
     )
 }

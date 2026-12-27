@@ -31,6 +31,8 @@ pub fn paper() -> Color {
 }
 /// Between the edge of the screen and what floats on the map.
 const EDGE: f32 = 12.0;
+/// Below the buttons. The line with the map's authors is there, which nothing may cover.
+const ABOVE_CREDIT: f32 = 28.0;
 /// Where messages begin, below the way back.
 const BELOW_TOP: f32 = 60.0;
 
@@ -138,7 +140,7 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         .children(buttons.map(|buttons| {
             buttons
                 .gap(8.0)
-                .pin(Some(EDGE), None, Some(EDGE), Some(28.0))
+                .pin(Some(EDGE), None, Some(EDGE), Some(ABOVE_CREDIT))
         }))
 }
 

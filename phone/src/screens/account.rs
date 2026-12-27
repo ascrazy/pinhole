@@ -2,8 +2,8 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, NAME, SMALL, TITLE,
-    Theme, alert, arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
+    Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
+    TITLE, Theme, alert, arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -38,7 +38,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
     let t = &ui.theme;
     let middle = col().w_full().grow(1.0).gap(14.0).center();
     // Not on the whole page, because `view` sets the space around that.
-    let foot = col().w_full().pb(16.0).gap(10.0).items_center();
+    let foot = col().w_full().pb(MARGIN).gap(10.0).items_center();
     let (middle, foot) = if let Some(Trouble::NotInvited(name)) = trouble {
         (
             middle
@@ -303,7 +303,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(page)
         .child(
             col()
-                .pin(Some(16.0), None, Some(16.0), Some(24.0))
+                .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
                 .child(messages(s, ui, "account", true)),
         )
         .children(question(s, ui, name))

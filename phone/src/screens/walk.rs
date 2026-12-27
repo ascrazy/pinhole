@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Room below the list, so that the panel hides nothing for good.
-const PANEL: f32 = 148.0;
+const PANEL: f32 = 150.0;
 /// The panel is higher while it explains the daily limit.
 const LIMIT: f32 = 72.0;
 const PREVIEW: f32 = 40.0;
@@ -126,7 +126,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         .child(page)
         .child(
             col()
-                .pin(Some(MARGIN), None, Some(MARGIN), Some(14.0))
+                .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
                 .gap(8.0)
                 .child(messages(s, ui, "walk", !says_offline))
                 .children(countdown(s, ui, "walk"))

@@ -14,7 +14,7 @@ use osm_companion_api::{
     Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
     SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
 };
-use pinhole_design::Theme;
+use pinhole_design::{MARGIN, Theme};
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Share,
     Spring, TextEdit, Tx, credentials::Credentials,
@@ -1873,7 +1873,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.is_too_old {
         // The other pages get this space from their container.
-        return locked::screen(s, &ui).pb(ui.bottom + 16.0);
+        return locked::screen(s, &ui).pb(ui.bottom + MARGIN);
     }
     NavigationStack::new("pages", &s.pages)
         .with_cx(cx)
@@ -2251,8 +2251,100 @@ mod tests {
             tell(&mut rt, news);
             settle(&mut rt);
             let [_, top, _, height] = place_of(&rt, key);
-            assert_eq!(844.0 - ANDROID - (top + height), 16.0, "{key}");
+            assert_eq!(844.0 - ANDROID - (top + height), MARGIN, "{key}");
         }
+    }
+
+    /// From the lower edge of an element to the edge of the screen, or of the keyboard.
+    fn below(rt: &Runtime<State>, key: &str, edge: f32) -> f32 {
+        let [_, top, _, height] = place_of(rt, key);
+        (edge - top - height).round()
+    }
+
+    #[test]
+    fn what_floats_has_one_distance_from_the_bottom() {
+        let mut rt = open_checkable();
+        let held = Held {
+            done: unsent(1, "t2", Act::Done),
+            before: checkable().tickets[2].clone(),
+            since: None,
+            left: 4,
+        };
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        settle(&mut rt);
+        assert_eq!(below(&rt, "walk-offline", 844.0), MARGIN);
+        rt.update(|s, _| s.held = vec![held]);
+        pass(&mut rt, 1.0);
+        assert_eq!(below(&rt, "walk-undo-t2", 844.0), MARGIN);
+
+        // On the home screen, they are above the button.
+        rt.update(|s, tx| s.back(tx));
+        pass(&mut rt, 1.0);
+        let button = place_of(&rt, "add")[1];
+        assert_eq!(below(&rt, "walks-undo-t2", button), 8.0);
+        rt.update(|s, _| s.held.clear());
+        settle(&mut rt);
+        assert_eq!(below(&rt, "walks-offline", button), 8.0);
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        assert_eq!(below(&rt, "account-offline", 844.0), MARGIN);
+        rt.update(|s, tx| s.open_edits(tx));
+        settle(&mut rt);
+        assert_eq!(below(&rt, "edits-offline", 844.0), MARGIN);
+
+        // The panel, and what takes its place.
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.picked.insert("w".into(), 1);
+            s.open_walk("w".into(), tx);
+        });
+        settle(&mut rt);
+        assert_eq!(below(&rt, "uploads", 844.0), MARGIN);
+        let photos = vec![local("w", 0, Status::Waiting)];
+        let added_to = Some("w".into());
+        tell(&mut rt, News::Local { photos, added_to });
+        let mut all = read(detail("w", 1));
+        all.walk.id = "w".into();
+        tell(&mut rt, server(all));
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(below(&rt, "uploads-done", 844.0), MARGIN);
+    }
+
+    #[test]
+    fn the_main_button_stays_in_its_place_through_all_steps() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        let ticket = rt.state.any_ticket("t0").unwrap().clone();
+        let steps = crate::review::steps(&ticket, &rt.state.draft("t0"));
+        assert!(steps.len() > 1);
+        for step in steps {
+            rt.update(|s, tx| s.open_step("t0", &step.id, tx));
+            settle(&mut rt);
+            assert_eq!(below(&rt, "last-row", 844.0), MARGIN, "{}", step.id);
+        }
+        rt.update(|s, tx| s.open_step("t0", "name", tx));
+        settle(&mut rt);
+        tap(&mut rt, "edit");
+        settle(&mut rt);
+        assert_eq!(below(&rt, "save-edit", 844.0), MARGIN);
+        // The keyboard leaves little room.
+        rt.set_keyboard_inset(300.0);
+        settle(&mut rt);
+        assert_eq!(below(&rt, "save-edit", 544.0), 8.0);
+
+        let mut rt = open_checkable();
+        open_last(&mut rt);
+        assert_eq!(below(&rt, "last-row", 844.0), MARGIN);
+        // Without a button, the card ends there.
+        let mut gone = checkable();
+        gone.tickets[2].state = TicketState::Ready;
+        tell(&mut rt, server(gone));
+        settle(&mut rt);
+        assert!(rt.find("last-row").is_none());
+        assert_eq!(below(&rt, "card", 844.0), MARGIN);
     }
 
     #[test]
