@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{edits, osm::history::History, remote::RemoteError, store::users};
 
-pub fn routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/edits", get(list))
         .route("/edits/{id}", get(show))

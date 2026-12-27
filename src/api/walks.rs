@@ -27,7 +27,7 @@ use crate::{
 
 const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
 
-pub fn routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/walks", get(list))
         .route("/walks/{id}", put(put_walk).get(show))

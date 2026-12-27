@@ -57,7 +57,7 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
 }
 
 /// A photo without a location.
-pub fn location(t: &Theme) -> El {
+pub(crate) fn location(t: &Theme) -> El {
     question(t, "Place", "Where did you take this photo?").child(soft(
         t,
         "It has no location, so the app can't look for the place on the map.",
@@ -76,7 +76,7 @@ fn search(s: &State, t: &Theme, hint: &str) -> El {
 }
 
 /// What kind of business it is.
-pub fn kinds(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
+pub(crate) fn kinds(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
     let mut list =
         question(t, &step.title, "What is it?").child(search(s, t, "Search, for example bakery"));
     let found = find_kinds(&s.filter.text);

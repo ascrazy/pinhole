@@ -17,7 +17,7 @@ const NAME: &str = "osm-companion-";
 const LOGO: &str = include_str!("../../favicon.svg");
 
 /// `/app/` is the page, and the files are next to it.
-pub fn routes(folder: &Path) -> Router<Shared> {
+pub(crate) fn routes(folder: &Path) -> Router<Shared> {
     // Without the slash, the links on the page would lead nowhere.
     Router::new()
         .route("/app", get(|| async { Redirect::permanent("/app/") }))
@@ -26,7 +26,7 @@ pub fn routes(folder: &Path) -> Router<Shared> {
         .nest_service("/app/files", ServeDir::new(folder))
 }
 
-pub async fn logo() -> impl IntoResponse {
+pub(crate) async fn logo() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO)
 }
 

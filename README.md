@@ -37,9 +37,17 @@ cargo run -- serve                      # http://127.0.0.1:8700/healthz
 cargo test --workspace
 cd phone && cargo run                   # the app in a desktop window; it cannot pick photos there
 cd phone && cargo test                  # includes the app against a real backend
+cd phone && mise exec -- ../scripts/check-android.sh   # Clippy for Android; needs the tools of the phone app
+scripts/check-scripts.sh                # shell scripts and workflows
+cargo deny check                        # dependencies; for the phone app, add before "check":
+                                        # --manifest-path phone/Cargo.toml --config deny.toml
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy, tests, and the [migrations](#changing-the-database). It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, the [migrations](#changing-the-database), shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+
+Every day, and when dependencies change, GitHub also looks for [advisories](.github/workflows/advisories.yml) about them. A new one does not stop a release. Update the dependency, or add the advisory to `deny.toml` with a reason. `deny.toml` also says which licences are fine.
+
+Clippy does not accept an error that is ignored with `let _ =`. Handle it, or say why that is fine with `#[expect(clippy::let_underscore_must_use, reason = "...")]`.
 
 ### Changing the database
 

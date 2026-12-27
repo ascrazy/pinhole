@@ -29,7 +29,7 @@ use crate::{
     },
 };
 
-pub fn routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/tickets/{id}", delete(remove).get(show))
         .route("/tickets/{id}/retry", post(retry))
@@ -76,7 +76,7 @@ fn compare_hours(place: &mut json::Place, facts: &[json::Fact]) {
 }
 
 /// Every ticket of a walk, in the order the photos were taken.
-pub async fn of_walk(
+pub(crate) async fn of_walk(
     context: &Shared,
     tx: &mut Tx,
     walk_id: &str,

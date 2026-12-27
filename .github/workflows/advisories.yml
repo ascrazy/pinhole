@@ -1,0 +1,38 @@
+# Looks for dependencies with known vulnerabilities, or that nobody maintains any more. Such advisories
+# appear without any change here, so this runs every day. It is not a part of check.yml, because then a
+# new one would stop all releases.
+name: Advisories
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [Cargo.lock, phone/Cargo.lock, deny.toml, .github/workflows/advisories.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      MISE_ENABLE_TOOLS: cargo-deny
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          scripts/install-mise.sh
+          mise install --yes
+          scripts/install-rust.sh
+      - name: Backend
+        run: mise exec -- cargo deny --locked check advisories
+      - name: Phone app
+        if: always()
+        run: mise exec -- cargo deny --manifest-path phone/Cargo.toml --locked --config deny.toml check advisories

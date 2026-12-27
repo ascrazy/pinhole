@@ -1,7 +1,5 @@
 //! What ChatGPT gets to know when the mapper is not sure how to map something.
 
-use std::fmt::Write as _;
-
 use osm_companion_api::{
     Action, Change, Decision, Location, ObjectId, Place, PlaceAnswer, Tags, Ticket,
 };
@@ -40,10 +38,10 @@ pub fn about(ticket: &Ticket, now: &Now, with_photo: bool) -> String {
 
     let taken = ticket.photos.first();
     if let Some(time) = taken.and_then(|photo| photo.captured_local.as_deref()) {
-        let _ = write!(all, "\nPhoto taken: {}", time.replace('T', " "));
+        all += &format!("\nPhoto taken: {}", time.replace('T', " "));
     }
     if let Some(at) = ticket.location {
-        let _ = write!(all, "\nPhoto location, roughly: {}", position(at));
+        all += &format!("\nPhoto location, roughly: {}", position(at));
     }
     all += "\n";
 
@@ -78,9 +76,9 @@ fn section(all: &mut String, title: &str, lines: impl Iterator<Item = String>) {
     if lines.peek().is_none() {
         return;
     }
-    let _ = write!(all, "\n{title}:\n");
+    *all += &format!("\n{title}:\n");
     for line in lines {
-        let _ = writeln!(all, "- {line}");
+        *all += &format!("- {line}\n");
     }
 }
 
@@ -121,7 +119,7 @@ fn place(all: &mut String, ticket: &Ticket) {
         None => {}
     }
     if let Some(at) = place.location {
-        let _ = writeln!(all, "\nPosition on the map: {}", position(at));
+        *all += &format!("\nPosition on the map: {}\n", position(at));
     }
     if let Some(old) = &place.replaces {
         let title = format!("It replaces {}, which is deleted", link(old.object));

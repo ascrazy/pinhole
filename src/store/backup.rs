@@ -86,7 +86,10 @@ pub(super) async fn create(
     let path = target.join(name);
     let result = write_copy(source, &partial).await;
     if result.is_err() {
-        // Best effort: the original error matters more.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the original error matters more"
+        )]
         let _ = fs::remove_file(&partial);
     }
     result?;

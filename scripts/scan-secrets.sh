@@ -27,7 +27,7 @@ if [ "$1" = staged ]; then
 fi
 
 # Git supplies one update per line. A zero local ID means deletion.
-while read -r local_ref tip remote_ref base; do
+while read -r _ tip _ base; do
     case "$tip" in *[!0]*) ;; *) continue ;; esac
     # Scan all ancestors for new refs or when the old tip isn't local.
     range=$tip

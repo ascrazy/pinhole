@@ -563,16 +563,13 @@ impl Sender<'_> {
                 });
                 self.arrived(approved, Some(&id), done).await?;
                 tracing::info!(changeset = osm_id, "sent a place");
-                if let Err(error) = self.osm.close(osm_id).await {
-                    // It closes itself after an hour.
-                    tracing::warn!(detail = error.detail, "could not close the changeset");
-                }
+                self.close(osm_id).await;
                 Ok(Some(Outcome::Sent))
             }
             // A clear refusal: nothing was changed.
             Err(error) if error.status.is_some_and(|status| status < 500) => {
                 self.failed(&id, &error.detail).await?;
-                let _ = self.osm.close(osm_id).await;
+                self.close(osm_id).await;
                 match error.status {
                     Some(412) if old.is_some() => Ok(Some(self.back(None, review::IN_USE).await?)),
                     Some(404 | 409 | 410 | 412) => Ok(None),
@@ -591,6 +588,13 @@ impl Sender<'_> {
                     Err(error.into())
                 }
             }
+        }
+    }
+
+    async fn close(&self, osm_id: i64) {
+        if let Err(error) = self.osm.close(osm_id).await {
+            // It closes itself after an hour.
+            tracing::warn!(detail = error.detail, "could not close the changeset");
         }
     }
 }

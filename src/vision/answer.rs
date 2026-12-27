@@ -90,7 +90,7 @@ const KINDS: [&str; 10] = [
     "other",
 ];
 
-pub fn schema() -> Value {
+pub(crate) fn schema() -> Value {
     fn object(properties: Value) -> Value {
         let names: Vec<_> = properties
             .as_object()

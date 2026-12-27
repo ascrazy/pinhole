@@ -17,7 +17,7 @@ use serde_json::json;
 use crate::{app, images::ImageError};
 
 #[derive(Debug)]
-pub struct Problem {
+pub(crate) struct Problem {
     status: StatusCode,
     code: &'static str,
     detail: String,
@@ -25,7 +25,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    pub fn new(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
         Self {
             status,
             code,
@@ -34,16 +34,16 @@ impl Problem {
         }
     }
 
-    pub fn not_found(detail: &str) -> Self {
+    pub(crate) fn not_found(detail: &str) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", detail)
     }
 
-    pub fn malformed(detail: impl Into<String>) -> Self {
+    pub(crate) fn malformed(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "malformed_request", detail)
     }
 
     /// The details are for the log. They may quote stored data.
-    pub fn internal(error: &impl Display) -> Self {
+    pub(crate) fn internal(error: &impl Display) -> Self {
         tracing::error!(%error, "internal error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -117,7 +117,7 @@ impl From<ImageError> for Problem {
     }
 }
 
-pub fn body_error(error: &BytesRejection) -> Problem {
+pub(crate) fn body_error(error: &BytesRejection) -> Problem {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         return Problem::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -129,7 +129,7 @@ pub fn body_error(error: &BytesRejection) -> Problem {
 }
 
 /// A JSON body, with our error format if it is wrong.
-pub struct Body<T>(pub T);
+pub(crate) struct Body<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     type Rejection = Problem;
@@ -147,7 +147,7 @@ fn malformed_json(error: &JsonRejection) -> Problem {
 }
 
 /// Query parameters, with our error format if they are wrong.
-pub struct Params<T>(pub T);
+pub(crate) struct Params<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for Params<T> {
     type Rejection = Problem;
