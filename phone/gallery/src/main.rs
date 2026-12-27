@@ -352,7 +352,7 @@ fn sizes(t: &Theme, width: f32) -> El {
         (
             "MARGIN",
             MARGIN,
-            "From the edge of the screen to what floats",
+            "From the edge of the screen to what floats, and to the main button",
             margin,
         ),
     ];

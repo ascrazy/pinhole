@@ -3,9 +3,9 @@
 
 use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH,
-    Theme, alert, button, disabled, field, half, menu_item, option, plain_button, send_button,
-    times_row,
+    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, MARGIN, NAME, SMALL, STEP,
+    TIMES_WIDTH, Theme, alert, button, disabled, field, half, menu_item, option, plain_button,
+    send_button, times_row,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, Vec2, col, el, row, text,
@@ -28,8 +28,11 @@ use crate::{
 };
 
 const TAB: f32 = 108.0;
-/// The room below the main button.
-const BELOW: f32 = 8.0;
+/// The room below the main button. It is the same for all steps.
+const BELOW: f32 = MARGIN;
+/// The same above the keyboard. That is no edge of the screen, and what is being written needs the
+/// room.
+const ABOVE_KEYBOARD: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 /// How far the colour behind a detail goes beyond its words.
@@ -656,14 +659,24 @@ fn publishing(s: &State) -> Confirmation<'static> {
     }
 }
 
+/// Instead of buttons. The card ends where the main one would, and the page has a gap below it already.
+fn no_buttons() -> El {
+    col().w_full().pb(BELOW - 8.0)
+}
+
 /// The buttons of the open step. The main one is always in the same place, and the others are above
 /// it.
 pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
-    let area = col().w_full().px(16.0).pb(BELOW).gap(8.0);
+    let below = if ui.keyboard > 0.0 {
+        ABOVE_KEYBOARD
+    } else {
+        BELOW
+    };
+    let area = col().w_full().px(MARGIN).pb(below).gap(8.0);
     let id = ticket.id.clone();
     if !to_check(ticket) {
-        return area.children(finished(s, t, ticket));
+        return finished(s, t, ticket).map_or_else(no_buttons, |main| area.child(main));
     }
     let draft = s.draft(&ticket.id);
     if draft.sent.is_some() {
@@ -723,7 +736,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
             area.child(last_row(main))
         }
         // Tapping a kind is the answer.
-        Ask::Kind if step.changes.is_empty() => area,
+        Ask::Kind if step.changes.is_empty() => no_buttons(),
         Ask::Nothing => {
             let main = button(t, "accept", "OK").on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx));
             area.child(last_row(main))
