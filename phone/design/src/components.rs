@@ -460,10 +460,32 @@ pub fn times_table(
     col().w_full().gap(gap).children(heads).children(lines)
 }
 
-/// At the end of a line that opens a page.
+/// A row that opens a page. It is as high as its picture and words need. The label is all that a
+/// screen reader says, so it has to tell this row from the others.
 #[must_use]
-pub fn arrow(t: &Theme) -> El {
-    icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6)
+pub fn link_row(
+    t: &Theme,
+    key: &str,
+    label: impl Into<String>,
+    picture: Option<El>,
+    words: El,
+) -> El {
+    row()
+        .key(key.to_owned())
+        .label(label.into())
+        .w_full()
+        .min_h(t.size.high(54.0, NAME))
+        // The words begin where those on a card do.
+        .px(14.0)
+        .py(12.0)
+        .gap(12.0)
+        .items_center()
+        .radius(ROW_RADIUS)
+        .fill(t.card)
+        .press_scale(0.99)
+        .children(picture)
+        .child(words.grow(1.0).min_w(0.0))
+        .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
 }
 
 /// A small dark label.

@@ -6,10 +6,9 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, TOP_GAP, Theme, alert, arrow,
-    button, empty,
+    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
     icons::{LOGO, MINUS, PENCIL, PLUS},
-    middle, page_title, plain_button, shortened, soft,
+    link_row, middle, page_title, plain_button, shortened, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -161,8 +160,6 @@ fn entry(t: &Theme, edit: &Edit) -> El {
         t.text_secondary
     };
     let words = col()
-        .grow(1.0)
-        .min_w(0.0)
         .gap(3.0)
         .child(
             text(comment(edit).to_owned())
@@ -180,18 +177,9 @@ fn entry(t: &Theme, edit: &Edit) -> El {
                 .w_full(),
         ));
     let id = edit.id;
-    row()
-        .label(format!("{}, {about}", comment(edit)))
-        .w_full()
-        .items_center()
-        .gap(12.0)
-        .padding(12.0)
-        .radius(ROW_RADIUS)
-        .fill(t.card)
-        .press_scale(0.99)
-        .child(sign(t, edit, SIGN))
-        .child(words)
-        .child(arrow(t))
+    let label = format!("{}, {about}", comment(edit));
+    let picture = Some(sign(t, edit, SIGN));
+    link_row(t, &format!("edit-{id}"), label, picture, words)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_edit(id, tx))
 }
 

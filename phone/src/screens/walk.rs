@@ -3,8 +3,8 @@
 
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, ROW_RADIUS, SMALL, TOP_GAP, TextSize, Theme, arrow,
-    empty, floating, menu_item, page_title, raised, shortened, soft,
+    BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, TextSize, Theme, empty, floating,
+    link_row, menu_item, page_title, raised, shortened, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::Spinner;
@@ -286,42 +286,26 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
 
 fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     let t = &ui.theme;
-    let name = title(ticket);
-    let mut line = row()
-        .key(format!("ticket-{}", ticket.id))
-        .label(name.clone())
-        .w_full()
-        .items_center()
-        .gap(12.0)
-        .padding(8.0)
-        .radius(ROW_RADIUS)
-        .fill(t.card)
-        .press_scale(0.99);
-    if let Some(photo) = ticket.photos.first() {
+    let (name, reason) = (title(ticket), reason(ticket));
+    let label = format!("{name}, {reason}");
+    let picture = ticket.photos.first().map(|photo| {
         let cell = Cell {
             sha256: photo.sha256.clone(),
             captured_local: photo.captured_local.clone(),
             status: Status::Uploaded,
         };
-        line = line.child(
-            el().size(56.0, 56.0)
-                .child(thumbnail(s, t, "small", &cell, ROUND)),
-        );
-    }
-    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(shortened(
-        t,
-        text(name).font(t.font(NAME)).color(t.text).w_full(),
-    ));
-    words = words.child(shortened(
-        t,
-        text(reason(ticket))
-            .font(t.font(SMALL))
-            .color(t.text_secondary)
-            .w_full(),
-    ));
-    line = line.child(words).child(arrow(t));
+        el().size(56.0, 56.0)
+            .child(thumbnail(s, t, "small", &cell, ROUND))
+    });
+    let name = text(name).font(t.font(NAME)).color(t.text).w_full();
+    let reason = text(reason).font(t.font(SMALL)).color(t.text_secondary);
+    let words = col()
+        .gap(2.0)
+        .child(shortened(t, name))
+        .child(shortened(t, reason.w_full()));
     let id = ticket.id.clone();
-    line.on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+    link_row(t, &format!("ticket-{id}"), label, picture, words)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
 
 /// Width of the words on the panel.

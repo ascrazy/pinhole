@@ -2530,6 +2530,36 @@ mod tests {
     }
 
     #[test]
+    fn walks_and_photos_are_read_aloud_with_what_tells_them_apart() {
+        let mut rt = runtime();
+        let mut to_check = walk("a", 3);
+        to_check.to_check_count = 2;
+        let mut unreadable = detail("a", 3);
+        unreadable.tickets[0].stuck = true;
+        unreadable.tickets[0].problem = Some("Too dark.".into());
+        let news = News::Server {
+            account: None,
+            walks: vec![to_check, walk("b", 1)],
+            details: vec![unreadable],
+            local: vec![],
+        };
+        tell(&mut rt, news);
+        settle(&mut rt);
+        let is_read = |rt: &Runtime<State>, words: &str| {
+            let nodes = rt.accessibility_tree().nodes;
+            nodes.iter().any(|(_, node)| node.label() == Some(words))
+        };
+        assert!(is_read(
+            &rt,
+            "Thursday evening, 24 Dec, 3 photos, 2 to check"
+        ));
+        assert!(is_read(&rt, "Thursday evening, 24 Dec, 1 photo"));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        assert!(is_read(&rt, "No name, Too dark."));
+    }
+
+    #[test]
     fn a_walk_slides_in_from_the_right_and_back_out() {
         let mut rt = runtime();
         let walks = vec![walk("a", 15)];
