@@ -81,6 +81,9 @@ pub struct Theme {
     pub done_back: Color,
     pub action_back: Color,
     pub danger_back: Color,
+    /// Behind an alert. They let what is below through, so they fit a card and the page.
+    pub warning_back: Color,
+    pub error_back: Color,
     /// Where a photo was taken.
     pub photo_point: Color,
     /// The pin that the mapper moves.
@@ -92,6 +95,7 @@ impl Theme {
     pub fn new(dark: bool) -> Self {
         let base = tok::theme(dark);
         let action = Color::srgb_u8(0x1a, 0x73, 0xe8);
+        let waiting = Color::srgb_u8(0xe6, 0x7e, 0x00);
         let danger = Color::srgb_u8(0xe0, 0x31, 0x31);
         let or = |light: Color, in_the_dark: Color| if dark { in_the_dark } else { light };
         Self {
@@ -111,7 +115,7 @@ impl Theme {
                 Color::srgb_u8(0x23, 0x74, 0x3a),
                 Color::srgb_u8(0x73, 0xcf, 0x88),
             ),
-            waiting: Color::srgb_u8(0xe6, 0x7e, 0x00),
+            waiting,
             danger,
             danger_text: or(danger, Color::srgb_u8(0xff, 0x7b, 0x74)),
             done_back: or(
@@ -126,6 +130,8 @@ impl Theme {
                 Color::srgb_u8(0xfd, 0xec, 0xeb),
                 Color::srgb_u8(0x3b, 0x20, 0x20),
             ),
+            warning_back: waiting.alpha(0.14),
+            error_back: danger.alpha(0.14),
             photo_point: Color::srgb_u8(0x1a, 0x73, 0xe8),
             moving_pin: Color::srgb_u8(0xd9, 0x30, 0x25),
         }
@@ -140,6 +146,7 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -156,6 +163,35 @@ mod tests {
             ] {
                 let contrast = contrast(color, on);
                 assert!(contrast >= 4.5, "{name} on {back}: {contrast}");
+            }
+        }
+    }
+
+    /// What a colour that lets something through looks like on another one, as the screen mixes it.
+    fn on(top: Color, back: Color) -> Color {
+        let parts = |color: Color| {
+            let hex = color.hex();
+            [1, 3, 5].map(|n| f32::from(u8::from_str_radix(&hex[n..n + 2], 16).unwrap()))
+        };
+        let (upper, lower) = (parts(top), parts(back));
+        let mixed = |n: usize| (upper[n] * top.a + lower[n] * (1.0 - top.a)).round() as u8;
+        Color::srgb_u8(mixed(0), mixed(1), mixed(2))
+    }
+
+    #[test]
+    fn alerts_are_readable_on_cards_and_on_the_page() {
+        for dark in [false, true] {
+            let t = Theme::new(dark);
+            for (below, page) in [("bg", t.bg), ("card", t.card)] {
+                for (name, back) in [
+                    ("warning_back", t.warning_back),
+                    ("error_back", t.error_back),
+                ] {
+                    let contrast = contrast(t.text, on(back, page));
+                    assert!(contrast >= 4.5, "{name} on {below}, {dark}: {contrast}");
+                }
+                let sign = contrast(t.danger, on(t.error_back, page));
+                assert!(sign >= 3.0, "the sign on {below}, {dark}: {sign}");
             }
         }
     }

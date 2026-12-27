@@ -129,21 +129,25 @@ pub(crate) async fn of_walk(
     let view = |ticket: Ticket| {
         let progress = progress.remove(&ticket.id);
         let snapshot = snapshots.remove(&ticket.id);
+        let stuck = progress.as_ref().is_some_and(jobs::Progress::stuck);
+        let problem = match (ticket.state, &ticket.send_problem) {
+            (json::TicketState::Ready, _) if !is_connected => Some((NOT_CONNECTED, true)),
+            (_, Some(code)) => Some(why_not_sent(code)),
+            (json::TicketState::Working, None) => progress
+                .as_ref()
+                .and_then(|progress| progress.error_code.as_deref())
+                .map(|code| (explain(code), stuck)),
+            _ => None,
+        };
         json::Ticket {
             photos: photos.remove(&ticket.id).unwrap_or_default(),
             location: ticket.location.map(location),
             reading: progress
                 .as_ref()
                 .map_or(json::ReadingState::Waiting, jobs::Progress::reading),
-            stuck: progress.as_ref().is_some_and(jobs::Progress::stuck),
-            problem: match (ticket.state, &ticket.send_problem) {
-                (json::TicketState::Ready, _) if !is_connected => Some(NOT_CONNECTED.to_owned()),
-                (_, Some(code)) => Some(why_not_sent(code).to_owned()),
-                (json::TicketState::Working, None) => progress
-                    .and_then(|progress| progress.error_code)
-                    .map(|code| explain(&code).to_owned()),
-                _ => None,
-            },
+            stuck,
+            problem: problem.map(|(words, _)| words.to_owned()),
+            problem_is_error: problem.is_some_and(|(_, is_error)| is_error),
             map_url: sent
                 .get(&ticket.id)
                 .and_then(|object| context.page(*object)),
@@ -193,16 +197,25 @@ fn explain(code: &str) -> &'static str {
 
 const NOT_CONNECTED: &str = "Sign in with OpenStreetMap again to send this.";
 
-/// Why a place is not sent yet, or why it has to be checked again.
-fn why_not_sent(code: &str) -> &'static str {
+/// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
+/// `problem_is_error` of the ticket.
+fn why_not_sent(code: &str) -> (&'static str, bool) {
     match code {
-        "changed" => "The map changed, so check it again.",
-        "in_use" => "That pin is part of a building, so it can't be replaced.",
-        "not_allowed" => "OpenStreetMap refused your account. Sign in again.",
-        "limit" => "OpenStreetMap wants a break. The app goes on later.",
-        "unavailable" => "OpenStreetMap did not answer. The app keeps trying.",
-        "uncertain" => "The connection was lost. The app is finding out whether it arrived.",
-        _ => "OpenStreetMap did not accept this.",
+        "changed" => ("The map changed, so check it again.", false),
+        "in_use" => (
+            "That pin is part of a building, so it can't be replaced.",
+            true,
+        ),
+        "not_allowed" => ("OpenStreetMap refused your account. Sign in again.", true),
+        "limit" => ("OpenStreetMap wants a break. The app goes on later.", false),
+        "unavailable" => ("OpenStreetMap did not answer. The app keeps trying.", false),
+        "uncertain" => (
+            "The connection was lost. The app is finding out whether it arrived.",
+            false,
+        ),
+        // The database did not work, which has nothing to do with this place.
+        "internal" => ("Something went wrong. The app keeps trying.", false),
+        _ => ("OpenStreetMap did not accept this.", true),
     }
 }
 

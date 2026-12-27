@@ -4,12 +4,14 @@
 use osm_companion_api::{Outcome, Ticket};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, Theme, arrow, empty,
-    floating, menu_item, notice, raised, soft,
+    floating, menu_item, raised, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, Vec2, col, el, row, text};
 use rune_kit::Spinner;
 
-use super::{back, countdown, dots, first_time, menu, messages, rising, thumbnail, waiting_page};
+use super::{
+    back, countdown, dots, first_time, menu, messages, problem, rising, thumbnail, waiting_page,
+};
 use crate::{
     app::{Menu, State, Ui, pick, preview_key},
     batch::{Stage, View},
@@ -242,9 +244,8 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
             );
         }
         // The reason is mostly the same for all of them.
-        let problem = group.tickets[0].problem.as_ref();
-        if let Some(problem) = problem.filter(|_| group.outcome == Outcome::NotSent) {
-            list = list.child(notice(t, problem.clone()));
+        if group.outcome == Outcome::NotSent {
+            list = list.children(problem(t, group.tickets[0]));
         }
         for ticket in &group.tickets {
             list = list.child(line(s, ui, ticket));

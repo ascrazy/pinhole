@@ -4,7 +4,7 @@
 use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, NAME, SMALL, STEP, TIMES_WIDTH,
-    Theme, button, disabled, field, half, menu_item, notice, option, plain_button, send_button,
+    Theme, alert, button, disabled, field, half, menu_item, option, plain_button, send_button,
     times_row,
 };
 use rune::{
@@ -14,15 +14,15 @@ use rune::{
 use super::{
     choose, dots,
     edits::{gone, mark},
-    menu, waiting,
+    menu, problem, waiting,
 };
 use crate::{
     app::{Ask as Confirm, Look, Me, Menu, Point, State, Ui, tab_key},
     details::{Detail, Fate, details},
     facts::Value,
     review::{
-        Ask, Extra, Progress, Sorted, Step, compare_hours, key_title, kind_of, plain, sort, steps,
-        title, to_check, warnings,
+        Ask, Extra, Progress, Sorted, Step, compare_hours, hints, key_title, kind_of, plain, sort,
+        steps, title, to_check,
     },
     server::Act,
 };
@@ -226,7 +226,13 @@ fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
     });
     content
         .children(is_guess.then(|| small(t, "Guessed from the sign.")))
-        .children(warnings(step).map(|words| notice(t, words)))
+        .children(alerts(t, step))
+}
+
+/// What is wrong with the suggestions, and why to look twice at them.
+fn alerts(t: &Theme, step: &Step) -> impl Iterator<Item = El> {
+    let all = hints(step).into_iter();
+    all.map(|(kind, words)| alert(t, kind, words))
 }
 
 /// The new value, and below it what the map says now.
@@ -353,7 +359,7 @@ fn editor(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
             .child(small(t, "On the sign").pt(4.0))
             .children(lines.iter().map(line));
     }
-    content = content.children(warnings(step).map(|words| notice(t, words)));
+    content = content.children(alerts(t, step));
     // Hours without days.
     if let Some(Value::Text(words)) = step.sign.first().filter(|_| step.id == "hours") {
         content = content.child(small(t, format!("On the sign: {words}")).pt(4.0));
@@ -375,8 +381,7 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let heading = text(heading).font(NAME).color(t.text).w_full().wrap();
     let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
     // As long as there is something to check, the page shows it above every step.
-    let problem = ticket.problem.as_ref().filter(|_| !to_check(ticket));
-    top = top.children(problem.map(|problem| notice(t, problem.clone())));
+    top = top.children(problem(t, ticket).filter(|_| !to_check(ticket)));
     let mut list = col().w_full().gap(3.0);
     if is_edit {
         let all = details(ticket);

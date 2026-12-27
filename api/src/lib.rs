@@ -214,6 +214,10 @@ pub struct Ticket {
     /// For people: why reading failed or has to wait, why the place is not sent yet, or why it has to
     /// be checked again.
     pub problem: Option<String>,
+    /// True if `problem` is a failure that stays until the mapper does something. False if the app
+    /// goes on by itself, if the mapper only has to look again, or if an older server does not say.
+    #[serde(default)]
+    pub problem_is_error: bool,
     /// What the photos show. Empty until they are read.
     pub facts: Vec<Fact>,
     /// True if the background work gave up. `POST /tickets/{id}/retry` starts it again.

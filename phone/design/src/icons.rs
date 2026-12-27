@@ -63,6 +63,13 @@ pub static WARNING: Icon = Icon {
     body: r#"<path d="M8 2.2L14.4 13.4H1.6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.4V9.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/>"#,
 };
 
+/// Round, so that it differs from a warning without its colour, too.
+pub static ERROR: Icon = Icon {
+    name: "error",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.7V8.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11" r="0.9" fill="currentColor"/>"#,
+};
+
 pub static SHOP: Icon = Icon {
     name: "shop",
     view: 16.0,
@@ -100,7 +107,7 @@ pub static OTHER: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 16] = [
-    &LOGO, &BACK, &NEXT, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &MINUS, &WARNING, &SHOP, &FOOD,
-    &HEALTH, &BEAUTY, &OFFICE, &OTHER,
+pub static ALL: [&Icon; 17] = [
+    &LOGO, &BACK, &NEXT, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &MINUS, &WARNING, &ERROR, &SHOP,
+    &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
 ];

@@ -2,8 +2,8 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, NAME, SMALL, TITLE, Theme,
-    arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
+    Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, NAME, SMALL, TITLE,
+    Theme, alert, arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Room for what went wrong with signing in.
-const PROBLEM: f32 = 36.0;
+const PROBLEM: f32 = 60.0;
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 
 /// Opens the account from the home screen.
@@ -74,12 +74,9 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         let words = words.map(|words| {
             col()
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
-                .items_center()
-                .child(
-                    centered(t, words, SMALL)
-                        .key("sign-in-problem")
-                        .color(t.danger_text),
-                )
+                // Hides what a very long text reaches.
+                .fill(t.bg)
+                .child(alert(t, Alert::Error, words).key("sign-in-problem"))
         });
         // There is always room for two lines. A longer text grows upwards, and moves nothing.
         let problem = el().w_full().h(PROBLEM).children(words);
