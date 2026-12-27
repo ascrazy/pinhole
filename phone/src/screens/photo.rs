@@ -17,7 +17,6 @@ use crate::{
     facts::{self, Row, Value},
     labels::walk_name,
     review::{Step, steps, to_check},
-    server::Act,
     viewer::{Focus, Placement, around},
     worker::Command,
 };
@@ -48,7 +47,7 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     page.child(content(s, ui, walk_id, ticket, 0, sending))
         .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
-        .children(ticket.map_or_else(Vec::new, |ticket| check::explain(s, ui, ticket)))
+        .children(ticket.map_or_else(Vec::new, |ticket| check::question(s, ui, ticket)))
 }
 
 /// `finished` is how many photos the mapper finished since the page was open.
@@ -288,7 +287,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             .child(
                 quiet_button("remove", "Remove this photo", t.danger_text).on_press(
                     move |s: &mut State, tx: &mut Tx| {
-                        s.finish(&removed, Act::Remove, tx);
+                        s.remove(&removed, tx);
                     },
                 ),
             );

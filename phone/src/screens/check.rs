@@ -595,45 +595,55 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
         return Vec::new();
     }
     let t = &ui.theme;
-    let act = |act: Act| {
-        let id = ticket.id.clone();
-        move |s: &mut State, tx: &mut Tx| s.finish(&id, act.clone(), tx)
-    };
-    let id = ticket.id.clone();
+    let (id, skipped, removed) = (ticket.id.clone(), ticket.id.clone(), ticket.id.clone());
     let mut items = vec![
         menu_item("ask-chatgpt", "Ask in ChatGPT", t.text)
             .on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)),
     ];
     if to_check(ticket) {
-        items.push(menu_item("skip", "Skip this photo", t.text).on_press(act(Act::Skip)));
+        let skip = menu_item("skip", "Skip this photo", t.text);
+        items.push(skip.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.finish(&skipped, Act::Skip, tx);
+        }));
     }
     let remove = menu_item("remove", "Remove this photo", t.danger_text);
-    items.push(remove.on_press(act(Act::Remove)));
+    items.push(remove.on_press(move |s: &mut State, tx: &mut Tx| s.remove(&removed, tx)));
     let place = |card: El| card.pin(None, Some(ui.top + 54.0), Some(16.0), None);
     menu(t, place, Vec2::new(1.0, 0.0), items)
 }
 
-/// Explains what publishing means, before the first time.
-pub fn explain(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
-    let Some(ask @ Confirm::Publish(id)) = &s.ask else {
-        return Vec::new();
+/// Asks before removing the photo, and before publishing for the first time.
+pub fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
+    let asked = match &s.ask {
+        Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s),
+        Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
+            title: "Remove this photo?",
+            words: "It is deleted from Pinhole, with everything you decided about it. This cannot be undone."
+                .to_owned(),
+            confirm: "Remove this photo",
+            cancel: "Keep it",
+            effect: Effect::Destroy,
+        },
+        _ => return Vec::new(),
     };
-    if *id != ticket.id {
-        return Vec::new();
-    }
+    let ask = s.ask.as_ref();
+    ask.map_or_else(Vec::new, |ask| super::ask(ui, ask, asked))
+}
+
+/// Explains what publishing means.
+fn publishing(s: &State) -> Confirmation<'static> {
     let name = match &s.me {
         Me::In(name) => format!(", {name}"),
         _ => String::new(),
     };
     let words = format!("Everyone will see it on the map, under your OpenStreetMap name{name}.");
-    let asked = Confirmation {
+    Confirmation {
         title: "Publish on OpenStreetMap?",
         words,
         confirm: "Publish",
         cancel: "Not now",
         effect: Effect::Send,
-    };
-    super::ask(ui, ask, asked)
+    }
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above

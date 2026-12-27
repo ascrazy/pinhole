@@ -379,8 +379,8 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             cancel: "Keep my account",
             effect: Effect::Destroy,
         },
-        // The page of the photo asks this.
-        Ask::Publish(_) => return Vec::new(),
+        // The page of the photo asks these.
+        Ask::Publish(_) | Ask::Remove(_) => return Vec::new(),
     };
     super::ask(ui, ask, asked)
 }
