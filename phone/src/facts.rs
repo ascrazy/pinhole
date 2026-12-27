@@ -1,6 +1,7 @@
 //! The facts of a ticket as the photo screen lists them.
 
 use osm_companion_api::{Area, Day, Fact, HoursRule, Owner};
+use pinhole_design::Hours;
 
 use crate::viewer::around;
 
@@ -123,6 +124,12 @@ pub fn name(facts: &[Fact]) -> Option<&str> {
 /// Days and times, line by line.
 pub fn hours(rules: &[HoursRule]) -> Vec<(String, String)> {
     rules.iter().map(line).collect()
+}
+
+/// Hours that nothing happens to.
+pub fn as_they_are(lines: &[(String, String)]) -> Vec<Hours> {
+    let all = lines.iter().cloned();
+    all.map(|(days, times)| Hours::same(days, times)).collect()
 }
 
 /// Like "Mon–Fri" and "9:00–20:00".

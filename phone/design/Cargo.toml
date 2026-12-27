@@ -11,5 +11,9 @@ description = "How Pinhole looks: colours, text styles, icons and components"
 rune = { workspace = true, features = ["icons", "svg", "text-edit"] }
 rune-kit = { workspace = true }
 
+[dev-dependencies]
+# What a screen reader gets.
+rune = { workspace = true, features = ["a11y-tree"] }
+
 [lints]
 workspace = true

@@ -10,11 +10,8 @@ use crate::{
     icons::{ERROR, NEXT, WARNING},
     sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS},
     text_size::{Style, TextSize},
-    theme::{BODY, HEADING, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
+    theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
 };
-
-/// Width of a column of opening hours, as long as there is room for it.
-const TIMES_WIDTH: f32 = 112.0;
 
 /// The edges of a message.
 const MESSAGE_SIDE: f32 = 16.0;
@@ -324,142 +321,6 @@ pub fn loading(t: &Theme, kit: &Kit, words: &str) -> El {
         .child(words.shrink().wrap())
 }
 
-/// A line of a table of opening hours.
-#[derive(Clone, Debug)]
-pub struct Times {
-    pub days: String,
-    /// What they were before, if that is different. Several times in a day go below each other.
-    pub old: Option<String>,
-    pub new: String,
-    pub is_bold: bool,
-}
-
-/// How a table of opening hours uses its width.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Columns {
-    /// Days on the left, and next to them one or two columns that are this wide.
-    Beside(f32),
-    /// Days on a line of their own, and the times below them.
-    Below,
-}
-
-/// Between the columns.
-const TIMES_GAP: f32 = 8.0;
-
-impl Columns {
-    /// The first of these that breaks no days and no times apart. It is the same for all lines.
-    fn new(t: &Theme, width: f32, count: usize, lines: &[Times]) -> Self {
-        let widest = |all: &mut dyn Iterator<Item = &str>, style| {
-            all.flat_map(str::split_whitespace)
-                .map(|part| t.size.width_of(part, style).ceil())
-                .fold(0.0, f32::max)
-        };
-        let days = widest(&mut lines.iter().map(|line| &*line.days), TIMES);
-        let old = lines.iter().filter_map(|line| line.old.as_deref());
-        let times = widest(
-            &mut lines.iter().map(|line| &*line.new).chain(old),
-            TIMES_BOLD,
-        );
-        let left = |column: f32| width - (column + TIMES_GAP) * count as f32;
-        let usual = t.size.wide(TIMES_WIDTH, TIMES);
-        [usual, times]
-            .into_iter()
-            .find(|column| times <= *column && days <= left(*column))
-            .map_or(Self::Below, Self::Beside)
-    }
-}
-
-/// Where the parts between spaces are, such as "9:00–12:00,".
-fn parts(words: &str) -> Vec<std::ops::Range<usize>> {
-    let mut at = 0;
-    let part = |part: &str| {
-        let range = at..at + part.len();
-        at = range.end + 1;
-        range
-    };
-    words.split(' ').map(part).collect()
-}
-
-/// Days and their opening hours, in a table that is `width` wide and has `gap` between its lines.
-/// With `titles`, there is a column for the times before as well, and both have a title.
-#[must_use]
-pub fn times_table(
-    t: &Theme,
-    width: f32,
-    gap: f32,
-    titles: Option<[&str; 2]>,
-    lines: &[Times],
-) -> El {
-    let columns = Columns::new(t, width, 1 + usize::from(titles.is_some()), lines);
-    let title = |words: &str| {
-        text(words.to_owned())
-            .font(t.font(SMALL))
-            .color(t.text_secondary)
-    };
-    let heads = titles.and_then(|titles| {
-        let Columns::Beside(column) = columns else {
-            return None;
-        };
-        let titles = titles.map(|words| row().w(column).justify_end().child(title(words)));
-        let head = row().w_full().gap(TIMES_GAP).justify_end();
-        Some(head.children(titles))
-    });
-    let line = |line: &Times| {
-        let days = text(line.days.clone()).font(t.font(TIMES)).color(t.text);
-        let end = |words: El| words.shrink().min_w(0.0).align(Align::End).wrap();
-        let old = line.old.as_ref().map(|old| {
-            let words = text(old.clone())
-                .font(t.font(TIMES))
-                .color(t.text_secondary);
-            end(words.strike(0, old.len(), None))
-        });
-        let font = if line.is_bold { TIMES_BOLD } else { TIMES };
-        let new = end(text(line.new.clone()).font(t.font(font)).color(t.text));
-        match columns {
-            Columns::Beside(column) => {
-                let column = |words: El| row().w(column).justify_end().child(words);
-                row()
-                    .w_full()
-                    .gap(TIMES_GAP)
-                    .child(days.grow(1.0).min_w(0.0).wrap())
-                    .children(old.map(column))
-                    .child(column(new))
-            }
-            Columns::Below => {
-                let whole = |words: El, times: &str| words.no_wrap_ranges(parts(times));
-                let new = whole(new, &line.new);
-                // Without a change, there is nothing to tell apart.
-                let (Some([before, after]), Some(old)) = (titles, old) else {
-                    return row()
-                        .w_full()
-                        .flex_wrap()
-                        .gaps(0.0, TIMES_GAP)
-                        .justify_between()
-                        .child(days.shrink().wrap())
-                        .child(new);
-                };
-                let old = whole(old, line.old.as_deref().unwrap_or_default());
-                let below = |words: &str, times: El| {
-                    row()
-                        .w_full()
-                        .gap(TIMES_GAP)
-                        .items_center()
-                        .justify_between()
-                        .child(title(words))
-                        .child(times)
-                };
-                col()
-                    .w_full()
-                    .child(days.w_full().wrap())
-                    .child(below(before, old))
-                    .child(below(after, new))
-            }
-        }
-    };
-    let lines: Vec<_> = lines.iter().map(line).collect();
-    col().w_full().gap(gap).children(heads).children(lines)
-}
-
 /// A row that opens a page. It is as high as its picture and words need. The label is all that a
 /// screen reader says, so it has to tell this row from the others.
 #[must_use]
@@ -576,44 +437,4 @@ pub fn raised(t: &Theme, element: El) -> El {
 #[must_use]
 pub fn floating(element: El) -> El {
     element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::text_size::TextSize;
-
-    #[test]
-    fn a_table_of_hours_uses_the_room_it_has() {
-        let line = |days: &str, old: Option<&str>, new: &str| Times {
-            days: days.into(),
-            old: old.map(Into::into),
-            new: new.into(),
-            is_bold: true,
-        };
-        let lines = [
-            line("Mon–Fri", Some("9:00–18:00"), "10:00–20:00"),
-            line("Sat", None, "10:00–14:00, 15:00–18:00"),
-        ];
-        let columns = |scale, width, count| {
-            let t = Theme::new(false, TextSize::new(scale));
-            Columns::new(&t, width, count, &lines)
-        };
-        // As wide as usual on a usual phone.
-        assert_eq!(columns(1.0, 347.0, 2), Columns::Beside(TIMES_WIDTH));
-        // On a small one, no days are broken apart.
-        let Columns::Beside(narrow) = columns(1.0, 296.0, 2) else {
-            panic!("there is room beside each other");
-        };
-        assert!((80.0..TIMES_WIDTH).contains(&narrow), "{narrow}");
-        assert_eq!(columns(2.0, 296.0, 2), Columns::Below);
-        assert!(matches!(columns(2.0, 347.0, 1), Columns::Beside(_)));
-    }
-
-    #[test]
-    fn parts_are_what_spaces_separate() {
-        let words = "9:00–12:00, 13:00–18:00";
-        let all: Vec<_> = parts(words).into_iter().map(|part| &words[part]).collect();
-        assert_eq!(all, ["9:00–12:00,", "13:00–18:00"]);
-    }
 }

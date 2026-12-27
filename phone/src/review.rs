@@ -4,7 +4,7 @@ use osm_companion_api::{
     Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, kinds,
 };
-use pinhole_design::Alert;
+use pinhole_design::{Alert, Hours};
 
 use crate::{
     details::keys_of,
@@ -595,48 +595,70 @@ pub fn kind_of(changes: &[Change], value: fn(&Change) -> Option<&String>) -> Opt
     (!tags.is_empty()).then(|| tags.join(" "))
 }
 
-/// Days that the map and the sign treat alike.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HoursRow {
-    pub days: String,
-    /// What the map says, if that is something else.
-    pub old: Option<String>,
-    pub new: String,
+/// Opening hours as the map has them: the tag, and what it means if the app can read it.
+pub type Tagged<'a> = Option<(&'a str, Option<&'a [HoursRule]>)>;
+
+/// What changes about opening hours, with the days that change alike on one line.
+pub fn compare_hours(old: Tagged, new: Tagged) -> Vec<Hours> {
+    if let (Some((_, Some(old))), Some((_, Some(new)))) = (old, new) {
+        return day_by_day(old, new);
+    }
+    if let (Some((old, None)), Some((new, None))) = (old, new)
+        && old == new
+    {
+        return vec![Hours::same(String::new(), new.to_owned())];
+    }
+    let lines = |side: Tagged| match side {
+        Some((_, Some(rules))) => facts::hours(rules),
+        Some((tag, None)) => vec![(String::new(), tag.to_owned())],
+        None => Vec::new(),
+    };
+    let old = lines(old).into_iter().map(|(days, times)| Hours {
+        days,
+        old: Some(times),
+        new: None,
+    });
+    let new = lines(new).into_iter().map(|(days, times)| Hours {
+        days,
+        old: None,
+        new: Some(times),
+    });
+    old.chain(new).collect()
 }
 
-/// The new hours next to the old ones, day by day.
-pub fn compare_hours(old: Option<&[HoursRule]>, new: &[HoursRule]) -> Vec<HoursRow> {
+fn day_by_day(old: &[HoursRule], new: &[HoursRule]) -> Vec<Hours> {
     use osm_companion_api::Day::{Fr, Mo, Ph, Sa, Su, Th, TradingSu, Tu, We};
     let on = |rules: &[HoursRule], day| {
         let rule = rules.iter().find(|rule| rule.days.contains(&day))?;
-        facts::hours(std::slice::from_ref(rule))
-            .pop()
-            .map(|line| line.1)
+        let line = facts::hours(std::slice::from_ref(rule)).pop();
+        line.map(|line| line.1)
     };
-    let mut all: Vec<(Vec<_>, String, String)> = Vec::new();
+    let mut all: Vec<(Vec<_>, Option<String>, Option<String>)> = Vec::new();
     for day in [Mo, Tu, We, Th, Fr, Sa, Su, TradingSu, Ph] {
-        let silent = if matches!(day, TradingSu | Ph) {
-            "–"
-        } else {
-            "closed"
-        };
-        let new = on(new, day).unwrap_or_else(|| silent.into());
-        let old = old.map(|old| on(old, day).unwrap_or_else(|| silent.into()));
-        let old = old.unwrap_or_else(|| new.clone());
-        if new == silent && old == silent {
+        let (mut before, mut after) = (on(old, day), on(new, day));
+        if before.is_none() && after.is_none() {
             continue;
         }
-        match all.last_mut() {
-            Some((days, before, after)) if *before == old && *after == new => days.push(day),
-            _ => all.push((vec![day], old, new)),
+        // On a day of the week that is not mentioned, the place is closed. On the others, the hours of
+        // that day of the week count, so they are news.
+        if !matches!(day, TradingSu | Ph) {
+            before.get_or_insert_with(|| "closed".into());
+            after.get_or_insert_with(|| "closed".into());
+        }
+        match all
+            .iter_mut()
+            .find(|(_, old, new)| *old == before && *new == after)
+        {
+            Some((days, ..)) => days.push(day),
+            None => all.push((vec![day], before, after)),
         }
     }
-    let row = |(days, old, new): (Vec<_>, String, String)| HoursRow {
+    let line = |(days, old, new): (Vec<_>, _, _)| Hours {
         days: facts::days(&days),
-        old: (old != new).then_some(old),
+        old,
         new,
     };
-    all.into_iter().map(row).collect()
+    all.into_iter().map(line).collect()
 }
 
 /// What the mapper is doing with a ticket that the server does not know yet.
@@ -1342,36 +1364,72 @@ pub mod tests {
         assert_eq!(suggest(PlaceAnswer::New, &[0.2]), None);
     }
 
+    /// Days, old and new times.
+    fn in_short(all: &[Hours]) -> Vec<(&str, Option<&str>, Option<&str>)> {
+        all.iter()
+            .map(|line| (&*line.days, line.old.as_deref(), line.new.as_deref()))
+            .collect()
+    }
+
     #[test]
     fn hours_are_compared_day_by_day() {
+        let closed = |days: &[Day]| HoursRule {
+            days: days.to_vec(),
+            closed: true,
+            intervals: Vec::new(),
+        };
         let old = [
             open(&[Day::Mo, Day::Tu, Day::We], "09:00", "17:00"),
+            open(&[Day::Fr], "09:00", "17:00"),
             open(&[Day::Su], "10:00", "18:00"),
+            closed(&[Day::Ph]),
         ];
         let new = [
-            open(&[Day::Mo, Day::Tu], "09:00", "17:00"),
+            open(&[Day::Mo, Day::Tu, Day::Fr], "09:00", "17:00"),
             open(&[Day::We, Day::Sa], "09:00", "18:00"),
+            closed(&[Day::Th]),
             open(&[Day::TradingSu], "10:00", "18:00"),
         ];
-        let rows = compare_hours(Some(&old), &new);
-        let short: Vec<_> = rows
-            .iter()
-            .map(|r| (r.days.as_str(), r.old.as_deref(), r.new.as_str()))
-            .collect();
+        let rows = compare_hours(Some(("a", Some(&old))), Some(("b", Some(&new))));
         assert_eq!(
-            short,
+            in_short(&rows),
             [
-                ("Mon, Tue", None, "9:00–17:00"),
-                ("Wed", Some("9:00–17:00"), "9:00–18:00"),
-                ("Sat", Some("closed"), "9:00–18:00"),
-                ("Sun", Some("10:00–18:00"), "closed"),
-                ("Trading Sundays", Some("–"), "10:00–18:00"),
+                // Days that are alike are together, as on signs.
+                ("Mon, Tue, Fri", Some("9:00–17:00"), Some("9:00–17:00")),
+                ("Wed", Some("9:00–17:00"), Some("9:00–18:00")),
+                // On the sign, and what the map means without saying it.
+                ("Thu", Some("closed"), Some("closed")),
+                ("Sat", Some("closed"), Some("9:00–18:00")),
+                ("Sun", Some("10:00–18:00"), Some("closed")),
+                ("Trading Sundays", None, Some("10:00–18:00")),
+                ("Public holidays", Some("closed"), None),
             ]
         );
-        assert!(
-            compare_hours(None, &new)
-                .iter()
-                .all(|row| row.old.is_none())
+        // On days that neither mentions, nothing is said.
+        let short_week = [open(&[Day::Mo], "09:00", "17:00")];
+        let side = Some(("Mo 09:00-17:00", Some(&short_week[..])));
+        assert_eq!(compare_hours(side, side).len(), 1);
+    }
+
+    #[test]
+    fn hours_that_cannot_be_compared_are_all_old_or_new() {
+        let rules = [open(&[Day::Mo], "09:00", "17:00")];
+        let new = Some(("Mo 09:00-17:00", Some(&rules[..])));
+        let line = ("Mon", None, Some("9:00–17:00"));
+        assert_eq!(in_short(&compare_hours(None, new)), [line]);
+        let strange = Some(("sunrise-sunset", None));
+        assert_eq!(
+            in_short(&compare_hours(strange, new)),
+            [("", Some("sunrise-sunset"), None), line]
+        );
+        assert_eq!(
+            in_short(&compare_hours(new, None)),
+            [("Mon", Some("9:00–17:00"), None)]
+        );
+        let same = Some("sunrise-sunset");
+        assert_eq!(
+            in_short(&compare_hours(strange, strange)),
+            [("", same, same)]
         );
     }
 

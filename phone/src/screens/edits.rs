@@ -2,11 +2,10 @@
 
 use std::borrow::Cow;
 
-use osm_companion_api::{
-    Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
-};
+use osm_companion_api::{Deed, Edit, EditDetail, EditedObject, EditedTag, ObjectType, kinds};
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
+    Alert, BODY, CARD_RADIUS, HoursLook, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button,
+    empty, hours,
     icons::{LOGO, MINUS, PENCIL, PLUS},
     link_row, middle, page_title, plain_button, shortened, soft,
 };
@@ -18,6 +17,7 @@ use crate::{
     app::{APP_NAME, State, Ui},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
     labels::{clock, count},
+    review::compare_hours,
 };
 
 /// Side of the picture beside an edit.
@@ -513,19 +513,18 @@ fn change(ui: &Ui, deed: Deed, tag: &EditedTag) -> El {
         _ => "",
     };
     let fact = fact(t, &tag.key, word);
-    if let Some(new) = &tag.new_hours
-        && (tag.old_hours.is_some() || tag.old.is_none())
-    {
-        return fact.child(hours(ui, tag.old_hours.as_deref(), new).pt(4.0));
+    if tag.old_hours.is_some() || tag.new_hours.is_some() {
+        let old = tag.old.as_deref();
+        let new = tag.new.as_deref();
+        let all = compare_hours(
+            old.map(|old| (old, tag.old_hours.as_deref())),
+            new.map(|new| (new, tag.new_hours.as_deref())),
+        );
+        return fact.child(hours(t, HoursLook::Usual, &all));
     }
     let old = tag.old.as_ref().map(|old| gone(t, old));
     let new = tag.new.as_ref().map(|new| value(t, new));
     fact.children(old).children(new)
-}
-
-fn hours(ui: &Ui, old: Option<&[HoursRule]>, new: &[HoursRule]) -> El {
-    let width = ui.width - 2.0 * (MAP_SIDE + INSIDE);
-    check::hours(&ui.theme, width, old, new, ["Before", "After"])
 }
 
 #[cfg(test)]

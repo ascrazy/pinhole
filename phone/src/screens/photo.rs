@@ -4,15 +4,15 @@
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, INPUT, LARGE, NAME, ROW_RADIUS, SMALL, STEP,
-    Style, TextSize, Times, alert_height, button, empty, quiet_button, soft, times_table, warning,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
+    SMALL, STEP, Style, TextSize, alert_height, button, empty, hours, quiet_button, soft, warning,
 };
 use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{back, check, countdown, messages, problem, waiting};
 use crate::{
     app::{Look, STILL, State, Ui},
-    facts::{self, Row, Value},
+    facts::{self, Row, Value, as_they_are},
     labels::walk_name,
     review::{Step, steps, to_check},
     viewer::{Focus, Placement, around},
@@ -434,16 +434,7 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
             );
         }
         Value::Hours(lines) => {
-            let line = |(days, times): &(String, String)| Times {
-                days: days.clone(),
-                old: None,
-                new: times.clone(),
-                is_bold: false,
-            };
-            let lines: Vec<_> = lines.iter().map(line).collect();
-            // Without the edges of the screen and of the card, and without the number.
-            let width = ui.width - 32.0 - 24.0 - PIN - 12.0;
-            words = words.child(times_table(t, width, 6.0, None, &lines));
+            words = words.child(hours(t, HoursLook::Usual, &as_they_are(lines)));
         }
     }
     let mark = match fact.number {
