@@ -26,9 +26,9 @@ echo 'eval "$(mise activate bash)"' >> ~/.bashrc  # for zsh: mise activate zsh, 
 mise trust && mise install
 ```
 
-Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Without shell activation, prefix commands with `mise exec --`.
+Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Without shell activation, prefix commands with `mise exec --`, also `mise install` if Rust is there already: it compiles the SQLx CLI, which takes about a minute.
 
-To change a version, edit `mise.toml`, run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
+To change a version, edit `mise.toml` (for the SQLx CLI, together with `sqlx` in `Cargo.lock`), run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
 
 ## Develop
 
@@ -38,12 +38,13 @@ cargo test --workspace
 cd phone && cargo run                   # the app in a desktop window; it cannot pick photos there
 cd phone && cargo test                  # includes the app against a real backend
 cd phone && mise exec -- ../scripts/check-android.sh   # Clippy for Android; needs the tools of the phone app
+scripts/update-queries.sh               # after changing SQL or a migration, see below
 scripts/check-scripts.sh                # shell scripts and workflows
 cargo deny check                        # dependencies; for the phone app, add before "check":
                                         # --manifest-path phone/Cargo.toml --config deny.toml
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, the [migrations](#changing-the-database), shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, the [migrations](#changing-the-database), the [SQL](#changing-sql), shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
 
 Every day, and when dependencies change, GitHub also looks for [advisories](.github/workflows/advisories.yml) about them. A new one does not stop a release. Update the dependency, or add the advisory to `deny.toml` with a reason. `deny.toml` also says which licences are fine.
 
@@ -59,6 +60,27 @@ scripts/check-migrations.sh                 # compares with origin/main; needs s
 The service runs every migration that a database does not have yet, sorted by time, and makes a backup first. The first ones have numbers instead of times, and keep them, because production has recorded them.
 
 Branches are merged in any order, so a migration can reach production after a later one. The check accepts that if both orders give the same schema. Otherwise, rename the new migration to the current time.
+
+### Changing SQL
+
+The SQL in `src/store/` is checked while compiling: `sqlx::query!`, `query_as!` and `query_scalar!` compare names, the number of values and the types of results with the schema. What they need to know about each query is in `.sqlx/`, so building needs no database. After changing a query or adding a migration, update it and commit it as well:
+
+```sh
+scripts/update-queries.sh           # makes an empty database from migrations/, and updates .sqlx/
+scripts/update-queries.sh --check   # only looks whether it is up to date, as GitHub does
+```
+
+Until then, a changed query does not compile, with an error about `SQLX_OFFLINE`. The script shows what is really wrong with it, if anything. Correct it and run the script again.
+
+**After merging `main`**, run the script again, also if nothing conflicts: a query from one branch may not fit a migration from the other, and an ordinary build does not notice. If files in `.sqlx/` conflict, don't edit them. Solve the other conflicts, run the script, which writes all of them anew, and `git add .sqlx`.
+
+SQLite does not tell everything, so some columns need a hint in their name:
+
+- `AS "can_send: bool"`, `AS "width: u32"` or `AS "state: Text<TicketState>"` names the Rust type. SQLite only knows numbers, text and bytes.
+- `AS "user_id!"` says that it is never NULL, for example because of the `WHERE`, or with `GROUP BY`, where SQLx often cannot tell.
+- `AS "bytes?"` says that it can be NULL. Use it after a `LEFT JOIN` and for `min()` and `max()`. If SQLx wrongly takes such a column for never NULL, a field with `Option` still compiles, and reading a NULL fails.
+
+Queries that share a part are put together by a small macro, such as `tickets_from!`, because SQLx has to see the whole text.
 
 ### The design gallery
 
