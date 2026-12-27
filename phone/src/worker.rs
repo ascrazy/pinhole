@@ -21,6 +21,7 @@ use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    background::Transfer,
     cache,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
@@ -167,6 +168,8 @@ pub struct Home {
     pub cache: PathBuf,
     pub credentials: Credentials,
     pub tell: Tell,
+    /// Where Android learns that there is something to upload.
+    pub transfer: Arc<Transfer>,
 }
 
 pub struct Worker {
@@ -225,7 +228,13 @@ fn knows_publishing(files: &Path) -> PathBuf {
 
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for the
 /// network.
-fn keep(files: &Path, commands: &Receiver<Command>, next: &Sender<Command>, tell: &Tell) {
+fn keep(
+    files: &Path,
+    commands: &Receiver<Command>,
+    next: &Sender<Command>,
+    tell: &Tell,
+    transfer: &Transfer,
+) {
     for command in commands {
         let mut taken_back = None;
         match &command {
@@ -245,6 +254,8 @@ fn keep(files: &Path, commands: &Receiver<Command>, next: &Sender<Command>, tell
                 }
                 taken_back = Some(decided.id.clone());
             }
+            // The mapper may leave the app before the worker gets to it.
+            Command::Add { photos, .. } => transfer.picked(photos.len()),
             // Without the file, the app only asks once more.
             Command::KnowsPublishing => cache::write(&knows_publishing(files), &[]),
             _ => {}
@@ -326,17 +337,19 @@ impl Worker {
     pub fn run(home: Home, commands: &Receiver<Command>) {
         let (saved, next) = channel();
         let (files, tell) = (home.files.clone(), Arc::clone(&home.tell));
+        let transfer = Arc::clone(&home.transfer);
         if knows_publishing(&files).exists() {
             tell(News::KnowsPublishing);
         }
         let worker = thread::spawn(move || Self::start(home, &next));
-        keep(&files, commands, &saved, &tell);
+        keep(&files, commands, &saved, &tell, &transfer);
         drop(saved);
         #[expect(
             clippy::let_underscore_must_use,
             reason = "fails only if it panicked, which Rust has reported already"
         )]
         let _ = worker.join();
+        transfer.end();
     }
 
     fn start(home: Home, commands: &Receiver<Command>) {
@@ -569,7 +582,16 @@ impl Worker {
             };
             let is_due = |at: Option<Instant>| at.is_none_or(|at| at <= Instant::now());
             match command {
-                Some(command) => self.obey(command),
+                Some(command) => {
+                    let picked = match &command {
+                        Command::Add { photos, .. } => photos.len(),
+                        _ => 0,
+                    };
+                    self.obey(command);
+                    if picked > 0 {
+                        self.home.transfer.copied(picked, self.to_upload());
+                    }
+                }
                 None if self.has_work() => {
                     if is_due(self.retry_at) {
                         self.step();
@@ -620,6 +642,14 @@ impl Worker {
             self.set_status(&photo, Status::Sending);
             self.uploads.send(photo);
         }
+        let sent = self.uploads.current.as_ref();
+        let sent = sent.map_or(0.0, |_| self.uploads.progress());
+        self.home.transfer.is_at(self.to_upload(), sent);
+    }
+
+    /// How many photos can be uploaded now. Without a session, `waiting` is empty.
+    fn to_upload(&self) -> usize {
+        if self.too_old { 0 } else { self.waiting.len() }
     }
 
     fn has_work(&self) -> bool {
@@ -1086,6 +1116,7 @@ impl Worker {
         match result {
             Ok(added) => {
                 self.is_reachable();
+                self.home.transfer.worked();
                 self.duplicates += usize::from(added.duplicate);
                 self.set_status(photo, Status::Uploaded);
                 // Usually made from the original already.
@@ -1106,6 +1137,7 @@ impl Worker {
                     return self.wait_for_update();
                 }
                 self.is_failing(&error);
+                self.home.transfer.failed();
                 self.upload_at = Some(Instant::now() + self.upload_pause);
                 self.upload_pause = (self.upload_pause * 2).min(LONGEST_PAUSE);
                 return;

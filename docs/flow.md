@@ -66,6 +66,8 @@ A photo is in one of three tabs, each with its number:
 
 There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in the list of those to do and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
 
+From Android 14 on, uploads go on when the mapper switches to another app. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. Closing the app stops the uploads until it is opened again, and so do older Android versions soon after switching.
+
 ## Checking a photo
 
 Below the photo is a strip with one tab for each fact, and below that the open fact with all the room there is.

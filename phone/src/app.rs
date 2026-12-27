@@ -22,6 +22,7 @@ use rune::{
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
+    background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
     decisions::Decided,
@@ -1955,6 +1956,7 @@ pub fn start() {
                 cache,
                 credentials: Credentials::system(),
                 tell,
+                transfer: Arc::clone(&background::OURS),
             };
             std::thread::spawn(move || Worker::run(home, &commands));
         }
