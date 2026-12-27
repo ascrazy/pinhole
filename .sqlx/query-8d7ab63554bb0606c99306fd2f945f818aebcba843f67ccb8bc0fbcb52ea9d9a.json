@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM changesets WHERE walk_id IN (SELECT id FROM walks WHERE user_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8d7ab63554bb0606c99306fd2f945f818aebcba843f67ccb8bc0fbcb52ea9d9a"
+}

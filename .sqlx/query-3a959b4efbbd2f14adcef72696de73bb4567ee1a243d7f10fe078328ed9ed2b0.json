@@ -1,0 +1,42 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(*) FILTER (WHERE status = 'queued') AS queued,\n                count(*) FILTER (WHERE status = 'running') AS running,\n                count(*) FILTER (WHERE status = 'failed') AS failed,\n                min(run_after) FILTER (WHERE status = 'queued') AS oldest_due_at\n         FROM jobs",
+  "describe": {
+    "columns": [
+      {
+        "name": "queued",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "running",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "failed",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "oldest_due_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "3a959b4efbbd2f14adcef72696de73bb4567ee1a243d7f10fe078328ed9ed2b0"
+}

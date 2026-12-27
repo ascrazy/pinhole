@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT u.osm_id FROM tickets t JOIN walks w ON w.id = t.walk_id\n         JOIN users u ON u.id = w.user_id WHERE t.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "osm_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "osm_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7a14866ebea2b297596afcca675954517c282c85da1a89e7c59245f5f1e2a464"
+}

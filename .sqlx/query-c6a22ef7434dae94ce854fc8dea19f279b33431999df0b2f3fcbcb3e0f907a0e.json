@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT tp.photo_id FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id\n         JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "photo_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_photos",
+            "name": "photo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c6a22ef7434dae94ce854fc8dea19f279b33431999df0b2f3fcbcb3e0f907a0e"
+}

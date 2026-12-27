@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id FROM tickets t\n         JOIN edits e ON e.ticket_id = t.id AND e.status = 'open' AND e.rules_version < ?1\n         WHERE t.state = 'needs_review'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4a39713c18ab76b4642e69be113aee4993316b7f03f726836f40e56f3c2bdcf9"
+}

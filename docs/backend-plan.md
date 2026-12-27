@@ -62,7 +62,7 @@ mobile client ──HTTP──> api ──> app (commands, queries) ──> stor
 
 Use modules in one crate, not a workspace. The three traits exist for test fakes and because the search provider and vision model must be replaceable; nothing else needs an abstraction.
 
-**Stack:** Axum, Tokio, SQLx (SQLite, embedded migrations; queries are checked by tests on real databases, not at compile time, which would need a prepared database for every build), Reqwest with rustls, `anthropic` (feature `schemars`; needs Rust 1.94.1+), `image`, `kamadak-exif`, `opening-hours` 2.x, `phonenumber`, `url`, `uuid` v7, `tracing`.
+**Stack:** Axum, Tokio, SQLx (SQLite, embedded migrations; queries are checked at compile time against `.sqlx/`, so that a build needs no database), Reqwest with rustls, `anthropic` (feature `schemars`; needs Rust 1.94.1+), `image`, `kamadak-exif`, `opening-hours` 2.x, `phonenumber`, `url`, `uuid` v7, `tracing`.
 
 **SQLite settings:**
 

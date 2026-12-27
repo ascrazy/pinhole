@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO photo_blobs (photo_id, original, thumbnail) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e8a591f77596fddff55c999ac94133073a14dcd2c2ef368004fe359f25cc538a"
+}

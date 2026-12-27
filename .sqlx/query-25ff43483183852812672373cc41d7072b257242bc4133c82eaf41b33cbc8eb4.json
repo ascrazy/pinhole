@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET status = iif(?2 IS NULL, 'failed', 'queued'),\n             run_after = coalesce(?2, run_after), finished_at = iif(?2 IS NULL, ?5, NULL),\n             error_code = ?3, error_detail = ?4\n         WHERE id = ?1 AND status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "25ff43483183852812672373cc41d7072b257242bc4133c82eaf41b33cbc8eb4"
+}

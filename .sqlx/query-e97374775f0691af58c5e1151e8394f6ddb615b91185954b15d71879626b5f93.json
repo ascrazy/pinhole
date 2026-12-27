@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tickets SET send_problem = NULL WHERE state = 'ready'\n           AND walk_id IN (SELECT id FROM walks WHERE user_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e97374775f0691af58c5e1151e8394f6ddb615b91185954b15d71879626b5f93"
+}

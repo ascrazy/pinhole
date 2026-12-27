@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT photo_id FROM ticket_photos WHERE ticket_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "photo_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_photos",
+            "name": "photo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9cb6c33008299add514425b161c54e3e60c85fddfb33a1a81c1ba48b79b31b98"
+}

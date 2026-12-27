@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,\n             sent_sha256, sent_width, sent_height, started_at)\n         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "e3c151bf78fb5c9f72bf6d51d76025a9529c93ccaef6e80d2e1e31f478eb5659"
+}

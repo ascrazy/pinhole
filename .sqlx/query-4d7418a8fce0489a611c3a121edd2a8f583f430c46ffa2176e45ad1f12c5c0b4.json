@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT ticket_id, kind AS \"kind: JobKind\", status, error_code FROM (\n             SELECT j.*, row_number() OVER (PARTITION BY j.ticket_id\n                                            ORDER BY j.created_at DESC, j.id DESC) AS place\n             FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n             WHERE t.walk_id = ?1)\n         WHERE place = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "kind: JobKind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "error_code",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "error_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "4d7418a8fce0489a611c3a121edd2a8f583f430c46ffa2176e45ad1f12c5c0b4"
+}

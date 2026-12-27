@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tickets SET place_answer = ?2, place_answered_by = ?3, target_type = ?4,\n             target_id = ?5, new_lat = ?6, new_lon = ?7, new_kind = ?8, current_snapshot_id = ?9,\n             replaces_id = ?10, state = 'needs_review', revision = revision + 1, updated_at = ?11\n         WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "7fc9f3d62cc7310ed2b9f063343f02a57a941a575b2b961e8104803634100062"
+}

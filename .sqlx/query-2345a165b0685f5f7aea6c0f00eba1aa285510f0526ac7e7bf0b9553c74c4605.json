@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changes SET decision = ?3, final_value = ?4,\n             decided_by = iif(?3 = 'pending', NULL, 'user')\n         WHERE edit_id = ?1 AND tag_key = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2345a165b0685f5f7aea6c0f00eba1aa285510f0526ac7e7bf0b9553c74c4605"
+}

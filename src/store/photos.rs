@@ -1,7 +1,7 @@
 //! Photos and their image data. Lists never read `photo_blobs`.
 
 use osm_companion_api::text_enum;
-use sqlx::{FromRow, SqliteConnection};
+use sqlx::SqliteConnection;
 
 text_enum!(MimeType {
     Jpeg = "image/jpeg",
@@ -26,7 +26,7 @@ pub struct NewPhoto {
     pub thumbnail: Vec<u8>,
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct Photo {
     pub ticket_id: String,
     pub id: String,
@@ -43,38 +43,40 @@ pub async fn insert(
     photo: &NewPhoto,
     now: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query!(
         "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, original_filename,
              exif_lat, exif_lon, exif_accuracy_m, captured_local, captured_offset, captured_at,
              imported_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        id,
+        &photo.sha256,
+        photo.mime_type,
+        i64::try_from(photo.original.len()).unwrap_or(i64::MAX),
+        photo.width,
+        photo.height,
+        &photo.original_filename,
+        photo.exif_location.map(|(lat, _)| lat),
+        photo.exif_location.map(|(_, lon)| lon),
+        photo.exif_accuracy_m,
+        &photo.captured_local,
+        &photo.captured_offset,
+        photo.captured_at,
+        now
     )
-    .bind(id)
-    .bind(&photo.sha256)
-    .bind(photo.mime_type)
-    .bind(i64::try_from(photo.original.len()).unwrap_or(i64::MAX))
-    .bind(photo.width)
-    .bind(photo.height)
-    .bind(&photo.original_filename)
-    .bind(photo.exif_location.map(|(lat, _)| lat))
-    .bind(photo.exif_location.map(|(_, lon)| lon))
-    .bind(photo.exif_accuracy_m)
-    .bind(&photo.captured_local)
-    .bind(&photo.captured_offset)
-    .bind(photo.captured_at)
-    .bind(now)
     .execute(&mut *db)
     .await?;
     insert_images(db, id, photo).await
 }
 
 async fn insert_images(db: &mut SqliteConnection, id: &str, photo: &NewPhoto) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO photo_blobs (photo_id, original, thumbnail) VALUES (?1, ?2, ?3)")
-        .bind(id)
-        .bind(&photo.original)
-        .bind(&photo.thumbnail)
-        .execute(db)
-        .await?;
+    sqlx::query!(
+        "INSERT INTO photo_blobs (photo_id, original, thumbnail) VALUES (?1, ?2, ?3)",
+        id,
+        &photo.original,
+        &photo.thumbnail
+    )
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -85,10 +87,12 @@ pub async fn restore_images(
     photo: &NewPhoto,
 ) -> sqlx::Result<()> {
     insert_images(db, id, photo).await?;
-    sqlx::query("UPDATE photos SET purged_at = NULL, shrunk_at = NULL WHERE id = ?1")
-        .bind(id)
-        .execute(db)
-        .await?;
+    sqlx::query!(
+        "UPDATE photos SET purged_at = NULL, shrunk_at = NULL WHERE id = ?1",
+        id
+    )
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -97,22 +101,27 @@ pub async fn find_by_hash(
     db: &mut SqliteConnection,
     sha256: &str,
 ) -> sqlx::Result<Option<(String, bool)>> {
-    sqlx::query_as("SELECT id, purged_at IS NOT NULL FROM photos WHERE sha256 = ?1")
-        .bind(sha256)
-        .fetch_optional(db)
-        .await
+    sqlx::query!(
+        r#"SELECT id, purged_at IS NOT NULL AS "purged: bool" FROM photos WHERE sha256 = ?1"#,
+        sha256
+    )
+    .map(|row| (row.id, row.purged))
+    .fetch_optional(db)
+    .await
 }
 
 /// The photos of every ticket in a walk.
 pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Photo>> {
-    sqlx::query_as(
-        "SELECT tp.ticket_id, p.id, p.sha256, p.width, p.height, p.captured_local, p.captured_offset
+    sqlx::query_as!(
+        Photo,
+        r#"SELECT tp.ticket_id, p.id, p.sha256, p.width AS "width: u32",
+                p.height AS "height: u32", p.captured_local, p.captured_offset
          FROM tickets t
          JOIN ticket_photos tp ON tp.ticket_id = t.id
          JOIN photos p ON p.id = tp.photo_id
-         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position",
+         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position"#,
+        walk_id
     )
-    .bind(walk_id)
     .fetch_all(db)
     .await
 }
@@ -121,21 +130,23 @@ pub async fn ids_of_ticket(
     db: &mut SqliteConnection,
     ticket_id: &str,
 ) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar("SELECT photo_id FROM ticket_photos WHERE ticket_id = ?1")
-        .bind(ticket_id)
-        .fetch_all(db)
-        .await
+    sqlx::query_scalar!(
+        "SELECT photo_id FROM ticket_photos WHERE ticket_id = ?1",
+        ticket_id
+    )
+    .fetch_all(db)
+    .await
 }
 
 /// Photos of a ticket that no model has read yet.
 pub async fn unread(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar(
+    sqlx::query_scalar!(
         "SELECT photo_id FROM ticket_photos tp WHERE ticket_id = ?1
            AND NOT EXISTS (SELECT 1 FROM readings
                            WHERE photo_id = tp.photo_id AND status = 'succeeded')
          ORDER BY position",
+        ticket_id
     )
-    .bind(ticket_id)
     .fetch_all(db)
     .await
 }
@@ -146,7 +157,7 @@ pub enum Size {
     Original,
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub struct ImageData {
     pub mime_type: MimeType,
     /// None once the photo was purged.
@@ -160,27 +171,40 @@ pub async fn image(
     id: &str,
     size: Size,
 ) -> sqlx::Result<Option<ImageData>> {
-    let sql = match size {
+    match size {
         Size::Thumbnail => {
-            "SELECT 'image/jpeg' AS mime_type, b.thumbnail AS bytes, p.shrunk_at IS NOT NULL AS shrunk
-             FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
+            sqlx::query_as!(
+                ImageData,
+                r#"SELECT 'image/jpeg' AS "mime_type: MimeType", b.thumbnail AS "bytes?",
+                          p.shrunk_at IS NOT NULL AS "shrunk: bool"
+                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"#,
+                id
+            )
+            .fetch_optional(db)
+            .await
         }
         Size::Original => {
-            "SELECT p.mime_type, b.original AS bytes, p.shrunk_at IS NOT NULL AS shrunk
-             FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"
+            sqlx::query_as!(
+                ImageData,
+                r#"SELECT p.mime_type AS "mime_type: MimeType", b.original AS "bytes?",
+                          p.shrunk_at IS NOT NULL AS "shrunk: bool"
+                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"#,
+                id
+            )
+            .fetch_optional(db)
+            .await
         }
-    };
-    sqlx::query_as(sql).bind(id).fetch_optional(db).await
+    }
 }
 
 /// Photos whose original is still here, although everything on them is on the map.
 pub async fn to_shrink(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar(
+    sqlx::query_scalar!(
         "SELECT id FROM photos p WHERE shrunk_at IS NULL AND purged_at IS NULL
            AND EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = p.id)
            AND NOT EXISTS (SELECT 1 FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
                            WHERE tp.photo_id = p.id AND t.state <> 'sent')
-         ORDER BY id",
+         ORDER BY id"
     )
     .fetch_all(db)
     .await
@@ -193,29 +217,33 @@ pub async fn shrink(
     copy: &[u8],
     now: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query("UPDATE photo_blobs SET original = ?2 WHERE photo_id = ?1")
-        .bind(id)
-        .bind(copy)
-        .execute(&mut *db)
-        .await?;
-    sqlx::query("UPDATE photos SET mime_type = ?2, byte_size = ?3, shrunk_at = ?4 WHERE id = ?1")
-        .bind(id)
-        .bind(MimeType::Jpeg)
-        .bind(i64::try_from(copy.len()).unwrap_or(i64::MAX))
-        .bind(now)
-        .execute(db)
-        .await?;
+    sqlx::query!(
+        "UPDATE photo_blobs SET original = ?2 WHERE photo_id = ?1",
+        id,
+        copy
+    )
+    .execute(&mut *db)
+    .await?;
+    sqlx::query!(
+        "UPDATE photos SET mime_type = ?2, byte_size = ?3, shrunk_at = ?4 WHERE id = ?1",
+        id,
+        MimeType::Jpeg,
+        i64::try_from(copy.len()).unwrap_or(i64::MAX),
+        now
+    )
+    .execute(db)
+    .await?;
     Ok(())
 }
 
 /// Deletes photos of a deleted ticket that no other ticket uses.
 pub async fn delete_unused(db: &mut SqliteConnection, ids: &[String]) -> sqlx::Result<()> {
     for id in ids {
-        sqlx::query(
+        sqlx::query!(
             "DELETE FROM photos WHERE id = ?1
              AND NOT EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = ?1)",
+            id
         )
-        .bind(id)
         .execute(&mut *db)
         .await?;
     }

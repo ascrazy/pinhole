@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM osm_areas WHERE walk_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "8e68561a9f3a5a3612fa13be2d89b2a08705e091995a40cd550bddc85c70f17d"
+}

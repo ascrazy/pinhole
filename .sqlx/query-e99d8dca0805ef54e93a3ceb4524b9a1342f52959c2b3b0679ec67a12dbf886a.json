@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET status = 'succeeded', finished_at = ?2, error_code = NULL,\n             error_detail = NULL\n         WHERE id = ?1 AND status = 'running'\n           AND generation = (SELECT generation FROM tickets WHERE id = jobs.ticket_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e99d8dca0805ef54e93a3ceb4524b9a1342f52959c2b3b0679ec67a12dbf886a"
+}

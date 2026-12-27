@@ -61,6 +61,10 @@ jobs:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      MISE_ENABLE_TOOLS: cargo:sqlx-cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,6 +79,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.local/share/mise/installs/cargo-sqlx-cli
             target
           key: backend-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
           restore-keys: backend-
@@ -82,6 +87,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- --deny warnings
+      - name: Tools
+        run: |
+          scripts/install-mise.sh
+          mise install --yes
+      - name: Queries
+        run: mise exec -- scripts/update-queries.sh --check
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
@@ -170,7 +181,7 @@ jobs:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
       # The Android SDK is here already.
-      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane,cargo-deny,actionlint,shellcheck,android-sdk
+      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane,cargo-deny,actionlint,shellcheck,cargo:sqlx-cli,android-sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

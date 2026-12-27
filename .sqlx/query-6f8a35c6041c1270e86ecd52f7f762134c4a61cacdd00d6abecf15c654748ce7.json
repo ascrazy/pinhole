@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO searches (id, ticket_id, lat, lon, radius_m, provider, query_version,\n             data_as_of, hidden_count, suggested_answer, fetched_at, model, none_chance,\n             suggested_kind)\n         VALUES (?1, ?2, ?3, ?4, ?5, 'overpass', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "6f8a35c6041c1270e86ecd52f7f762134c4a61cacdd00d6abecf15c654748ce7"
+}

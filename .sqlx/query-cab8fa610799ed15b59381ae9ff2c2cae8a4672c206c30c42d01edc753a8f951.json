@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tickets SET lat = ?2, lon = ?3, location_source = 'user', place_answer = NULL,\n             place_answered_by = NULL, target_type = NULL, target_id = NULL, new_lat = NULL,\n             new_lon = NULL, new_kind = NULL, replaces_id = NULL, current_snapshot_id = NULL,\n             current_search_id = NULL, state = 'working', generation = generation + 1,\n             revision = revision + 1, updated_at = ?4\n         WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "cab8fa610799ed15b59381ae9ff2c2cae8a4672c206c30c42d01edc753a8f951"
+}

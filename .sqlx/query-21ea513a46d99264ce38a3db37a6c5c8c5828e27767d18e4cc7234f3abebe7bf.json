@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id AS \"id!\", t.walk_id AS \"walk_id!\", t.state AS \"state!: Text<TicketState>\",\n                      t.generation AS \"generation!\", t.revision AS \"revision!\", t.lat, t.lon,\n                      t.place_answer AS \"place_answer: Text<PlaceAnswer>\",\n                      t.place_answered_by, t.target_type AS \"target_type: Text<ObjectType>\",\n                      t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,\n                      t.current_search_id, t.current_snapshot_id, t.send_problem\n               FROM tickets t\n         LEFT JOIN ticket_photos tp ON tp.ticket_id = t.id\n         LEFT JOIN photos p ON p.id = tp.photo_id\n         WHERE t.walk_id = ?1 GROUP BY t.id\n         ORDER BY min(p.captured_local) IS NULL, min(p.captured_local), min(p.sha256), t.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "walk_id!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "walk_id"
+          }
+        }
+      },
+      {
+        "name": "state!: Text<TicketState>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "generation!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "generation"
+          }
+        }
+      },
+      {
+        "name": "revision!",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "lat",
+        "ordinal": 5,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "lat"
+          }
+        }
+      },
+      {
+        "name": "lon",
+        "ordinal": 6,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "lon"
+          }
+        }
+      },
+      {
+        "name": "place_answer: Text<PlaceAnswer>",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "place_answer"
+          }
+        }
+      },
+      {
+        "name": "place_answered_by",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "place_answered_by"
+          }
+        }
+      },
+      {
+        "name": "target_type: Text<ObjectType>",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "target_type"
+          }
+        }
+      },
+      {
+        "name": "target_id",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "target_id"
+          }
+        }
+      },
+      {
+        "name": "new_lat",
+        "ordinal": 11,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "new_lat"
+          }
+        }
+      },
+      {
+        "name": "new_lon",
+        "ordinal": 12,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "new_lon"
+          }
+        }
+      },
+      {
+        "name": "new_kind",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "new_kind"
+          }
+        }
+      },
+      {
+        "name": "replaces_id",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "replaces_id"
+          }
+        }
+      },
+      {
+        "name": "current_search_id",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "current_search_id"
+          }
+        }
+      },
+      {
+        "name": "current_snapshot_id",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "current_snapshot_id"
+          }
+        }
+      },
+      {
+        "name": "send_problem",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "send_problem"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "21ea513a46d99264ce38a3db37a6c5c8c5828e27767d18e4cc7234f3abebe7bf"
+}

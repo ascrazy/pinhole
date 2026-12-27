@@ -22,6 +22,11 @@ Other agents work in other worktrees at the same time, on the same computer.
 - Create one with `scripts/new-migration.sh <what_it_does>`. It is named after the current time, so nobody has to agree on numbers. Never make up a time, and never rename or change a migration that is on `main`.
 - Migrations can reach `main` in another order than their times. That needs no renaming, unless `scripts/check-migrations.sh` says that the order changes the schema. It compares schemas only, so if a migration changes rows, check yourself that it also works after those that `main` got in the meantime.
 
+## SQL
+
+- After changing a query in `src/store/` or a migration, **and after every merge of `main`**, run `scripts/update-queries.sh` and commit `.sqlx/`. Never edit or merge the files in it by hand. See "Changing SQL" in README.md.
+- Use `sqlx::query!` and its variants, not `sqlx::query()`, unless SQLx cannot check the statement.
+
 ## Releases
 
 **Every push to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:

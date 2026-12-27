@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM results WHERE approval_id IN (\n             SELECT a.id FROM approvals a JOIN tickets t ON t.id = a.ticket_id\n             JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "0bf0e599fef79dfb702260d12baaedb8ac0d2cc4e79d4d0512ceaa545290c552"
+}

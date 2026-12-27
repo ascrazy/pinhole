@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM tickets t JOIN walks w ON w.id = t.walk_id\n                              WHERE t.id = ?2 AND w.user_id = ?1) AS \"owns: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "owns: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3dc7be3179068e7ee5524c7328cb6730b9b311449a11eaadc6cd68dfc5f00f8d"
+}

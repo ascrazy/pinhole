@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.user_id, s.used_at FROM sessions s\n         JOIN users u ON u.id = s.user_id JOIN invites i ON i.osm_id = u.osm_id\n         WHERE s.token_sha256 = ?1 AND s.used_at >= ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "used_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "used_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e23c1a4af4147f09482eeb30d57e4824214620afebe3272b39cfcc3168b6f55b"
+}

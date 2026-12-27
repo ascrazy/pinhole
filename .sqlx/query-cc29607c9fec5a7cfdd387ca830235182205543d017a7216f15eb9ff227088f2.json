@@ -1,0 +1,153 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id AS ticket_id, c.tag_key, c.action AS \"action: Text<Action>\", c.source,\n                      c.fact_id, c.optional AS \"optional: bool\", c.old_value, c.suggested_value,\n                      c.final_value, c.issues_json, c.decision AS \"decision: Text<Decision>\",\n                      c.decided_by IS 'user' AS \"by_user: bool\"\n               FROM tickets t\n               JOIN edits e ON e.ticket_id = t.id AND e.status IN ('open', 'approved')\n               JOIN changes c ON c.edit_id = e.id\n               WHERE t.walk_id = ?1 ORDER BY c.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "tag_key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "tag_key"
+          }
+        }
+      },
+      {
+        "name": "action: Text<Action>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "fact_id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "fact_id"
+          }
+        }
+      },
+      {
+        "name": "optional: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "optional"
+          }
+        }
+      },
+      {
+        "name": "old_value",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "old_value"
+          }
+        }
+      },
+      {
+        "name": "suggested_value",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "suggested_value"
+          }
+        }
+      },
+      {
+        "name": "final_value",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "final_value"
+          }
+        }
+      },
+      {
+        "name": "issues_json",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "issues_json"
+          }
+        }
+      },
+      {
+        "name": "decision: Text<Decision>",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "name": "by_user: bool",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cc29607c9fec5a7cfdd387ca830235182205543d017a7216f15eb9ff227088f2"
+}
