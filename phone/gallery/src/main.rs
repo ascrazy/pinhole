@@ -172,7 +172,7 @@ fn colors(t: &Theme, width: f32) -> El {
         ),
         (
             "action",
-            "Goes to OpenStreetMap",
+            "Goes to OpenStreetMap, or changed",
             t.action,
             Some((t.on_color, "with on_color")),
         ),
