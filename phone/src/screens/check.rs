@@ -613,7 +613,7 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
 }
 
 /// Explains what publishing means, before the first time.
-pub fn explain(s: &State, t: &Theme, ticket: &Ticket) -> Vec<El> {
+pub fn explain(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let Some(ask @ Confirm::Publish(id)) = &s.ask else {
         return Vec::new();
     };
@@ -624,12 +624,9 @@ pub fn explain(s: &State, t: &Theme, ticket: &Ticket) -> Vec<El> {
         Me::In(name) => format!(", {name}"),
         _ => String::new(),
     };
-    let words = format!(
-        "What you checked goes on the map for everyone to see, under your OpenStreetMap name{name}. \
-         You can still undo it for five seconds. Pinhole asks this only once."
-    );
-    let yes = send_button(t, "confirm", "Publish");
-    super::ask(t, ask, "Publish on OpenStreetMap?", words, yes, "Not now")
+    let words = format!("Everyone will see it on the map, under your OpenStreetMap name{name}.");
+    let yes = send_button(&ui.theme, "confirm", "Publish");
+    super::ask(ui, ask, "Publish on OpenStreetMap?", words, yes, "Not now")
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above

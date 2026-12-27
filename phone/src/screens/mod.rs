@@ -11,8 +11,8 @@ pub mod walk;
 pub mod walks;
 
 use pinhole_design::{
-    BODY, CARD_RADIUS, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle, question,
-    quiet_button, raised, soft,
+    BODY, CARD_RADIUS, MARGIN, NAME, SMALL, Theme, empty, floating, icons::DOTS, loading, middle,
+    question, quiet_button, raised, soft,
 };
 use rune::{
     BackGestureEvent, Color, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text,
@@ -94,15 +94,17 @@ fn menu(t: &Theme, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Ve
 }
 
 /// Asks before something happens, with everything else out of reach. A tap elsewhere means no, and so
-/// does going back.
-fn ask(t: &Theme, ask: &Ask, title: &str, words: String, yes: El, no: &str) -> Vec<El> {
+/// does going back. It reaches below the page, behind Android's own buttons.
+fn ask(ui: &Ui, ask: &Ask, title: &str, words: String, yes: El, no: &str) -> Vec<El> {
+    let t = &ui.theme;
+    let below = Some(-ui.bottom);
     let ask = ask.clone();
     let yes = yes.on_press(move |s: &mut State, tx: &mut Tx| s.confirm(&ask, tx));
     let no = quiet_button("cancel", no, t.text_secondary)
         .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx));
     vec![
         el().key("ask-away")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pin(Some(0.0), Some(0.0), Some(0.0), below)
             .fill(Color::BLACK.alpha(0.45))
             .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx))
             .on_back_gesture(|s: &mut State, event, _| {
@@ -113,7 +115,8 @@ fn ask(t: &Theme, ask: &Ask, title: &str, words: String, yes: El, no: &str) -> V
             }),
         question(t, title, words, yes, no)
             .key("ask")
-            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .pb(MARGIN + ui.bottom)
+            .pin(Some(0.0), None, Some(0.0), below)
             .transition(rising()),
     ]
 }

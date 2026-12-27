@@ -312,7 +312,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .pin(Some(16.0), None, Some(16.0), Some(24.0))
                 .child(messages(s, ui, "account", true)),
         )
-        .children(question(s, t, name))
+        .children(question(s, ui, name))
 }
 
 /// What OpenStreetMap's licence and its trademark policy ask an app to say.
@@ -345,7 +345,8 @@ fn about_the_map(t: &Theme) -> El {
 }
 
 /// What has to be confirmed before leaving.
-fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
+fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
+    let t = &ui.theme;
     let Some(ask) = &s.ask else { return Vec::new() };
     let (title, words, yes, no) = match ask {
         Ask::SignOut => {
@@ -378,5 +379,5 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
         // The page of the photo asks this.
         Ask::Publish(_) => return Vec::new(),
     };
-    super::ask(t, ask, title, words, yes, no)
+    super::ask(ui, ask, title, words, yes, no)
 }

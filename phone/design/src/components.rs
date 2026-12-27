@@ -283,7 +283,7 @@ pub fn question(t: &Theme, title: &str, words: impl Into<String>, yes: El, no: E
         .pt(22.0)
         .pb(16.0)
         .gap(12.0)
-        .radius(22.0)
+        .corners([22.0, 22.0, 0.0, 0.0])
         .fill(t.raised)
         .child(text(title.to_owned()).font(TITLE).color(t.text))
         .child(soft(t, words))
