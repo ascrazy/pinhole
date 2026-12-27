@@ -2,8 +2,8 @@
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Style,
-    TOOL, TextSize, Theme, breaking, button, floating,
+    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
+    PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
     icons::{BACK, EXPAND, NEW_PIN},
     map_button, map_tool, message_height, place_pin, plain_button, raised, shortened,
 };
@@ -63,8 +63,7 @@ fn card_width(size: TextSize, map: f32) -> f32 {
 struct About {
     name: String,
     what: Vec<String>,
-    /// Days and times.
-    hours: Vec<(String, String)>,
+    hours: Vec<Hours>,
     same_hours: Option<bool>,
     contact: Vec<String>,
 }
@@ -80,14 +79,6 @@ impl About {
             .chain(street)
             .collect();
         let far = format!("{:.0} m from the photo", place.distance_m);
-        let mut hours = match (&place.hours, place.tags.get("opening_hours")) {
-            (Some(rules), _) => facts::hours(rules),
-            // Not in an ordinary form, so as it is on the map.
-            (None, Some(tag)) => vec![(tag.clone(), String::new())],
-            (None, None) => Vec::new(),
-        };
-        // More lines hardly ever help to recognise a place.
-        hours.truncate(4);
         let contact = ["phone", "contact:phone", "website", "contact:website"];
         let contact = contact.iter().filter_map(|key| place.tags.get(*key));
         Self {
@@ -96,7 +87,7 @@ impl About {
                 .into_iter()
                 .filter(|line| !line.is_empty())
                 .collect(),
-            hours,
+            hours: hours_of(place),
             same_hours: place.same_hours,
             contact: contact.take(2).cloned().collect(),
         }
@@ -107,14 +98,10 @@ impl About {
         let high = |words: &str, style| size.height_of(words, style, width);
         let name = high(&self.name, NAME).min(2.0 * size.line(NAME));
         let what = self.what.iter().map(|words| high(words, SMALL));
-        let hours = self.hours.iter().map(|(days, times)| {
-            let both = size.width_of(days, SMALL) + size.width_of(times, SMALL) + 10.0;
-            let lines = if both > width { 2.0 } else { 1.0 };
-            lines * size.line(SMALL)
-        });
+        let hours = hours_lines(size, HoursLook::Small, &self.hours, width) as f32;
         let hint = self.same_hours.map(|same| high(hint_words(same), SMALL));
-        let contact = self.contact.len() as f32 * size.line(SMALL);
-        name + what.chain(hours).chain(hint).sum::<f32>() + contact
+        let whole_lines = (hours + self.contact.len() as f32) * size.line(SMALL);
+        name + what.chain(hint).sum::<f32>() + whole_lines
     }
 }
 
@@ -147,10 +134,12 @@ pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -
     } else {
         1.0
     };
-    let hours = match &place.hours {
-        Some(rules) => rules.len().min(4),
-        None => has(&["opening_hours"]),
-    };
+    let hours = hours_lines(
+        TextSize::NORMAL,
+        HoursLook::Small,
+        &hours_of(place),
+        CARD - 2.0 * INSIDE,
+    );
     let contact = has(&["phone", "contact:phone", "website", "contact:website"]).min(2);
     let hint = usize::from(place.same_hours.is_some());
     let lines = name + (2 + hours + hint + contact) as f32;
@@ -160,7 +149,8 @@ pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -
     } else {
         0.0
     };
-    let mut card = 28.0 + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
+    let mut card =
+        2.0 * INSIDE + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
     if size.is_large() {
         let about = About::new(place);
         let height = |size| about.height(size, card_width(size, map.0) - 2.0 * INSIDE);
@@ -171,6 +161,28 @@ pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -
     }
     let top = top_room(messages, size, map.0);
     [48.0, top + card + ABOVE_PIN, 48.0, 90.0]
+}
+
+/// The hours on the card. More of them hardly ever help to recognise a place.
+fn hours_of(place: &Place) -> Vec<Hours> {
+    const LINES: usize = 4;
+    const LETTERS: usize = 80;
+    match (&place.hours, place.tags.get("opening_hours")) {
+        (Some(rules), _) => {
+            let mut all = facts::hours(rules);
+            all.truncate(LINES);
+            facts::as_they_are(&all)
+        }
+        // Not in an ordinary form, so as it is on the map.
+        (None, Some(tag)) => {
+            let mut words: String = tag.chars().take(LETTERS).collect();
+            if words.len() < tag.len() {
+                words.push('…');
+            }
+            vec![Hours::same(String::new(), words)]
+        }
+        (None, None) => Vec::new(),
+    }
 }
 
 /// Only a point can be deleted, and not a building that also is a shop.
@@ -721,18 +733,8 @@ fn card(
     );
     lines = lines.children(about.what.into_iter().map(small));
     if !about.hours.is_empty() {
-        lines = lines.child(line(t));
-    }
-    for (days, times) in about.hours {
-        let days = text(days).font(t.font(SMALL)).color(t.text);
-        lines = lines.child(
-            breaking(t, row())
-                .w_full()
-                .gap(10.0)
-                .justify_between()
-                .child(days.shrink().truncate())
-                .child(text(times).font(t.font(SMALL)).color(t.text)),
-        );
+        let hours = hours(t, HoursLook::Small, &about.hours);
+        lines = lines.child(line(t)).child(hours);
     }
     lines = lines.children(about.same_hours.map(|same| hint(t, same)));
     if !about.contact.is_empty() {

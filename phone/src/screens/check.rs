@@ -1,11 +1,11 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Deed, HoursRule, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, Deed, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, INPUT, LARGE, MARGIN, NAME, SMALL, STEP,
-    Theme, Times, alert, breaking, button, disabled, field, half, menu_item, option, plain_button,
-    send_button, shortened, times_table,
+    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME,
+    SMALL, STEP, Theme, alert, breaking, button, disabled, field, half, hours, hours_label,
+    menu_item, option, plain_button, send_button, shortened,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -19,7 +19,7 @@ use super::{
 use crate::{
     app::{Ask as Confirm, Look, Me, Menu, Point, State, Ui, tab_key},
     details::{Detail, Fate, details},
-    facts::Value,
+    facts::{Value, as_they_are},
     review::{
         Ask, Extra, Progress, Sorted, Step, compare_hours, hints, kind_of, sort, steps, title,
         to_check,
@@ -114,7 +114,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
             ("kinds", choose::kinds(s, ui, ticket, step))
         }
         Some(step) if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
-        Some(step) => (step.id.as_str(), fact(ui, ticket, step, is_new)),
+        Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
         None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
             let later = "It is compared with the map once there is a connection.";
             ("sent", waiting(s, ui, "Comparing with the map…", later))
@@ -198,19 +198,7 @@ pub(crate) fn inside(ui: &Ui) -> f32 {
     ui.width - 4.0 * SIDE
 }
 
-/// What the sign says, as lines of a table.
-fn on_sign(lines: &[(String, String)], is_bold: bool) -> Vec<Times> {
-    let line = |(days, times): &(String, String)| Times {
-        days: days.clone(),
-        old: None,
-        new: times.clone(),
-        is_bold,
-    };
-    lines.iter().map(line).collect()
-}
-
-fn fact(ui: &Ui, ticket: &Ticket, step: &Step, is_new: bool) -> El {
-    let t = &ui.theme;
+fn fact(t: &Theme, ticket: &Ticket, step: &Step, is_new: bool) -> El {
     let recorded;
     let word = match step.ask {
         Ask::Nothing => "same",
@@ -230,9 +218,7 @@ fn fact(ui: &Ui, ticket: &Ticket, step: &Step, is_new: bool) -> El {
             for sign in &step.sign {
                 content = content.child(match sign {
                     Value::Text(words) => large(t, words.clone()),
-                    Value::Hours(lines) => {
-                        times_table(t, inside(ui), 6.0, None, &on_sign(lines, true))
-                    }
+                    Value::Hours(lines) => hours(t, HoursLook::Usual, &as_they_are(lines)),
                 });
             }
             return content.child(small(t, "The sign and the map agree."));
@@ -250,7 +236,7 @@ fn fact(ui: &Ui, ticket: &Ticket, step: &Step, is_new: bool) -> El {
         }
         _ => {
             for change in &step.changes {
-                content = content.child(value(ui, change, step.changes.len() > 1));
+                content = content.child(value(t, change, step.changes.len() > 1));
             }
         }
     }
@@ -269,30 +255,40 @@ fn alerts(t: &Theme, step: &Step) -> impl Iterator<Item = El> {
 }
 
 /// The new value, and below it what the map says now.
-fn value(ui: &Ui, change: &Change, titled: bool) -> El {
-    let t = &ui.theme;
+fn value(t: &Theme, change: &Change, titled: bool) -> El {
     let mut lines = col().w_full().gap(8.0);
     if titled && change.old.is_some() {
         lines = lines.child(small(t, change.key.clone()));
     }
     if let Some(new) = &change.new_hours {
-        let edited = change.value != change.suggested;
-        let old = change.old_hours.as_deref();
-        lines = lines.child(hours(
-            t,
-            inside(ui),
-            old,
-            new,
-            ["Map", if edited { "New" } else { "Sign" }],
-        ));
-        // What the app cannot put into the table.
-        let unreadable = change.old.as_ref().filter(|_| change.old_hours.is_none());
-        return lines.children(unreadable.map(|old| map_says(t, old)));
+        let old = change.old.as_deref();
+        let old = old.map(|old| (old, change.old_hours.as_deref()));
+        let tag = change.value.as_deref().unwrap_or_default();
+        let all = compare_hours(old, Some((tag, Some(new))));
+        let which = old.and_then(|_| which_is_the_map(&all));
+        // Above, so that it is there on a small screen as well.
+        return lines
+            .children(which.map(|words| small(t, words)))
+            .child(hours(t, HoursLook::Usual, &all));
     }
     if let Some(new) = &change.value {
         lines = lines.child(large(t, new.clone()));
     }
     lines.children(change.old.as_ref().map(|old| map_says(t, old)))
+}
+
+/// Which hours are the map's.
+fn which_is_the_map(all: &[Hours]) -> Option<&'static str> {
+    if all
+        .iter()
+        .any(|days| days.old.is_some() && days.old != days.new)
+    {
+        Some("Crossed out: what the map says now.")
+    } else if all.iter().any(|days| days.old.is_none()) {
+        Some("Bold: what the map doesn't say yet.")
+    } else {
+        None
+    }
 }
 
 fn map_says(t: &Theme, old: &str) -> El {
@@ -309,26 +305,6 @@ fn map_says(t: &Theme, old: &str) -> El {
                 .w_full()
                 .wrap_anywhere(),
         )
-}
-
-/// Days below each other, with what the map says and what is new, each with its title. Equal times
-/// are not repeated. `width` is what there is for all of it.
-pub(crate) fn hours(
-    t: &Theme,
-    width: f32,
-    old: Option<&[HoursRule]>,
-    new: &[HoursRule],
-    titles: [&str; 2],
-) -> El {
-    let has_old = old.is_some();
-    let rows = compare_hours(old, new).into_iter().map(|row| Times {
-        is_bold: !has_old || row.old.is_some(),
-        days: row.days,
-        old: row.old,
-        new: row.new,
-    });
-    let rows: Vec<_> = rows.collect();
-    times_table(t, width, 8.0, has_old.then_some(titles), &rows)
 }
 
 fn old_details(t: &Theme, ticket: &Ticket, step: &Step) -> Vec<El> {
@@ -376,10 +352,11 @@ fn editor(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
         content = content.child(field(t, &format!("edit-{n}"), key, &s.edits[n], lens, save));
     }
     if let Some(Value::Hours(lines)) = step.sign.first() {
-        let lines = on_sign(lines, false);
-        content = content
-            .child(small(t, "On the sign").pt(4.0))
-            .child(times_table(t, inside(ui), 10.0, None, &lines));
+        content = content.child(small(t, "On the sign").pt(4.0)).child(hours(
+            t,
+            HoursLook::Usual,
+            &as_they_are(lines),
+        ));
     }
     content = content.children(alerts(t, step));
     // Hours without days.
@@ -509,10 +486,19 @@ fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
         .gap(2.0)
         .child(top)
         .children(detail.old.as_ref().map(|old| gone(t, old)))
+        .children((!detail.hours.is_empty()).then(|| {
+            let look = if deed.is_some() {
+                HoursLook::Usual
+            } else {
+                HoursLook::Quiet
+            };
+            hours(t, look, &detail.hours)
+        }))
         .children(new);
     let mark = deed.map_or_else(|| el().size(MARK, MARK), |deed| mark(t, deed, MARK));
     let values = [&detail.old, &detail.new].into_iter().flatten();
-    let values = values.map(String::as_str).collect::<Vec<_>>().join(", ");
+    let values = values.cloned().chain(hours_label(&detail.hours));
+    let values = values.collect::<Vec<_>>().join(", ");
     let line = row()
         .key(format!("detail-{}", detail.key))
         .label(format!("{}, {word}: {values}", detail.key))

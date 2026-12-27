@@ -1,11 +1,11 @@
 //! What an edit does to a place, detail by detail, and what it leaves as it is.
 
-use osm_companion_api::{Action, Decision, Deed, HoursRule, PlaceAnswer, Ticket, kinds};
+use osm_companion_api::{Action, Decision, Deed, PlaceAnswer, Ticket, kinds};
+use pinhole_design::Hours;
 
-use crate::{
-    facts::{self, Value},
-    review::{self, Ask, Step, one_line},
-};
+use crate::review::{self, Ask, Step, compare_hours};
+
+const HOURS: &str = "opening_hours";
 
 /// What happens to a detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,19 +39,13 @@ pub struct Detail {
     pub old: Option<String>,
     /// What the map says after the edit.
     pub new: Option<String>,
+    /// The same for opening hours, instead of both.
+    pub hours: Vec<Hours>,
     pub fate: Fate,
     /// Why it stays, if there is a reason.
     pub note: Option<&'static str>,
     /// The step that decides about it.
     pub step: Option<String>,
-}
-
-/// The value of a tag as it is, or opening hours in words if they are easy to read.
-fn hours_or(rules: Option<&Vec<HoursRule>>, value: &str) -> String {
-    rules.map_or_else(
-        || value.to_owned(),
-        |rules| one_line(&Value::Hours(facts::hours(rules))),
-    )
 }
 
 /// Where a tag stands in the list. The same everywhere, so that mappers learn where to look.
@@ -123,10 +117,17 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
             (None, _) => Fate::Added,
             (_, None) => Fate::Removed,
         };
+        let is_hours = key == HOURS;
         all.push(Detail {
             key: key.into(),
-            old: old.map(|old| hours_or(change.old_hours.as_ref(), old)),
-            new: new.map(|new| hours_or(change.new_hours.as_ref(), new)),
+            old: old.filter(|_| !is_hours).map(str::to_owned),
+            new: new.filter(|_| !is_hours).map(str::to_owned),
+            hours: if is_hours {
+                let old = old.map(|old| (old, change.old_hours.as_deref()));
+                compare_hours(old, new.map(|new| (new, change.new_hours.as_deref())))
+            } else {
+                Vec::new()
+            },
             fate,
             note: None,
             step: step_of(key),
@@ -145,13 +146,15 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
         if is_edited(key) {
             continue;
         }
-        let hours = place.hours.as_ref().filter(|_| key == "opening_hours");
+        let is_hours = key == HOURS;
+        let hours = is_hours.then_some(Some((value.as_str(), place.hours.as_deref())));
         let same = steps.iter().find(|step| agrees(step, key, ticket));
         let step = step_of(key);
         all.push(Detail {
             key: key.clone(),
             old: None,
-            new: Some(hours_or(hours, value)),
+            new: (!is_hours).then(|| value.clone()),
+            hours: hours.map_or_else(Vec::new, |hours| compare_hours(hours, hours)),
             fate: Fate::Stays,
             note: match (&step, same) {
                 // The date of the hours is no decision of its own.
@@ -172,6 +175,7 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
                 key: "Old place".into(),
                 old: Some(review::old_name(&old.tags)),
                 new: None,
+                hours: Vec::new(),
                 fate: Fate::Removed,
                 note: None,
                 step: None,
@@ -204,7 +208,7 @@ fn agrees(step: &Step, key: &str, ticket: &Ticket) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Change, Day, Interval, Replaced, Tags};
+    use osm_companion_api::{Change, Day, HoursRule, Interval, Replaced, Tags};
 
     use super::*;
     use crate::review::tests::{answered, change, fact};
@@ -312,14 +316,24 @@ mod tests {
         };
         let hours = [("opening_hours", "Mo-Tu 10:00-17:00")];
         let changed = details(&mapped(&hours, vec![new])).remove(0);
-        assert_eq!(changed.old.as_deref(), Some("Mon, Tue 10:00–17:00"));
-        assert_eq!(changed.new.as_deref(), Some("Mon, Tue 9:00–17:00"));
+        assert_eq!((changed.old, changed.new), (None, None));
+        let line = |days: &str, old: &str, new: &str| Hours {
+            days: days.into(),
+            old: Some(old.into()),
+            new: Some(new.into()),
+        };
+        assert_eq!(
+            changed.hours,
+            [line("Mon, Tue", "10:00–17:00", "9:00–17:00")]
+        );
 
         let mut same = mapped(&hours, vec![]);
-        let hours = |ticket: &Ticket| details(ticket).remove(0).new.unwrap();
-        assert_eq!(hours(&same), "Mo-Tu 10:00-17:00");
+        let hours = |ticket: &Ticket| details(ticket).remove(0).hours;
+        let tag = "Mo-Tu 10:00-17:00";
+        assert_eq!(hours(&same), [line("", tag, tag)]);
         same.place.as_mut().unwrap().hours = rules("10:00");
-        assert_eq!(hours(&same), "Mon, Tue 10:00–17:00");
+        let times = "10:00–17:00";
+        assert_eq!(hours(&same), [line("Mon, Tue", times, times)]);
     }
 
     #[test]

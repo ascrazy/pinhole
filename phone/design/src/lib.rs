@@ -4,6 +4,7 @@
 
 mod components;
 mod drawer;
+mod hours;
 pub mod icons;
 mod menu;
 mod places;
@@ -12,12 +13,13 @@ mod text_size;
 mod theme;
 
 pub use components::{
-    Alert, Times, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
-    filled, floating, half, link_row, loading, menu_item, message, message_height, middle, option,
+    Alert, alert, alert_height, back, breaking, button, centered, disabled, empty, field, filled,
+    floating, half, link_row, loading, menu_item, message, message_height, middle, option,
     page_title, pill, plain_button, portrait, quiet_button, raised, send_button, shortened, soft,
-    times_table, warning,
+    warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
+pub use hours::{Hours, HoursLook, hours, hours_label, hours_lines};
 pub use menu::{menu, menu_button};
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, map_button, map_tool, place_pin};
 pub use sizes::{
@@ -25,6 +27,6 @@ pub use sizes::{
 };
 pub use text_size::{Style, TextSize};
 pub use theme::{
-    BODY, CHOSEN, HEADING, INPUT, LABEL, LARGE, NAME, SMALL, STEP, TEXT_STYLES, TIMES, TIMES_BOLD,
-    TITLE, Theme, contrast,
+    BODY, CHOSEN, HEADING, INPUT, LABEL, LARGE, NAME, SMALL, STEP, TEXT_STYLES, TITLE, Theme,
+    contrast,
 };

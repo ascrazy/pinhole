@@ -14,11 +14,7 @@ pub const TITLE: Style = Style::new(21.0, 600.0);
 pub const NAME: Style = Style::new(17.0, 600.0);
 /// What someone writes.
 pub const INPUT: Style = Style::new(17.0, 400.0);
-/// Opening hours.
-pub const TIMES: Style = Style::new(16.0, 400.0);
-/// Opening hours that change.
-pub const TIMES_BOLD: Style = Style::new(16.0, 700.0);
-/// The open tab.
+/// The open tab, and what changes in a place.
 pub const CHOSEN: Style = Style::new(15.0, 600.0);
 /// Sentences, and the smaller buttons.
 pub const BODY: Style = Style::new(15.0, 400.0);
@@ -30,14 +26,12 @@ pub const SMALL: Style = Style::new(13.0, 500.0);
 pub const LABEL: Style = Style::new(11.0, 600.0);
 
 /// All text styles, from large to small.
-pub const TEXT_STYLES: [(&str, Style); 12] = [
+pub const TEXT_STYLES: [(&str, Style); 10] = [
     ("Heading", HEADING),
     ("Large", LARGE),
     ("Title", TITLE),
     ("Name", NAME),
     ("Input", INPUT),
-    ("Times bold", TIMES_BOLD),
-    ("Times", TIMES),
     ("Chosen", CHOSEN),
     ("Body", BODY),
     ("Step", STEP),

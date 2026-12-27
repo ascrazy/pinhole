@@ -2,11 +2,11 @@
 
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
-    DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
-    TITLE, TOP_GAP, TextSize, Theme, Times, alert, back, button, confirmation, contrast, disabled,
-    drawer, empty, field, filled, half, icons, link_row, loading, map_button, map_tool, menu,
-    menu_button, menu_item, message, middle, option, page_title, pill, place_pin, plain_button,
-    portrait, quiet_button, raised, send_button, soft, times_table,
+    DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
+    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, alert, back, button, confirmation,
+    contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row, loading,
+    map_button, map_tool, menu, menu_button, menu_item, message, middle, option, page_title, pill,
+    place_pin, plain_button, portrait, quiet_button, raised, send_button, soft,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -76,6 +76,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(buttons(t, width))
         .child(inputs(s, t, width))
         .child(parts(t, width))
+        .child(times(t, width))
         .child(menus(t, width))
         .child(drawers(t, width))
         .child(tops(t, width))
@@ -512,22 +513,6 @@ fn parts(t: &Theme, width: f32) -> El {
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
-    let times = |days: &str, old: Option<&str>, new: &str| Times {
-        days: days.into(),
-        old: old.map(Into::into),
-        new: new.into(),
-        is_bold: old.is_some(),
-    };
-    let lines = [
-        times("Mon–Fri", Some("9:00–18:00"), "8:00–20:00"),
-        times("Sat", None, "10:00–14:00"),
-    ];
-    let inside = PHONE.min(width) - 28.0;
-    let table = |titles| {
-        let table = times_table(t, inside, 8.0, titles, &lines);
-        card().padding(14.0).child(table)
-    };
-    let hours = table(Some(["Map", "Sign"]));
     let link = |key, label, picture, words| {
         link_row(t, key, label, picture, words).on_press(|_: &mut State| {})
     };
@@ -571,11 +556,70 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
-        example(t, "times_table, changed and not", hours),
         example(t, "link_row, with a picture and without", links),
         example(t, "portrait", people),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
+}
+
+/// Opening hours, wherever the app shows them.
+fn times(t: &Theme, width: f32) -> El {
+    let line = |days: &str, old: Option<&str>, new: Option<&str>| Hours {
+        days: days.into(),
+        old: old.map(Into::into),
+        new: new.map(Into::into),
+    };
+    let same = |days: &str, times: &str| Hours::same(days.into(), times.into());
+    let short = [
+        line("Mon–Fri", Some("9:00–18:00"), Some("8:00–20:00")),
+        same("Sat", "10:00–14:00"),
+        same("Sun", "closed"),
+    ];
+    let long = [
+        line(
+            "Mon, Wed",
+            Some("8:00–12:00, 14:00–18:00"),
+            Some("8:00–12:00, 14:00–20:00"),
+        ),
+        same("Tue, Thu, Fri", "8:00–12:00, 14:00–18:00"),
+        line("Sun", Some("10:00–14:00"), Some("closed")),
+        line("Trading Sundays", None, Some("10:00–14:00")),
+        line("Public holidays", Some("closed"), None),
+    ];
+    let new = [
+        line("Mon–Fri", None, Some("8:00–20:00")),
+        line("Sat, Sun", None, Some("closed")),
+    ];
+    let strange = [
+        line("", Some("Mo-Fr 09:00-18:00; Sa[1,3] 10:00-14:00"), None),
+        line("Mon–Fri", None, Some("8:00–20:00")),
+    ];
+    let week = [same("Mon–Fri", "8:00–20:00"), same("Sat", "10:00–14:00")];
+    let on_card = |look, all: &[Hours]| {
+        let card = col()
+            .w_full()
+            .padding(14.0)
+            .radius(CARD_RADIUS)
+            .fill(t.card);
+        card.child(hours(t, look, all))
+    };
+    let cells = vec![
+        example(t, "Changed and not", on_card(HoursLook::Usual, &short)),
+        example(
+            t,
+            "Long, added and removed",
+            on_card(HoursLook::Usual, &long),
+        ),
+        example(t, "New", on_card(HoursLook::Usual, &new)),
+        example(
+            t,
+            "Instead of a value that the app cannot read",
+            on_card(HoursLook::Usual, &strange),
+        ),
+        example(t, "Quiet", on_card(HoursLook::Quiet, &week)),
+        example(t, "Small", on_card(HoursLook::Small, &week)),
+    ];
+    section(t, "Opening hours").child(grid(width, 300.0, cells))
 }
 
 /// A small screen with something that is `open` on it. Here it stays open.
