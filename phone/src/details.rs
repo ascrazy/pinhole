@@ -4,8 +4,7 @@ use osm_companion_api::{Action, Decision, Deed, HoursRule, PlaceAnswer, Ticket, 
 
 use crate::{
     facts::{self, Value},
-    labels::full_date,
-    review::{self, Ask, Step, key_title, one_line, plain},
+    review::{self, Ask, Step, one_line},
 };
 
 /// What happens to a detail.
@@ -34,9 +33,8 @@ impl Fate {
 /// One line of the summary.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Detail {
-    /// The tag, or the first of several that belong together.
+    /// The tag. Only the place that is replaced has words here.
     pub key: String,
-    pub title: String,
     /// What the map says, if that goes away.
     pub old: Option<String>,
     /// What the map says after the edit.
@@ -48,48 +46,10 @@ pub struct Detail {
     pub step: Option<String>,
 }
 
-/// What a tag is about, in words if it is a common one.
-pub fn title(key: &str) -> String {
-    let title = match key {
-        _ if kinds::KEYS.contains(&key) => "Type",
-        "check_date" => "Last checked",
-        "check_date:opening_hours" => "Opening hours last checked",
-        "addr:street" => "Street",
-        "addr:housenumber" => "House number",
-        "addr:postcode" => "Postcode",
-        "addr:city" => "City",
-        "level" => "Floor",
-        "wheelchair" => "Wheelchair access",
-        _ => return key_title(key),
-    };
-    title.into()
-}
-
-/// The value of a tag, in words if it is a common one.
-pub fn words(key: &str, value: &str) -> String {
-    if kinds::KEYS.contains(&key) {
-        return kinds::label(key, value);
-    }
-    if key.starts_with("check_date") {
-        return full_date(value);
-    }
-    // The title says only that it is about paying.
-    if let Some(way) = key.strip_prefix("payment:") {
-        let way = way.replace('_', " ");
-        let (first, rest) = way.split_at(way.chars().next().map_or(0, char::len_utf8));
-        let way = format!("{}{rest}", first.to_uppercase());
-        return if value == "yes" {
-            way
-        } else {
-            format!("{way}: {value}")
-        };
-    }
-    plain(value).to_owned()
-}
-
-fn hours_or(rules: Option<&Vec<HoursRule>>, key: &str, value: &str) -> String {
+/// The value of a tag as it is, or opening hours in words if they are easy to read.
+fn hours_or(rules: Option<&Vec<HoursRule>>, value: &str) -> String {
     rules.map_or_else(
-        || words(key, value),
+        || value.to_owned(),
         |rules| one_line(&Value::Hours(facts::hours(rules))),
     )
 }
@@ -124,7 +84,7 @@ fn rank(key: &str) -> usize {
 }
 
 /// The keys under which the map can have what a sign says.
-fn keys_of(kind: &str) -> &'static [&'static str] {
+pub fn keys_of(kind: &str) -> &'static [&'static str] {
     match kind {
         "name" => &["name"],
         "hours" => &["opening_hours"],
@@ -165,15 +125,13 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
         };
         all.push(Detail {
             key: key.into(),
-            title: title(key),
-            old: old.map(|old| hours_or(change.old_hours.as_ref(), key, old)),
-            new: new.map(|new| hours_or(change.new_hours.as_ref(), key, new)),
+            old: old.map(|old| hours_or(change.old_hours.as_ref(), old)),
+            new: new.map(|new| hours_or(change.new_hours.as_ref(), new)),
             fate,
             note: None,
             step: step_of(key),
         });
     }
-    one_type(&mut all);
 
     let is_edited = |key: &str| {
         let mut changes = ticket.changes.iter();
@@ -183,10 +141,8 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
                 && (c.action == Action::Remove || c.value != c.old)
         })
     };
-    let mut address = place.tags.clone();
-    address.retain(|key, _| ADDRESS.contains(&key.as_str()) && !is_edited(key));
     for (key, value) in &place.tags {
-        if is_edited(key) || address.contains_key(key) {
+        if is_edited(key) {
             continue;
         }
         let hours = place.hours.as_ref().filter(|_| key == "opening_hours");
@@ -194,9 +150,8 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
         let step = step_of(key);
         all.push(Detail {
             key: key.clone(),
-            title: title(key),
             old: None,
-            new: Some(hours_or(hours, key, value)),
+            new: Some(hours_or(hours, value)),
             fate: Fate::Stays,
             note: match (&step, same) {
                 // The date of the hours is no decision of its own.
@@ -208,32 +163,13 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
             step: step.or_else(|| same.map(|step| step.id.clone())),
         });
     }
-    if !address.is_empty() {
-        let part = |key: &str| address.get(key).map(String::as_str);
-        let both = |a, b| [part(a), part(b)].into_iter().flatten().collect::<Vec<_>>();
-        let lines = [
-            both("addr:street", "addr:housenumber").join(" "),
-            both("addr:postcode", "addr:city").join(" "),
-        ];
-        let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        all.push(Detail {
-            key: "addr".into(),
-            title: "Address".into(),
-            old: None,
-            new: Some(lines.join(", ")),
-            fate: Fate::Stays,
-            note: None,
-            step: None,
-        });
-    }
     all.sort_by(|a, b| (rank(&a.key), &a.key).cmp(&(rank(&b.key), &b.key)));
     // The old place is deleted with everything the map says about it.
     if let Some(old) = &place.replaces {
         all.insert(
             0,
             Detail {
-                key: "replaces".into(),
-                title: "Old place".into(),
+                key: "Old place".into(),
                 old: Some(review::old_name(&old.tags)),
                 new: None,
                 fate: Fate::Removed,
@@ -243,29 +179,6 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
         );
     }
     all
-}
-
-/// The parts of an address that make one line.
-const ADDRESS: [&str; 4] = [
-    "addr:street",
-    "addr:housenumber",
-    "addr:postcode",
-    "addr:city",
-];
-
-/// Another type can have another key, such as `amenity` instead of `shop`. To the mapper, that is
-/// one change.
-fn one_type(all: &mut Vec<Detail>) {
-    let find = |all: &[Detail], fate| {
-        let is_type = |detail: &Detail| kinds::KEYS.contains(&detail.key.as_str());
-        all.iter().position(|d| is_type(d) && d.fate == fate)
-    };
-    let (Some(old), Some(new)) = (find(all, Fate::Removed), find(all, Fate::Added)) else {
-        return;
-    };
-    all[new].old = all[old].old.take();
-    all[new].fate = Fate::Changed;
-    all.remove(old);
 }
 
 /// Whether a step says that the sign shows this tag of the map.
@@ -363,15 +276,16 @@ mod tests {
                 ("phone", Fate::Stays, Some("+48 1"), Some("You kept this")),
                 ("website", Fate::Removed, None, None),
                 ("email", Fate::Added, Some("a@b.pl"), None),
-                ("addr", Fate::Stays, Some("Long Street 4, Town"), None),
+                ("addr:city", Fate::Stays, Some("Town"), None),
+                ("addr:housenumber", Fate::Stays, Some("4"), None),
+                ("addr:street", Fate::Stays, Some("Long Street"), None),
                 ("ref:x", Fate::Stays, Some("7"), None),
-                ("check_date", Fate::Changed, Some("24 Dec 2026"), None),
+                ("check_date", Fate::Changed, Some("2026-12-24"), None),
             ]
         );
-        assert_eq!(all[3].old.as_deref(), Some("old.pl"));
+        assert_eq!(all[3].old.as_deref(), Some("https://old.pl"));
         assert_eq!(all[0].step.as_deref(), Some("name"));
         assert_eq!(all[2].step.as_deref(), Some("phone"));
-        assert_eq!(all[6].title, "ref:x", "mappers know the others");
     }
 
     #[test]
@@ -409,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn another_type_is_one_change() {
+    fn another_type_is_listed_tag_by_tag() {
         let by_answer = |change: Change| Change {
             source: "place_answer".into(),
             ..change
@@ -425,11 +339,14 @@ mod tests {
         let mut ticket = mapped(&[("name", "Tao"), ("shop", "tea")], changes);
         ticket.place.as_mut().unwrap().kind = Some("amenity=cafe".into());
         let all = details(&ticket);
-        assert_eq!(all.len(), 2);
         assert_eq!(
-            (all[1].fate, all[1].old.as_deref(), all[1].new.as_deref()),
-            (Fate::Changed, Some("tea"), Some("cafe"))
+            short(&all)[1..],
+            [
+                ("amenity", Fate::Added, Some("cafe"), None),
+                ("shop", Fate::Removed, None, None),
+            ]
         );
+        assert_eq!(all[2].old.as_deref(), Some("tea"));
         // If only the name was in doubt, nothing else was decided.
         for change in &mut ticket.changes {
             change.decision = Rejected;
@@ -460,7 +377,7 @@ mod tests {
             tags: tags(&[("name", "Clinic")]),
         });
         let all = details(&ticket);
-        assert_eq!((all[0].fate, &*all[0].title), (Fate::Removed, "Old place"));
+        assert_eq!((all[0].fate, &*all[0].key), (Fate::Removed, "Old place"));
         assert_eq!(all[0].old.as_deref(), Some("Clinic"));
         assert_eq!(all[1].fate, Fate::Added);
         assert!(
@@ -470,11 +387,5 @@ mod tests {
             })
             .is_empty()
         );
-    }
-
-    #[test]
-    fn ways_to_pay_are_named() {
-        assert_eq!(words("payment:american_express", "yes"), "American express");
-        assert_eq!(words("payment:cash", "no"), "Cash: no");
     }
 }

@@ -17,7 +17,6 @@ use rune_kit::Spinner;
 use super::{back, check, messages, waiting, waiting_page};
 use crate::{
     app::{APP_NAME, State, Ui},
-    details::{title, words},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
     labels::{clock, count},
 };
@@ -403,9 +402,9 @@ fn object_name(object: &EditedObject) -> String {
     };
     let other = || {
         KEYS.iter()
-            .find_map(|key| Some(kinds::label(key, object.tags.get(*key)?)))
+            .find_map(|key| Some(format!("{key}={}", object.tags.get(*key)?)))
     };
-    let name = tag("name").or_else(|| kinds::place_label(&object.tags));
+    let name = tag("name").or_else(|| kinds::place_tag(&object.tags));
     name.or_else(address).or_else(other).unwrap_or_else(|| {
         match object.object.kind {
             ObjectType::Node => "Point",
@@ -423,7 +422,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         Deed::Deleted => "deleted",
     };
     let name = object_name(object);
-    let kind = kinds::place_label(&object.tags).filter(|kind| *kind != name);
+    let kind = kinds::place_tag(&object.tags).filter(|kind| *kind != name);
     let heading = row()
         .w_full()
         .gap(10.0)
@@ -511,14 +510,14 @@ fn change(t: &Theme, deed: Deed, tag: &EditedTag) -> El {
         (_, None) => "removed",
         _ => "",
     };
-    let fact = fact(t, &title(&tag.key), word);
+    let fact = fact(t, &tag.key, word);
     if let Some(new) = &tag.new_hours
         && (tag.old_hours.is_some() || tag.old.is_none())
     {
         return fact.child(hours(t, tag.old_hours.as_deref(), new).pt(4.0));
     }
-    let old = tag.old.as_ref().map(|old| gone(t, &words(&tag.key, old)));
-    let new = tag.new.as_ref().map(|new| value(t, &words(&tag.key, new)));
+    let old = tag.old.as_ref().map(|old| gone(t, old));
+    let new = tag.new.as_ref().map(|new| value(t, new));
     fact.children(old).children(new)
 }
 

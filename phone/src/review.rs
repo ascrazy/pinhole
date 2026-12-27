@@ -7,6 +7,7 @@ use osm_companion_api::{
 use pinhole_design::Alert;
 
 use crate::{
+    details::keys_of,
     facts::{self, Row, Value},
     viewer::around,
 };
@@ -142,7 +143,7 @@ pub fn place_details(place: &Place) -> String {
         None => street.clone(),
     });
     let far = format!("{:.0} m from the photo", place.distance_m);
-    [kinds::place_label(&place.tags), address, Some(far)]
+    [kinds::place_tag(&place.tags), address, Some(far)]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -202,18 +203,22 @@ fn expect(ticket: &Ticket) -> String {
     }
     let steps = sort(ticket).steps;
     let changed = steps.iter().filter(|step| !step.changes.is_empty());
-    let changed: Vec<_> = changed.map(|step| step.title.as_str()).collect();
+    let changed: Vec<_> = changed.collect();
     if let Some((first, rest)) = changed.split_first() {
-        // A name in the middle of a sentence is not a title.
-        return rest.iter().fold((*first).to_owned(), |line, title| {
-            format!("{line}, {}", title.to_lowercase())
+        return rest.iter().fold(first.title.clone(), |line, step| {
+            // Keys stay as they are. Words in the middle of a sentence are no title.
+            let title = match step.ask {
+                Ask::Kind | Ask::Old => step.title.to_lowercase(),
+                _ => step.title.clone(),
+            };
+            format!("{line}, {title}")
         });
     }
     let same = steps.iter().filter(|step| step.ask == Ask::Nothing);
     let same: Vec<_> = same.map(|step| step.tab.clone()).collect();
     match same.as_slice() {
         [] => "Still correct".into(),
-        [one] if one != "Hours" => format!("{one} matches"),
+        [one] => format!("{one} matches"),
         _ => format!("{} match", join(same.into_iter())),
     }
 }
@@ -243,29 +248,6 @@ fn why_choose(ticket: &Ticket) -> String {
         Some(_) => format!("Is it {}?", place_name(best)),
         None => "The sign says too little".into(),
     }
-}
-
-pub fn key_title(key: &str) -> String {
-    let title = match key.trim_start_matches("contact:") {
-        "name" => "Name",
-        "opening_hours" => "Opening hours",
-        "phone" | "mobile" => "Phone",
-        "website" | "url" => "Website",
-        "email" => "Email",
-        "internet_access" => "Wi-Fi",
-        "dog" => "Dogs",
-        "reservation" => "Appointments",
-        "brand" => "Brand",
-        "operator" => "Operator",
-        "cuisine" => "Cuisine",
-        "description" => "Description",
-        "facebook" => "Facebook",
-        "instagram" => "Instagram",
-        key if key.starts_with("payment:") => "Payment",
-        // Mappers know the keys that have no title here.
-        _ => return key.to_owned(),
-    };
-    title.to_owned()
 }
 
 /// What a step asks the mapper.
@@ -439,8 +421,8 @@ pub fn sort(ticket: &Ticket) -> Sorted {
         let compared = row.kind == "name" || is_contact || row.is_hours;
         if !extras.is_empty() {
             sorted.extras.push(Extra {
-                title: row.label.into(),
-                value: one_line(&row.value),
+                title: join(extras.iter().map(|change| change.key.clone())),
+                value: join(extras.iter().filter_map(|change| change.value.clone())),
                 fact: row.area.map(|_| n),
                 added: extras.iter().all(|c| c.decision == Decision::Accepted),
                 keys: extras.into_iter().map(|change| change.key).collect(),
@@ -449,28 +431,19 @@ pub fn sort(ticket: &Ticket) -> Sorted {
             contact.0.push(row);
             contact.1.extend(changes);
         } else if !changes.is_empty() {
-            let (id, tab) = short(row);
-            let mut step = Step::new(id, row.label, Ask::Fact, Progress::Open);
-            step.tab = tab.into();
+            let step = Step::new(step_id(row), row.label, Ask::Fact, Progress::Open);
             others.push(step.on_photo(&[row]).decided(changes));
         } else if place.is_none() && compared {
-            let (id, tab) = if is_contact {
-                ("contact", "Phone")
-            } else {
-                short(row)
-            };
+            let id = step_id(row);
             if !sorted.steps.iter().any(|step| step.id == id) {
-                let mut step = Step::new(id, row.label, Ask::Fact, Progress::Later);
-                step.tab = tab.into();
+                let step = Step::new(id, row.label, Ask::Fact, Progress::Later);
                 sorted.steps.push(step.on_photo(&[row]));
             }
         } else if is_listed && is_contact {
             same_contact.push(row);
         } else if is_listed && compared {
-            let (id, tab) = short(row);
-            let mut step = Step::new(id, row.label, Ask::Nothing, Progress::Recorded("same"));
-            step.tab = tab.into();
-            step = step.on_photo(&[row]);
+            let same = Progress::Recorded("same");
+            let mut step = Step::new(step_id(row), row.label, Ask::Nothing, same).on_photo(&[row]);
             // Signs are often in capitals. The map's spelling is what stays.
             let mapped = place.and_then(|place| place.tags.get("name"));
             if let Some(name) = mapped.filter(|_| row.kind == "name") {
@@ -485,15 +458,19 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     // A number that fits is no news next to one that does not.
     same_contact.retain(|row| !contact.0.iter().any(|other: &&Row| other.kind == row.kind));
     if !same_contact.is_empty() {
-        let labels = same_contact.iter().map(|row| row.label.to_owned());
-        let title = join(labels);
+        // The key that the map uses, such as `contact:phone`.
+        let key = |row: &&Row| {
+            let mut keys = keys_of(&row.kind).iter();
+            let mapped = keys.find(|key| place.is_some_and(|p| p.tags.contains_key(**key)));
+            mapped.copied().unwrap_or(row.label).to_owned()
+        };
         let mut step = Step::new(
             "contact-same",
-            &title,
+            &join(same_contact.iter().map(key)),
             Ask::Nothing,
             Progress::Recorded("same"),
         );
-        step.tab = same_contact[0].label.into();
+        step.tab = key(&same_contact[0]);
         sorted.steps.push(step.on_photo(&same_contact));
     }
     // Here, everything is recorded or has to wait. What is open comes after it.
@@ -514,9 +491,9 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     }
     sorted.steps.extend(others);
     if !contact.1.is_empty() {
-        let title = join(contact.1.iter().map(|change| key_title(&change.key)));
+        let title = join(contact.1.iter().map(|change| change.key.clone()));
         let mut step = Step::new("contact", &title, Ask::Fact, Progress::Open);
-        step.tab = key_title(&contact.1[0].key);
+        step.tab.clone_from(&contact.1[0].key);
         sorted
             .steps
             .push(step.on_photo(&contact.0).decided(contact.1));
@@ -524,33 +501,19 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     for change in left {
         if change.optional {
             sorted.extras.push(Extra {
-                title: key_title(&change.key),
+                title: change.key.clone(),
                 value: change.value.clone().unwrap_or_default(),
                 fact: None,
                 added: change.decision == Decision::Accepted,
                 keys: vec![change.key],
             });
         } else {
-            let (id, title) = (change.key.clone(), key_title(&change.key));
-            let step = Step::new(&id, &title, Ask::Fact, Progress::Open);
+            let step = Step::new(&change.key, &change.key, Ask::Fact, Progress::Open);
             sorted.steps.push(step.decided(vec![change]));
         }
     }
     if !old.is_empty() {
-        let shown = |change: &&Change| !change.key.starts_with("check_date");
-        let known = |key: &str| ["Phone", "Website"].contains(&key);
-        let titles: Vec<_> = old
-            .iter()
-            .filter(shown)
-            .map(|c| key_title(&c.key))
-            .collect();
-        let title = if titles.iter().all(|title| known(title)) {
-            format!("Old {}", join(titles.into_iter()).to_lowercase())
-        } else {
-            "Old details".into()
-        };
-        let mut step = Step::new("old", &title, Ask::Old, Progress::Open);
-        step.tab = "Old details".into();
+        let step = Step::new("old", "Old details", Ask::Old, Progress::Open);
         sorted.steps.push(step.decided(old));
     }
     for step in &mut sorted.steps {
@@ -562,15 +525,14 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     sorted
 }
 
-/// An ID and a short title.
-fn short(row: &Row) -> (&str, &'static str) {
+fn step_id(row: &Row) -> &str {
     match row.kind.as_str() {
-        "hours" => ("hours", "Hours"),
-        kind => (kind, row.label),
+        kind if CONTACT.contains(&kind) => "contact",
+        kind => kind,
     }
 }
 
-/// "Phone, website and email", without repeating a word.
+/// "phone, website", without repeating a word.
 fn join(words: impl Iterator<Item = String>) -> String {
     let mut all: Vec<String> = Vec::new();
     for word in words {
@@ -578,13 +540,7 @@ fn join(words: impl Iterator<Item = String>) -> String {
             all.push(word);
         }
     }
-    for word in all.iter_mut().skip(1) {
-        *word = word.to_lowercase();
-    }
-    match all.split_last() {
-        Some((last, before @ [_, ..])) => format!("{} and {last}", before.join(", ")),
-        _ => all.concat(),
-    }
+    all.join(", ")
 }
 
 pub fn one_line(value: &Value) -> String {
@@ -597,20 +553,9 @@ pub fn one_line(value: &Value) -> String {
     }
 }
 
-/// A web address without the parts that all of them have.
-pub fn plain(value: &str) -> &str {
-    let address = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"));
-    match address {
-        Some(address) => address.trim_start_matches("www.").trim_end_matches('/'),
-        None => value,
-    }
-}
-
 fn hours_or(rules: Option<&Vec<HoursRule>>, tag: Option<&String>) -> Option<String> {
     let readable = rules.map(|rules| one_line(&Value::Hours(facts::hours(rules))));
-    readable.or_else(|| tag.map(|tag| plain(tag).to_owned()))
+    readable.or_else(|| tag.cloned())
 }
 
 /// What a step's tab and line say.
@@ -620,7 +565,7 @@ fn recorded(step: &Step) -> String {
         lines.join(", ")
     };
     let value = |change: &Change| match (step.ask, change.decision) {
-        (Ask::Old, _) => change.old.as_deref().map(|old| plain(old).to_owned()),
+        (Ask::Old, _) => change.old.clone(),
         (_, Decision::Rejected) => hours_or(change.old_hours.as_ref(), change.old.as_ref()),
         _ => hours_or(change.new_hours.as_ref(), change.value.as_ref()),
     };
@@ -641,12 +586,13 @@ fn recorded(step: &Step) -> String {
     }
 }
 
-/// What the changes say a place is, or was.
+/// What the changes say a place is, or was, such as `shop=beauty beauty=nails`.
 pub fn kind_of(changes: &[Change], value: fn(&Change) -> Option<&String>) -> Option<String> {
-    // The last tag is the most exact one, such as `beauty=nails` after `shop=beauty`.
-    let mut last = changes.iter().rev();
-    let (key, value) = last.find_map(|change| Some((change.key.as_str(), value(change)?)))?;
-    Some(kinds::label(key, value))
+    let tags = changes
+        .iter()
+        .filter_map(|change| Some(format!("{}={}", change.key, value(change)?)));
+    let tags: Vec<_> = tags.collect();
+    (!tags.is_empty()).then(|| tags.join(" "))
 }
 
 /// Days that the map and the sign treat alike.
@@ -734,7 +680,7 @@ pub fn new_place(replaced: Option<&Tags>) -> String {
 
 pub fn old_name(tags: &Tags) -> String {
     let name = tags.get("name").cloned();
-    name.or_else(|| kinds::place_label(tags))
+    name.or_else(|| kinds::place_tag(tags))
         .unwrap_or_else(|| "a place without a name".into())
 }
 
@@ -838,7 +784,7 @@ fn explain(issue: &str) -> Option<(Alert, &'static str)> {
 }
 
 /// Kinds whose tag or meaning contains the words, best first.
-pub fn find_kinds(words: &str) -> Vec<(&'static str, String, &'static str)> {
+pub fn find_kinds(words: &str) -> Vec<(&'static str, &'static str)> {
     let words = words.trim().to_lowercase();
     let mut found: Vec<_> = kinds::KINDS
         .iter()
@@ -848,7 +794,8 @@ pub fn find_kinds(words: &str) -> Vec<(&'static str, String, &'static str)> {
         })
         .collect();
     found.sort_by_key(|(_, label, _)| (!label.starts_with(&words), label.clone()));
-    found
+    let found = found.into_iter();
+    found.map(|(kind, _, meaning)| (kind, meaning)).collect()
 }
 
 #[cfg(test)]
@@ -1071,7 +1018,7 @@ pub mod tests {
             },
         ];
         let changed = answered("t", PlaceAnswer::Same, changes);
-        assert_eq!(reason(&changed), "Opening hours, phone");
+        assert_eq!(reason(&changed), "opening_hours, phone");
         assert_eq!(title(&changed), "Thaim Massage");
         let agrees = |kinds: &[&str]| {
             let facts = kinds.iter().map(|kind| fact(kind, kind, "Thaim Massage"));
@@ -1081,11 +1028,11 @@ pub mod tests {
             }
         };
         assert_eq!(reason(&agrees(&[])), "Still correct");
-        assert_eq!(reason(&agrees(&["name"])), "Name matches");
+        assert_eq!(reason(&agrees(&["name"])), "name matches");
         let mut both = agrees(&["name", "phone"]);
-        assert_eq!(reason(&both), "Name and phone match");
+        assert_eq!(reason(&both), "name, phone match");
         both.state = TicketState::Skipped;
-        assert_eq!(reason(&both), "Name and phone match");
+        assert_eq!(reason(&both), "name, phone match");
 
         // Done means sent, unless something went wrong.
         let mut done = Ticket {
@@ -1232,7 +1179,7 @@ pub mod tests {
             ]
         );
         assert_eq!(all[1].value, "Thaim Massage", "as the map spells it");
-        assert_eq!(all[3].title, "Phone and website");
+        assert_eq!(all[3].title, "phone, website");
         assert_eq!(all[3].keys(), ["phone", "website"]);
         let sorted = sort(&ticket);
         assert_eq!(sorted.extras.len(), 1);
@@ -1266,7 +1213,7 @@ pub mod tests {
         let mut ticket = answered("t", PlaceAnswer::Same, vec![]);
         ticket.facts.push(fact("p", "phone", "1"));
         let all = steps(&ticket, &Draft::default());
-        assert_eq!(all[2].title, "Phone");
+        assert_eq!(all[2].title, "phone");
         assert_eq!(all[2].progress, Recorded("same"));
         // A second number says nothing next to one that differs.
         ticket.facts.push(fact("q", "phone", "2"));
@@ -1301,10 +1248,13 @@ pub mod tests {
             [("name", Open), ("type", Open), ("old", Open)]
         );
         assert_eq!(all[2].keys(), ["shop", "amenity"]);
-        assert_eq!((all[2].value.as_str(), all[2].ask), ("cafe", Ask::Kind));
+        assert_eq!(
+            (all[2].value.as_str(), all[2].ask),
+            ("amenity=cafe", Ask::Kind)
+        );
         assert_eq!(
             (all[3].title.as_str(), all[3].changes.len()),
-            ("Old phone and website", 3)
+            ("Old details", 3)
         );
         assert_eq!(all[3].value, "old, old");
 
@@ -1390,13 +1340,6 @@ pub mod tests {
         assert_eq!(suggest(PlaceAnswer::Same, &[0.7, 0.2]), Some(1));
         assert_eq!(suggest(PlaceAnswer::Same, &[]), None);
         assert_eq!(suggest(PlaceAnswer::New, &[0.2]), None);
-    }
-
-    #[test]
-    fn web_addresses_are_shown_short() {
-        assert_eq!(plain("https://www.thaim.pl/"), "thaim.pl");
-        assert_eq!(plain("http://a.pl/b/?c=1"), "a.pl/b/?c=1");
-        assert_eq!(plain("+48 1"), "+48 1");
     }
 
     #[test]

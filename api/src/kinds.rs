@@ -189,6 +189,12 @@ pub fn place_label(tags: &crate::Tags) -> Option<String> {
         .find_map(|key| Some(label(key, tags.get(*key)?)))
 }
 
+/// The most important tag that says what a place is, such as `shop=tea`.
+pub fn place_tag(tags: &crate::Tags) -> Option<String> {
+    KEYS.iter()
+        .find_map(|key| Some(format!("{key}={}", tags.get(*key)?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +206,10 @@ mod tests {
         assert_eq!(kind_label("shop=car_repair"), "car repair");
         let tags = [("shop", "yes"), ("name", "A")].map(|(k, v)| (k.to_owned(), v.to_owned()));
         assert_eq!(place_label(&tags.into()).as_deref(), Some("shop"));
+        assert_eq!(
+            place_tag(&[("shop".to_owned(), "yes".to_owned())].into()).as_deref(),
+            Some("shop=yes")
+        );
     }
 
     #[test]

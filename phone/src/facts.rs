@@ -35,19 +35,19 @@ pub struct Rows {
     pub unused: Vec<Row>,
 }
 
-/// In the order the screen shows them.
+/// In the order the screen shows them. What has a tag of its own is called by its key.
 const LABELS: [(&str, &str); 13] = [
-    ("name", "Name"),
+    ("name", "name"),
     ("category", "Type"),
-    ("hours", "Opening hours"),
-    ("phone", "Phone"),
-    ("website", "Website"),
-    ("email", "Email"),
-    ("wifi", "Wi-Fi"),
-    ("payment", "Payment"),
-    ("dogs", "Dogs"),
+    ("hours", "opening_hours"),
+    ("phone", "phone"),
+    ("website", "website"),
+    ("email", "email"),
+    ("wifi", "internet_access"),
+    ("payment", "payment"),
+    ("dogs", "dog"),
     ("parcels", "Parcels"),
-    ("appointment", "Appointments"),
+    ("appointment", "reservation"),
     ("accessibility", "Accessibility"),
     ("notice", "Notice"),
 ];
@@ -280,12 +280,12 @@ mod tests {
         ];
         let rows = rows(&facts);
         let labels = |rows: &[Row]| rows.iter().map(|row| row.label).collect::<Vec<_>>();
-        assert_eq!(labels(&rows.about), ["Name", "Payment", "Other"]);
+        assert_eq!(labels(&rows.about), ["name", "payment", "Other"]);
         assert_eq!(
             (&rows.about[1].value, rows.about[1].certain),
             (&Value::Text("VISA, BLIK".into()), false)
         );
-        assert_eq!(labels(&rows.unused), ["Phone", "Notice"]);
+        assert_eq!(labels(&rows.unused), ["phone", "Notice"]);
         assert_eq!(name(&facts), Some("Żabka"));
     }
 

@@ -32,14 +32,6 @@ pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String
     }
 }
 
-/// "24 Dec 2026" for "2026-12-24".
-pub fn full_date(date: &str) -> String {
-    date.parse::<NaiveDate>().map_or_else(
-        |_| date.to_owned(),
-        |date| date.format("%-d %b %Y").to_string(),
-    )
-}
-
 /// What the clock of this phone showed at a time from the server.
 pub fn clock(at: &str) -> Option<NaiveDateTime> {
     let time = DateTime::parse_from_rfc3339(at).ok()?;
@@ -96,8 +88,6 @@ mod tests {
             day_name(date(2026, 1, 1), date(2026, 3, 1)),
             "Thursday, 1 January"
         );
-        assert_eq!(full_date("2026-12-04"), "4 Dec 2026");
-        assert_eq!(full_date("soon"), "soon");
     }
 
     #[test]
