@@ -144,14 +144,17 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
         },
         (left, _) => Some(format!("{left} to upload")),
     };
-    if let Some(status) = status {
-        heading = heading.child(pill(t, status));
-    }
     let on_server = walk.map_or(0, |walk| walk.photo_count as usize);
     let total = on_server + s.local(id).count() + s.picked.get(id).copied().unwrap_or(0);
+    let details = walk_details(captured, total);
+    let mut label = format!("{name}, {details}");
+    if let Some(status) = status {
+        label = format!("{label}, {status}");
+        heading = heading.child(pill(t, status));
+    }
     let mut card = col()
         .key(format!("walk-{id}"))
-        .label(name)
+        .label(label)
         .w_full()
         .padding(14.0)
         .gap(4.0)
@@ -159,7 +162,7 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
         .fill(t.card)
         .press_scale(0.99)
         .child(heading)
-        .child(soft(t, walk_details(captured, total)));
+        .child(soft(t, details));
     if with_covers {
         let mut strip = row().w_full().pt(6.0).gap(6.0).equal_columns(COVERS);
         for cell in photos.iter().take(COVERS) {

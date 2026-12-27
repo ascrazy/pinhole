@@ -3,8 +3,8 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
-    TITLE, TOP_GAP, TextSize, Theme, Times, alert, arrow, back, button, confirmation, contrast,
-    disabled, drawer, empty, field, filled, half, icons, loading, map_button, map_tool, menu,
+    TITLE, TOP_GAP, TextSize, Theme, Times, alert, back, button, confirmation, contrast, disabled,
+    drawer, empty, field, filled, half, icons, link_row, loading, map_button, map_tool, menu,
     menu_button, menu_item, message, middle, option, page_title, pill, place_pin, plain_button,
     portrait, quiet_button, raised, send_button, soft, times_table,
 };
@@ -528,15 +528,24 @@ fn parts(t: &Theme, width: f32) -> El {
         card().padding(14.0).child(table)
     };
     let hours = table(Some(["Map", "Sign"]));
-    let line = row()
+    let link = |key, label, picture, words| {
+        link_row(t, key, label, picture, words).on_press(|_: &mut State| {})
+    };
+    let name = || text("Corner Bakery").font(t.font(NAME)).color(t.text);
+    let about = text("New place")
+        .font(t.font(SMALL))
+        .color(t.text_secondary);
+    let picture = el().size(56.0, 56.0).radius(10.0).fill(t.control_track);
+    let links = col()
         .w_full()
-        .padding(14.0)
-        .items_center()
-        .justify_between()
-        .radius(ROW_RADIUS)
-        .fill(t.card)
-        .child(text("Corner Bakery").font(t.font(NAME)).color(t.text))
-        .child(arrow(t));
+        .gap(8.0)
+        .child(link(
+            "link-picture",
+            "Corner Bakery, New place",
+            Some(picture),
+            col().gap(2.0).child(name()).child(about),
+        ))
+        .child(link("link", "Corner Bakery", None, name()));
     let people = row()
         .gap(12.0)
         .items_center()
@@ -563,7 +572,7 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
         example(t, "times_table, changed and not", hours),
-        example(t, "arrow, on a line that opens a page", line),
+        example(t, "link_row, with a picture and without", links),
         example(t, "portrait", people),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))

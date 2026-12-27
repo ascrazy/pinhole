@@ -3,7 +3,7 @@
 use osm_companion_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
-    TITLE, TOP_GAP, Theme, alert, alert_height, arrow, breaking, button, centered, icons::LOGO,
+    TITLE, TOP_GAP, Theme, alert, alert_height, breaking, button, centered, icons::LOGO, link_row,
     portrait, quiet_button, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -245,19 +245,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             )
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
-    let edits = card().child(
-        row()
-            .key("open-edits")
-            .label("Your edits")
-            .w_full()
-            .min_h(t.size.high(54.0, NAME))
-            .px(14.0)
-            .items_center()
-            .justify_between()
-            .child(text("Your edits").font(t.font(NAME)).color(t.text))
-            .child(arrow(t))
-            .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx)),
-    );
+    let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
+    let edits = link_row(t, "open-edits", "Your edits", None, words)
+        .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
     let used = s.account.as_ref().map(|account| {
         let share = account.photos_read as f32 / account.photos_limit.max(1) as f32;
         let words = format!("{} of {}", account.photos_read, account.photos_limit);
