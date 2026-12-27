@@ -3,14 +3,14 @@
 use osm_companion_api::{Cover, Walk};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO,
-    middle, pill, soft,
+    middle, page_title, pill, soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
     COVERS,
     account::{opener, refused},
-    countdown, first_time, messages, thumbnail,
+    countdown, first_time, message_room, messages, thumbnail,
 };
 use crate::{
     app::{APP_NAME, State, Ui, pick},
@@ -24,7 +24,7 @@ const GAP: f32 = 8.0;
 
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let mut list = col().w_full().gap(10.0).px(16.0).pb(16.0);
+    let mut list = col().w_full().gap(10.0).px(16.0).pb(message_room(ui));
     list = list.children(refused(s, t));
     let mut shown = 0;
     // Walks that only exist on this phone so far come first.
@@ -54,13 +54,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .h_full()
         .gap(12.0)
         .child(
-            col().w_full().px(16.0).pt(16.0).child(
+            col().w_full().pt(16.0).pr(16.0).child(
                 row()
                     .w_full()
                     .h(44.0)
                     .items_center()
-                    .justify_between()
-                    .child(text("Walks").font(HEADING).color(t.text))
+                    .child(page_title(t, "Walks", None).shrink())
                     .children(opener(s, t)),
             ),
         )

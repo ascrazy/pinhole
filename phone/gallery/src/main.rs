@@ -3,9 +3,10 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
-    TITLE, Theme, alert, arrow, button, confirmation, contrast, disabled, drawer, empty, field,
-    filled, half, icons, loading, map_button, map_tool, menu_item, middle, option, pill, place_pin,
-    plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
+    TITLE, TOP_GAP, Theme, alert, arrow, back, button, confirmation, contrast, disabled, drawer,
+    empty, field, filled, half, icons, loading, map_button, map_tool, menu_item, message, middle,
+    option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised, send_button,
+    soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -72,6 +73,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(inputs(s, t, width))
         .child(parts(t, width))
         .child(drawers(t, width))
+        .child(tops(t, width))
+        .child(messages(t, width))
         .child(pages(t, kit, width))
         .child(signs(t, width))
         .child(pins(t, width))
@@ -318,6 +321,9 @@ fn sizes(t: &Theme, width: f32) -> El {
         .center()
         .fill(t.card)
         .child(el().w_full().h(32.0).radius(CARD_RADIUS).fill(t.text));
+    let bar = || el().w_full().grow(1.0).fill(t.text);
+    let top_gap = col().w_full().h(64.0).gap(TOP_GAP).fill(t.card);
+    let top_gap = top_gap.child(bar()).child(bar());
     let all = [
         (
             "BUTTON_HEIGHT",
@@ -354,6 +360,12 @@ fn sizes(t: &Theme, width: f32) -> El {
             MARGIN,
             "From the edge of the screen to what floats, and to the main button",
             margin,
+        ),
+        (
+            "TOP_GAP",
+            TOP_GAP,
+            "Below the way back, and below a page's title",
+            top_gap,
         ),
     ];
     let cells = all.into_iter().map(|(name, size, job, shown)| {
@@ -588,6 +600,59 @@ fn drawers(t: &Theme, width: f32) -> El {
 }
 
 /// What a page says instead of its content, always at the same height.
+fn tops(t: &Theme, width: f32) -> El {
+    let page = |key: &str, to: &str| {
+        let back = back(t, key, to).on_press(|_: &mut State| {});
+        col()
+            .w_full()
+            .pb(TOP_GAP)
+            .gap(TOP_GAP)
+            .radius(CARD_RADIUS)
+            .border(1.0, t.control_track)
+            .child(row().w_full().child(back))
+    };
+    let details = Some("20 Dec, 12 photos".into());
+    let cells = vec![
+        example(
+            t,
+            "back and page_title, TOP_GAP between them",
+            page("back-1", "Account").child(page_title(t, "Your edits", None)),
+        ),
+        example(
+            t,
+            "page_title, with details",
+            page("back-2", "Walks").child(page_title(t, "Friday morning", details)),
+        ),
+    ];
+    section(t, "Top of a page").child(grid(width, 300.0, cells))
+}
+
+fn messages(t: &Theme, width: f32) -> El {
+    let shown = |key: &str, words: &str, dot| {
+        let message = message(t, key, words, dot).on_press(|_: &mut State| {});
+        col().w_full().items_center().child(message)
+    };
+    let long = "No connection to the server: the server did not answer in time";
+    let cells = vec![
+        example(
+            t,
+            "message",
+            shown("message-1", "No browser could be opened", None),
+        ),
+        example(
+            t,
+            "message, with a dot for what goes on",
+            shown("message-2", "No connection to the server", Some(t.waiting)),
+        ),
+        example(
+            t,
+            "message, with more words",
+            shown("message-3", long, Some(t.waiting)),
+        ),
+    ];
+    section(t, "Messages above a page").child(grid(width, 300.0, cells))
+}
+
 fn pages(t: &Theme, kit: &Kit, width: f32) -> El {
     let page = |content: El| {
         el().w_full()

@@ -6,15 +6,15 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, Theme, alert, arrow,
+    Alert, BODY, CARD_RADIUS, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, TOP_GAP, Theme, alert, arrow,
     button, empty,
     icons::{LOGO, MINUS, PENCIL, PLUS},
-    middle, plain_button, soft,
+    middle, page_title, plain_button, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, check, messages, waiting, waiting_page};
+use super::{back, check, message_room, messages, waiting, waiting_page};
 use crate::{
     app::{APP_NAME, State, Ui},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
@@ -77,14 +77,9 @@ pub fn list(s: &State, ui: &Ui) -> El {
     let page = col()
         .w_full()
         .h_full()
+        .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "edits", "Account")))
-        .child(
-            col()
-                .w_full()
-                .px(16.0)
-                .pb(8.0)
-                .child(text("Your edits").font(HEADING).color(t.text)),
-        )
+        .child(page_title(t, "Your edits", None))
         .child(content);
     with_messages(s, ui, "edits", page)
 }
@@ -135,7 +130,7 @@ fn lines(s: &State, ui: &Ui) -> El {
         .key("edits")
         .w_full()
         .px(16.0)
-        .pb(24.0)
+        .pb(MARGIN + message_room(ui))
         .gap(8.0)
         .growth(GrowthSpec::default())
         .virtual_rows(s.log.lines.len(), ROW, line_key, line);
@@ -207,7 +202,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
     let content = col()
         .w_full()
         .px(MAP_SIDE)
-        .pb(24.0)
+        .pb(MARGIN + message_room(ui))
         .gap(12.0)
         .children(map(s, ui, edit, known))
         .child(about(t, edit))
@@ -235,7 +230,8 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
     let page = col()
         .w_full()
         .h_full()
-        .child(row().w_full().pb(8.0).child(back(t, "edit", "Edits")))
+        .gap(TOP_GAP)
+        .child(row().w_full().child(back(t, "edit", "Edits")))
         .child(
             col()
                 .key(format!("edit-content-{id}"))
