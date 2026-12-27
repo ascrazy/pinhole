@@ -13,7 +13,8 @@ export MISE_TRUSTED_CONFIG_PATHS=$root
 usage() {
     cat >&2 <<'END'
 scripts/dev up                              start a backend with example data, from scratch
-scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator
+scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
+                                            THEME=dark before it shows the dark theme
 scripts/dev phone                           start an emulator, and install and open the app on it
 scripts/dev screen <out.png>                picture of the emulator
 scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
@@ -132,7 +133,7 @@ shot() {
     home=$(mktemp -d "$state/home.XXXXXX")
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" OSM_COMPANION_SESSION="$(cat "$state/session")" \
-        "$root/phone/target/debug/osm-companion-phone" --realtime --theme light --size 411x880 \
+        "$root/phone/target/debug/osm-companion-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
         "${script[@]}" --at "${3:-5}" --snap "$out" 2>"$state/shot.log" ||
         fail "$(tail -5 "$state/shot.log")"
     echo "$out"
