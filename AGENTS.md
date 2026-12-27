@@ -17,6 +17,27 @@ Other agents work in other worktrees at the same time, on the same computer.
 - All worktrees share the stash, so commit instead of using `git stash`.
 - Before a pull request is merged, merge `main` into it and let the checks run again, because two changes that work alone can break together.
 
+## Screenshots in pull requests
+
+**A pull request that changes how the phone app looks must show it in pictures**, however small the change is: layout, colours, icons, words, or a new state or message. Describing it, or writing that you looked at pictures, is not enough. If a change in `phone/` or the backend should not be visible, say so in the pull request.
+
+- Show every screen and state that changes, before and after, side by side in a table. Something new only needs "after". If many change in the same way, show the most typical ones and list the others.
+- Take "before" first, before you change any code: `mkdir -p target/shots && scripts/dev shot target/shots/before.png`. Use the same taps, time and size for "after".
+- If colours change, show the dark theme as well, with `THEME=dark scripts/dev shot <out.png>`.
+- Only show example data from `scripts/dev`, never real photos, accounts or places.
+- Look at each picture before attaching it: it must show the change, and not a loading screen.
+- Don't commit the pictures. Refer to them in the description, and `gh` uploads them. This also works with `gh pr edit`:
+
+  ```sh
+  # target/shots/body.md has: | ![Before](./before.png) | ![After](./after.png) |
+  gh pr create --base main --title "..." --body-file target/shots/body.md \
+    --attach target/shots/before.png --attach target/shots/after.png
+  ```
+
+- Afterwards, check with `gh pr view --json body` that the description has links to GitHub instead of file names.
+- If the look changes again during review, replace the pictures.
+- If you cannot take a picture of something, name it in the pull request and say why. Don't leave it out silently.
+
 ## Database migrations
 
 - Create one with `scripts/new-migration.sh <what_it_does>`. It is named after the current time, so nobody has to agree on numbers. Never make up a time, and never rename or change a migration that is on `main`.

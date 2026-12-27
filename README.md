@@ -105,7 +105,7 @@ scripts/dev down                  # stops everything and deletes the data
 
 Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
 
-`shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds.
+`shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds. `THEME=dark scripts/dev shot walks.png` shows the dark theme.
 
 An emulator needs 4 GB of memory, so `phone` refuses to start one when there is too little, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with two more Android packages, `emulator` and `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
