@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO changesets (id, walk_id, status, comment, created_at)\n         VALUES (?1, ?2, 'open', ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b2976b94f05b29e410fc1090a533c1a55b7f22c372b95d398da5fd4f6dcf0f16"
+}

@@ -215,6 +215,7 @@ macro_rules! sql_text {
 }
 
 /// Reads an enum of the API crate, for which sqlx cannot be implemented here.
+#[derive(Debug)]
 pub struct Text<T>(pub T);
 
 impl<T> sqlx::Type<Sqlite> for Text<T> {

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id, r.osm_type AS \"kind!: Text<ObjectType>\", r.osm_id AS \"osm_id!\"\n         FROM tickets t\n         JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL\n         JOIN results r ON r.approval_id = a.id\n         WHERE t.walk_id = ?1 AND r.osm_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!: Text<ObjectType>",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "results",
+            "name": "osm_type"
+          }
+        }
+      },
+      {
+        "name": "osm_id!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "results",
+            "name": "osm_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "cb238dea739a9c385797963d7c3d2c741ec1bce3a9c3fa91d11c1a397e082834"
+}

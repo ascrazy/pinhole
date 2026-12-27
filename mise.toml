@@ -8,6 +8,7 @@ crane = "0.22.1" # Uploads container images, without Docker.
 cargo-deny = "0.22.3" # Checks dependencies, see deny.toml.
 actionlint = "1.7.12" # Checks .github/workflows, with shellcheck for the scripts in them.
 shellcheck = "0.12.0"
+"cargo:sqlx-cli" = { version = "0.9.1", default-features = false, features = "sqlite", locked = true }
 "npm:cf" = "1.4.0" # Cloudflare CLI. Plain "cf" is Cloud Foundry in mise's registry.
 
 [settings]

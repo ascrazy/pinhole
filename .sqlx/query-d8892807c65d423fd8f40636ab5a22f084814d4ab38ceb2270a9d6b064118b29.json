@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT w.user_id AS \"user_id!\", t.id\n         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL\n         JOIN walks w ON w.id = t.walk_id\n         JOIN users u ON u.id = w.user_id AND u.osm_token IS NOT NULL\n         JOIN invites i ON i.osm_id = u.osm_id\n         WHERE t.state = 'ready' ORDER BY a.approved_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "walks",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "d8892807c65d423fd8f40636ab5a22f084814d4ab38ceb2270a9d6b064118b29"
+}

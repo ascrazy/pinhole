@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changesets SET status = iif(?2 IS NULL, 'done', 'failed'), error_detail = ?2,\n             finished_at = ?3\n         WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "696cf30362ea0170b35a2d03d6a832c4d3c633e03485e01da0caaed35f3ff2de"
+}
