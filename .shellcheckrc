@@ -1,0 +1,2 @@
+# "Use find instead of ls": ours only list files whose names we chose.
+disable=SC2012

@@ -40,6 +40,7 @@ changed=$(git diff --name-only --no-renames --diff-filter=MD "$base" -- migratio
 
 old=$(git ls-tree --name-only "$base:migrations" | sort)
 new=$(comm -13 <(echo "$old") <(echo "$all"))
+# shellcheck disable=SC2086 # The names have no spaces.
 arrival=$(printf '%s\n' "$old" $new)
 if [ "$arrival" != "$all" ]; then
     # shellcheck disable=SC2086 # The names have no spaces.

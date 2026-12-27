@@ -25,6 +25,38 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Advisories about dependencies are in advisories.yml: a new one must not stop a release.
+  repository:
+    name: Scripts, secrets and dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      MISE_ENABLE_TOOLS: actionlint,cargo-deny,shellcheck,trufflehog
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tools
+        run: |
+          scripts/install-mise.sh
+          mise install --yes
+      - name: Scripts
+        run: mise exec -- scripts/check-scripts.sh
+      # The Git hooks do this too, but only where they are installed.
+      - name: Secrets
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'origin/main' }}
+        run: echo "HEAD $(git rev-parse HEAD) main $BASE" | mise exec -- bash scripts/scan-secrets.sh push
+      - name: Rust
+        run: scripts/install-rust.sh
+      - name: Dependencies of the backend
+        run: mise exec -- cargo deny --locked check bans licenses sources
+      - name: Dependencies of the phone app
+        run: mise exec -- cargo deny --manifest-path phone/Cargo.toml --locked --config deny.toml check bans licenses sources
+
   backend:
     name: Backend
     runs-on: ubuntu-latest
@@ -55,7 +87,7 @@ jobs:
       - name: Keep only dependencies for the cache
         run: cargo clean --package osm-companion --package osm-companion-api
 
-  # As a program for this machine, not for Android. Only deploy/build-app.sh builds the real app.
+  # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
     name: Phone app
     runs-on: ubuntu-latest
@@ -72,7 +104,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust
-        run: ../scripts/install-rust.sh
+        run: |
+          ../scripts/install-rust.sh
+          rustup target add aarch64-linux-android --toolchain "$(sed -n 's/^RUSTUP_TOOLCHAIN=//p' "$GITHUB_ENV")"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Rune comes from git. With a new copy of its files, it would be compiled again.
@@ -81,16 +115,20 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             phone/target
-          key: phone-${{ hashFiles('mise.toml', 'phone/**/Cargo.toml', 'phone/Cargo.lock') }}
+          key: phone-and-android-${{ hashFiles('mise.toml', 'phone/**/Cargo.toml', 'phone/Cargo.lock') }}
           restore-keys: phone-
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy "$FAST" --workspace --all-targets --locked -- --deny warnings
+      - name: Clippy for Android
+        run: ../scripts/check-android.sh "$FAST"
       - name: Tests
         run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api
+        run: |
+          cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api
+          cargo clean --target aarch64-linux-android --package osm-companion-phone --package pinhole-design --package osm-companion-api
 
   # What follows builds a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
@@ -132,7 +170,7 @@ jobs:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
       # The Android SDK is here already.
-      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane,android-sdk
+      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane,cargo-deny,actionlint,shellcheck,android-sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,7 +216,7 @@ jobs:
   release:
     name: Draft release
     if: github.event_name == 'push'
-    needs: [backend, phone, server, app]
+    needs: [repository, backend, phone, server, app]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
