@@ -4,9 +4,9 @@ use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
     TITLE, TOP_GAP, TextSize, Theme, Times, alert, arrow, back, button, confirmation, contrast,
-    disabled, drawer, empty, field, filled, half, icons, loading, map_button, map_tool, menu_item,
-    message, middle, option, page_title, pill, place_pin, plain_button, portrait, quiet_button,
-    raised, send_button, soft, times_table,
+    disabled, drawer, empty, field, filled, half, icons, loading, map_button, map_tool, menu,
+    menu_button, menu_item, message, middle, option, page_title, pill, place_pin, plain_button,
+    portrait, quiet_button, raised, send_button, soft, times_table,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -76,6 +76,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(buttons(t, width))
         .child(inputs(s, t, width))
         .child(parts(t, width))
+        .child(menus(t, width))
         .child(drawers(t, width))
         .child(tops(t, width))
         .child(messages(t, width))
@@ -511,11 +512,6 @@ fn parts(t: &Theme, width: f32) -> El {
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
-    let menu = raised(t, col().w_full().radius(CARD_RADIUS))
-        .max_w(t.size.wide(230.0, BODY))
-        .border(1.0, t.control_track)
-        .child(menu_item(t, "skip", "Skip this photo", t.text))
-        .child(menu_item(t, "remove", "Remove this photo", t.danger_text));
     let times = |days: &str, old: Option<&str>, new: &str| Times {
         days: days.into(),
         old: old.map(Into::into),
@@ -566,7 +562,6 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
-        example(t, "menu_item, in a raised menu", menu),
         example(t, "times_table, changed and not", hours),
         example(t, "arrow, on a line that opens a page", line),
         example(t, "portrait", people),
@@ -574,16 +569,45 @@ fn parts(t: &Theme, width: f32) -> El {
     section(t, "Parts").child(grid(width, 300.0, cells))
 }
 
-/// Drawers at the bottom of small screens. Here they stay open.
+/// A small screen with something that is `open` on it. Here it stays open.
+fn screen(t: &Theme, key: &str, open: Vec<El>) -> El {
+    let host = format!("{key}-screen");
+    // The rest of the gallery stays within reach.
+    let open = open.into_iter().map(|el| el.modal_scope(host.clone()));
+    el().key(host.clone())
+        .w_full()
+        .h(300.0)
+        .fill(t.bg)
+        .clip_rounded(CARD_RADIUS)
+        .children(open)
+}
+
+fn stay(_: &mut State, _: &mut Tx) {}
+
+fn menus(t: &Theme, width: f32) -> El {
+    let items = vec![
+        menu_item(t, "skip", "Skip this photo", t.text),
+        menu_item(t, "remove", "Remove this photo", t.danger_text),
+    ];
+    let page = row()
+        .w_full()
+        .justify_end()
+        .px(8.0)
+        .pt(8.0)
+        .child(menu_button(t, "menu-button"));
+    let mut open = vec![page];
+    open.extend(menu(t, PHONE.min(width), 54.0, stay, items));
+    let words = "menu below its menu_button, with menu_item";
+    let page = screen(t, "menu", open)
+        .h(180.0)
+        .radius(CARD_RADIUS)
+        .border(1.0, t.control_track);
+    let cells = vec![example(t, words, page)];
+    section(t, "Menu").child(grid(width, 300.0, cells))
+}
+
+/// Drawers at the bottom of small screens.
 fn drawers(t: &Theme, width: f32) -> El {
-    let stay = |_: &mut State, _: &mut Tx| {};
-    let screen = |open: Vec<El>| {
-        el().w_full()
-            .h(300.0)
-            .fill(t.bg)
-            .clip_rounded(CARD_RADIUS)
-            .children(open)
-    };
     let anything = vec![
         text("Settings").font(t.font(TITLE)).color(t.text),
         soft(t, "Any content goes here."),
@@ -597,10 +621,14 @@ fn drawers(t: &Theme, width: f32) -> El {
             cancel,
             effect,
         };
-        screen(confirmation(t, key, 0.0, asked, stay, stay))
+        screen(t, key, confirmation(t, key, 0.0, asked, stay, stay))
     };
     let cells = vec![
-        example(t, "drawer", screen(drawer(t, "any", 0.0, stay, anything))),
+        example(
+            t,
+            "drawer",
+            screen(t, "any", drawer(t, "any", 0.0, "Settings", stay, anything)),
+        ),
         example(
             t,
             "confirmation, Plain",

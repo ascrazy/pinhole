@@ -5,6 +5,7 @@
 mod components;
 mod drawer;
 pub mod icons;
+mod menu;
 mod places;
 mod sizes;
 mod text_size;
@@ -17,6 +18,7 @@ pub use components::{
     times_table, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
+pub use menu::{menu, menu_button};
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, map_button, map_tool, place_pin};
 pub use sizes::{
     BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, MARGIN, ROW_RADIUS, TOP_GAP,

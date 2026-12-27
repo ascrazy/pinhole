@@ -13,10 +13,10 @@ pub mod walks;
 use osm_companion_api::Ticket;
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
-    empty, floating, icons::DOTS, loading, message, message_height, middle, raised, rising,
-    shortened, soft,
+    empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,
+    soft,
 };
-use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
+use rune::{El, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
 use crate::{
@@ -47,49 +47,21 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| s.back(tx))
 }
 
-/// Opens and closes a menu.
+/// Opens a menu, at the right end of the row at the top.
 fn dots(t: &Theme, menu: Menu) -> El {
     let key = match menu {
         Menu::Walk => "walk-menu",
         Menu::Photo => "photo-menu",
     };
-    el().key(key)
-        .label("More")
-        .center()
-        .press_scale(0.94)
-        .child(icon(&DOTS, 22.0).color(t.text_secondary))
-        .on_press(move |s: &mut State| {
-            s.menu = if s.menu == Some(menu) {
-                None
-            } else {
-                Some(menu)
-            };
-        })
+    menu_button(t, key)
+        .mt(8.0)
+        .on_press(move |s: &mut State| s.menu = Some(menu))
 }
 
-/// An open menu. `place` puts it next to its button, from whose corner it grows. A tap elsewhere
-/// closes it, and so does going back.
-fn menu(ui: &Ui, place: impl Fn(El) -> El, corner: Vec2, items: Vec<El>) -> Vec<El> {
-    let t = &ui.theme;
-    let card = col()
-        .key("menu-card")
-        .w(t.size.wide(230.0, BODY).min(ui.width - 32.0))
-        .radius(CARD_RADIUS)
-        .border(1.0, t.control_track);
-    vec![
-        el().key("menu-away")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .on_press(|s: &mut State| s.menu = None)
-            .on_back_gesture(|s: &mut State, event, _| {
-                if matches!(event, BackGestureEvent::Committed) {
-                    s.menu = None;
-                }
-                true
-            }),
-        raised(t, place(card))
-            .transition(Transition::scale_anchor(0.9, corner))
-            .children(items),
-    ]
+/// The open menu, just below its button.
+fn menu(ui: &Ui, items: Vec<El>) -> Vec<El> {
+    let close = |s: &mut State, _: &mut Tx| s.menu = None;
+    pinhole_design::menu(&ui.theme, ui.width, ui.top + 54.0, close, items)
 }
 
 /// Asks before something happens. What the answers do is up to the state.
