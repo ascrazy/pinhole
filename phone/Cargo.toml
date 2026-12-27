@@ -51,10 +51,12 @@ workspace = true
 
 [workspace.lints.rust]
 unsafe_code = "deny" # Only Rune's entry point needs an exception.
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+let_underscore_must_use = "warn"
 unwrap_used = "warn"
 
 [profile.dev]

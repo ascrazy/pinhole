@@ -31,7 +31,7 @@ use crate::{
 const APP: &str = "app.osmcompanion://signed-in";
 
 /// For those who are not signed in yet.
-pub fn public_routes() -> Router<Shared> {
+pub(crate) fn public_routes() -> Router<Shared> {
     Router::new()
         .route("/auth/start", get(start))
         .route("/auth/callback", get(callback))
@@ -39,7 +39,7 @@ pub fn public_routes() -> Router<Shared> {
         .route("/auth/session", post(finish))
 }
 
-pub fn routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/account", get(account).delete(remove))
         .route("/session", delete(sign_out))
@@ -62,13 +62,13 @@ impl From<Error> for Problem {
 
 /// Who is asking. Only requests with a valid session get this far.
 #[derive(Clone)]
-pub struct Viewer {
+pub(crate) struct Viewer {
     pub id: String,
     /// Of the session.
     token: String,
 }
 
-pub fn not_signed_in() -> Problem {
+pub(crate) fn not_signed_in() -> Problem {
     Problem::new(
         StatusCode::UNAUTHORIZED,
         "sign_in_needed",
@@ -89,7 +89,7 @@ impl FromRequestParts<Shared> for Viewer {
 }
 
 /// Lets only signed-in users through.
-pub async fn guard(
+pub(crate) async fn guard(
     State(context): State<Shared>,
     mut request: Request,
     next: Next,
@@ -129,7 +129,7 @@ macro_rules! own {
     ($($name:ident: $thing:expr, $missing:literal;)+) => {$(
         /// The ID in the address, if it belongs to whoever is asking. For everyone else, there is
         /// no such thing.
-        pub struct $name(pub String);
+        pub(crate) struct $name(pub String);
 
         impl FromRequestParts<Shared> for $name {
             type Rejection = Problem;
@@ -242,7 +242,7 @@ async fn finish(
 }
 
 /// What the app shows about whoever is asking.
-pub async fn view(
+pub(crate) async fn view(
     context: &Shared,
     tx: &mut Tx,
     viewer: &Viewer,

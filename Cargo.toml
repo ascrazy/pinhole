@@ -43,10 +43,12 @@ exclude = ["phone", "experiments"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+let_underscore_must_use = "warn"
 unwrap_used = "warn"
 
 [dev-dependencies]

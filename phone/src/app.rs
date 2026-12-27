@@ -315,7 +315,10 @@ impl State {
     }
 
     pub fn send(&self, command: Command) {
-        // Fails only while the app is closing.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "fails only while the app is closing"
+        )]
         let _ = self.commands.send(command);
     }
 

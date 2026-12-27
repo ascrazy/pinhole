@@ -332,6 +332,10 @@ impl Worker {
         let worker = thread::spawn(move || Self::start(home, &next));
         keep(&files, commands, &saved, &tell);
         drop(saved);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "fails only if it panicked, which Rust has reported already"
+        )]
         let _ = worker.join();
     }
 
@@ -398,6 +402,7 @@ impl Worker {
             }
         }
         // Apps before 0.1.50 had one token for everyone.
+        #[expect(clippy::let_underscore_must_use, reason = "most phones have none")]
         let _ = self.home.credentials.delete("app.osmcompanion.token");
         for entry in fs::read_dir(&self.home.cache)
             .into_iter()
@@ -409,6 +414,7 @@ impl Worker {
                 .iter()
                 .any(|start| name.starts_with(start));
             if is_ours && entry.path().is_file() {
+                #[expect(clippy::let_underscore_must_use, reason = "it only takes up space")]
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -492,7 +498,10 @@ impl Worker {
         };
         if self.session.is_some() {
             self.send_acts();
-            // Nobody will use the old one again.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "nobody will use the old one again"
+            )]
             let _ = self.server.sign_out();
         }
         if let Err(error) = session::save(&self.home.credentials, &session) {
@@ -514,7 +523,10 @@ impl Worker {
 
     fn sign_out(&mut self) {
         self.send_acts();
-        // Without a connection, the session ends by itself some day.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "without a connection, the session ends by itself some day"
+        )]
         let _ = self.server.sign_out();
         self.signed_out();
     }
@@ -522,9 +534,17 @@ impl Worker {
     fn delete_account(&mut self) {
         match self.server.delete_account() {
             Ok(()) => {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "there may be none, and the account is gone"
+                )]
                 let _ = fs::remove_dir_all(self.outbox.folder());
                 self.decisions.delete();
                 self.deleted = self.session.as_ref().map(|session| session.osm_id);
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "there may be none, and the account is gone"
+                )]
                 let _ = fs::remove_dir_all(&self.cache);
                 self.signed_out();
             }
@@ -961,7 +981,11 @@ impl Worker {
         });
         // From here on, the phone remembers the result instead of the decision.
         self.remember_ticket(decided, ticket.as_ref());
-        // The file goes last. If it stays, the decision is sent again, which does nothing.
+        // The file goes last.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "if the file stays, the decision is sent again, which does nothing"
+        )]
         let _ = self
             .decisions
             .save_revisions(&self.revisions)

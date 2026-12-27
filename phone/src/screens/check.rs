@@ -38,7 +38,7 @@ const EDGE: f32 = 8.0;
 const MARK: f32 = 20.0;
 
 /// One tab for each step. Recorded ones can be opened again.
-pub fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
+pub(crate) fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let mut tabs = row().px(16.0).gap(6.0);
     for step in steps(ticket, &s.draft(&ticket.id)) {
@@ -89,7 +89,7 @@ pub fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
 }
 
 /// The open step, or everything that is recorded. It takes all the room there is.
-pub fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
+pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let draft = s.draft(&ticket.id);
     let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
@@ -142,7 +142,7 @@ fn appear(slide: f32) -> Transition {
 }
 
 /// What a step is about, and one word about it.
-pub fn heading(t: &Theme, title: &str, word: &str) -> El {
+pub(crate) fn heading(t: &Theme, title: &str, word: &str) -> El {
     row()
         .w_full()
         .justify_between()
@@ -272,7 +272,12 @@ fn map_says(t: &Theme, old: &str) -> El {
 
 /// Days below each other, with what the map says and what is new, each with its title. Equal times
 /// are not repeated.
-pub fn hours(t: &Theme, old: Option<&[HoursRule]>, new: &[HoursRule], titles: [&str; 2]) -> El {
+pub(crate) fn hours(
+    t: &Theme,
+    old: Option<&[HoursRule]>,
+    new: &[HoursRule],
+    titles: [&str; 2],
+) -> El {
     let rows = compare_hours(old, new);
     let has_old = old.is_some();
     let mut table = col().w_full().gap(8.0);
@@ -584,13 +589,13 @@ fn other_row() -> El {
 }
 
 /// Opens the menu of the photo. It is there as long as something in the menu can be done.
-pub fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
+pub(crate) fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
     let is_open = to_check(ticket) || ticket.state == TicketState::Skipped;
     is_open.then(|| dots(t, Menu::Photo).size(44.0, 44.0).mt(8.0).radius(22.0))
 }
 
 /// The menu of the photo, below its button.
-pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
+pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     if s.menu != Some(Menu::Photo) {
         return Vec::new();
     }
@@ -613,7 +618,7 @@ pub fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
 }
 
 /// Asks before removing the photo, and before publishing for the first time.
-pub fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
+pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let asked = match &s.ask {
         Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s),
         Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
@@ -648,7 +653,7 @@ fn publishing(s: &State) -> Confirmation<'static> {
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above
 /// it.
-pub fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
+pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let area = col().w_full().px(16.0).pb(BELOW).gap(8.0);
     let id = ticket.id.clone();

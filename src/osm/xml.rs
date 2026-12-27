@@ -1,6 +1,6 @@
 //! The XML that the editing API speaks.
 
-use std::{collections::BTreeMap, fmt::Write};
+use std::collections::BTreeMap;
 
 use osm_companion_api::{ObjectId, ObjectType, Tags};
 use roxmltree::{Document, Node};
@@ -28,7 +28,7 @@ fn escape(text: &str) -> String {
             '\'' => out.push_str("&apos;"),
             // Otherwise a line break in an attribute becomes a space.
             '\n' | '\r' | '\t' => {
-                let _ = write!(out, "&#{};", u32::from(c));
+                out += &format!("&#{};", u32::from(c));
             }
             c => out.push(c),
         }
@@ -40,7 +40,7 @@ fn tag(key: &str, value: &str) -> String {
     format!("<tag k=\"{}\" v=\"{}\"/>", escape(key), escape(value))
 }
 
-pub fn changeset(tags: &BTreeMap<&str, String>) -> String {
+pub(crate) fn changeset(tags: &BTreeMap<&str, String>) -> String {
     let tags: String = tags.iter().map(|(key, value)| tag(key, value)).collect();
     format!("<osm><changeset>{tags}</changeset></osm>")
 }
@@ -53,15 +53,14 @@ fn element(object: &Object, changeset: i64) -> String {
     );
     if let Some((lat, lon)) = object.lat.zip(object.lon) {
         // OpenStreetMap keeps seven decimals.
-        let _ = write!(out, " lat=\"{lat:.7}\" lon=\"{lon:.7}\"");
+        out += &format!(" lat=\"{lat:.7}\" lon=\"{lon:.7}\"");
     }
     out.push('>');
     for node in &object.nodes {
-        let _ = write!(out, "<nd ref=\"{node}\"/>");
+        out += &format!("<nd ref=\"{node}\"/>");
     }
     for member in &object.members {
-        let _ = write!(
-            out,
+        out += &format!(
             "<member type=\"{}\" ref=\"{}\" role=\"{}\"/>",
             member.kind.as_str(),
             member.id,
@@ -71,7 +70,7 @@ fn element(object: &Object, changeset: i64) -> String {
     for (key, value) in &object.tags {
         out.push_str(&tag(key, value));
     }
-    let _ = write!(out, "</{kind}>");
+    out += &format!("</{kind}>");
     out
 }
 
@@ -120,7 +119,7 @@ fn kind(node: Node) -> Option<ObjectType> {
     ObjectType::try_from(node.tag_name().name().to_owned()).ok()
 }
 
-pub fn uploaded(body: &[u8]) -> Result<Vec<Uploaded>, RemoteError> {
+pub(crate) fn uploaded(body: &[u8]) -> Result<Vec<Uploaded>, RemoteError> {
     let text = read(body)?;
     let document = parse(text)?;
     let results = document.root_element().children().filter(Node::is_element);
@@ -151,7 +150,7 @@ pub struct Changed {
 }
 
 /// Everything in a changeset, in the order in which it was changed.
-pub fn changes(body: &[u8]) -> Result<Vec<Changed>, RemoteError> {
+pub(crate) fn changes(body: &[u8]) -> Result<Vec<Changed>, RemoteError> {
     let text = read(body)?;
     let document = parse(text)?;
     let object = |node: Node| {

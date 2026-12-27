@@ -66,6 +66,10 @@ impl Vault {
 /// Writes a complete file that only the current user can read, or none.
 fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let partial = path.with_extension("partial");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "usually there is none, and otherwise opening it fails"
+    )]
     let _ = fs::remove_file(&partial);
     let mut file = fs::OpenOptions::new()
         .write(true)

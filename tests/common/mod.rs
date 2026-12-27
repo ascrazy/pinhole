@@ -11,13 +11,13 @@ use osm_companion::{
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-pub const PLACE: (f64, f64) = (52.3702, 4.8952);
+pub(crate) const PLACE: (f64, f64) = (52.3702, 4.8952);
 /// The mapper to whom everything in the tests belongs, and their session.
-pub const ME: &str = "me";
-pub const BEARER: &str = "Bearer my-session";
-pub const WALK: &str = "0193f0c2-0000-7000-8000-000000000001";
+pub(crate) const ME: &str = "me";
+pub(crate) const BEARER: &str = "Bearer my-session";
+pub(crate) const WALK: &str = "0193f0c2-0000-7000-8000-000000000001";
 
-pub async fn store() -> (TempDir, Store) {
+pub(crate) async fn store() -> (TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("data")).await.unwrap();
     sign_in(&store, ME, 7, "Mapper", "my-session").await;
@@ -25,7 +25,7 @@ pub async fn store() -> (TempDir, Store) {
 }
 
 /// Creates an account without a token for OpenStreetMap, and a session for it.
-pub async fn sign_in(store: &Store, id: &str, osm_id: i64, name: &str, session: &str) {
+pub(crate) async fn sign_in(store: &Store, id: &str, osm_id: i64, name: &str, session: &str) {
     let mut tx = store.write().await.unwrap();
     users::invite(&mut tx, name, 1).await.unwrap();
     assert!(users::use_invite(&mut tx, osm_id, name).await.unwrap());
@@ -39,7 +39,7 @@ pub async fn sign_in(store: &Store, id: &str, osm_id: i64, name: &str, session: 
 }
 
 /// A photo whose hash and content depend on `n`.
-pub fn photo(n: usize, location: Option<(f64, f64)>) -> NewPhoto {
+pub(crate) fn photo(n: usize, location: Option<(f64, f64)>) -> NewPhoto {
     NewPhoto {
         sha256: format!("{n:064x}"),
         mime_type: MimeType::Jpeg,
@@ -57,7 +57,7 @@ pub fn photo(n: usize, location: Option<(f64, f64)>) -> NewPhoto {
 }
 
 /// Adds photo `n` to [`WALK`], creating the walk if needed.
-pub async fn add(store: &Store, n: usize, now: i64) -> Added {
+pub(crate) async fn add(store: &Store, n: usize, now: i64) -> Added {
     app::put_walk(store, ME, WALK, None, now).await.unwrap();
     app::add_photo(store, WALK, &photo(n, Some(PLACE)), now)
         .await

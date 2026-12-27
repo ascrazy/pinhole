@@ -100,7 +100,10 @@ impl Outbox {
 
     pub fn remove(&self, photo: &Waiting) -> io::Result<()> {
         fs::remove_file(&photo.path)?;
-        // Fails while the walk still has photos, which is fine.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "fails while the walk still has photos"
+        )]
         let _ = fs::remove_dir(self.folder.join(&photo.walk_id));
         Ok(())
     }

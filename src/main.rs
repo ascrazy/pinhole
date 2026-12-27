@@ -186,6 +186,10 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
             api::router(Arc::clone(&context)).into_make_service_with_connect_info::<SocketAddr>();
         let mut stopped = stopped.clone();
         let signal = async move {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "fails only if the sender is gone, which also means to stop"
+            )]
             let _ = stopped.wait_for(|stopped| *stopped).await;
         };
         servers.spawn(

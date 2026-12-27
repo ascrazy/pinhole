@@ -94,6 +94,7 @@ impl Proof {
     }
 
     pub fn end(&self) {
+        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
         let _ = fs::remove_file(&self.0);
     }
 }
@@ -123,6 +124,7 @@ pub fn save(credentials: &Credentials, session: &SignedIn) -> Result<(), Credent
 }
 
 pub fn forget(credentials: &Credentials) {
+    #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
     let _ = credentials.delete(SERVICE);
 }
 

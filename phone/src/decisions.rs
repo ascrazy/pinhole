@@ -104,6 +104,10 @@ impl Decisions {
 
     /// Deletes everything, together with the account.
     pub fn delete(&self) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "there may be none, and the account is gone anyway"
+        )]
         let _ = fs::remove_dir_all(&self.folder);
     }
 

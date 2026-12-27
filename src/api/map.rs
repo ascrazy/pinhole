@@ -10,7 +10,7 @@ use axum::{
 
 use super::{Shared, error::Problem};
 
-pub fn routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     Router::new().route("/map/{z}/{x}/{y}", get(tile))
 }
 
