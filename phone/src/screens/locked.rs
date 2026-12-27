@@ -1,6 +1,6 @@
 //! What is shown instead of the app when the server needs a newer version of it.
 
-use pinhole_design::{BODY, HEADING, button, icons::LOGO};
+use pinhole_design::{BODY, HEADING, button, centered, icons::LOGO};
 use rune::{Align, El, Tx, col, icon, text};
 
 use super::messages;
@@ -28,15 +28,15 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .gap(14.0)
                 .center()
                 .child(icon(&LOGO, 104.0))
-                .child(text("Please update Pinhole").font(HEADING).color(t.text))
                 .child(
-                    text(words)
-                        .font(BODY)
-                        .color(t.text_secondary)
+                    text("Please update Pinhole")
+                        .font(t.font(HEADING))
+                        .color(t.text)
                         .align(Align::Center)
-                        .max_w(310.0)
+                        .max_w_full()
                         .wrap(),
-                ),
+                )
+                .child(centered(t, words, BODY)),
         )
         .child(
             button(t, "get-update", "Get the update")

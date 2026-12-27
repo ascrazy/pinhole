@@ -84,7 +84,7 @@ Queries that share a part are put together by a small macro, such as `tickets_fr
 
 ### The design gallery
 
-Colours, text styles, sizes, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. As a web page:
+Colours, text styles, sizes, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. It can show everything at the text sizes that Android offers. As a web page:
 
 ```sh
 cd phone && mise exec -- rustup target add wasm32-unknown-unknown   # once
@@ -93,6 +93,8 @@ python3 -m http.server 8000 -d target/gallery                       # http://loc
 ```
 
 Building it needs Python 3.11 or newer.
+
+The app follows the font size that is set in Android. So a style such as `BODY` is no font yet: `t.font(BODY)` makes it one, and Clippy refuses `TextStyle::new` elsewhere. What holds text has a least height instead of a fixed one, with `t.size.high(…)` for what grows with a line of text. See `phone/design/src/text_size.rs`.
 
 ### Trying things out
 

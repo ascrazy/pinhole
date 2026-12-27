@@ -3,12 +3,13 @@
 use osm_companion_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
-    TITLE, Theme, alert, arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
+    TITLE, Theme, alert, alert_height, arrow, breaking, button, centered, icons::LOGO, portrait,
+    quiet_button, soft,
 };
-use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, messages};
+use super::{back, covered, messages};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
@@ -17,6 +18,8 @@ use crate::{
 
 /// Room for what went wrong with signing in.
 const PROBLEM: f32 = 60.0;
+const DENIED: &str = "Pinhole needs your permission to send what you check.";
+const EXPIRED: &str = "That took too long. Please sign in again.";
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 
 /// Opens the account from the home screen.
@@ -39,22 +42,23 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
     let middle = col().w_full().grow(1.0).gap(14.0).center();
     // Not on the whole page, because `view` sets the space around that.
     let foot = col().w_full().pb(MARGIN).gap(10.0).items_center();
-    let (middle, foot) = if let Some(Trouble::NotInvited(name)) = trouble {
+    let (middle, hints, foot) = if let Some(Trouble::NotInvited(name)) = trouble {
         (
             middle
                 .key("not-invited")
                 .child(portrait(t, name, 84.0))
-                .child(text(format!("Hi, {name}")).font(TITLE).color(t.text))
+                .child(centered(t, format!("Hi, {name}"), TITLE).color(t.text))
                 .child(centered(
                     t,
                     "Pinhole is invite-only for now. Your OpenStreetMap account isn't on the list yet.",
                     BODY,
                 )),
+            None,
             foot.child(
                 button(t, "sign-in", "Check again")
                     .on_press(|s: &mut State| s.sign_in()),
             )
-            .child(quiet_button("other-account", "Use another account", t.text_secondary).on_press(
+            .child(quiet_button(t, "other-account", "Use another account", t.text_secondary).on_press(
                 |s: &mut State, tx: &mut Tx| {
                     // The browser would choose the same account again.
                     s.me = Me::Out(None);
@@ -66,44 +70,72 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
     } else {
         let words = match trouble {
             None | Some(Trouble::NotInvited(_)) => None,
-            Some(Trouble::Denied) => {
-                Some("Pinhole needs your permission to send what you check.".to_owned())
-            }
-            Some(Trouble::Expired) => Some("That took too long. Please sign in again.".into()),
+            Some(Trouble::Denied) => Some(DENIED.to_owned()),
+            Some(Trouble::Expired) => Some(EXPIRED.into()),
             Some(Trouble::Failed(why)) => Some(format!("Signing in did not work: {why}")),
         };
         let words = words.map(|words| {
+            let words = alert(t, Alert::Error, words).key("sign-in-problem");
+            if t.size.is_large() {
+                return words;
+            }
             col()
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 // Hides what a very long text reaches.
                 .fill(t.bg)
-                .child(alert(t, Alert::Error, words).key("sign-in-problem"))
+                .child(words)
         });
-        // There is always room for two lines. A longer text grows upwards, and moves nothing.
-        let problem = el().w_full().h(PROBLEM).children(words);
+        // There is always room for the usual ones, which are two lines of normal text. A longer text
+        // grows upwards, and moves nothing.
+        let usual = [DENIED, EXPIRED].map(|words| alert_height(t, words, ui.width - 32.0));
+        let room = usual.into_iter().fold(PROBLEM, f32::max);
+        let problem = if t.size.is_large() {
+            // The page is full already, so it grows downwards instead.
+            col().w_full().min_h(room).justify_end().children(words)
+        } else {
+            el().w_full().h(room).children(words)
+        };
         let hint = "An AI service reads your photos. Other mappers can't see them. What you send to \
                     the map is public, under your OpenStreetMap name.";
         (
             middle
                 .key("sign-in-page")
                 .child(icon(&LOGO, 104.0))
-                .child(text(APP_NAME).font(HEADING).color(t.text))
+                .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
                 .child(centered(
                     t,
                     "Photograph shop doors on a walk, and turn them into pins on OpenStreetMap.",
                     BODY,
                 )),
-            foot.child(problem).child(centered(t, hint, SMALL)).child(
+            Some([problem, centered(t, hint, SMALL)]),
+            foot.child(
                 button(t, "sign-in", "Sign in with OpenStreetMap")
                     .on_press(|s: &mut State| s.sign_in()),
             ),
         )
     };
+    // Large text can need more than the screen. The buttons stay on it.
+    let words = col()
+        .key("sign-in-words")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .min_h_frac(1.0)
+                .child(middle)
+                .children(hints.map(|hints| {
+                    let below = col().w_full().pb(10.0).gap(10.0).items_center();
+                    below.children(hints)
+                })),
+        );
     col()
         .w_full()
         .h_full()
         .px(16.0)
-        .child(middle)
+        .child(words)
         .child(foot)
         .child(
             col()
@@ -147,7 +179,8 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
             "OpenStreetMap no longer lets Pinhole edit for you. Sign in again to send them.",
         ),
     };
-    let again = button(t, "sign-in-again", "Sign in again").h(COMPACT_HEIGHT);
+    let again =
+        button(t, "sign-in-again", "Sign in again").min_h(t.size.high(COMPACT_HEIGHT, NAME));
     let strip = el()
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(5.0)
@@ -162,7 +195,7 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
             .clip_rounded(CARD_RADIUS)
             .fill(t.card)
             .child(strip)
-            .child(text(title).font(NAME).color(t.text))
+            .child(text(title).font(t.font(NAME)).color(t.text).w_full().wrap())
             .child(soft(t, words))
             .child(
                 col()
@@ -186,7 +219,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(portrait(t, name, 84.0))
         .child(
             text(name.clone())
-                .font(TITLE)
+                .font(t.font(TITLE))
                 .color(t.text)
                 .max_w_full()
                 .truncate(),
@@ -198,13 +231,18 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let head = head.children(profile.map(|address| {
         el().key("profile")
             .label("Profile on OpenStreetMap")
-            .h(40.0)
+            .max_w_full()
+            .min_h(t.size.high(40.0, BODY))
             .px(14.0)
             .center()
             .child(
                 text("Profile on OpenStreetMap")
-                    .font(BODY)
-                    .color(t.action_text),
+                    .font(t.font(BODY))
+                    .color(t.action_text)
+                    .align(Align::Center)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
             )
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
@@ -213,11 +251,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .key("open-edits")
             .label("Your edits")
             .w_full()
-            .h(54.0)
+            .min_h(t.size.high(54.0, NAME))
             .px(14.0)
             .items_center()
             .justify_between()
-            .child(text("Your edits").font(NAME).color(t.text))
+            .child(text("Your edits").font(t.font(NAME)).color(t.text))
             .child(arrow(t))
             .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx)),
     );
@@ -239,12 +277,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .padding(14.0)
             .gap(10.0)
             .child(
-                row()
+                breaking(t, row())
                     .w_full()
                     .justify_between()
                     .items_center()
-                    .child(text("Photos in 24 hours").font(NAME).color(t.text))
-                    .child(text(words).font(BODY).color(t.text_secondary)),
+                    .child(text("Photos in 24 hours").font(t.font(NAME)).color(t.text))
+                    .child(text(words).font(t.font(BODY)).color(t.text_secondary)),
             )
             .child(bar)
     });
@@ -253,10 +291,18 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .key(key.to_owned())
             .label(words.to_owned())
             .w_full()
-            .h(54.0)
+            .min_h(t.size.high(54.0, BODY))
             .px(14.0)
+            .py(6.0)
             .items_center()
-            .child(text(words.to_owned()).font(BODY).color(color))
+            .child(
+                text(words.to_owned())
+                    .font(t.font(BODY))
+                    .color(color)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
+            )
     };
     let ways_out = card()
         .child(action("sign-out", "Sign out", t.text).on_press(|s: &mut State| s.ask(Ask::SignOut)))
@@ -280,7 +326,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .px(16.0)
-                .pb(16.0)
+                .pb(16.0 + covered(s, ui))
                 .gap(10.0)
                 // Small phones have no room for all of it.
                 .scroll(ScrollSpec::default())
@@ -291,7 +337,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(ways_out)
                 .child(
                     text("Deleting removes your walks and photos from Pinhole. Your edits stay on OpenStreetMap.")
-                        .font(SMALL)
+                        .font(t.font(SMALL))
                         .color(t.text_secondary)
                         .w_full()
                         .wrap(),
@@ -313,7 +359,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 fn about_the_map(t: &Theme) -> El {
     let small = |words: &str| {
         text(words.to_owned())
-            .font(SMALL)
+            .font(t.font(SMALL))
             .color(t.text_secondary)
             .w_full()
             .wrap()

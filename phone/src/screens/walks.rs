@@ -2,15 +2,15 @@
 
 use osm_companion_api::{Cover, Walk};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, button, centered, icons::LOGO,
-    middle, pill, soft,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, breaking, button, centered,
+    icons::LOGO, middle, pill, soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
     COVERS,
     account::{opener, refused},
-    countdown, first_time, messages, thumbnail,
+    countdown, covered, first_time, messages, thumbnail,
 };
 use crate::{
     app::{APP_NAME, State, Ui, pick},
@@ -24,7 +24,8 @@ const GAP: f32 = 8.0;
 
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let mut list = col().w_full().gap(10.0).px(16.0).pb(16.0);
+    let mut list = col().w_full().gap(10.0).px(16.0);
+    list = list.pb(16.0 + covered(s, ui));
     list = list.children(refused(s, t));
     let mut shown = 0;
     // Walks that only exist on this phone so far come first.
@@ -57,10 +58,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             col().w_full().px(16.0).pt(16.0).child(
                 row()
                     .w_full()
-                    .h(44.0)
+                    .h(t.size.high(44.0, HEADING))
                     .items_center()
                     .justify_between()
-                    .child(text("Walks").font(HEADING).color(t.text))
+                    .child(text("Walks").font(t.font(HEADING)).color(t.text))
                     .children(opener(s, t)),
             ),
         )
@@ -76,7 +77,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(col().w_full().px(MARGIN).pb(MARGIN).child(
             button(t, "add", "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx, None)),
         ));
-    let above_button = MARGIN + BUTTON_HEIGHT + GAP;
+    let above_button = MARGIN + t.size.high(BUTTON_HEIGHT, NAME) + GAP;
     el().w_full().h_full().child(page).child(
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(above_button))
@@ -90,11 +91,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 fn welcome(t: &Theme) -> El {
     let words = "Photograph shop doors on a walk. Then add the photos here, and turn them into \
                  pins on OpenStreetMap.";
-    middle()
+    middle(t)
         .key("welcome")
         .gap(14.0)
         .child(icon(&LOGO, 104.0))
-        .child(text(APP_NAME).font(HEADING).color(t.text))
+        .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
         .child(centered(t, words, BODY))
 }
 
@@ -104,14 +105,14 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
     let photos = cells(walk.map_or(no_covers, |walk| &walk.covers), s.local(id));
     let captured = first_time(&photos);
     let name = walk_name(walk.and_then(|walk| walk.title.as_deref()), captured);
-    let mut heading = row()
+    let mut heading = breaking(t, row())
         .w_full()
         .items_center()
         .justify_between()
         .gap(8.0)
         .child(
             text(name.clone())
-                .font(NAME)
+                .font(t.font(NAME))
                 .color(t.text)
                 .shrink()
                 .truncate(),

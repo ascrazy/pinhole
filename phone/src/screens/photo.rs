@@ -4,11 +4,10 @@
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
-    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, quiet_button, soft, times_row, warning,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, INPUT, LARGE, NAME, ROW_RADIUS, SMALL, STEP,
+    Style, TextSize, Times, alert_height, button, empty, quiet_button, soft, times_table, warning,
 };
-use rune::{
-    Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text,
-};
+use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{back, check, countdown, messages, problem, waiting};
 use crate::{
@@ -26,8 +25,16 @@ const TALL: f32 = 0.86;
 const SMALLER: f32 = 0.56;
 /// The same above the keyboard.
 const LOW: f32 = 0.3;
-/// Size of a number.
+/// Size of a number. It stays as it is with large text, because it covers the photo.
 const PIN: f32 = 24.0;
+/// The least height of a photo, as a share of the window's width. Below that, it shows nothing.
+const LEAST: f32 = 0.2;
+/// Between the parts of the page.
+const GAP: f32 = 8.0;
+/// Height of the row with the way back. The largest text still fits.
+const TOP: f32 = 52.0;
+/// Between the edge of the card and its words.
+const INSIDE: f32 = 16.0;
 
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let page = el().w_full().h_full();
@@ -47,6 +54,70 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
         .children(ticket.map_or_else(Vec::new, |ticket| check::question(s, ui, ticket)))
+}
+
+/// How the parts of the page share its height while a photo is checked. This only depends on the
+/// phone, on its text size and on why the photo is back, so that no step moves anything.
+struct Shares {
+    /// Height of the photo. Without one, the keyboard leaves no room for it.
+    photo: Option<f32>,
+    /// The most that the notice about the photo gets. It scrolls if it is longer.
+    notice: f32,
+}
+
+impl Shares {
+    /// With large text, the photo leaves some of its height to the card.
+    fn new(ui: &Ui, problem: Option<&str>) -> Self {
+        let size = ui.theme.size;
+        let usual = SMALLER * ui.width;
+        if !size.is_large() {
+            return Self {
+                photo: Some(usual),
+                notice: f32::INFINITY,
+            };
+        }
+        let notice = problem.map_or(0.0, |problem| {
+            alert_height(&ui.theme, problem, ui.width - 32.0) + GAP
+        });
+        let height = ui.height - ui.top - ui.bottom;
+        let left = |size: TextSize| {
+            let strip = (size.line(SMALL) + size.line(BODY) + 12.0).max(50.0);
+            let buttons = size.high(COMPACT_HEIGHT, BODY) + size.high(BUTTON_HEIGHT, NAME) + GAP;
+            height - TOP - strip - buttons - check::BELOW - usual - 4.0 * GAP
+        };
+        // Its heading and three lines of the largest words, or what normal text gets on this phone.
+        let wanted =
+            |size: TextSize| 2.0 * INSIDE + size.line(STEP) + 10.0 + 3.0 * size.line(LARGE);
+        let normal = TextSize::NORMAL;
+        let card = wanted(normal).min(left(normal)) + wanted(size) - wanted(normal);
+        let missing = (card + notice - left(size)).max(0.0);
+        let least = if problem.is_some() { LEAST } else { LOW };
+        let photo = (usual - missing).max(least * ui.width);
+        let rest = left(size) + usual - photo;
+        Self {
+            photo: Some(photo),
+            // The heading and a line of the card stay visible, and so does a line of the notice.
+            notice: (rest - GAP - 2.0 * INSIDE - size.line(STEP) - 10.0 - size.line(LARGE))
+                .max(size.line(BODY) + 20.0),
+        }
+    }
+
+    /// The same above the keyboard, which leaves little room. What is being written needs it most.
+    fn above_keyboard(ui: &Ui) -> Self {
+        let size = ui.theme.size;
+        let usual = LOW * ui.width;
+        let photo = if size.is_large() {
+            let height = ui.height - ui.top - ui.keyboard;
+            let buttons = size.high(BUTTON_HEIGHT, NAME) + check::ABOVE_KEYBOARD;
+            let field = size.line(INPUT).max(28.0) + 20.0;
+            let card = 2.0 * INSIDE + size.line(STEP) + 10.0 + field;
+            let left = height - TOP - buttons - card - 3.0 * GAP;
+            (left >= LEAST * ui.width).then_some(left.min(usual))
+        } else {
+            Some(usual)
+        };
+        Self { photo, notice: 0.0 }
+    }
 }
 
 /// `finished` is how many photos the mapper finished since the page was open.
@@ -82,19 +153,19 @@ fn content(
         right = right.child(
             text(format!("{left} to check"))
                 .key("photo-remaining")
-                .font(SMALL)
+                .font(t.font(SMALL))
                 .color(t.text_secondary)
                 .pt(8.0),
         );
     }
     let top = top.child(right.children(menu));
-    let page = col().w_full().h_full().gap(8.0).child(top);
+    let page = col().w_full().h_full().gap(GAP).child(top);
     let Some(ticket) = ticket else {
         return page.child(empty(t, None, "This photo is gone."));
     };
     let rows = facts::rows(&ticket.facts);
-    let photo = |pins: Vec<Pin>, area, tall| {
-        let photo = viewer(s, ui, ticket, &rows.about, pins, area, tall);
+    let photo = |pins: Vec<Pin>, area, height| {
+        let photo = viewer(s, ui, ticket, &rows.about, pins, area, height);
         col().w_full().px(16.0).child(photo)
     };
     if ticket.state == TicketState::Working {
@@ -112,7 +183,8 @@ fn content(
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(below(s, ui, ticket, &rows));
-        return page.child(photo(pins.collect(), None, TALL)).child(facts);
+        let height = TALL * ui.width;
+        return page.child(photo(pins.collect(), None, height)).child(facts);
     }
     let now = s.current_step(ticket);
     let now = now.as_ref();
@@ -120,15 +192,28 @@ fn content(
     let pins = pins.iter().filter_map(|step| pin(step, now)).collect();
     let area = now.and_then(|step| step.area);
     if ui.keyboard == 0.0 {
+        let words = ticket.problem.as_deref().filter(|_| to_check(ticket));
+        let shown = problem(&ui.theme, ticket).filter(|_| words.is_some());
+        let shares = Shares::new(ui, words);
         return page
-            .child(photo(pins, area, SMALLER))
+            .children(shares.photo.map(|height| photo(pins, area, height)))
             .child(check::strip(s, ui, ticket, now))
             // Why it is back. It stays there for all steps, so that nothing moves.
-            .children(
-                problem(&ui.theme, ticket)
-                    .filter(|_| to_check(ticket))
-                    .map(|problem| el().w_full().px(16.0).child(problem.key("problem"))),
-            )
+            .children(shown.map(|words| {
+                let words = words.key("problem");
+                let place = el().w_full().px(16.0);
+                if !ui.theme.size.is_large() {
+                    return place.child(words);
+                }
+                place.child(
+                    col()
+                        .key("problem-area")
+                        .w_full()
+                        .max_h(shares.notice)
+                        .scroll(ScrollSpec::default())
+                        .child(words),
+                )
+            }))
             .child(check::card(s, ui, ticket, now))
             .child(check::footer(s, ui, ticket, now));
     }
@@ -137,7 +222,8 @@ fn content(
     if s.editing.is_empty() {
         return page.child(card);
     }
-    page.child(photo(pins, area, LOW))
+    let shares = Shares::above_keyboard(ui);
+    page.children(shares.photo.map(|height| photo(pins, area, height)))
         .child(card)
         .child(check::footer(s, ui, ticket, now))
 }
@@ -172,9 +258,9 @@ fn viewer(
     rows: &[Row],
     pins: Vec<Pin>,
     area: Option<Area>,
-    tall: f32,
+    height: f32,
 ) -> El {
-    let size = (ui.width - 32.0, ui.width * tall);
+    let size = (ui.width - 32.0, height);
     let frame = el()
         .key("viewer")
         .w_full()
@@ -256,7 +342,7 @@ fn mark(words: &str, chosen: bool) -> El {
         .border(1.5, front)
         .child(
             text(words.to_owned())
-                .font(TextStyle::new(13.0, 700.0))
+                .font(Style::new(13.0, 700.0).fixed())
                 .color(front),
         )
 }
@@ -271,14 +357,14 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             _ => "This photo could not be read",
         };
         return list
-            .child(text(what).font(NAME).color(t.text))
+            .child(text(what).font(t.font(NAME)).color(t.text).w_full().wrap())
             .children(problem(t, ticket))
             .child(
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),
             )
             .child(
-                quiet_button("remove", "Remove this photo", t.danger_text).on_press(
+                quiet_button(t, "remove", "Remove this photo", t.danger_text).on_press(
                     move |s: &mut State, tx: &mut Tx| {
                         s.remove(&removed, tx);
                     },
@@ -304,7 +390,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             if !rows.unused.is_empty() {
                 list = list.child(
                     text("Not used")
-                        .font(SMALL)
+                        .font(t.font(SMALL))
                         .color(t.text_secondary)
                         .pt(10.0),
                 );
@@ -326,24 +412,38 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
     let mut heading = row()
         .w_full()
         .justify_between()
-        .child(text(fact.label).font(SMALL).color(t.text_secondary));
+        .child(text(fact.label).font(t.font(SMALL)).color(t.text_secondary));
     if !fact.certain {
         heading = heading.child(
             row()
                 .gap(4.0)
                 .items_center()
                 .child(warning(t, 13.0))
-                .child(text("not sure").font(SMALL).color(t.text)),
+                .child(text("not sure").font(t.font(SMALL)).color(t.text)),
         );
     }
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(heading);
     match &fact.value {
         Value::Text(value) => {
-            words = words.child(text(value.clone()).font(NAME).color(t.text).w_full().wrap());
+            words = words.child(
+                text(value.clone())
+                    .font(t.font(NAME))
+                    .color(t.text)
+                    .w_full()
+                    .wrap(),
+            );
         }
         Value::Hours(lines) => {
-            let line = |(days, times): &(String, String)| times_row(t, days, None, times, false);
-            words = words.child(col().w_full().gap(6.0).children(lines.iter().map(line)));
+            let line = |(days, times): &(String, String)| Times {
+                days: days.clone(),
+                old: None,
+                new: times.clone(),
+                is_bold: false,
+            };
+            let lines: Vec<_> = lines.iter().map(line).collect();
+            // Without the edges of the screen and of the card, and without the number.
+            let width = ui.width - 32.0 - 24.0 - PIN - 12.0;
+            words = words.child(times_table(t, width, 6.0, None, &lines));
         }
     }
     let mark = match fact.number {

@@ -1,12 +1,12 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
 use osm_companion_api::Ticket;
-use pinhole_design::{BODY, NAME, SMALL, Theme, field, soft};
+use pinhole_design::{BODY, INPUT, NAME, SMALL, Theme, field, soft};
 use rune::{El, Tx, col, row, text};
 
-use super::check::heading;
+use super::check::{heading, inside};
 use crate::{
-    app::State,
+    app::{State, Ui},
     review::{Step, find_kinds},
 };
 
@@ -16,7 +16,7 @@ const MOST: usize = 40;
 fn question(t: &Theme, title: &str, words: &str) -> El {
     col().gap(8.0).child(heading(t, title, "")).child(
         text(words.to_owned())
-            .font(NAME)
+            .font(t.font(NAME))
             .color(t.text)
             .w_full()
             .wrap(),
@@ -27,7 +27,7 @@ fn question(t: &Theme, title: &str, words: &str) -> El {
 fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
     let mut lines = col().grow(1.0).min_w(0.0).gap(1.0).child(
         text(words.to_owned())
-            .font(BODY)
+            .font(t.font(BODY))
             .color(t.text)
             .w_full()
             .wrap(),
@@ -35,7 +35,7 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
     if let Some(line) = more {
         lines = lines.child(
             text(line.to_owned())
-                .font(SMALL)
+                .font(t.font(SMALL))
                 .color(t.text_secondary)
                 .w_full()
                 .wrap(),
@@ -76,9 +76,12 @@ fn search(s: &State, t: &Theme, hint: &str) -> El {
 }
 
 /// What kind of business it is.
-pub(crate) fn kinds(s: &State, t: &Theme, ticket: &Ticket, step: &Step) -> El {
-    let mut list =
-        question(t, &step.title, "What is it?").child(search(s, t, "Search, for example bakery"));
+pub(crate) fn kinds(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
+    let t = &ui.theme;
+    let hint = "Search, for example bakery";
+    let fits = t.size.width_of(hint, INPUT) <= inside(ui) - 24.0;
+    let hint = if fits { hint } else { "Search" };
+    let mut list = question(t, &step.title, "What is it?").child(search(s, t, hint));
     let found = find_kinds(&s.filter.text);
     for (kind, meaning) in found.iter().take(MOST) {
         let id = ticket.id.clone();
@@ -100,5 +103,11 @@ fn more(t: &Theme, list: El, found: usize) -> El {
         return list;
     }
     let words = format!("{} more. Search to find them.", found - MOST);
-    list.child(text(words).font(SMALL).color(t.text_secondary))
+    list.child(
+        text(words)
+            .font(t.font(SMALL))
+            .color(t.text_secondary)
+            .w_full()
+            .wrap(),
+    )
 }
