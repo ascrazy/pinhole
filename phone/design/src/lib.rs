@@ -10,8 +10,8 @@ mod sizes;
 mod theme;
 
 pub use components::{
-    TIMES_WIDTH, arrow, button, centered, disabled, empty, field, filled, floating, half, loading,
-    menu_item, middle, notice, option, pill, plain_button, portrait, quiet_button, raised,
+    Alert, TIMES_WIDTH, alert, arrow, button, centered, disabled, empty, field, filled, floating,
+    half, loading, menu_item, middle, option, pill, plain_button, portrait, quiet_button, raised,
     send_button, soft, times_row, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};

@@ -7,7 +7,7 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use crate::{
-    icons::{NEXT, WARNING},
+    icons::{ERROR, NEXT, WARNING},
     sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ROW_RADIUS},
     theme::{BODY, INPUT, NAME, SMALL, TIMES, TIMES_BOLD, Theme},
 };
@@ -149,10 +149,24 @@ pub fn soft(t: &Theme, words: impl Into<String>) -> El {
         .wrap()
 }
 
-/// Says what to look at twice, or what went wrong. What only explains something is `soft` instead, so
-/// that this stays rare enough to be noticed.
+/// Which kind of alert it is. What counts is whether the mapper has to do something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alert {
+    /// Something to look at twice, or something that is delayed while the app goes on by itself.
+    Warning,
+    /// Something failed or is not possible, and it stays that way until the mapper does something,
+    /// such as trying again or writing something else.
+    Error,
+}
+
+/// Says in the middle of a page what to look at twice, or what went wrong. What only explains
+/// something is `soft` instead, so that this stays rare enough to be noticed.
 #[must_use]
-pub fn notice(t: &Theme, words: impl Into<String>) -> El {
+pub fn alert(t: &Theme, kind: Alert, words: impl Into<String>) -> El {
+    let (back, sign) = match kind {
+        Alert::Warning => (t.warning_back, warning(t, 18.0)),
+        Alert::Error => (t.error_back, icon(&ERROR, 18.0).color(t.danger)),
+    };
     let words = text(words.into()).font(BODY).color(t.text);
     row()
         .w_full()
@@ -161,12 +175,12 @@ pub fn notice(t: &Theme, words: impl Into<String>) -> El {
         .gap(8.0)
         .items_center()
         .radius(12.0)
-        .fill(t.waiting.alpha(0.14))
-        .child(warning(t, 18.0))
+        .fill(back)
+        .child(sign)
         .child(words.grow(1.0).min_w(0.0).wrap())
 }
 
-/// The sign of a notice, for where there is no room for one.
+/// The sign of a warning, for where there is no room for one.
 #[must_use]
 pub fn warning(t: &Theme, size: f32) -> El {
     icon(&WARNING, size).color(t.waiting)

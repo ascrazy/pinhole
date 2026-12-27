@@ -1,11 +1,11 @@
 //! Everything in pinhole-design on one page, for a browser or a desktop window.
 
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT, DRAWER_RADIUS,
-    Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, Theme,
-    arrow, button, confirmation, contrast, disabled, drawer, empty, field, filled, half, icons,
-    loading, menu_item, middle, notice, option, pill, place_pin, plain_button, portrait,
-    quiet_button, raised, send_button, soft, times_row,
+    Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
+    DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
+    TITLE, Theme, alert, arrow, button, confirmation, contrast, disabled, drawer, empty, field,
+    filled, half, icons, loading, menu_item, middle, option, pill, place_pin, plain_button,
+    portrait, quiet_button, raised, send_button, soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -229,6 +229,18 @@ fn colors(t: &Theme, width: f32) -> El {
             "Behind what is removed",
             t.danger_back,
             Some((t.danger_text, "with danger_text")),
+        ),
+        (
+            "warning_back",
+            "Behind a warning, on cards and the page",
+            t.warning_back,
+            None,
+        ),
+        (
+            "error_back",
+            "Behind an error, on cards and the page",
+            t.error_back,
+            None,
         ),
         ("on_color", "Text on the colours", t.on_color, None),
         (
@@ -479,16 +491,25 @@ fn parts(t: &Theme, width: f32) -> El {
         .items_center()
         .child(portrait(t, "Mapper", 40.0))
         .child(portrait(t, "Mapper", 84.0));
-    let notices = card()
-        .padding(14.0)
-        .gap(8.0)
-        .child(notice(t, "The sign gives no days, so check them."))
-        .child(notice(
-            t,
-            "OpenStreetMap did not answer. The app keeps trying.",
-        ));
+    let alerts = |around: El| {
+        let all = [
+            (Alert::Warning, "The sign gives no days, so check them."),
+            (
+                Alert::Warning,
+                "The connection was lost. The app is finding out whether it arrived.",
+            ),
+            (Alert::Error, "The AI service did not answer."),
+            (
+                Alert::Error,
+                "That pin is part of a building, so it can't be replaced. Choose another place.",
+            ),
+        ];
+        let all = all.map(|(kind, words)| alert(t, kind, words));
+        around.w_full().gap(8.0).children(all)
+    };
     let cells = vec![
-        example(t, "notice, on a card", notices),
+        example(t, "alert, on a card", alerts(card().padding(14.0))),
+        example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
         example(t, "menu_item, in a raised menu", menu),
         example(t, "times_row, changed and not", hours),

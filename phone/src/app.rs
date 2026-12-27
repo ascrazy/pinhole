@@ -2001,22 +2001,16 @@ mod tests {
     }
 
     fn runtime() -> Runtime<State> {
-        let app = App::new(AppSpec::new(
-            "test",
-            (390.0, 844.0),
-            || unreachable!(),
-            view,
-        ));
+        runtime_of((390.0, 844.0))
+    }
+
+    fn runtime_of(size: (f32, f32)) -> Runtime<State> {
+        let app = App::new(AppSpec::new("test", size, || unreachable!(), view));
         let env = Env {
             system_dark: false,
             scale: 2.0,
         };
-        let mut rt = Runtime::new(
-            signed_in(State::new(app.handle())),
-            view,
-            (390.0, 844.0),
-            env,
-        );
+        let mut rt = Runtime::new(signed_in(State::new(app.handle())), view, size, env);
         rt.frame(0.0);
         rt
     }
@@ -2058,6 +2052,7 @@ mod tests {
             }],
             reading: ReadingState::Waiting,
             problem: None,
+            problem_is_error: false,
             facts: vec![],
             stuck: false,
             suggestion: None,
@@ -2203,20 +2198,30 @@ mod tests {
             tell(rt, News::Offline(Some("no route".into())));
             settle(rt);
         };
-        let mut rt = runtime();
-        tell(&mut rt, News::SignedOut(None));
-        settle(&mut rt);
-        let page = |rt: &Runtime<State>| ["sign-in-page", "sign-in"].map(|key| place_of(rt, key));
-        let before = page(&rt);
-        say(&mut rt);
-        assert!(rt.find("sign-in-notice").is_some() && rt.find("sign-in-offline").is_some());
-        assert_eq!(page(&rt), before);
-        let long = "the server did not answer ".repeat(6);
-        for trouble in [Trouble::Expired, Trouble::Denied, Trouble::Failed(long)] {
-            tell(&mut rt, News::SignedOut(Some(trouble)));
+        // The second one is a small phone.
+        for size in [(390.0, 844.0), (360.0, 640.0)] {
+            let mut rt = runtime_of(size);
+            tell(&mut rt, News::SignedOut(None));
             settle(&mut rt);
-            assert!(rt.find("sign-in-problem").is_some());
+            let page =
+                |rt: &Runtime<State>| ["sign-in-page", "sign-in"].map(|key| place_of(rt, key));
+            let before = page(&rt);
+            say(&mut rt);
+            assert!(rt.find("sign-in-notice").is_some() && rt.find("sign-in-offline").is_some());
             assert_eq!(page(&rt), before);
+            let long = "the server did not answer ".repeat(6);
+            for (trouble, fits) in [
+                (Trouble::Expired, true),
+                (Trouble::Denied, true),
+                (Trouble::Failed(long), false),
+            ] {
+                tell(&mut rt, News::SignedOut(Some(trouble)));
+                settle(&mut rt);
+                let [_, top, _, _] = place_of(&rt, "sign-in-problem");
+                let [_, above, _, height] = before[0];
+                assert_eq!(top >= above + height, fits, "{size:?}: {top}");
+                assert_eq!(page(&rt), before);
+            }
         }
 
         let mut rt = runtime();

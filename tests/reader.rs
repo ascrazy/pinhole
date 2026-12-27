@@ -364,6 +364,7 @@ async fn a_failure_is_explained_and_can_be_retried() {
             ticket.problem.as_ref().unwrap().contains(words),
             "{ticket:?}"
         );
+        assert!(ticket.problem_is_error, "nothing goes on by itself");
         assert_eq!(service.requests(), tries);
 
         *service.fake.answers.lock().unwrap() = [(200, chat(&facts().to_string()))].into();

@@ -1190,16 +1190,41 @@ async fn done_on_the_phone_sends_a_place() {
     let waiting = service.done(1, "Tea", Same, Some("node/1")).await;
     let detail = walk().await;
     assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 0));
-    let problem = detail.tickets[0].problem.as_deref();
+    let ticket = &detail.tickets[0];
     assert_eq!(
-        problem,
-        Some("Sign in with OpenStreetMap again to send this.")
+        (ticket.problem.as_deref(), ticket.problem_is_error),
+        (Some("Sign in with OpenStreetMap again to send this."), true)
     );
 
     service.connect().await;
     let detail = walk().await;
     assert_eq!((detail.walk.ready_count, detail.walk.sending_count), (1, 1));
-    assert_eq!(detail.tickets[0].problem, None);
+    let ticket = &detail.tickets[0];
+    assert_eq!((&ticket.problem, ticket.problem_is_error), (&None, false));
+    for (code, is_error) in [
+        ("unavailable", false),
+        ("limit", false),
+        ("uncertain", false),
+        ("internal", false),
+        ("changed", false),
+        ("in_use", true),
+        ("not_allowed", true),
+        ("rejected", true),
+    ] {
+        let mut tx = service.store.write().await.unwrap();
+        tickets::set_send_problem(&mut tx, &waiting, Some(code))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let ticket = &walk().await.tickets[0];
+        assert!(ticket.problem.is_some());
+        assert_eq!(ticket.problem_is_error, is_error, "{code}");
+    }
+    let mut tx = service.store.write().await.unwrap();
+    tickets::set_send_problem(&mut tx, &waiting, None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let courier = service.courier(&context.send);
     service.wait_for(&waiting, TicketState::Sent, None).await;
     let id = service.open(2, "Tea", Same, Some("node/1")).await;

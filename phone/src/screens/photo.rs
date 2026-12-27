@@ -4,14 +4,13 @@
 
 use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
-    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, notice, quiet_button, soft, times_row,
-    warning,
+    CARD_RADIUS, NAME, ROW_RADIUS, SMALL, button, empty, quiet_button, soft, times_row, warning,
 };
 use rune::{
     Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, TextStyle, Tx, col, el, row, text,
 };
 
-use super::{back, check, countdown, messages, waiting};
+use super::{back, check, countdown, messages, problem, waiting};
 use crate::{
     app::{Look, STILL, State, Ui},
     facts::{self, Row, Value},
@@ -126,15 +125,9 @@ fn content(
             .child(check::strip(s, ui, ticket, now))
             // Why it is back. It stays there for all steps, so that nothing moves.
             .children(
-                ticket
-                    .problem
-                    .as_ref()
+                problem(&ui.theme, ticket)
                     .filter(|_| to_check(ticket))
-                    .map(|problem| {
-                        el().w_full()
-                            .px(16.0)
-                            .child(notice(&ui.theme, problem.clone()).key("problem"))
-                    }),
+                    .map(|problem| el().w_full().px(16.0).child(problem.key("problem"))),
             )
             .child(check::card(s, ui, ticket, now))
             .child(check::footer(s, ui, ticket, now));
@@ -279,7 +272,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
         };
         return list
             .child(text(what).font(NAME).color(t.text))
-            .children(ticket.problem.clone().map(|problem| notice(t, problem)))
+            .children(problem(t, ticket))
             .child(
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),

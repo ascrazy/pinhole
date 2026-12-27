@@ -10,8 +10,9 @@ pub mod photo;
 pub mod walk;
 pub mod walks;
 
+use osm_companion_api::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, Theme, confirmation, empty, floating,
+    BODY, CARD_RADIUS, Confirmation, NAME, SMALL, Theme, alert, confirmation, empty, floating,
     icons::DOTS, loading, middle, raised, rising, soft,
 };
 use rune::{BackGestureEvent, El, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text};
@@ -20,13 +21,19 @@ use rune_kit::Spinner;
 use crate::{
     app::{Ask, Menu, State, Ui},
     cells::Cell,
-    review::title,
+    review::{problem_kind, title},
 };
 
 const COVERS: usize = 6;
 
 /// Who made the map, and under which licence.
 const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
+
+/// What went wrong with a ticket.
+fn problem(t: &Theme, ticket: &Ticket) -> Option<El> {
+    let words = ticket.problem.clone()?;
+    Some(alert(t, problem_kind(ticket), words))
+}
 
 /// The way back, with the name of the page it leads to.
 fn back(t: &Theme, page: &str, to: &str) -> El {

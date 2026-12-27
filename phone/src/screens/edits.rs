@@ -6,12 +6,12 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    BODY, CARD_RADIUS, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, Theme, arrow, button,
-    empty,
+    Alert, BODY, CARD_RADIUS, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, Theme, alert, arrow,
+    button, empty,
     icons::{LOGO, MINUS, PENCIL, PLUS},
-    plain_button, soft,
+    middle, plain_button, soft,
 };
-use rune::{Align, Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use super::{back, check, messages, waiting, waiting_page};
@@ -63,9 +63,11 @@ pub fn list(s: &State, ui: &Ui) -> El {
         lines(s, ui)
     } else if let Some(why) = &log.trouble {
         let again = button(t, "retry-edits", "Try again");
-        empty(t, None, why)
-            .px(32.0)
-            .child(again.on_press(|s: &mut State| s.retry_edits()).mt(14.0))
+        middle()
+            .px(16.0)
+            .gap(12.0)
+            .child(alert(t, Alert::Error, why))
+            .child(again.on_press(|s: &mut State| s.retry_edits()))
             .key("edits-trouble")
     } else if log.is_known {
         empty(t, None, "What you change on OpenStreetMap appears here.").key("no-edits")
@@ -120,8 +122,8 @@ fn lines(s: &State, ui: &Ui) -> El {
                 col()
                     .w_full()
                     .py(12.0)
-                    .gap(10.0)
-                    .child(soft(&t, why.clone()).align(Align::Center))
+                    .gap(12.0)
+                    .child(alert(&t, Alert::Error, why.clone()))
                     .child(again.on_press(|s: &mut State| s.retry_edits()))
             }
             None => {
@@ -215,7 +217,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
             Some(Err(why)) => {
                 let again = button(t, "retry-edit", "Try again");
                 vec![
-                    soft(t, why),
+                    alert(t, Alert::Error, why),
                     again.on_press(move |s: &mut State| s.retry_edit(id)),
                 ]
             }

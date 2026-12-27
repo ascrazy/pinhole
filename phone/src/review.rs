@@ -4,6 +4,7 @@ use osm_companion_api::{
     Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, kinds,
 };
+use pinhole_design::Alert;
 
 use crate::{
     facts::{self, Row, Value},
@@ -785,30 +786,52 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
     steps
 }
 
-/// Why the mapper should look twice at a step. What they wrote themselves needs no second look.
-pub fn warnings(step: &Step) -> Option<String> {
+/// The kind of a ticket's problem. A server from before `problem_is_error` only says when the app gave
+/// up. Everything else then counts as a warning.
+pub fn problem_kind(ticket: &Ticket) -> Alert {
+    let gave_up = ticket.stuck && ticket.state == TicketState::Working;
+    if ticket.problem_is_error || gave_up {
+        Alert::Error
+    } else {
+        Alert::Warning
+    }
+}
+
+/// What is wrong with the suggestions of a step, and why the mapper should look twice at them: at
+/// most one alert of each kind. What they wrote themselves needs no second look.
+pub fn hints(step: &Step) -> Vec<(Alert, String)> {
     let suggested = step.changes.iter();
     let suggested =
         suggested.filter(|change| change.value.is_none() || change.value == change.suggested);
     let mut all = Vec::new();
-    for words in suggested
+    for hint in suggested
         .flat_map(|change| &change.issues)
         .filter_map(|issue| explain(issue))
     {
-        if !all.contains(&words) {
-            all.push(words);
+        if !all.contains(&hint) {
+            all.push(hint);
         }
     }
-    (!all.is_empty()).then(|| all.join(" "))
+    let of = |wanted| {
+        let words = all.iter().filter(|(kind, _)| *kind == wanted);
+        let words: Vec<_> = words.map(|(_, words)| *words).collect();
+        (!words.is_empty()).then(|| (wanted, words.join(" ")))
+    };
+    [Alert::Error, Alert::Warning]
+        .into_iter()
+        .filter_map(of)
+        .collect()
 }
 
-fn explain(issue: &str) -> Option<&'static str> {
+fn explain(issue: &str) -> Option<(Alert, &'static str)> {
+    let warning = |words| (Alert::Warning, words);
     Some(match issue {
-        "unsure" => "The sign was hard to read, so look twice.",
-        "days_guessed" => "The sign gives no days, so check them.",
-        "from_capitals" => "The sign is in capitals, so check upper and lower case.",
-        "unusual_notation" => "The app can't compare the map's hours with the sign.",
-        "too_long" => "Too long for OpenStreetMap. Shorten it.",
+        "unsure" => warning("The sign was hard to read, so look twice."),
+        "days_guessed" => warning("The sign gives no days, so check them."),
+        "from_capitals" => warning("The sign is in capitals, so check upper and lower case."),
+        "unusual_notation" => warning("The app can't compare the map's hours with the sign."),
+        // It cannot be accepted like this.
+        "too_long" => (Alert::Error, "Too long for OpenStreetMap. Shorten it."),
         // The old value stands next to the new one, and a guessed kind is nothing unusual.
         _ => return None,
     })
@@ -915,6 +938,7 @@ pub mod tests {
             photos: vec![],
             reading: ReadingState::Done,
             problem: None,
+            problem_is_error: false,
             facts: vec![fact("n", "name", "THAIM")],
             stuck: false,
             suggestion: None,
@@ -1082,7 +1106,7 @@ pub mod tests {
     }
 
     #[test]
-    fn warnings_are_said_once_and_only_about_suggestions() {
+    fn hints_are_said_once_and_only_about_suggestions() {
         let of = |key: &str, value: Option<&str>, issues: &[&str]| Change {
             value: value.map(str::to_owned),
             suggested: Some("suggested".into()),
@@ -1092,20 +1116,46 @@ pub mod tests {
         let words = |changes: Vec<Change>| {
             let mut step = Step::new("s", "S", Ask::Fact, Open);
             step.changes = changes;
-            warnings(&step)
+            hints(&step)
         };
         let hard = "The sign was hard to read, so look twice.";
         let twice = vec![
             of("phone", Some("suggested"), &["replaces", "unsure"]),
             of("website", Some("suggested"), &["unsure"]),
         ];
-        assert_eq!(words(twice).as_deref(), Some(hard));
-        assert_eq!(words(vec![of("name", Some("mine"), &["unsure"])]), None);
+        assert_eq!(words(twice), [(Alert::Warning, hard.to_owned())]);
+        assert_eq!(words(vec![of("name", Some("mine"), &["unsure"])]), []);
         assert_eq!(
             words(vec![of("shop", Some("suggested"), &["kind_guess"])]),
-            None
+            []
         );
-        assert!(words(vec![of("name", None, &["too_long"])]).is_some());
+        // What blocks the step is an alert of its own, above the others.
+        let both = words(vec![of("name", None, &["unsure", "too_long"])]);
+        let kinds: Vec<_> = both.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, [Alert::Error, Alert::Warning]);
+    }
+
+    #[test]
+    fn a_problem_is_an_error_if_nothing_goes_on_by_itself() {
+        let mut late = ticket("a", TicketState::Ready);
+        late.problem = Some("No answer.".into());
+        assert_eq!(problem_kind(&late), Alert::Warning);
+        late.problem_is_error = true;
+        assert_eq!(problem_kind(&late), Alert::Error);
+
+        // Older servers do not send the kind, and neither does what the phone kept from them.
+        late.state = TicketState::Working;
+        late.stuck = true;
+        let mut old = serde_json::to_value(&late).unwrap();
+        assert!(
+            old.as_object_mut()
+                .unwrap()
+                .remove("problem_is_error")
+                .is_some()
+        );
+        let old: Ticket = serde_json::from_value(old).unwrap();
+        assert!(!old.problem_is_error);
+        assert_eq!(problem_kind(&old), Alert::Error, "the app gave up");
     }
 
     #[test]
