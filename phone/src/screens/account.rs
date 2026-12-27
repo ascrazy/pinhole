@@ -2,8 +2,8 @@
 
 use osm_companion_api::Walk;
 use pinhole_design::{
-    BODY, CARD_RADIUS, COMPACT_HEIGHT, HEADING, NAME, SMALL, TITLE, Theme, arrow, button, centered,
-    filled, icons::LOGO, portrait, quiet_button, soft,
+    BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, NAME, SMALL, TITLE, Theme,
+    arrow, button, centered, icons::LOGO, portrait, quiet_button, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -262,10 +262,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .child(text(words.to_owned()).font(BODY).color(color))
     };
     let ways_out = card()
-        .child(
-            action("sign-out", "Sign out", t.text)
-                .on_press(|s: &mut State, tx: &mut Tx| s.leave(tx)),
-        )
+        .child(action("sign-out", "Sign out", t.text).on_press(|s: &mut State| s.ask(Ask::SignOut)))
         .child(el().w_full().h(1.0).fill(t.control_track))
         .child(
             action(
@@ -273,7 +270,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 "Delete my account and photos",
                 t.danger_text,
             )
-            .on_press(|s: &mut State| s.ask = Some(Ask::Delete)),
+            .on_press(|s: &mut State| s.ask(Ask::Delete)),
         );
     let page = col()
         .w_full()
@@ -312,7 +309,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .pin(Some(16.0), None, Some(16.0), Some(24.0))
                 .child(messages(s, ui, "account", true)),
         )
-        .children(question(s, t, name))
+        .children(question(s, ui, name))
 }
 
 /// What OpenStreetMap's licence and its trademark policy ask an app to say.
@@ -344,10 +341,10 @@ fn about_the_map(t: &Theme) -> El {
         ))
 }
 
-/// What has to be confirmed before leaving.
-fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
+/// Asks before signing out or deleting the account.
+fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
     let Some(ask) = &s.ask else { return Vec::new() };
-    let (title, words, yes, no) = match ask {
+    let asked = match ask {
         Ask::SignOut => {
             let (left, decided) = (s.waiting_photos(), s.stranded());
             let are = |n| if n == 1 { "is" } else { "are" };
@@ -356,27 +353,34 @@ fn question(s: &State, t: &Theme, name: &str) -> Vec<El> {
             let decisions = (decided > 0)
                 .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
             let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
-            (
-                "Sign out?",
+            let words = if left + decided == 0 {
+                format!("Your walks and photos are here again when you sign in as {name}.")
+            } else {
                 format!(
                     "{}{}{they} on this phone until you sign in as {name} again.",
                     photos.unwrap_or_default(),
                     decisions.unwrap_or_default(),
-                ),
-                filled("confirm", "Sign out", t.text, t.bg),
-                "Stay signed in",
-            )
+                )
+            };
+            Confirmation {
+                title: "Sign out?",
+                words,
+                confirm: "Sign out",
+                cancel: "Stay signed in",
+                effect: Effect::Plain,
+            }
         }
-        Ask::Delete => (
-            "Delete everything?",
-            "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
-             This cannot be undone. Your edits stay on OpenStreetMap."
+        Ask::Delete => Confirmation {
+            title: "Delete everything?",
+            words: "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
+                    This cannot be undone. Your edits stay on OpenStreetMap."
                 .to_owned(),
-            filled("confirm", "Delete my account and photos", t.danger, t.on_color),
-            "Keep my account",
-        ),
-        // The page of the photo asks this.
-        Ask::Publish(_) => return Vec::new(),
+            confirm: "Delete my account and photos",
+            cancel: "Keep my account",
+            effect: Effect::Destroy,
+        },
+        // The page of the photo asks these.
+        Ask::Publish(_) | Ask::Remove(_) => return Vec::new(),
     };
-    super::ask(t, ask, title, words, yes, no)
+    super::ask(ui, ask, asked)
 }

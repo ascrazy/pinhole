@@ -41,7 +41,7 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
 - **Daily limit:** the panel with the new photos says that the rest are read later.
-- **Signing out** asks only if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
+- **Signing out** always asks. The question also says if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
 - **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap.
 
 ## Your edits
@@ -75,7 +75,7 @@ Below the photo is a strip with one tab for each fact, and below that the open f
 - **Back:** tapping a tab opens it again.
 - **At the end:** the place as it will be, with everything the map says about it, always in the same order. What the edit changes, adds or removes has a colour, a mark and dark words, with the old value crossed out. What stays is grey, and says so if it matches the sign or if the mapper kept it. The counts at the top show only one of these when tapped. A tap on a detail opens its step again. Below are the extras on the sign, with a button to add them.
 
-The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: ask in ChatGPT, skip the photo for now, or remove it for good. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
+The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: ask in ChatGPT, skip the photo for now, or remove it for good. Removing asks first, unless the photo could not be read. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
 
 **Looking around on the photo:** a tap switches between the open fact and the whole photo. Two fingers zoom in anywhere, and one finger moves the photo. That view stays, also while writing, until a tap brings the open fact back or another step opens. Tapping twice does not zoom, because every tap would then have to wait for a second one.
 
@@ -85,7 +85,7 @@ The main button stays in the same place through all steps. It is blue only where
 
 "Publish" opens the next photo at once, and says the same on every photo, also if only the date of the check is sent. A bar at the bottom counts down five seconds, and a tap on it takes it back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, it is sent after the next start. What was taken back is never sent.
 
-**The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see, and that it can be undone for five seconds. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
+**The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
 
 There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 
