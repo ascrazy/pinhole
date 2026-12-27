@@ -4,8 +4,8 @@ use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, TEXT_STYLES,
     TITLE, Theme, alert, arrow, button, confirmation, contrast, disabled, drawer, empty, field,
-    filled, half, icons, loading, menu_item, middle, option, pill, place_pin, plain_button,
-    portrait, quiet_button, raised, send_button, soft, times_row,
+    filled, half, icons, loading, map_button, map_tool, menu_item, middle, option, pill, place_pin,
+    plain_button, portrait, quiet_button, raised, send_button, soft, times_row,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -74,7 +74,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(drawers(t, width))
         .child(pages(t, kit, width))
         .child(signs(t, width))
-        .child(pins(t, width));
+        .child(pins(t, width))
+        .child(on_the_map(t, width));
     col()
         .key("page")
         .w_full()
@@ -644,12 +645,51 @@ fn pins(t: &Theme, width: f32) -> El {
             )
             .child(text(format!("{kind:?}")).font(BODY).color(Color::BLACK))
     });
-    // The map is light in dark mode too.
-    let map = col()
+    let pins = grid(width - 32.0, 120.0, cells.collect());
+    section(t, "Pins: far away, near, chosen").child(paper().child(pins))
+}
+
+/// The map's own colour. It is light in dark mode too.
+fn paper() -> El {
+    col()
         .w_full()
         .padding(16.0)
         .radius(CARD_RADIUS)
         .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
-        .child(grid(width - 32.0, 120.0, cells.collect()));
-    section(t, "Pins: far away, near, chosen").child(map)
+}
+
+fn on_the_map(t: &Theme, width: f32) -> El {
+    let pressed = |button: El| button.on_press(|_: &mut State| {});
+    let tool = |key, words, sign, is_on| pressed(map_tool(t, key, words, sign, is_on));
+    let tools = row()
+        .gap(8.0)
+        .child(tool("tool", "New pin", &icons::NEW_PIN, false))
+        .child(tool("tool-on", "Choose existing", &icons::NEW_PIN, true))
+        .child(tool("tool-full", "Full map", &icons::EXPAND, false));
+    let next_to = row()
+        .w_full()
+        .gap(8.0)
+        .child(pressed(raised(
+            t,
+            plain_button(t, "map-cancel", "Cancel").px(22.0),
+        )))
+        .child(pressed(
+            map_button("map-put", "Put it here")
+                .grow(1.0)
+                .flex_basis(0.0),
+        ));
+    let cells = vec![
+        example(
+            t,
+            "map_button",
+            paper().child(pressed(map_button("map-main", "I was here"))),
+        ),
+        example(
+            t,
+            "map_button, next to a raised plain_button",
+            paper().child(next_to),
+        ),
+        example(t, "map_tool, the second one is on", paper().child(tools)),
+    ];
+    section(t, "Buttons on the map").child(grid(width, 300.0, cells))
 }

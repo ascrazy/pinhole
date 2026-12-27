@@ -1,13 +1,21 @@
-//! Pins on the map. The map is light in dark mode too, so their colours never change.
+//! Pins and buttons on the map. The map is light in dark mode too, so the colours of the pins and of
+//! the main button never change.
 
 use rune::{Color, El, Icon, el, icon};
 
-use crate::icons;
+use crate::{
+    components::{button, floating},
+    icons,
+    sizes::ROW_RADIUS,
+    theme::Theme,
+};
 
 /// Size of a pin with an icon, of the chosen one, and of a dot, for a map that shows more.
 pub const PIN: f32 = 30.0;
 pub const CHOSEN_PIN: f32 = 42.0;
 pub const DOT: f32 = 14.0;
+/// Size of a button on the map with only an icon.
+pub const TOOL: f32 = 44.0;
 
 /// What a place is, as far as its pin tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,4 +82,38 @@ pub fn place_pin(kind: PlaceKind, side: f32, is_chosen: bool) -> El {
         return pin;
     }
     pin.child(icon(kind.icon(), side * 0.54).color(Color::WHITE))
+}
+
+/// The main action, directly on the map. It is dark in dark mode too, because a light one would hardly
+/// show there.
+#[must_use]
+pub fn map_button(key: &str, words: &str) -> El {
+    floating(button(&Theme::new(false), key, words))
+}
+
+/// A button on the map with only an icon. `words` say what it does to those who cannot see it. While
+/// `is_on`, it is in the other colours.
+#[must_use]
+pub fn map_tool(t: &Theme, key: &str, words: &str, sign: &'static Icon, is_on: bool) -> El {
+    let (back, front) = if is_on {
+        (t.text, t.bg)
+    } else {
+        (t.raised, t.text)
+    };
+    let tool = el()
+        .key(key.to_owned())
+        .label(words.to_owned())
+        .size(TOOL, TOOL)
+        .center()
+        .radius(ROW_RADIUS)
+        .fill(back)
+        .press_scale(0.94)
+        .child(icon(sign, 22.0).color(front));
+    // In dark mode, the other colours are light like the map, so the edge has the colour of
+    // `map_button`. In light mode, the whole button has it already.
+    floating(if is_on {
+        tool.border(3.0, Theme::new(false).text)
+    } else {
+        tool
+    })
 }

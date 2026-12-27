@@ -37,7 +37,8 @@ pub fn opener(s: &State, t: &Theme) -> Option<El> {
 pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
     let t = &ui.theme;
     let middle = col().w_full().grow(1.0).gap(14.0).center();
-    let foot = col().w_full().gap(10.0).items_center();
+    // Not on the whole page, because `view` sets the space around that.
+    let foot = col().w_full().pb(16.0).gap(10.0).items_center();
     let (middle, foot) = if let Some(Trouble::NotInvited(name)) = trouble {
         (
             middle
@@ -102,7 +103,6 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         .w_full()
         .h_full()
         .px(16.0)
-        .pb(16.0)
         .child(middle)
         .child(foot)
         .child(
