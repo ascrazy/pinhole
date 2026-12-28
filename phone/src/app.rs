@@ -11,9 +11,10 @@ use std::{
 };
 
 use osm_companion_api::{
-    Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
+    Account, AnswerPlace, Change, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
     SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
 };
+use osm_companion_rules::review::{self as rules, Known, Wrong};
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Share,
@@ -25,7 +26,7 @@ use crate::{
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
-    decisions::Decided,
+    decisions::{Decided, Seen},
     details::Fate,
     edits::Log,
     map::{FARTHEST, Tile, TileId, View},
@@ -113,6 +114,9 @@ pub struct Held {
     /// How many seconds are left to take it back, rounded up.
     pub left: u32,
 }
+
+/// Why a photo is back, although the mapper was done with it.
+const LOOK_AGAIN: &str = "The suggestions have changed since you checked this, so look again.";
 
 /// Of a place that the app does not know any more.
 static NO_TAGS: Tags = Tags::new();
@@ -215,6 +219,9 @@ pub struct State {
     /// What the mapper takes back. It shows once it is certain that it will not be sent, which takes
     /// a few milliseconds.
     undoing: Vec<Held>,
+    /// Tickets for which the server came to another result than the phone, until the mapper is done
+    /// with them.
+    again: HashSet<String>,
     /// Tickets that the mapper removed.
     removed: HashSet<String>,
     /// Tickets as they were when the mapper finished them, while their page slides away.
@@ -290,6 +297,7 @@ impl State {
             tab: Tab::default(),
             menu: None,
             held: Vec::new(),
+            again: HashSet::new(),
             removed: HashSet::new(),
             leaving: HashMap::new(),
             order: Vec::new(),
@@ -915,22 +923,62 @@ impl State {
         let has = |detail: &&WalkDetail| detail.tickets.iter().any(|t| t.id == ticket_id);
         let walk_id = self.details.values().find(has)?.walk.id.clone();
         self.decided += 1;
+        let ticket = self.any_ticket(ticket_id)?;
+        let after = self.about(ticket_id).last().map(|last| last.id.clone());
+        let known = match &act {
+            Act::Place(answer) => self.known(ticket, answer),
+            _ => None,
+        };
         Some(Decided {
             id: new_id(),
             osm_id: self.osm_id,
             order: self.decided,
             walk_id,
             ticket_id: ticket_id.to_owned(),
-            revision: self.any_ticket(ticket_id)?.revision,
-            after: self.about(ticket_id).last().map(|last| last.id.clone()),
+            revision: ticket.revision,
+            seen: after.is_some().then(|| Seen::of(ticket)),
+            after,
+            known,
             act,
         })
+    }
+
+    /// What the phone knows about the place in an answer. The server uses what is around the photo.
+    fn known(&self, ticket: &Ticket, answer: &AnswerPlace) -> Option<Known> {
+        let wanted = answer.object.or(answer.replaces)?;
+        let find = |places: &[Place]| {
+            let place = places.iter().find(|place| place.object == wanted)?;
+            Some(Known {
+                location: Some(place.location),
+                tags: place.tags.clone(),
+            })
+        };
+        let near = self.near.get(&ticket.id).and_then(|near| find(near));
+        let chosen = || {
+            let place = ticket.place.as_ref()?;
+            if place.object == Some(wanted) {
+                return Some(Known {
+                    location: place.location,
+                    tags: place.tags.clone(),
+                });
+            }
+            let old = place.replaces.as_ref();
+            old.filter(|old| old.object == wanted).map(|old| Known {
+                location: None,
+                tags: old.tags.clone(),
+            })
+        };
+        let suggested = || find(&ticket.suggestion.as_ref()?.places);
+        near.or_else(chosen).or_else(suggested)
     }
 
     fn act(&mut self, ticket_id: &str, act: Act) {
         let Some(decided) = self.decided(ticket_id, act) else {
             return;
         };
+        if let (Act::Place(_), Some(ticket)) = (&decided.act, self.any_ticket_mut(ticket_id)) {
+            show(ticket, &decided.act, decided.known.as_ref());
+        }
         self.unsent.push(decided.clone());
         self.notice = None;
         self.send(Command::Act(decided));
@@ -990,6 +1038,17 @@ impl State {
 
     /// Records what was written. An empty line leaves the value out.
     pub fn save_edits(&mut self, ticket_id: &str, tx: &mut Tx) {
+        // Said now, because without a connection the server would say it when nobody is there any more.
+        let all = self.editing.iter().zip(&self.edits);
+        let mut written = all.map(|(key, edit)| (key, edit.text.trim()));
+        let wrong = written.find_map(|(key, value)| match value {
+            "" => None,
+            value => rules::check(key, value).err(),
+        });
+        if let Some(Wrong(why)) = wrong {
+            self.notice = Some(format!("Not saved: {why}"));
+            return;
+        }
         for (key, edit) in std::mem::take(&mut self.editing)
             .iter()
             .zip(self.edits.clone())
@@ -1076,8 +1135,9 @@ impl State {
             self.act(ticket_id, act.clone());
         }
         if let Some(ticket) = self.any_ticket_mut(ticket_id) {
-            show(ticket, &act);
+            show(ticket, &act, None);
         }
+        self.again.remove(ticket_id);
         if is_removed {
             for detail in self.details.values_mut() {
                 detail.tickets.retain(|ticket| ticket.id != ticket_id);
@@ -1157,7 +1217,8 @@ impl State {
         draft
     }
 
-    /// The answer about the place that is on its way to the server.
+    /// The answer about the place that is on its way to the server, unless the phone shows its result
+    /// already. It cannot do that if an older app saved the answer.
     fn sent_place(&self, ticket_id: &str) -> Option<SentPlace> {
         let answer = self.about(ticket_id).rev().find_map(|decided| {
             let Act::Place(answer) = &decided.act else {
@@ -1165,10 +1226,13 @@ impl State {
             };
             Some(answer)
         })?;
+        let ticket = self.any_ticket(ticket_id)?;
+        if rules::is_answered(ticket, answer) {
+            return None;
+        }
         if answer.kind.is_some() {
             return Some(SentPlace::Detail);
         }
-        let ticket = self.any_ticket(ticket_id)?;
         let suggested = ticket.suggestion.iter().flat_map(|all| &all.places);
         let near = self.near.get(ticket_id).into_iter().flatten();
         let mut places = suggested.chain(near);
@@ -1627,7 +1691,7 @@ impl State {
         self.near.remove(ticket_id);
         self.act(ticket_id, Act::Locate(location));
         if let Some(ticket) = self.any_ticket_mut(ticket_id) {
-            show(ticket, &Act::Locate(location));
+            show(ticket, &Act::Locate(location), None);
         }
     }
 
@@ -1703,7 +1767,8 @@ impl State {
             News::OnPhone(photos) => self.on_phone = photos,
             News::Fetched(detail) => self.put_detail(detail),
             News::Saved(ticket) => {
-                let ticket = *ticket;
+                let mut ticket = *ticket;
+                self.explain(&mut ticket);
                 let id = ticket.id.clone();
                 let had_place = self.sent_place(&id).is_some();
                 self.acted(&id);
@@ -1718,6 +1783,11 @@ impl State {
                         held.before = ticket.clone();
                         TicketState::Ready
                     });
+                    let known = self.any_ticket(&id);
+                    if known.is_some_and(|known| !Seen::of(known).is_like(&ticket)) {
+                        // Whoever is about to tap has not seen this.
+                        self.shown.1 = None;
+                    }
                     if let Some(known) = self.any_ticket_mut(&id) {
                         *known = ticket;
                         known.state = state.unwrap_or(known.state);
@@ -1734,6 +1804,10 @@ impl State {
                 for held in void {
                     self.send(Command::TakeBack(held.done));
                 }
+            }
+            News::LookAgain(ticket_id) => {
+                self.notice = Some("Suggestions have changed, so look at one photo again".into());
+                self.again.insert(ticket_id);
             }
             News::Places(ticket_id, places) => {
                 let selected = self.draft(&ticket_id).object;
@@ -1775,6 +1849,13 @@ impl State {
         }
     }
 
+    /// Says why a ticket is back. The server does not know that.
+    fn explain(&self, ticket: &mut Ticket) {
+        if self.again.contains(&ticket.id) && to_check(ticket) && ticket.problem.is_none() {
+            ticket.problem = Some(LOOK_AGAIN.into());
+        }
+    }
+
     fn put_detail(&mut self, mut detail: WalkDetail) {
         let id = detail.walk.id.clone();
         detail
@@ -1782,6 +1863,7 @@ impl State {
             .retain(|ticket| !self.removed.contains(&ticket.id));
         // What the mapper decided a moment ago is newer than this answer.
         for ticket in &mut detail.tickets {
+            self.explain(ticket);
             if !self.is_held(&ticket.id) && !self.is_saving(&ticket.id) {
                 continue;
             }
@@ -1791,7 +1873,7 @@ impl State {
             }
             // It was decided before the app was closed.
             for decided in self.about(&ticket.id.clone()) {
-                show(ticket, &decided.act);
+                show(ticket, &decided.act, decided.known.as_ref());
             }
         }
         self.details.insert(id, detail);
@@ -1815,41 +1897,21 @@ impl State {
 
 /// Changes a ticket as the server will. True if there was something to change.
 fn show_decision(ticket: &mut Ticket, decide: &Decide) -> bool {
-    let (key, value) = (&decide.key, decide.value.as_ref());
-    let Some(change) = ticket.changes.iter_mut().find(|change| change.key == *key) else {
+    let (key, value) = (decide.key.as_str(), decide.value.as_deref());
+    let is_same = |change: &Change| change.decision == decide.decision && value.is_none();
+    let change = ticket.changes.iter().find(|change| change.key == key);
+    if change.is_none_or(is_same) {
         return false;
-    };
-    if change.decision == decide.decision && value.is_none() {
-        return false;
     }
-    let before = change.decision;
-    change.decision = decide.decision;
-    if value.is_some() {
-        if change.value.as_ref() != value {
-            // The server reads the new ones.
-            change.new_hours = None;
-        }
-        change.value = value.cloned();
-        if change.value == change.old {
-            // What the map already says is no change.
-            change.decision = Decision::Rejected;
-        }
-    }
-    let decided = change.decision;
-    if let Some(place) = ticket.place.as_ref().filter(|_| key == "name") {
-        for change in &mut ticket.changes {
-            if change.follows_name(place.answer) {
-                let after = change.after_name(before, decided);
-                change.decision = after.unwrap_or(change.decision);
-            }
-        }
-    }
-    true
+    let place = ticket.place.as_ref().map(|place| place.answer);
+    let result = rules::decide(&mut ticket.changes, place, key, decide.decision, value);
+    ticket.changes.iter_mut().for_each(rules::read_hours);
+    result.is_ok()
 }
 
-/// Shows a decision before the server has confirmed it. An answer about the place is shown by
-/// [`State::draft`], and a skipped photo that is checked after all has to wait.
-fn show(ticket: &mut Ticket, act: &Act) {
+/// Shows a decision before the server has confirmed it. `known` is about the place in an answer. A
+/// skipped photo that is checked after all has to wait.
+fn show(ticket: &mut Ticket, act: &Act, known: Option<&Known>) {
     // The server may be further already, if only its answer got lost.
     if !to_check(ticket) {
         return;
@@ -1867,7 +1929,13 @@ fn show(ticket: &mut Ticket, act: &Act) {
             (ticket.place, ticket.suggestion) = (None, None);
             ticket.changes.clear();
         }
-        Act::Place(_) | Act::Reopen => return,
+        Act::Place(answer) => {
+            if let Some(answered) = rules::answered(ticket, answer, known) {
+                *ticket = answered;
+            }
+            return;
+        }
+        Act::Reopen => return,
     }
     ticket.problem = None;
 }
@@ -2033,7 +2101,7 @@ pub fn start() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use osm_companion_api::{
-        Action, Area, Change, Cover, Fact, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
+        Action, Area, Cover, Fact, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
     };
     use rune::{Env, Runtime, TouchPhase};
 
@@ -3204,7 +3272,10 @@ mod tests {
             (place.answer, place.object.unwrap().id, &place.kind),
             (PlaceAnswer::Same, 2, &None)
         );
-        assert!(rt.find("saving").is_some() && rt.find("place-map").is_none());
+        // The phone shows what comes next itself.
+        assert!(rt.find("saving").is_none() && rt.find("place-map").is_none());
+        let ticket = rt.state.any_ticket("t1").unwrap();
+        assert_eq!(rt.state.current_step(ticket).unwrap().id, "name");
         let suggestion = checkable().tickets[1].suggestion.clone();
         answer_with(&mut rt, |ticket| {
             ticket.place.as_mut().unwrap().object = "node/2".parse().ok();
@@ -4356,6 +4427,8 @@ mod tests {
             ticket_id: ticket_id.into(),
             revision: 1,
             after: None,
+            seen: None,
+            known: None,
             act,
         }
     }
@@ -4370,14 +4443,7 @@ mod tests {
                 value: (key == "phone").then(|| "+48 2".into()),
             })
         };
-        let place = AnswerPlace {
-            expected_revision: 0,
-            answer: PlaceAnswer::Same,
-            object: "node/2".parse().ok(),
-            replaces: None,
-            location: None,
-            kind: None,
-        };
+        let place = same("node/2");
         let waiting = vec![
             unsent(3, "t0", decide("name")),
             unsent(4, "t0", decide("phone")),
@@ -4472,11 +4538,162 @@ mod tests {
         rt
     }
 
+    fn same(object: &str) -> AnswerPlace {
+        AnswerPlace {
+            expected_revision: 0,
+            answer: PlaceAnswer::Same,
+            object: object.parse().ok(),
+            replaces: None,
+            location: None,
+            kind: None,
+        }
+    }
+
+    #[test]
+    fn a_new_place_is_finished_without_a_connection_and_after_a_restart() {
+        let mut rt = open_offline(&["a0", "a1", "a2"]);
+        commands(&rt);
+        tap(&mut rt, "new-pin");
+        settle(&mut rt);
+        // The second half of a double tap is no answer to the next question.
+        tap(&mut rt, "accept");
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        let step = |rt: &Runtime<State>| {
+            let ticket = rt.state.any_ticket("t1").unwrap();
+            rt.state.current_step(ticket).map(|step| step.id)
+        };
+        assert_eq!(step(&rt).as_deref(), Some("name"));
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        assert_eq!(step(&rt).as_deref(), Some("type"));
+        tap(&mut rt, "other-kind");
+        settle(&mut rt);
+        rt.update(|s, _| s.filter = TextEdit::new("bubble"));
+        settle(&mut rt);
+        reach(&mut rt, "kind-amenity=cafe");
+        assert!(step(&rt).is_none());
+        let before = rt.state.any_ticket("t1").unwrap().clone();
+        tap(&mut rt, "done");
+        settle(&mut rt);
+
+        let saved: Vec<_> = steps_of(&rt)
+            .into_iter()
+            .filter(|(what, _)| *what != "release")
+            .map(|(_, decided)| decided)
+            .collect();
+        let what: Vec<_> = saved
+            .iter()
+            .map(|it| (it.seen.is_some(), &it.act))
+            .collect();
+        assert!(
+            matches!(
+                what[..],
+                [
+                    (false, Act::Place(_)),
+                    (true, Act::Decide(_)),
+                    (true, Act::Place(_)),
+                    (true, Act::Done)
+                ]
+            ),
+            "{what:?}"
+        );
+        assert!(saved[3].seen.as_ref().unwrap().is_like(&before));
+
+        // All of it is shown again, from what the server said before.
+        let mut rt = runtime();
+        tell(&mut rt, signed("anna"));
+        tell(&mut rt, News::Unsent(saved));
+        tell(&mut rt, News::Remembered(checkable()));
+        let after = rt.state.any_ticket("t1").unwrap();
+        assert_eq!(after.state, TicketState::Ready);
+        assert_eq!(
+            (&after.place, &after.changes),
+            (&before.place, &before.changes)
+        );
+    }
+
+    #[test]
+    fn nobody_confirms_a_result_that_replaced_another_a_moment_ago() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        commands(&rt);
+        // The same result changes nothing, so the next tap counts.
+        let mut answer = rt.state.any_ticket("t1").unwrap().clone();
+        answer.revision += 1;
+        let mut other = answer.clone();
+        other.changes[0].value = Some("Another name".into());
+        tell(&mut rt, News::Saved(Box::new(answer)));
+        assert!(rt.state.shown.1.is_some());
+        tell(&mut rt, News::Saved(Box::new(other)));
+        tap(&mut rt, "accept");
+        assert_eq!(sent(&rt), []);
+        settle(&mut rt);
+        tap(&mut rt, "accept");
+        assert_eq!(sent(&rt).len(), 1);
+    }
+
+    #[test]
+    fn a_photo_that_has_to_be_checked_again_says_why() {
+        let mut rt = open_checkable();
+        rt.update(|s, _| s.decide("t0", &["name".into()], Decision::Accepted, None));
+        tell(&mut rt, News::LookAgain("t0".into()));
+        tell(&mut rt, News::NotSaved("t0".into()));
+        tell(&mut rt, server(checkable()));
+        settle(&mut rt);
+        assert!(rt.find("walk-notice").is_some());
+        assert_eq!(
+            review::reason(rt.state.any_ticket("t0").unwrap()),
+            LOOK_AGAIN
+        );
+        reach(&mut rt, "ticket-t0");
+        assert!(rt.find("problem").is_some());
+        // It stays for all steps, and goes when the mapper is done.
+        let mut saved = checkable().tickets.remove(0);
+        saved.revision = 9;
+        tap(&mut rt, "accept");
+        tell(&mut rt, News::Saved(Box::new(saved)));
+        settle(&mut rt);
+        assert!(rt.find("problem").is_some());
+        for _ in 0..3 {
+            tap(&mut rt, "accept");
+            settle(&mut rt);
+        }
+        tap(&mut rt, "done");
+        assert!(rt.state.again.is_empty());
+    }
+
+    #[test]
+    fn hours_that_nobody_can_read_are_refused_at_once() {
+        let mut rt = open_checkable();
+        let hours = change("opening_hours", "Mo 09:00-17:00", Decision::Pending);
+        rt.update(|s, _| s.any_ticket_mut("t2").unwrap().changes = vec![hours]);
+        reach(&mut rt, "ticket-t2");
+        tap(&mut rt, "edit");
+        settle(&mut rt);
+        commands(&rt);
+        rt.update(|s, _| s.edits[0] = TextEdit::new("at noon"));
+        tap(&mut rt, "save-edit");
+        settle(&mut rt);
+        assert!(rt.find("photo-notice").is_some() && rt.find("edit-0").is_some());
+        assert_eq!(sent(&rt), []);
+        rt.update(|s, _| s.edits[0] = TextEdit::new("Mo 10:00-17:00"));
+        tap(&mut rt, "save-edit");
+        assert_eq!(sent(&rt).len(), 1);
+        let ticket = rt.state.any_ticket("t2").unwrap();
+        assert!(ticket.changes[0].new_hours.is_some(), "as on a sign");
+    }
+
     #[test]
     fn a_photo_that_waits_for_a_connection_stops_nobody() {
+        // An older app saved this answer, without what is needed to show its result.
         let mut rt = open_offline(&["a0", "a1", "a2"]);
         let button = place_of(&rt, "accept");
-        tap(&mut rt, "accept");
+        let place = Act::Place(same("node/2"));
+        tell(&mut rt, News::Unsent(vec![unsent(1, "t1", place)]));
         settle(&mut rt);
         assert!(rt.find("saving").is_none());
         assert_eq!(place_of(&rt, "next-photo"), button, "nothing moves");
@@ -4512,6 +4729,8 @@ mod tests {
         // From the last one of the list, with all others still to do.
         let after = |photos: &[&str], offline: bool| {
             let mut rt = open_offline(photos);
+            // Only the server can find its place.
+            rt.update(|s, _| s.any_ticket_mut("t1").unwrap().location = None);
             rt.update(|s, tx| s.show_photo("a".into(), "t2".into(), tx));
             if !offline {
                 tell(&mut rt, News::Offline(None));
@@ -4547,7 +4766,7 @@ mod tests {
                 location,
             };
             s.act("t1", Act::Locate(locate));
-            show(s.any_ticket_mut("t1").unwrap(), &Act::Locate(locate));
+            show(s.any_ticket_mut("t1").unwrap(), &Act::Locate(locate), None);
         });
         settle(&mut rt);
         assert!(rt.find("next-photo").is_some());

@@ -92,7 +92,9 @@ The main button stays in the same place through all steps. It is blue only where
 In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: recent walks, their photos in a size in which small letters can be read, and the places around them. This also works for a walk that was never opened, and after a restart.
 
 - **The map** has its pins, but no background. OpenStreetMap does not allow apps to fetch that ahead.
-- **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. The list says it too.
+- **After choosing a place or a type,** the next step is there at once, with and without a connection: the phone compares the sign with the map itself, by the same rules as the server. So a photo can be checked to the end and published. It is sent once there is a connection.
+- **The server has the final say.** If it comes to another result, for example because someone has changed the place since, nothing that was decided after choosing the place counts, and nothing is sent. The photo is back among those to do, and says why.
+- **A photo without a location** has to wait once it was put on the map, because only the server can look for its place. The main button then leads to the next photo.
 - **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
 - **A photo that is only there as a small copy** says so.
 

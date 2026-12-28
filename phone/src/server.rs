@@ -329,6 +329,11 @@ impl Server {
         Ok((ticket, revision))
     }
 
+    pub fn ticket(&self, id: &str) -> Result<Ticket> {
+        let url = format!("{}/tickets/{id}", self.address);
+        json(self.agent.get(url).call())
+    }
+
     /// Everything on the map around a ticket's photo.
     pub fn places(&self, ticket_id: &str) -> Result<Places> {
         let url = format!("{}/tickets/{ticket_id}/places", self.address);

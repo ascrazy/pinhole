@@ -133,6 +133,8 @@ pub enum News {
     Removed(String),
     /// The server refused a decision about this ticket. The next answer has its real state.
     NotSaved(String),
+    /// The server came to another result than the phone, so the mapper has to look at this ticket again.
+    LookAgain(String),
     /// All places around a ticket's photo.
     Places(String, Vec<Place>),
     Tile(TileId, Vec<u8>),
@@ -208,6 +210,8 @@ pub struct Worker {
     acts: VecDeque<Decided>,
     /// The latest revision of tickets that this phone changed.
     revisions: HashMap<String, i64>,
+    /// Tickets as the server had them after the last decision about them.
+    confirmed: HashMap<String, Ticket>,
     /// The IDs of decisions that the server refused, and of those that built on them.
     refused: HashSet<String>,
     /// Whose account was deleted a moment ago.
@@ -334,6 +338,7 @@ impl Worker {
             decisions: Decisions::new(&home.files, osm_id.unwrap_or_default()),
             acts: VecDeque::new(),
             revisions: HashMap::new(),
+            confirmed: HashMap::new(),
             refused: HashSet::new(),
             deleted: None,
             places: VecDeque::new(),
@@ -1142,6 +1147,11 @@ impl Worker {
         // Several quick decisions were all made at the first one's revision.
         let own = self.revisions.get(&decided.ticket_id);
         let revision = own.map_or(decided.revision, |own| decided.revision.max(*own));
+        if !self.is_as_seen(decided, revision)? {
+            (self.tell)(News::LookAgain(decided.ticket_id.clone()));
+            self.refuse(&decided.ticket_id);
+            return Ok(());
+        }
         match self.server.act(decided, revision) {
             Err(error) if error.is_general() => return Err(error),
             Ok(answer) => self.confirm(decided, answer),
@@ -1155,11 +1165,36 @@ impl Worker {
         Ok(())
     }
 
+    /// Whether the server came to what the mapper saw when they decided this. Otherwise they would
+    /// confirm, or even publish, something that they do not know.
+    fn is_as_seen(&mut self, decided: &Decided, revision: i64) -> Result<bool, Error> {
+        // Without `after`, it was the server's own result, and the revision is enough.
+        let Some(seen) = decided.seen.as_ref().filter(|_| decided.after.is_some()) else {
+            return Ok(true);
+        };
+        let id = &decided.ticket_id;
+        let known = self.confirmed.get(id);
+        if known.is_none_or(|known| known.revision != revision) {
+            // After a restart, for example.
+            match self.server.ticket(id) {
+                Ok(ticket) => self.confirmed.insert(id.clone(), ticket),
+                Err(error) if error.is_general() => return Err(error),
+                // It is gone, which the server will say to the decision as well.
+                Err(_) => return Ok(true),
+            };
+        }
+        // With another revision, the server either knows this decision already, or refuses it.
+        let known = self.confirmed.get(id);
+        let known = known.filter(|known| known.revision == revision);
+        Ok(known.is_none_or(|known| seen.is_like(known)))
+    }
+
     /// The server carried out the first decision.
     fn confirm(&mut self, decided: &Decided, answer: Option<(Ticket, i64)>) {
         let ticket_id = &decided.ticket_id;
         let ticket = answer.map(|(ticket, revision)| {
             self.revisions.insert(ticket_id.clone(), revision);
+            self.confirmed.insert(ticket_id.clone(), ticket.clone());
             ticket
         });
         // From here on, the phone remembers the result instead of the decision.

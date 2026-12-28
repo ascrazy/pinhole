@@ -85,11 +85,10 @@ pub fn order(tickets: &[Ticket]) -> Vec<String> {
     all.map(|ticket| ticket.id.clone()).collect()
 }
 
-/// Whether something about a ticket cannot be decided before the server has worked on it.
+/// Whether nothing about a ticket can be decided before the server has worked on it. It looks for the
+/// place once it knows where the photo was taken.
 pub fn needs_server(ticket: &Ticket) -> bool {
-    // Without a guess, the server compares again with the kind that the mapper chooses.
-    let has_to_choose = |step: &Step| step.ask == Ask::Kind && step.changes.is_empty();
-    ticket.place.is_none() || sort(ticket).steps.iter().any(has_to_choose)
+    ticket.location.is_none() && ticket.place.is_none()
 }
 
 /// The ticket to check after this one, of those that `fit`. The order stays as it was when the mapper started, although
@@ -972,7 +971,10 @@ pub mod tests {
             answered("correct", PlaceAnswer::Same, vec![]),
             ticket("done", TicketState::Ready),
             answered("changed-1", PlaceAnswer::Same, news()),
-            ticket("choose", TicketState::NeedsChoice),
+            Ticket {
+                location: None,
+                ..ticket("choose", TicketState::NeedsChoice)
+            },
             answered("changed-2", PlaceAnswer::Same, news()),
         ];
         let titles: Vec<_> = groups(&all)
@@ -1324,8 +1326,7 @@ pub mod tests {
 
         // Without a guess, the mapper chooses the type.
         let new = answered("t", PlaceAnswer::New, vec![]);
-        assert!(needs_server(&ticket) && needs_server(&new));
-        assert!(!needs_server(&answered("t", PlaceAnswer::Same, vec![])));
+        assert!(!needs_server(&ticket) && !needs_server(&new));
         let all = steps(&new, &Draft::default());
         assert_eq!(
             short(&all),

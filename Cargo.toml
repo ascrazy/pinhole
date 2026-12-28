@@ -16,7 +16,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = "0.6"
 osm-companion-api = { path = "api" }
-opening-hours-syntax = "2"
+osm-companion-rules = { path = "rules" }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 roxmltree = "0.21"
 rustix = { version = "1.1.7", features = ["fs"] }
@@ -37,7 +37,7 @@ chacha20poly1305 = "0.11.0"
 workspace = true
 
 [workspace]
-members = ["api"]
+members = ["api", "rules"]
 # Rune brings its own large dependency tree, and the experiments are throwaway.
 exclude = ["phone", "experiments"]
 

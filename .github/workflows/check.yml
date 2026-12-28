@@ -96,7 +96,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package osm-companion --package osm-companion-api
+        run: cargo clean --package osm-companion --package osm-companion-api --package osm-companion-rules
 
   # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
@@ -138,8 +138,8 @@ jobs:
         run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
         run: |
-          cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api
-          cargo clean --target aarch64-linux-android --package osm-companion-phone --package pinhole-design --package osm-companion-api
+          cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api --package osm-companion-rules
+          cargo clean --target aarch64-linux-android --package osm-companion-phone --package pinhole-design --package osm-companion-api --package osm-companion-rules
 
   # What follows builds a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
