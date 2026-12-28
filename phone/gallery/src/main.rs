@@ -3,11 +3,11 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
-    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, button, confirmation,
-    contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row, loading,
-    locked_send_button, map_button, map_tool, menu, menu_button, menu_item, message, middle,
-    option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised, send_button,
-    soft, tick,
+    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, busy_pill, button,
+    confirmation, contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row,
+    loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_item, message,
+    middle, option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised,
+    send_button, soft, tick,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -76,7 +76,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(sizes(t, width))
         .child(buttons(t, width))
         .child(inputs(s, t, width))
-        .child(parts(t, width))
+        .child(parts(t, kit, width))
         .child(times(t, width))
         .child(menus(t, width))
         .child(drawers(t, width))
@@ -520,7 +520,7 @@ fn inputs(s: &State, t: &Theme, width: f32) -> El {
     section(t, "Fields and choices").child(grid(width, 300.0, cells))
 }
 
-fn parts(t: &Theme, width: f32) -> El {
+fn parts(t: &Theme, kit: &Kit, width: f32) -> El {
     let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
     let walk = card()
         .padding(14.0)
@@ -534,6 +534,18 @@ fn parts(t: &Theme, width: f32) -> El {
                 .child(pill(t, "3 to check")),
         )
         .child(soft(t, "12 photos"));
+    let busy = card()
+        .padding(14.0)
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(text("Friday evening").font(t.font(NAME)).color(t.text))
+                .child(busy_pill(t, kit, "7 uploading")),
+        )
+        .child(soft(t, "8 photos"));
     let link = |key, label, picture, words| {
         link_row(t, key, label, picture, words).on_press(|_: &mut State| {})
     };
@@ -577,6 +589,7 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),
+        example(t, "busy_pill, on a card", busy),
         example(t, "link_row, with a picture and without", links),
         example(t, "portrait", people),
     ];

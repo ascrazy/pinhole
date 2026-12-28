@@ -13,8 +13,8 @@ mod text_size;
 mod theme;
 
 pub use components::{
-    Alert, Tick, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
-    filled, floating, half, link_row, loading, locked_send_button, menu_item, message,
+    Alert, Tick, alert, alert_height, back, breaking, busy_pill, button, centered, disabled, empty,
+    field, filled, floating, half, link_row, loading, locked_send_button, menu_item, message,
     message_height, middle, option, page_title, pill, plain_button, portrait, quiet_button, raised,
     send_button, shortened, soft, tick, warning,
 };
