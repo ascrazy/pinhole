@@ -2,8 +2,8 @@
 
 use pinhole_api::{Cover, Walk};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, breaking, button, centered,
-    icons::LOGO, middle, page_title, pill, soft,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, breaking, busy_pill, button,
+    centered, icons::LOGO, middle, page_title, pill, soft,
 };
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -115,6 +115,7 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
                 .shrink()
                 .truncate(),
         );
+    let is_uploading = s.is_uploading(id);
     let status = match (s.left_to_upload(id), walk) {
         (0, None) => None,
         (0, Some(walk)) => match walk {
@@ -141,6 +142,7 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
             } => Some("sent".into()),
             _ => None,
         },
+        (left, _) if is_uploading => Some(format!("{left} uploading")),
         (left, _) => Some(format!("{left} to upload")),
     };
     let on_server = walk.map_or(0, |walk| walk.photo_count as usize);
@@ -149,7 +151,11 @@ fn card(s: &State, ui: &Ui, id: &str, walk: Option<&Walk>, with_covers: bool) ->
     let mut label = format!("{name}, {details}");
     if let Some(status) = status {
         label = format!("{label}, {status}");
-        heading = heading.child(pill(t, status));
+        heading = heading.child(if is_uploading {
+            busy_pill(t, &ui.kit, status)
+        } else {
+            pill(t, status)
+        });
     }
     let mut card = col()
         .key(format!("walk-{id}"))
