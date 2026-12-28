@@ -7,7 +7,7 @@ use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
     empty,
     icons::{LOGO, PENCIL},
-    link_row, menu_item, middle, page_title, plain_button, shortened, soft,
+    link_row, menu_item, middle, page_title, shortened, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -220,8 +220,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .key("edit-loading")
                 .py(12.0),
             ],
-        })
-        .child(link(t, edit));
+        });
     let page = col()
         .w_full()
         .h_full()
@@ -232,7 +231,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .justify_between()
                 .pr(8.0)
                 .child(back(t, "edit", "Edits"))
-                .children(edit.source.is_some().then(|| dots(t, Menu::Edit))),
+                .child(dots(t, Menu::Edit)),
         )
         .child(
             col()
@@ -247,23 +246,25 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
     with_messages(s, ui, "edit", page).children(more(s, ui, edit))
 }
 
-fn link(t: &Theme, edit: &Edit) -> El {
-    let url = edit.url.clone();
-    plain_button(t, "open-edit", "See it on OpenStreetMap")
-        .w_full()
-        .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&url, tx))
-}
-
 /// The menu of an edit, below its button.
 fn more(s: &State, ui: &Ui, edit: &Edit) -> Vec<El> {
-    if s.menu != Some(Menu::Edit) || edit.source.is_none() {
+    if s.menu != Some(Menu::Edit) {
         return Vec::new();
     }
-    let id = edit.id;
-    let words = format!("See it in {APP_NAME}");
-    let source = menu_item(&ui.theme, "open-source", &words, ui.theme.text)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_source(id, tx));
-    menu(ui, vec![source])
+    let t = &ui.theme;
+    let mut items = Vec::new();
+    if edit.source.is_some() {
+        let id = edit.id;
+        let source = menu_item(t, "open-source", &format!("See it in {APP_NAME}"), t.text);
+        items.push(source.on_press(move |s: &mut State, tx: &mut Tx| s.open_source(id, tx)));
+    }
+    let url = edit.url.clone();
+    let public = menu_item(t, "open-edit", "See it on OpenStreetMap", t.text);
+    items.push(public.on_press(move |s: &mut State, tx: &mut Tx| {
+        s.menu = None;
+        s.browse(&url, tx);
+    }));
+    menu(ui, items)
 }
 
 /// What the edit is about, and in one line when it was made and with which app.

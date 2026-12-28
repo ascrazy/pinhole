@@ -2502,7 +2502,7 @@ mod tests {
             let answer = Answer::Detail(Ok(Box::new(edit_detail(1))));
             tell(&mut rt, News::Edits(Wish::Detail(1), answer));
             settle(&mut rt);
-            check(&mut rt, "edit", "edit-content-1", "open-edit");
+            check(&mut rt, "edit", "edit-content-1", "object-node/1");
         }
     }
 
@@ -4842,7 +4842,12 @@ mod tests {
         settle(&mut rt);
         assert_eq!(wishes(&rt), [Vec::new()]);
         assert!(rt.find("object-node/1").is_some());
-        assert!(rt.find("edit-menu").is_none(), "it has no photo here");
+        tap(&mut rt, "edit-menu");
+        settle(&mut rt);
+        assert!(rt.find("open-source").is_none(), "it has no photo here");
+        tap(&mut rt, "open-edit");
+        settle(&mut rt);
+        assert!(rt.find("menu").is_none(), "it closes");
     }
 
     #[test]
