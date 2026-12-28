@@ -14,11 +14,14 @@ usage() {
     cat >&2 <<'END'
 scripts/dev up                              start a backend with example data, from scratch
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
-                                            THEME=dark before it shows the dark theme
+                                            THEME=dark before it shows the dark theme, and PHONE=<name>
+                                            keeps what the app saved for the next picture with that name
 scripts/dev phone                           start an emulator, and install and open the app on it
 scripts/dev screen <out.png>                picture of the emulator
 scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
 scripts/dev adb <arguments>                 adb for this worktree's emulator
+scripts/dev offline                         take the connection to the backend away, also from the emulator
+scripts/dev online                          bring it back
 scripts/dev log                             what the backend and the stand-in say
 scripts/dev list                            what runs, for all worktrees
 scripts/dev down                            stop everything of this worktree and delete its data
@@ -60,6 +63,29 @@ sweep() {
 
 taken() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
 
+answers() {
+    curl --silent --output /dev/null --retry 60 --retry-delay 1 --retry-connrefused "$1" ||
+        fail "$1 does not answer. See scripts/dev log."
+}
+
+# Starts the backend with the data that is there.
+serve() {
+    start backend --setenv=PINHOLE_AI_STAND_IN="http://127.0.0.1:$((port + 1))/ai" -- \
+        "$state/bin/osm-companion" --config "$state/config.toml" serve
+    answers "http://127.0.0.1:$port/healthz"
+}
+
+# Without a backend, every request of the app fails at once, as in flight mode.
+offline() {
+    need_world
+    stop "$unit-backend"
+}
+
+online() {
+    need_world
+    runs "$unit-backend" || serve
+}
+
 up() {
     sweep
     down
@@ -84,13 +110,8 @@ END
     install -D target/debug/osm-companion "$state/bin/osm-companion"
     install -D target/debug/examples/world "$state/bin/world"
     start world -- "$state/bin/world" $((port + 1))
-    start backend --setenv=PINHOLE_AI_STAND_IN="$world/ai" -- \
-        "$state/bin/osm-companion" --config "$state/config.toml" serve
-    local service
-    for service in "$world" "$backend/healthz"; do
-        curl --silent --output /dev/null --retry 60 --retry-delay 1 --retry-connrefused "$service" ||
-            fail "$service does not answer. See scripts/dev log."
-    done
+    answers "$world"
+    serve
     "$state/bin/osm-companion" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
     local walk walk_id photo
     for walk in 1 2; do
@@ -113,24 +134,26 @@ api() {
         "http://127.0.0.1:$(cat "$state/port")/api/v1$path"
 }
 
-need_backend() {
-    runs "$unit-backend" || fail "Run scripts/dev up first."
+need_world() {
+    runs "$unit-world" || fail "Run scripts/dev up first."
     port=$(cat "$state/port")
     server=http://127.0.0.1:$port
 }
 
 shot() {
     [ $# -ge 1 ] || usage
-    need_backend
+    need_world
     local out script=()
     out=$(realpath "$1")
     [ -z "${2:-}" ] || script=(--script "$(realpath "$2")")
     # Like the tests, so that nothing has to be compiled twice.
     (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
         cargo build --locked --quiet --profile test --bin osm-companion-phone)
-    # Its own folder, new each time, so that it finds neither old photos nor another worktree's.
-    local home
-    home=$(mktemp -d "$state/home.XXXXXX")
+    # Its own folder, new each time unless PHONE names one, so that it finds neither old photos nor
+    # another worktree's.
+    local home=$state/phone-${PHONE:-}
+    [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
+    mkdir -p "$home"
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" OSM_COMPANION_SESSION="$(cat "$state/session")" \
         "$root/phone/target/debug/osm-companion-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
@@ -185,7 +208,7 @@ boot() {
 }
 
 phone() {
-    need_backend
+    need_world
     android
     echo "Building the app. The first time in a worktree takes several minutes."
     (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
@@ -246,7 +269,7 @@ down() {
 command=${1:-}
 shift || usage
 case "$command" in
-    up | shot | phone | tap | list | down) "$command" "$@" ;;
+    up | shot | phone | tap | offline | online | list | down) "$command" "$@" ;;
     screen)
         [ $# = 1 ] || usage
         on_phone exec-out screencap -p >"$1"

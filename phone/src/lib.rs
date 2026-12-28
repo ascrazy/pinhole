@@ -1,5 +1,6 @@
 //! Phone app of Pinhole. See docs/flow.md.
 
+pub mod ahead;
 pub mod app;
 pub mod background;
 pub mod batch;

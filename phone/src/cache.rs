@@ -2,6 +2,8 @@
 
 use std::{fs, path::Path};
 
+use serde::Serialize;
+
 /// Best effort: a file that is missing next time only costs time.
 pub fn write(path: &Path, bytes: &[u8]) {
     if let Some(folder) = path.parent() {
@@ -15,5 +17,11 @@ pub fn write(path: &Path, bytes: &[u8]) {
             reason = "the app can do without the file"
         )]
         let _ = fs::rename(partial, path);
+    }
+}
+
+pub fn write_json(path: &Path, value: &impl Serialize) {
+    if let Ok(bytes) = serde_json::to_vec(value) {
+        write(path, &bytes);
     }
 }

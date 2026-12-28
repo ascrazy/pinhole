@@ -13,7 +13,7 @@ How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at
 | Must | A clear user agent, and for a proxy one with a contact | `pinhole/<version> (+<page>)` or `(contact: <address>)`, from `PINHOLE_CONTACT`. **Without it, this rule is not met**, and the log has a warning |
 | Must | Follow the caching headers | [tiles.rs](../src/tiles.rs). On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
 | Must | Ask for old tiles with a condition | `If-None-Match` and `If-Modified-Since`. An unchanged tile is an empty answer instead of about 10 to 30 KB |
-| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one |
+| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. What the phone [gets ready](data-model.md#ready-without-a-connection) for reviewing without a connection has no tiles, so the map is then plain, with all its pins |
 | Must | Attribution on the map, never covered | Bottom right, above everything else, and a link to the licence |
 | Must | No `Referer` from an app, no `no-cache` | Neither is sent |
 | Should | Be able to change the address without an app update | `tiles_url` on the server. The attribution is in the app |

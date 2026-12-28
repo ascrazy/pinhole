@@ -109,6 +109,8 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds. `THEME=dark scripts/dev shot walks.png` shows the dark theme.
 
+`scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot walk.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
+
 An emulator needs 4 GB of memory, so `phone` refuses to start one when there is too little, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with two more Android packages, `emulator` and `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
 ### Without signing in

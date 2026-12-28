@@ -107,6 +107,12 @@ struct Network {
     line: Mutex<Line>,
     /// How many decisions have reached the server.
     decisions: AtomicUsize,
+    /// Everything that was asked for, except lists and decisions.
+    asked: Mutex<Vec<String>>,
+    /// After this many large photos, the line goes down.
+    last_large: Mutex<Option<usize>>,
+    /// How long a large photo takes.
+    slowness: Mutex<Duration>,
 }
 
 impl Network {
@@ -114,12 +120,38 @@ impl Network {
         *self.line.lock().unwrap() = line;
     }
 
+    /// How often each large photo was asked for.
+    fn large(&self) -> Vec<usize> {
+        let mut times = std::collections::BTreeMap::new();
+        for path in self.asked.lock().unwrap().iter() {
+            if path.ends_with("/large") {
+                *times.entry(path.clone()).or_default() += 1;
+            }
+        }
+        times.into_values().collect()
+    }
+
     async fn pass(&self, mut request: Request, next: Next) -> Response {
+        let path = request.uri().path().to_owned();
+        let is_large = path.ends_with("/large");
+        if is_large {
+            let slowness = *self.slowness.lock().unwrap();
+            tokio::time::sleep(slowness).await;
+            let mut last = self.last_large.lock().unwrap();
+            if *last == Some(0) {
+                *last = None;
+                self.is(Line::Down);
+            }
+            *last = last.map(|left| left - 1);
+        }
         let line = *self.line.lock().unwrap();
         let is_decision =
             request.uri().path().contains("/tickets/") && request.method() != Method::GET;
         if line == Line::Down {
             return StatusCode::BAD_GATEWAY.into_response();
+        }
+        if request.method() == Method::GET && !path.ends_with("/walks") {
+            self.asked.lock().unwrap().push(path);
         }
         if line == Line::OldServer {
             request.headers_mut().remove(COMMAND_HEADER);
@@ -854,6 +886,23 @@ impl Checking {
         });
     }
 
+    /// Someone else, who has a session too.
+    fn add_tom(&self) {
+        self.server.block_on(async {
+            let data = self.folder.path().join("server");
+            let mut db = store::connect(&data).await.unwrap();
+            users::invite(&mut db, "Tom", 1).await.unwrap();
+            assert!(users::use_invite(&mut db, 2, "Tom").await.unwrap());
+            users::put(&mut db, "tom", 2, "Tom", 1).await.unwrap();
+            let digest = Sha256::digest("toms");
+            let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            let now = osm_companion::app::now();
+            users::add_session(&mut db, &hash, "tom", now)
+                .await
+                .unwrap();
+        });
+    }
+
     fn count(&self, sql: &'static str) -> i64 {
         self.server.block_on(async {
             let data = self.folder.path().join("server");
@@ -889,6 +938,14 @@ impl Checking {
             assert!(Instant::now() < end, "no {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+fn toms_session() -> SignedIn {
+    SignedIn {
+        token: "toms".into(),
+        osm_id: 2,
+        name: "Tom".into(),
     }
 }
 
@@ -1108,19 +1165,7 @@ fn an_older_server_still_takes_decisions() {
 #[test]
 fn decisions_wait_for_their_owner_and_go_with_the_account() {
     let (checking, phone) = Checking::new();
-    checking.server.block_on(async {
-        let data = checking.folder.path().join("server");
-        let mut db = store::connect(&data).await.unwrap();
-        users::invite(&mut db, "Tom", 1).await.unwrap();
-        assert!(users::use_invite(&mut db, 2, "Tom").await.unwrap());
-        users::put(&mut db, "tom", 2, "Tom", 1).await.unwrap();
-        let digest = Sha256::digest("toms");
-        let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        let now = osm_companion::app::now();
-        users::add_session(&mut db, &hash, "tom", now)
-            .await
-            .unwrap();
-    });
+    checking.add_tom();
     let out = |news: &News| matches!(news, News::SignedOut(_));
 
     // Signing out without a connection.
@@ -1132,12 +1177,7 @@ fn decisions_wait_for_their_owner_and_go_with_the_account() {
     phone.stop();
     checking.network.is(Line::Good);
     let toms = Credentials::memory();
-    let session = SignedIn {
-        token: "toms".into(),
-        osm_id: 2,
-        name: "Tom".into(),
-    };
-    session::save(&toms, &session).unwrap();
+    session::save(&toms, &toms_session()).unwrap();
     let phone = Phone::start_with(checking.address, &checking.storage(), toms);
     let here = |news: &News| {
         matches!(
@@ -1184,4 +1224,170 @@ fn decisions_wait_for_their_owner_and_go_with_the_account() {
     phone.commands.send(Command::Hold(late)).unwrap();
     phone.stop();
     assert!(!folder.exists());
+}
+
+/// Which large photos the phone has, when it is as many as this.
+fn has_large(n: usize) -> impl Fn(&News) -> bool {
+    move |news| matches!(news, News::OnPhone(photos) if photos.len() == n)
+}
+
+fn is_offline(news: &News) -> bool {
+    matches!(news, News::Offline(Some(_)))
+}
+
+fn answer(news: &News) -> bool {
+    matches!(
+        news,
+        News::Server {
+            account: Some(_),
+            ..
+        }
+    )
+}
+
+impl Checking {
+    /// Another phone, which has none of the photos, and never opens the walk while there is a
+    /// connection.
+    fn other(&self) -> Phone {
+        self.sql("UPDATE tickets SET lat = 52.0, lon = 21.0, location_source = 'user'");
+        self.network.asked.lock().unwrap().clear();
+        Phone::start(self.address, &self.folder.path().join("other"))
+    }
+
+    /// Also waits for what it was fetching, so that nothing of it is counted later.
+    fn stop(&self, phone: Phone) {
+        phone.stop();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    fn show(&self, phone: &Phone) {
+        let walk = Some(self.walk.walk.id.clone());
+        phone.commands.send(Command::Show(walk)).unwrap();
+    }
+
+    fn enlarge(&self, n: usize) -> Command {
+        let photo = &self.walk.tickets[n].photos[0];
+        Command::Enlarge {
+            sha256: photo.sha256.clone(),
+            photo_id: photo.id.clone(),
+        }
+    }
+}
+
+#[test]
+fn a_walk_that_was_never_opened_can_be_reviewed_without_a_connection() {
+    let (checking, phone) = Checking::new();
+    checking.stop(phone);
+    let phone = checking.other();
+    phone.until("all photos", has_large(3));
+    // Later answers of the server are no reason to fetch anything again.
+    let before = checking.network.asked.lock().unwrap().clone();
+    for _ in 0..3 {
+        phone.commands.send(Command::Visible(true)).unwrap();
+        phone.until("walks", answer);
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    assert_eq!(*checking.network.asked.lock().unwrap(), before);
+    // The walk, and for each photo two sizes and what is around it.
+    assert_eq!(before.len(), 1 + 3 * 3, "{before:?}");
+    phone.stop();
+
+    checking.network.is(Line::Down);
+    let phone = checking.other();
+    let news = phone.until("all photos", has_large(3));
+    assert!(!news.iter().any(is_offline), "it says so at once");
+    checking.show(&phone);
+    let news = phone.until("walk", |news| matches!(news, News::Remembered(_)));
+    let Some(News::Remembered(detail)) = news.last() else {
+        unreachable!()
+    };
+    assert_eq!(detail.tickets.len(), 3);
+    let ticket = detail.tickets[0].clone();
+    let places = Command::Places {
+        ticket_id: ticket.id.clone(),
+        at: ticket.location,
+    };
+    phone.commands.send(places).unwrap();
+    phone.until(
+        "places",
+        |news| matches!(news, News::Places(id, _) if *id == ticket.id),
+    );
+    phone.commands.send(checking.enlarge(2)).unwrap();
+    phone.until("large photo", |news| matches!(news, News::Large(..)));
+    phone.until("offline", is_offline);
+}
+
+#[test]
+fn a_connection_that_is_lost_while_fetching_ahead_costs_nothing_twice() {
+    let (checking, phone) = Checking::new();
+    checking.stop(phone);
+    *checking.network.last_large.lock().unwrap() = Some(1);
+    let phone = checking.other();
+    let news = phone.until("offline", is_offline);
+    assert!(news.iter().any(has_large(1)) && !news.iter().any(has_large(2)));
+    phone.stop();
+    // What it has is there after a restart, and the rest comes later.
+    let phone = checking.other();
+    phone.until("the first photo", has_large(1));
+    phone.until("offline", is_offline);
+    checking.network.is(Line::Good);
+    phone.until("all photos", has_large(3));
+    assert_eq!(checking.network.large(), [1, 1]);
+}
+
+#[test]
+fn what_the_mapper_waits_for_comes_first() {
+    let (checking, phone) = Checking::new();
+    checking.stop(phone);
+    *checking.network.slowness.lock().unwrap() = Duration::from_secs(2);
+    let phone = checking.other();
+    checking.wait_for("places", || {
+        let asked = checking.network.asked.lock().unwrap();
+        asked.iter().any(|path| path.ends_with("/places"))
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    // A photo is on its way now, and nothing waits for it.
+    let start = Instant::now();
+    let skip = checking.decide(1, Act::Skip, None);
+    phone.commands.send(Command::Act(skip)).unwrap();
+    let news = phone.until("answer", is_saved);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(!news.iter().any(has_large(1)));
+    // It is not asked for twice when the mapper opens it meanwhile.
+    phone.commands.send(checking.enlarge(0)).unwrap();
+    phone.until("large photo", |news| matches!(news, News::Large(..)));
+    assert_eq!(checking.network.large()[..], [1]);
+}
+
+#[test]
+fn nobody_gets_what_was_fetched_for_someone_else() {
+    let (checking, phone) = Checking::new();
+    checking.stop(phone);
+    let phone = checking.other();
+    // In the middle of it.
+    phone.until("the first photo", has_large(1));
+    phone.commands.send(Command::SignOut).unwrap();
+    phone.until("nobody", |news| matches!(news, News::SignedOut(_)));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(phone.news.try_iter().collect::<Vec<_>>(), []);
+    phone.stop();
+
+    checking.add_tom();
+    let toms = Credentials::memory();
+    session::save(&toms, &toms_session()).unwrap();
+    let storage = checking.folder.path().join("other");
+    let phone = Phone::start_with(checking.address, &storage, toms);
+    let mut news = phone.until("walks", answer);
+    checking.show(&phone);
+    phone.commands.send(checking.enlarge(0)).unwrap();
+    news.extend(phone.until("walks", answer));
+    std::thread::sleep(Duration::from_millis(500));
+    news.extend(phone.news.try_iter());
+    let is_hers = |news: &News| match news {
+        News::Server { walks, details, .. } => !walks.is_empty() || !details.is_empty(),
+        News::OnPhone(photos) => !photos.is_empty(),
+        News::Remembered(_) | News::Fetched(_) | News::Large(..) | News::Thumbnail(..) => true,
+        _ => false,
+    };
+    assert!(!news.iter().any(is_hers), "{news:?}");
 }
