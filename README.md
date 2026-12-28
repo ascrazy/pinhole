@@ -101,7 +101,7 @@ The app follows the font size that is set in Android. So a style such as `BODY` 
 ```sh
 scripts/dev up                    # a backend with example data, from scratch
 scripts/dev shot walks.png        # a picture of the app, without an emulator
-scripts/dev phone                 # the app on an emulator
+scripts/dev phone                 # the app on an emulator, or "phone full" with all of Android
 scripts/dev down                  # stops everything and deletes the data
 ```
 
@@ -111,7 +111,9 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot walk.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
-An emulator needs 4 GB of memory, so `phone` refuses to start one when there is too little, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with two more Android packages, `emulator` and `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
+The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.
+
+`phone` refuses to start an emulator when there is too little memory, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with more Android packages, `emulator`, `system-images/android-36/aosp_atd/x86_64` and, for `full`, `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
 ### Without signing in
 

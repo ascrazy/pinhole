@@ -6,7 +6,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 state=$root/target/dev
 id=$(printf %s "$root" | sha256sum | cut -c 1-6)
 unit=pinhole-dev-$id
-avd=pinhole-dev
 # A new worktree is not trusted yet.
 export MISE_TRUSTED_CONFIG_PATHS=$root
 
@@ -16,7 +15,9 @@ scripts/dev up                              start a backend with example data, f
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
                                             THEME=dark before it shows the dark theme, and PHONE=<name>
                                             keeps what the app saved for the next picture with that name
-scripts/dev phone                           start an emulator, and install and open the app on it
+scripts/dev phone [full]                    start an emulator, and install and open the app on it. Its
+                                            Android is small, without a status bar, notifications or a
+                                            real browser. "full" has them, and needs more memory
 scripts/dev screen <out.png>                picture of the emulator
 scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
 scripts/dev adb <arguments>                 adb for this worktree's emulator
@@ -168,7 +169,18 @@ android() {
     adb=$ANDROID_HOME/platform-tools/adb
 }
 
-# The emulator that all others are read-only copies of.
+# choose <small or full>: sets which Android the emulator has, and how many MB of memory it takes.
+choose() {
+    case "$1" in
+        small) avd=pinhole-dev-small image='system-images;android-36;aosp_atd;x86_64' needs=3000 ;;
+        full) avd=pinhole-dev image='system-images;android-36;google_apis;x86_64' needs=4500 ;;
+        *) usage ;;
+    esac
+    [ -d "$ANDROID_HOME/${image//;//}" ] || fail "This Android is not installed yet. Install it with:
+mise -C phone exec -- bash -c '\$ANDROID_HOME/cmdline-tools/*/bin/android sdk install ${image//;//}'"
+}
+
+# The emulator that all others with this Android are read-only copies of.
 make_avd() {
     local folder=${ANDROID_AVD_HOME:-$HOME/.android/avd}/$avd.avd
     [ ! -f "$folder/ready" ] || return 0
@@ -176,7 +188,7 @@ make_avd() {
     # shellcheck disable=SC2016 # mise sets the variable.
     echo no | mise -C "$root/phone" exec -- bash -c '"$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager \
         --silent create avd --force --name "$1" --device pixel_6 \
-        --package "system-images;android-36;google_apis;x86_64"' - $avd >/dev/null
+        --package "$2"' - "$avd" "$image" >/dev/null
     boot
     # Until Android has settled, and has written everything to its disk.
     sleep 60
@@ -192,12 +204,13 @@ boot() {
     while taken $console || taken $((console + 1)); do console=$((console + 2)); done
     serial=emulator-$console
     # Intel's graphics: with NVIDIA's the app hangs, and without either it is too slow. The emulator
-    # goes before builds, which would otherwise make it stutter. It needs 4 GB, so it ends earlier.
+    # goes before builds, which would otherwise make it stutter. It needs much memory, so it ends
+    # earlier. GuestAngle makes OpenGL use Vulkan, too, which works while nobody is logged in.
     local icd=/usr/share/vulkan/icd.d/intel_icd.json
     start emulator -p CPUWeight=1000 -p RuntimeMaxSec=4h --setenv=ANDROID_HOME="$ANDROID_HOME" \
         --setenv=VK_DRIVER_FILES=$icd --setenv=VK_ICD_FILENAMES=$icd -- \
-        "$ANDROID_HOME/emulator/emulator" -avd $avd -port $console -cores 2 -no-window \
-        -no-audio -no-boot-anim -no-snapshot -gpu host "$@"
+        "$ANDROID_HOME/emulator/emulator" -avd "$avd" -port $console -cores 2 -no-window \
+        -no-audio -no-boot-anim -no-snapshot -gpu host -feature GuestAngle "$@"
     while ! taken $console; do
         runs "$unit-emulator" || fail "$(tail -5 "$state/$unit-emulator.log")"
         sleep 1
@@ -208,16 +221,20 @@ boot() {
 }
 
 phone() {
+    [ $# -le 1 ] || usage
     need_world
     android
+    choose "${1:-small}"
     echo "Building the app. The first time in a worktree takes several minutes."
     (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
         rune android build --abi x86_64) >"$state/android.log" 2>&1 ||
         fail "$(tail -30 "$state/android.log")"
+    # The other Android runs.
+    if runs "$unit-emulator" && [ "$(cat "$state/avd")" != "$avd" ]; then stop "$unit-emulator"; fi
     if ! runs "$unit-emulator"; then
         local free
         free=$(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)
-        [ "$free" -ge 7000 ] || fail "Only $free MB of memory are available, and an emulator needs 4000 besides what builds need. scripts/dev list shows what runs. scripts/dev shot needs no emulator."
+        [ "$free" -ge $((needs + 3000)) ] || fail "Only $free MB of memory are available, and this emulator needs $needs besides what builds need. scripts/dev list shows what runs. scripts/dev shot needs no emulator."
         # Before taking the lock, because this server stays, and would keep it.
         "$adb" start-server 2>/dev/null
         # One worktree after the other, so that they don't choose the same port.
@@ -228,7 +245,10 @@ phone() {
         exec 9>&-
         # On a busy computer, Android's own windows would cover the app.
         "$adb" -s "$serial" shell settings put global hide_error_dialogs 1
+        # The small Android does not draw the windows of other apps otherwise.
+        "$adb" -s "$serial" shell setprop debug.hwui.drawing_enabled 1
         echo "$serial" >"$state/serial"
+        echo "$avd" >"$state/avd"
     fi
     serial=$(cat "$state/serial")
     "$adb" -s "$serial" install -r \
