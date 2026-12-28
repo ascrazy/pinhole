@@ -215,7 +215,7 @@ Once a place is on the map, the original of its photo is replaced by a copy of a
 
 1. `flyctl certs add pinhole.example.org --app <app>` shows which DNS records it needs. Add them, also `_acme-challenge` and `_fly-ownership`, with which the certificate can be renewed behind a proxy. `flyctl certs check` says when it is ready.
 2. Add `https://pinhole.example.org/auth/callback` to the redirect URIs of the OAuth application, or nobody can sign in.
-3. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Then change `deploy/build-app.sh`, which says why.
+3. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Only then merge a change to `deploy/build-app.sh`, which says why.
 
 The address from Fly.io keeps working, also for older versions of the app.
 

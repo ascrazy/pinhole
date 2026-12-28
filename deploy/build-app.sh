@@ -3,8 +3,9 @@
 # does not install it before sign-app.sh has signed it. Needs the tools of phone/mise.toml.
 #
 # A version that is there already is not built again. If the address of the real server changes, change
-# something here as well: otherwise the app keeps its version, and phones do not get the update.
-# Last time: from fly.dev to a domain of our own.
+# something here as well: otherwise the app keeps its version, and phones do not get the update. Set
+# the new address on GitHub before that is merged, because the release is built with it.
+# Last time: from fly.dev to a domain of our own, in the release after 0.1.99.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PINHOLE_SERVER:?is missing}"
