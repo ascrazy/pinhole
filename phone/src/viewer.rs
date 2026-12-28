@@ -1,6 +1,6 @@
 //! Where to draw a photo so that a part of it fills the viewer, and how fingers move it.
 
-use osm_companion_api::Area;
+use pinhole_api::Area;
 
 /// Nobody needs to see single pixels.
 const MOST_ZOOM: f32 = 8.0;

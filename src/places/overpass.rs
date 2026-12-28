@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::{Element, Point, distance};
 use crate::remote::{self, RemoteError};
-use osm_companion_api::{ObjectId, ObjectType, Tags, kinds};
+use pinhole_api::{ObjectId, ObjectType, Tags, kinds};
 
 /// Change the number with the query.
 pub const QUERY_VERSION: i64 = 2;

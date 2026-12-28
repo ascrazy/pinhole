@@ -71,7 +71,7 @@ answers() {
 # Starts the backend with the data that is there.
 serve() {
     start backend --setenv=PINHOLE_AI_STAND_IN="http://127.0.0.1:$((port + 1))/ai" -- \
-        "$state/bin/osm-companion" --config "$state/config.toml" serve
+        "$state/bin/pinhole" --config "$state/config.toml" serve
     answers "http://127.0.0.1:$port/healthz"
 }
 
@@ -107,12 +107,12 @@ osm_client_id = "pinhole"
 public_url = "$backend"
 END
     # A copy, so that the next build does not disturb it.
-    install -D target/debug/osm-companion "$state/bin/osm-companion"
+    install -D target/debug/pinhole "$state/bin/pinhole"
     install -D target/debug/examples/world "$state/bin/world"
     start world -- "$state/bin/world" $((port + 1))
     answers "$world"
     serve
-    "$state/bin/osm-companion" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
+    "$state/bin/pinhole" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
     local walk walk_id photo
     for walk in 1 2; do
         walk_id=00000000-0000-7000-8000-00000000000$walk
@@ -147,16 +147,16 @@ shot() {
     out=$(realpath "$1")
     [ -z "${2:-}" ] || script=(--script "$(realpath "$2")")
     # Like the tests, so that nothing has to be compiled twice.
-    (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
-        cargo build --locked --quiet --profile test --bin osm-companion-phone)
+    (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
+        cargo build --locked --quiet --profile test --bin pinhole-phone)
     # Its own folder, new each time unless PHONE names one, so that it finds neither old photos nor
     # another worktree's.
     local home=$state/phone-${PHONE:-}
     [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
     mkdir -p "$home"
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
-        XDG_CACHE_HOME="$home/cache" OSM_COMPANION_SESSION="$(cat "$state/session")" \
-        "$root/phone/target/debug/osm-companion-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
+        XDG_CACHE_HOME="$home/cache" PINHOLE_SESSION="$(cat "$state/session")" \
+        "$root/phone/target/debug/pinhole-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
         "${script[@]}" --at "${3:-5}" --snap "$out" 2>"$state/shot.log" ||
         fail "$(tail -5 "$state/shot.log")"
     echo "$out"
@@ -211,7 +211,7 @@ phone() {
     need_world
     android
     echo "Building the app. The first time in a worktree takes several minutes."
-    (cd "$root/phone" && mise exec -- env OSM_COMPANION_SERVER="$server" \
+    (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
         rune android build --abi x86_64) >"$state/android.log" 2>&1 ||
         fail "$(tail -30 "$state/android.log")"
     if ! runs "$unit-emulator"; then
@@ -232,12 +232,12 @@ phone() {
     fi
     serial=$(cat "$state/serial")
     "$adb" -s "$serial" install -r \
-        "$root/phone/target/android/osm-companion-phone/osm-companion-phone-x86_64.apk" >/dev/null
+        "$root/phone/target/android/pinhole-phone/pinhole-phone-x86_64.apk" >/dev/null
     # On the emulator, these addresses lead to this worktree's backend and stand-in.
     "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
     "$adb" -s "$serial" reverse "tcp:$((port + 1))" "tcp:$((port + 1))" >/dev/null
     "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
-        -d 'app.osmcompanion://signed-in?session=$(cat "$state/session")'" >/dev/null
+        -d 'me.ascrazy.pinhole://signed-in?session=$(cat "$state/session")'" >/dev/null
     echo "The app runs on $serial."
 }
 

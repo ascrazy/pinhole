@@ -3,12 +3,12 @@
     mise exec -- python3 experiments/vision/compare.py haiku luna [--only 3605,3606] [--max-dollars 0.3] [--run 2]
     mise exec -- python3 experiments/vision/compare.py --report
 
-Photos, correct answers and results stay outside the repository, in ~/osm-companion-m0.
+Photos, correct answers and results stay outside the repository, in ~/pinhole-m0.
 """
 import argparse, base64, concurrent.futures, json, os, pathlib, re, threading, time, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).parent
-DATA = pathlib.Path.home() / "osm-companion-m0"
+DATA = pathlib.Path.home() / "pinhole-m0"
 OUT = DATA / "results" / "compare-v2"  # then run-1, run-2, ...
 FEE = 1.05  # Cloudflare's fee on credits
 # name: (model, API format, dollars per million input and output tokens)
@@ -79,7 +79,7 @@ def ask(model, style, jpeg):
     request = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/{path}", json.dumps(body).encode(),
         {"Authorization": "Bearer " + os.environ["CLOUDFLARE_AI_GATEWAY_TOKEN"], "Content-Type": "application/json",
-         "User-Agent": "osm-companion/0.1", "cf-aig-gateway-id": os.environ["CLOUDFLARE_GATEWAY_ID"],
+         "User-Agent": "pinhole/0.1", "cf-aig-gateway-id": os.environ["CLOUDFLARE_GATEWAY_ID"],
          "cf-aig-collect-log-payload": "false", "cf-aig-skip-cache": "true"})
     started = time.monotonic()
     try:

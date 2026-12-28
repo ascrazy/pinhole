@@ -12,7 +12,7 @@ use std::{
 use axum::{Json, Router, body::Body, extract::ConnectInfo, http::Request, routing::post};
 use common::{PLACE, WALK};
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     api::{self, Context},
     app,
     config::Config,
@@ -24,7 +24,7 @@ use osm_companion::{
     store::{Store, jobs, tickets},
     vision,
 };
-use osm_companion_api::{
+use pinhole_api::{
     COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, REVISION_HEADER, Ticket,
     TicketState, WalkDetail,
 };
@@ -144,7 +144,7 @@ impl Service {
         .unwrap();
         for (i, fact) in facts.iter().enumerate() {
             let id = format!("{reading}-{i}");
-            osm_companion::store::readings::add_fact(&mut tx, &id, &reading, fact)
+            pinhole::store::readings::add_fact(&mut tx, &id, &reading, fact)
                 .await
                 .unwrap();
         }

@@ -21,7 +21,15 @@ use axum::{
     middleware::{Next, from_fn},
     response::{IntoResponse, Response},
 };
-use companion::{
+use pinhole::{
+    api::{self, Context},
+    config::Config,
+    store::{self, Store, users},
+};
+use pinhole_api::{
+    COMMAND_HEADER, GENERATION, REVISION_HEADER, SignedIn, Ticket, TicketState, WalkDetail,
+};
+use pinhole_phone::{
     background::Transfer,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
@@ -29,14 +37,6 @@ use companion::{
     server::Act,
     session::{self, Trouble},
     worker::{Command, Home, News, Status, Worker},
-};
-use osm_companion::{
-    api::{self, Context},
-    config::Config,
-    store::{self, Store, users},
-};
-use osm_companion_api::{
-    COMMAND_HEADER, GENERATION, REVISION_HEADER, SignedIn, Ticket, TicketState, WalkDetail,
 };
 use rune::{FileHandle, credentials::Credentials};
 use sha2::{Digest, Sha256};
@@ -72,9 +72,9 @@ fn serve_all_over(
         let count = "SELECT count(*) FROM sessions";
         let known: i64 = sqlx::query_scalar(count).fetch_one(&mut db).await.unwrap();
         if known == 0 {
-            let token = osm_companion::accounts::dev_session(
+            let token = pinhole::accounts::dev_session(
                 &mut db,
-                &osm_companion::vault::Vault::open(folder).unwrap(),
+                &pinhole::vault::Vault::open(folder).unwrap(),
                 None,
             )
             .await
@@ -558,7 +558,7 @@ fn a_mapper_signs_in_and_out_and_leaves_nothing_to_others() {
     let folder = TempDir::new().unwrap();
     let storage = folder.path().join("phone");
     // A photo from before there were accounts waits on the phone.
-    let old = companion::outbox::Outbox::new(storage.join("files/outbox"));
+    let old = pinhole_phone::outbox::Outbox::new(storage.join("files/outbox"));
     let walk_id = new_id();
     old.add(&walk_id, &png(1)).unwrap();
 
@@ -577,7 +577,7 @@ fn a_mapper_signs_in_and_out_and_leaves_nothing_to_others() {
     let out = |news: &News| matches!(news, News::SignedOut(_));
     phone.until("nobody", out);
     // A link that nobody asked for does nothing.
-    let link = "app.osmcompanion://signed-in?code=x".to_owned();
+    let link = "me.ascrazy.pinhole://signed-in?code=x".to_owned();
     phone.commands.send(Command::Return(link)).unwrap();
     assert_eq!(
         phone.until("nobody", out).last(),
@@ -721,7 +721,7 @@ fn photos_wait_for_the_update_when_the_app_is_too_old() {
             if photos.iter().any(|photo| photo.status != Status::Waiting))
     };
     assert!(!news.iter().any(sent), "{news:?}");
-    let waiting = companion::outbox::Outbox::new(storage.join("files/user-1/outbox"));
+    let waiting = pinhole_phone::outbox::Outbox::new(storage.join("files/user-1/outbox"));
     assert_eq!(waiting.waiting().unwrap().len(), 2);
 }
 
@@ -810,7 +810,7 @@ fn a_session_for_development_needs_no_browser() {
     let storage = folder.path().join("phone");
     let phone = Phone::start_with(address, &storage, Credentials::memory());
     let open = |session: &str| {
-        let link = format!("app.osmcompanion://signed-in?session={session}");
+        let link = format!("me.ascrazy.pinhole://signed-in?session={session}");
         phone.commands.send(Command::Return(link)).unwrap();
     };
     open("wrong");
@@ -896,7 +896,7 @@ impl Checking {
             users::put(&mut db, "tom", 2, "Tom", 1).await.unwrap();
             let digest = Sha256::digest("toms");
             let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-            let now = osm_companion::app::now();
+            let now = pinhole::app::now();
             users::add_session(&mut db, &hash, "tom", now)
                 .await
                 .unwrap();

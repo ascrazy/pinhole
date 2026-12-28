@@ -3,7 +3,7 @@
 pub mod matcher;
 pub mod overpass;
 
-use osm_companion_api::{ObjectId, Tags, kinds};
+use pinhole_api::{ObjectId, Tags, kinds};
 use serde::{Deserialize, Serialize};
 
 /// Latitude and longitude.

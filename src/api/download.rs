@@ -13,7 +13,7 @@ use tower_http::services::ServeDir;
 
 use super::{Shared, error::Problem};
 
-const NAME: &str = "osm-companion-";
+const NAME: &str = "pinhole-";
 const LOGO: &str = include_str!("../../favicon.svg");
 
 /// `/app/` is the page, and the files are next to it.

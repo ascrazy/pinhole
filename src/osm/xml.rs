@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use osm_companion_api::{ObjectId, ObjectType, Tags};
+use pinhole_api::{ObjectId, ObjectType, Tags};
 use roxmltree::{Document, Node};
 
 use super::{Member, Object};

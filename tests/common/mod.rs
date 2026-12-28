@@ -1,6 +1,6 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
-use osm_companion::{
+use pinhole::{
     app::{self, Added},
     store::{
         Store,

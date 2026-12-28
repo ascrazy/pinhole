@@ -11,7 +11,7 @@ mod summary;
 pub mod walk;
 pub mod walks;
 
-use osm_companion_api::Ticket;
+use pinhole_api::Ticket;
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
     empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,

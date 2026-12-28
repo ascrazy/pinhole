@@ -1,8 +1,6 @@
 //! What ChatGPT gets to know when the mapper is not sure how to map something.
 
-use osm_companion_api::{
-    Action, Change, Decision, Location, ObjectId, Place, PlaceAnswer, Tags, Ticket,
-};
+use pinhole_api::{Action, Change, Decision, Location, ObjectId, Place, PlaceAnswer, Tags, Ticket};
 
 use crate::{
     facts::{self, Row},
@@ -155,7 +153,7 @@ fn change(change: &Change) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Owner, Photo, Suggestion, TicketState};
+    use pinhole_api::{Owner, Photo, Suggestion, TicketState};
 
     use super::*;
     use crate::review::tests as sample;
@@ -183,7 +181,7 @@ mod tests {
             captured_local: Some("2026-12-24T19:58:03".into()),
             captured_offset: None,
         }];
-        ticket.facts.push(osm_companion_api::Fact {
+        ticket.facts.push(pinhole_api::Fact {
             owner: Owner::SomeoneElse,
             certain: false,
             ..sample::fact("p", "phone", "+48 800 1")

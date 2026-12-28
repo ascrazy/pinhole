@@ -1,6 +1,6 @@
 //! What an edit does, on the photo and in the history.
 
-use osm_companion_api::Deed;
+use pinhole_api::Deed;
 use pinhole_design::{
     BODY, CHOSEN, HoursLook, SMALL, Theme, breaking, hours, hours_label,
     icons::{MINUS, PENCIL, PLUS},

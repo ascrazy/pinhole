@@ -74,7 +74,7 @@ The newest 50 edits are one request, and so are 50 older ones when the list is s
 | --- | --- | --- |
 | Must | Credit OpenStreetMap, with a way to the licence | On each map, on the account page and in the README, linked to the copyright page |
 | Must | Share a database made from the data under the same licence, if it is made public | It is not public. The server keeps places near photos and what was edited. Do not publish the database without that licence |
-| Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. "osm-companion" is only the name of the code, which the policy allows |
+| Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. |
 
 What the model reads comes from the mapper's own photo of a sign, not from another map. It is sent the names and tags of places nearby, which the licence allows.
 

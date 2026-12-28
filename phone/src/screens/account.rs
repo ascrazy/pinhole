@@ -1,6 +1,6 @@
 //! Signing in with OpenStreetMap, and the page about the mapper.
 
-use osm_companion_api::Walk;
+use pinhole_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
     TITLE, TOP_GAP, Theme, alert, alert_height, breaking, button, centered, icons::LOGO, link_row,

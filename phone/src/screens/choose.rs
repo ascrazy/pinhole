@@ -1,6 +1,6 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
-use osm_companion_api::Ticket;
+use pinhole_api::Ticket;
 use pinhole_design::{BODY, INPUT, NAME, SMALL, Theme, field, soft};
 use rune::{El, Tx, col, row, text};
 

@@ -21,7 +21,7 @@ use axum::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use common::{PLACE, WALK};
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     api::{self, Context},
     app,
     config::Config,
@@ -32,7 +32,7 @@ use osm_companion::{
     store::{Store, jobs},
     vision::Vision,
 };
-use osm_companion_api::{Day, Owner, ReadingState, Ticket, WalkDetail};
+use pinhole_api::{Day, Owner, ReadingState, Ticket, WalkDetail};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::sleep};

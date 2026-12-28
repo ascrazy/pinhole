@@ -1,7 +1,7 @@
 //! One walk: what is to do, done and skipped, each a list of its own. While photos are on their way,
 //! a panel floats above them.
 
-use osm_companion_api::{Outcome, Ticket, TicketState};
+use pinhole_api::{Outcome, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, TextSize, Theme, empty, floating,
     link_row, menu_item, page_title, raised, shortened, soft,

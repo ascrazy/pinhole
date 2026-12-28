@@ -179,7 +179,7 @@ fn ticket_of(path: &Path) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Decide, Decision};
+    use pinhole_api::{Decide, Decision};
 
     use super::*;
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use osm_companion_api::{Fact, HoursRule, ObjectId, Owner, PlaceAnswer, Tags, kinds::KINDS};
+use pinhole_api::{Fact, HoursRule, ObjectId, Owner, PlaceAnswer, Tags, kinds::KINDS};
 use serde_json::{Map, Value, json};
 
 use super::{Element, kind};
@@ -288,7 +288,7 @@ pub fn verdict(found: &Match, facts: &[Fact], best: Option<&Tags>) -> Verdict {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Day, Interval};
+    use pinhole_api::{Day, Interval};
 
     use super::*;
 

@@ -7,7 +7,7 @@ use axum::{
     routing::get,
 };
 use chrono::{DateTime, Utc};
-use osm_companion_api as json;
+use pinhole_api as json;
 use serde::Deserialize;
 
 use super::{

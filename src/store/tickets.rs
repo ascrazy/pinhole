@@ -1,6 +1,6 @@
 //! Tickets, their jobs and their history.
 
-use osm_companion_api::{ObjectId, ObjectType, PlaceAnswer, TicketState, text_enum};
+use pinhole_api::{ObjectId, ObjectType, PlaceAnswer, TicketState, text_enum};
 use serde_json::Value;
 use sqlx::SqliteConnection;
 

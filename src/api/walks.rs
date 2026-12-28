@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use osm_companion_api as json;
+use pinhole_api as json;
 use serde::Deserialize;
 
 use super::{

@@ -1,6 +1,6 @@
 //! Photos and their image data. Lists never read `photo_blobs`.
 
-use osm_companion_api::text_enum;
+use pinhole_api::text_enum;
 use sqlx::SqliteConnection;
 
 text_enum!(MimeType {

@@ -7,7 +7,7 @@ app=${1:?"$usage"}
 from=${2:?"$usage"}
 : "${FLY_API_TOKEN:?is missing}"
 version=$(jq -er .version "$from/release.json")
-apk=$(ls "$from"/osm-companion-*.apk)
+apk=$(ls "$from"/pinhole-*.apk)
 if [ ! -f "$apk" ] || [[ $apk == *-unsigned.apk ]]; then
     echo "There must be one signed app in $from." >&2
     exit 1

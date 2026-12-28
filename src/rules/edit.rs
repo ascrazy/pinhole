@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use osm_companion_api::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
+use pinhole_api::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
 
 use super::{
     hours::{self, Comparison},
@@ -507,7 +507,7 @@ pub fn only_confirms(sources: impl IntoIterator<Item = (Source, bool)>) -> bool 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Day, HoursRule, Interval};
+    use pinhole_api::{Day, HoursRule, Interval};
 
     use super::*;
 

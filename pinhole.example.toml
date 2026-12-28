@@ -1,4 +1,4 @@
-# Copy to osm-companion.toml. Every setting is optional; these are the defaults.
+# Copy to pinhole.toml. Every setting is optional; these are the defaults.
 
 # Holds the database, with all photos. Relative to where the service starts.
 data_dir = "data"
@@ -50,7 +50,7 @@ max_readings_per_user = 100
 
 # Where people sign in, and where checked places are sent. Without all three settings, nobody can sign
 # in. Register an application on that site as described in the README, with the redirect URI
-# <public_url>/auth/callback. Then let people in with `osm-companion invite <name>`.
+# <public_url>/auth/callback. Then let people in with `pinhole invite <name>`.
 # For tests, use "https://master.apis.dev.openstreetmap.org" and another data folder. That site has
 # its own accounts, and its map does not know your places.
 # osm_url = "https://www.openstreetmap.org"
@@ -63,8 +63,8 @@ max_readings_per_user = 100
 keep_originals = true
 
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
-# versions into ~/.local/share/osm-companion/app.
-# app_dir = "/home/me/.local/share/osm-companion/app"
+# versions into ~/.local/share/pinhole/app.
+# app_dir = "/home/me/.local/share/pinhole/app"
 
 # After the service has moved to another computer: only offers the app here, for the update that knows
 # the new address. Use an empty data folder, and no osm_url.

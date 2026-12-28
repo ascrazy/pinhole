@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{Location, Places, TicketState, Walk, WalkDetail};
+use pinhole_api::{Location, Places, TicketState, Walk, WalkDetail};
 
 use crate::{
     review::{order, to_check},
@@ -341,7 +341,7 @@ fn fetch(server: &Server, job: &Job, gives_up: &AtomicBool) -> Result<Found, Err
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Photo, PlaceAnswer, Ticket};
+    use pinhole_api::{Photo, PlaceAnswer, Ticket};
 
     use super::*;
     use crate::review::tests::{answered, ticket};

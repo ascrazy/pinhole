@@ -2,7 +2,7 @@
 //!
 //! Each number on the photo is where its fact was found.
 
-use osm_companion_api::{Area, ReadingState, Ticket, TicketState};
+use pinhole_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
     SMALL, STEP, Style, TextSize, alert_height, button, empty, hours, quiet_button, soft, warning,

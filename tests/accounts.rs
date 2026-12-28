@@ -20,7 +20,7 @@ use axum::{
 };
 use common::{BEARER, ME, PLACE, WALK};
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     accounts::{self, Accounts},
     api::{self, Context},
     app,
@@ -29,7 +29,7 @@ use osm_companion::{
     store::{Store, jobs, users},
     vault::Vault,
 };
-use osm_companion_api::{AddedPhoto, Problem, SignedIn, WalkDetail, Walks};
+use pinhole_api::{AddedPhoto, Problem, SignedIn, WalkDetail, Walks};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -37,7 +37,7 @@ use tower::ServiceExt;
 
 const SIGN: &[u8] = include_bytes!("data/sign-rotated-gps.jpg");
 const SECRET: &str = "the-app-alone-knows-this";
-const APP: &str = "app.osmcompanion://signed-in?";
+const APP: &str = "me.ascrazy.pinhole://signed-in?";
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Who is signed in on the fake site, and which tokens were given back.
@@ -160,9 +160,7 @@ impl Service {
     }
 
     async fn invite(&self, name: &str) {
-        let mut db = osm_companion::store::connect(self.store.dir())
-            .await
-            .unwrap();
+        let mut db = pinhole::store::connect(self.store.dir()).await.unwrap();
         assert!(users::invite(&mut db, name, 1).await.unwrap());
         assert!(!users::invite(&mut db, name, 1).await.unwrap());
     }
@@ -284,8 +282,8 @@ async fn an_invited_mapper_signs_in() {
     assert_eq!(account.profile_url, Some(profile));
 
     // Nothing that opens a door is readable in the database.
-    let mut file = fs::read(service.dir.path().join("data/osm-companion.db")).unwrap();
-    file.extend(fs::read(service.dir.path().join("data/osm-companion.db-wal")).unwrap());
+    let mut file = fs::read(service.dir.path().join("data/pinhole.db")).unwrap();
+    file.extend(fs::read(service.dir.path().join("data/pinhole.db-wal")).unwrap());
     for secret in [session.token.as_str(), "token-of-42", back["code"].as_str()] {
         let found = file
             .windows(secret.len())
@@ -337,9 +335,7 @@ async fn an_invitation_belongs_to_the_account_and_not_to_the_name() {
 
     // Without an invitation, a session ends at once.
     service.walks(&anna).await;
-    let mut db = osm_companion::store::connect(service.store.dir())
-        .await
-        .unwrap();
+    let mut db = pinhole::store::connect(service.store.dir()).await.unwrap();
     assert!(users::uninvite(&mut db, "Anna").await.unwrap());
     assert!(!users::uninvite(&mut db, "Anna").await.unwrap());
     let reply = service
@@ -617,9 +613,7 @@ async fn sessions_without_signing_in_are_only_for_development() {
     }
     let service = Service::new().await;
     service.add(BEARER, WALK, SIGN).await;
-    let mut db = osm_companion::store::connect(service.store.dir())
-        .await
-        .unwrap();
+    let mut db = pinhole::store::connect(service.store.dir()).await.unwrap();
     let vault = Vault::open(service.store.dir()).unwrap();
     // In a copy of real data, someone's own walks are there.
     let session = accounts::dev_session(&mut db, &vault, Some("Mapper"))

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds the phone app for the server in OSM_COMPANION_SERVER, and prints where the APK is. Android
+# Builds the phone app for the server in PINHOLE_SERVER, and prints where the APK is. Android
 # does not install it before sign-app.sh has signed it. Needs the tools of phone/mise.toml.
 #
 # A version that is there already is not built again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${OSM_COMPANION_SERVER:?is missing}"
+: "${PINHOLE_SERVER:?is missing}"
 # The gallery is not in the app.
 if [ -n "$(git status --porcelain -- phone ':!phone/gallery' api deploy/build-app.sh)" ]; then
     echo "Commit first: the version number counts commits." >&2
@@ -13,8 +13,8 @@ if [ -n "$(git status --porcelain -- phone ':!phone/gallery' api deploy/build-ap
 fi
 code=$(deploy/app-version.sh)
 version=0.1.$code
-folder=$PWD/phone/target/publish/$(printf %s "$OSM_COMPANION_SERVER" | sha256sum | cut -c 1-12)
-apk=$folder/osm-companion-$version-unsigned.apk
+folder=$PWD/phone/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
+apk=$folder/pinhole-$version-unsigned.apk
 if [ -f "$apk" ]; then
     echo "$apk"
     exit
@@ -34,7 +34,7 @@ ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
 ) >&2
 
 # Rune also signs it, with a key that it made up. This is its last step before.
-built=phone/target/android/osm-companion-phone/work/aligned-arm64-v8a.apk
+built=phone/target/android/pinhole-phone/work/aligned-arm64-v8a.apk
 inside=$(mktemp -d)
 trap 'rm -rf "$inside"' EXIT
 unzip -q "$built" -d "$inside"

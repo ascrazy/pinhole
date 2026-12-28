@@ -1,6 +1,6 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use osm_companion_api::{Location, ObjectId, ObjectType, Replaced};
+use pinhole_api::{Location, ObjectId, ObjectType, Replaced};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use osm_companion_api::{
+use pinhole_api::{
     Bounds, Deed, Edit, EditDetail, EditedObject, EditedTag, Edits, Location, ObjectId, ObjectType,
     Tags, kinds,
 };

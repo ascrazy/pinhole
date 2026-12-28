@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use osm_companion_api::{Cover, Photo};
+use pinhole_api::{Cover, Photo};
 
 use crate::worker::{LocalPhoto, Status};
 

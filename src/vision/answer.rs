@@ -1,6 +1,6 @@
 //! The model's answer: its JSON schema, and its translation into facts.
 
-use osm_companion_api::{Area, Day, HoursRule, Interval, Owner};
+use pinhole_api::{Area, Day, HoursRule, Interval, Owner};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -9,7 +9,7 @@ pub struct NewFact {
     pub kind: String,
     pub text: Option<String>,
     pub hours: Option<Vec<HoursRule>>,
-    /// As in [`osm_companion_api::Fact`].
+    /// As in [`pinhole_api::Fact`].
     pub days_guessed: bool,
     pub quote: Option<String>,
     pub owner: Owner,

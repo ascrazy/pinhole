@@ -1,6 +1,6 @@
 //! Home: all walks.
 
-use osm_companion_api::{Cover, Walk};
+use pinhole_api::{Cover, Walk};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, HEADING, MARGIN, NAME, Theme, breaking, button, centered,
     icons::LOGO, middle, page_title, pill, soft,

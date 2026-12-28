@@ -5,14 +5,14 @@ StartLimitIntervalSec=0
 
 [Service]
 # The Cloudflare settings. Without them, photos are stored but not read.
-EnvironmentFile=-%h/.config/osm-companion/secrets.env
-ExecStart=%h/.local/share/osm-companion/osm-companion --config %h/.config/osm-companion/config.toml serve
+EnvironmentFile=-%h/.config/pinhole/secrets.env
+ExecStart=%h/.local/share/pinhole/pinhole --config %h/.config/pinhole/config.toml serve
 # At boot, Tailscale's address may not exist yet.
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=%h/.local/share/osm-companion
+ReadWritePaths=%h/.local/share/pinhole
 PrivateTmp=yes
 
 [Install]

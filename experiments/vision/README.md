@@ -1,6 +1,6 @@
 # Vision model comparison
 
-Reads the same photos with several models through Cloudflare AI Gateway, in the facts format of [docs/flow.md](../../docs/flow.md), and scores them. Photos, correct answers (`truth.json`) and results stay in `~/osm-companion-m0`.
+Reads the same photos with several models through Cloudflare AI Gateway, in the facts format of [docs/flow.md](../../docs/flow.md), and scores them. Photos, correct answers (`truth.json`) and results stay in `~/pinhole-m0`.
 
 ```sh
 mise exec -- python3 experiments/vision/compare.py ember haiku --run 4 --max-dollars 0.10

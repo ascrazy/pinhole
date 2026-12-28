@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use osm_companion_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
+use pinhole_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
     icons::{LOGO, PENCIL},
@@ -302,7 +302,7 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
         .radius(CARD_RADIUS)
         .fill(super::map::paper())
         .children(super::map::squares(s, &view, size));
-    let corner = |lat, lon| view.position(size, osm_companion_api::Location { lat, lon });
+    let corner = |lat, lon| view.position(size, pinhole_api::Location { lat, lon });
     let (left, top) = corner(bounds.north, bounds.west);
     let (right, bottom) = corner(bounds.south, bounds.east);
     let (w, h) = (right - left, bottom - top);

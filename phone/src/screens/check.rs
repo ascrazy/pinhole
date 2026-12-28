@@ -1,7 +1,7 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Ticket, TicketState};
+use pinhole_api::{Change, Decision, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, SMALL,
     STEP, Theme, alert, breaking, button, disabled, field, half, hours, loading, menu_item, option,
@@ -715,7 +715,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
             let (no, reject) = decide("reject", Decision::Rejected);
             // A value that is too long has to be shortened first.
             let has_values = step.changes.iter().all(|change| {
-                change.value.is_some() || change.action == osm_companion_api::Action::Remove
+                change.value.is_some() || change.action == pinhole_api::Action::Remove
             });
             let mut main = button(t, &yes, "Accept");
             main = if has_values {

@@ -2,7 +2,7 @@
 
 Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md).
 
-Its first name was OSM Companion. The code, the folders, the service and the app's Android ID are still called `osm-companion`, because renaming them would break updates and links.
+Its first name was OSM Companion. A database from then is still called `osm-companion.db`, and stays in use under that name.
 
 | Folder | Contents |
 | --- | --- |
@@ -115,11 +115,11 @@ An emulator needs 4 GB of memory, so `phone` refuses to start one when there is 
 
 ### Without signing in
 
-For development, `osm-companion dev-session` prints a session of a made-up mapper, who also gets all walks without an owner. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
+For development, `pinhole dev-session` prints a session of a made-up mapper, who also gets all walks without an owner. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
 
 ```sh
-OSM_COMPANION_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
-adb shell am start -a android.intent.action.VIEW -d "app.osmcompanion://signed-in?session=<session>" # for a phone or emulator
+PINHOLE_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
+adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://signed-in?session=<session>" # for a phone or emulator
 ```
 
 The second one only works in an app that was built for an address with `http://`, so never in the published one.
@@ -128,13 +128,13 @@ The second one only works in an app that was built for an address with `http://`
 
 The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses them also has to [sign in](#accounts).
 
-1. Copy [osm-companion.example.toml](osm-companion.example.toml) to `~/.config/osm-companion/config.toml`. Set `data_dir` to `~/.local/share/osm-companion/data` and `app_dir` to `~/.local/share/osm-companion/app`, both as full paths.
-2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/osm-companion/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
-3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `osm-companion` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
+1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
+2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
+3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `pinhole` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
 4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
 
 ```sh
-sudo tailscale serve --service=svc:osm-companion --https=443 http://127.0.0.1:8700
+sudo tailscale serve --service=svc:pinhole --https=443 http://127.0.0.1:8700
 ```
 
 ### The phone app
@@ -151,27 +151,27 @@ mise exec -- rustup target add aarch64-linux-android
 Installing the Android SDK means accepting Google's licence. Android only installs an update if it has the same signing key, so make one and keep a copy of it:
 
 ```sh
-keytool -genkeypair -keystore ~/.config/osm-companion/android.keystore -storepass android \
-  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=OSM-Companion
+keytool -genkeypair -keystore ~/.config/pinhole/android.keystore -storepass android \
+  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Pinhole
 ```
 
-`cd phone && OSM_COMPANION_SERVER=https://osm-companion.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
+`cd phone && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
 
-Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `OSM_COMPANION_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
+Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `PINHOLE_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 
 ### Accounts
 
 People sign in with their OpenStreetMap account, and only those you invite get in. Each sees only their own walks and photos, and what they finish is sent in their name. Without the three settings below, nobody can sign in.
 
-1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://osm-companion.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
+1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://pinhole.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
 2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, `osm_client_id` to the application's client ID, and `public_url` to the address that phones use, without a slash at the end.
 3. Run `deploy/install.sh`.
 4. Invite people by the name on their OpenStreetMap profile. This works while the service runs, with the same `--config` as below for backups:
 
 ```sh
-osm-companion invite "Some Mapper"
-osm-companion invites
-osm-companion uninvite "Some Mapper"   # signs them out; their walks and photos stay
+pinhole invite "Some Mapper"
+pinhole invites
+pinhole uninvite "Some Mapper"   # signs them out; their walks and photos stay
 ```
 
 An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
@@ -190,7 +190,7 @@ The service gets the map and the places from servers that volunteers run. They w
 
 Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
 
-To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `osm-companion.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
+To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `pinhole.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 
 Once per app:
 
@@ -199,7 +199,7 @@ flyctl auth login
 flyctl apps create <app> --org personal
 ```
 
-Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put it in `~/.config/osm-companion/deploy.env`, as described under [releases](#releases). It is only good for that app. Don't put it in `mise.local.toml`: every command in this folder would then have it, and not only releases.
+Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put it in `~/.config/pinhole/deploy.env`, as described under [releases](#releases). It is only good for that app. Don't put it in `mise.local.toml`: every command in this folder would then have it, and not only releases.
 
 With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
@@ -220,11 +220,11 @@ So a release holds exactly the programs that were deployed. The settings in `dep
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
-On GitHub, set the variable `OSM_COMPANION_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev`. The computer needs:
+On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev`. The computer needs:
 
 - [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
 - The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).
-- `~/.config/osm-companion/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*:
+- `~/.config/pinhole/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*:
 
 ```sh
 FLY_APP=<app>
@@ -244,12 +244,12 @@ To take a change back, revert it on `main`. An older release is never deployed a
 ### Backup
 
 ```sh
-backend=~/.local/share/osm-companion/osm-companion
-$backend --config ~/.config/osm-companion/config.toml backup ~/backups --keep 2   # safe while it runs
-$backend --config ~/.config/osm-companion/config.toml check                       # or: check <backup file>
+backend=~/.local/share/pinhole/pinhole
+$backend --config ~/.config/pinhole/config.toml backup ~/backups --keep 2   # safe while it runs
+$backend --config ~/.config/pinhole/config.toml check                       # or: check <backup file>
 ```
 
-To restore, stop the service, move `osm-companion.db` and its `-wal` and `-shm` files out of the data folder, copy the backup in as `osm-companion.db`, run `check`, and start again.
+To restore, stop the service, move `pinhole.db` (or `osm-companion.db`, if it is from before the app was renamed) and its `-wal` and `-shm` files out of the data folder, copy the backup in as `pinhole.db`, run `check`, and start again.
 
 ## Secrets
 
@@ -258,7 +258,7 @@ Put them in `mise.local.toml`, which git ignores. mise loads them inside this fo
 ```toml
 [env]
 CLOUDFLARE_ACCOUNT_ID = "..."
-CLOUDFLARE_GATEWAY_ID = "osm-companion"
+CLOUDFLARE_GATEWAY_ID = "pinhole"
 CLOUDFLARE_AI_GATEWAY_TOKEN = { value = "...", redact = true }
 ```
 
