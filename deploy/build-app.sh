@@ -14,8 +14,10 @@ if [ -n "$(git status --porcelain -- phone ':!phone/gallery' api deploy/build-ap
     echo "Commit first: the version number counts commits." >&2
     exit 1
 fi
-code=$(deploy/app-version.sh)
-version=0.1.$code
+version=$(deploy/app-version.sh)
+# Android compares only this number, which has no mark for a branch.
+code=${version%%-*}
+version=0.1.$version
 folder=$PWD/phone/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
 apk=$folder/pinhole-$version-unsigned.apk
 if [ -f "$apk" ]; then
