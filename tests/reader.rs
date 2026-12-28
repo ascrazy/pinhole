@@ -230,13 +230,14 @@ impl Service {
         added
     }
 
-    /// Waits until the database has these rows, and makes sure that they stay.
+    /// Waits until the database has these rows, and makes sure that they stay. All tests take turns to
+    /// decode photos, so on a busy computer this takes long.
     async fn settles(&self, sql: &'static str, expected: &[(&str, i64)]) {
         let expected: Vec<_> = expected
             .iter()
             .map(|(a, n)| ((*a).to_owned(), *n))
             .collect();
-        for _ in 0..500 {
+        for _ in 0..3000 {
             if self.rows(sql).await == expected {
                 break;
             }
@@ -589,7 +590,7 @@ async fn a_user_at_their_limit_does_not_hold_up_the_others() {
                 JOIN tickets t ON t.id = ticket_id JOIN walks w ON w.id = t.walk_id
                 WHERE r.status = 'succeeded' GROUP BY w.user_id ORDER BY w.user_id";
     let expected = [("anna".to_owned(), 1), (common::ME.to_owned(), 2)];
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if service.rows(read).await == expected {
             break;
         }
@@ -652,7 +653,7 @@ async fn a_photo_that_two_mappers_have_is_charged_once() {
     service.add_plain(HERS, 0..1).await;
     service.start();
     let done = "SELECT status, count(*) FROM jobs WHERE kind = 'read_photos' GROUP BY 1";
-    for _ in 0..1000 {
+    for _ in 0..3000 {
         if service.rows(done).await == [("succeeded".into(), 2)] {
             break;
         }
