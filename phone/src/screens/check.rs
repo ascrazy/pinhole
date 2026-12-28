@@ -96,7 +96,7 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
     if can_change {
         block = block.on_press(move |s: &mut State, tx: &mut Tx| s.open_step("place", tx));
     }
-    Some(el().w_full().px(SIDE).child(block))
+    Some(el().key("place-row").w_full().px(SIDE).child(block))
 }
 
 /// Height of the block with the place.
@@ -153,17 +153,24 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         }))
         .scroll_margin(8.0)
         .scroll(ScrollSpec::default());
-    col().w_full().grow(1.0).min_h(0.0).px(SIDE).child(
-        col()
-            .key("card")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(CARD_RADIUS)
-            .clip_rounded(CARD_RADIUS)
-            .fill(t.card)
-            .child(area.child(content)),
-    )
+    // Everything on the page has a key, or it would be new whenever something above it comes or goes.
+    col()
+        .key("below")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SIDE)
+        .child(
+            col()
+                .key("card")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(CARD_RADIUS)
+                .clip_rounded(CARD_RADIUS)
+                .fill(t.card)
+                .child(area.child(content)),
+        )
 }
 
 /// The new step slides in, and the old one is gone at once, so that they never overlap.
@@ -673,7 +680,7 @@ fn publishing(s: &State) -> Confirmation<'static> {
 
 /// Instead of buttons. The card ends where the main one would, and the page has a gap below it already.
 fn no_buttons() -> El {
-    col().w_full().pb(BELOW - 8.0)
+    col().key("footer").w_full().pb(BELOW - 8.0)
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above
@@ -685,7 +692,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
     } else {
         BELOW
     };
-    let area = col().w_full().px(MARGIN).pb(below).gap(8.0);
+    let area = col().key("footer").w_full().px(MARGIN).pb(below).gap(8.0);
     let id = ticket.id.clone();
     if !to_check(ticket) {
         return finished(s, t, ticket).map_or_else(no_buttons, |main| area.child(main));

@@ -221,7 +221,7 @@ fn content(
             // Why it is back. It stays there for all steps, so that nothing moves.
             .children(shown.map(|words| {
                 let words = words.key("problem");
-                let place = el().w_full().px(16.0);
+                let place = el().key("problem-row").w_full().px(16.0);
                 if !ui.theme.size.is_large() {
                     return place.child(words);
                 }

@@ -303,7 +303,7 @@ fn top(ui: &Ui, hint: String) -> El {
 }
 
 pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
-    let area = col().w_full().grow(1.0).min_h(0.0).px(16.0);
+    let area = col().key("below").w_full().grow(1.0).min_h(0.0).px(16.0);
     if !matches!(s.pages.top(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
         return area;
     }
