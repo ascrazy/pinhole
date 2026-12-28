@@ -252,7 +252,7 @@ rm ~/.local/state/pinhole-deploy/tries-*                   # try the same releas
 systemctl --user disable --now pinhole-deploy.timer        # stop deploying
 ```
 
-To take a change back, revert it on `main`. An older release is never deployed again, because the database only moves forward. A migration that ran cannot be reverted, only followed by another one.
+To take a change back, revert it with a pull request. An older release is never deployed again, because the database only moves forward. A migration that ran cannot be reverted, only followed by another one.
 
 ### Backup
 
