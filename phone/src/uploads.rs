@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-use pinhole_api::AddedPhoto;
+use pinhole_api::{AddedPhoto, MAX_PHOTO_BYTES, PHOTO_TOO_LARGE};
 
 use crate::{
     outbox::Waiting,
@@ -89,6 +89,10 @@ fn send(
     sent: &AtomicU64,
 ) -> Result<AddedPhoto, Error> {
     let bytes = fs::read(&photo.path).map_err(|error| Error::BadPhoto(error.to_string()))?;
+    // Sending all of it would take long, only for the server to say the same.
+    if bytes.len() > MAX_PHOTO_BYTES {
+        return Err(Error::BadPhoto(PHOTO_TOO_LARGE.into()));
+    }
     if !created.contains(&photo.walk_id) {
         server.create_walk(&photo.walk_id)?;
         created.insert(photo.walk_id.clone());

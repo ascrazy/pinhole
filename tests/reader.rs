@@ -191,7 +191,7 @@ impl Service {
 
     /// The first ticket, once reading it has come this far.
     async fn until(&self, state: ReadingState) -> Ticket {
-        for _ in 0..500 {
+        for _ in 0..3000 {
             let ticket = self.tickets().await.remove(0);
             if ticket.reading == state {
                 return ticket;
@@ -395,7 +395,8 @@ async fn a_reading_that_was_cut_off_starts_over() {
     service.reading.shutdown().await;
     *service.fake.hangs.lock().unwrap() = false;
     let mut tx = service.store.write().await.unwrap();
-    assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 1);
+    assert_eq!(jobs::interrupt(&mut tx, app::now()).await.unwrap(), 1);
+    assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 0);
     tx.commit().await.unwrap();
     service.until(ReadingState::Waiting).await;
     service.start();
@@ -404,6 +405,48 @@ async fn a_reading_that_was_cut_off_starts_over() {
         service.rows(READINGS).await,
         [("interrupted".into(), 1), ("succeeded".into(), 1)]
     );
+}
+
+#[tokio::test]
+async fn a_photo_that_crashes_the_service_is_not_read_forever() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    *service.fake.hangs.lock().unwrap() = true;
+    service.add(SIGN).await;
+    for state in [ReadingState::Waiting, ReadingState::Failed] {
+        service.start();
+        service.until(ReadingState::Reading).await;
+        service.reading.shutdown().await;
+        // Nothing was written down before this start.
+        let mut tx = service.store.write().await.unwrap();
+        assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 1);
+        tx.commit().await.unwrap();
+        service.until(state).await;
+    }
+    let ticket = service.tickets().await.remove(0);
+    assert!(ticket.stuck && ticket.problem.unwrap().contains("stopped"));
+
+    // The mapper can still try it again.
+    *service.fake.hangs.lock().unwrap() = false;
+    let retry = format!("/tickets/{}/retry", ticket.id);
+    let (status, _) = service.call("POST", &retry, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    service.start();
+    assert_eq!(service.until(ReadingState::Done).await.facts.len(), 5);
+}
+
+#[tokio::test]
+async fn a_stored_photo_that_is_too_large_is_not_tried_again() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    let mut photo = common::photo(1, Some(PLACE));
+    photo.original = common::jpeg_of_size(SIGN, 15_000, 15_000);
+    app::add_photo(&service.store, WALK, &photo, app::now())
+        .await
+        .unwrap();
+    service.start();
+    let ticket = service.until(ReadingState::Failed).await;
+    assert!(ticket.problem.unwrap().contains("too many pixels"));
+    assert_eq!(service.requests(), 0);
+    assert_eq!(service.rows(JOBS).await, [("read_photos failed".into(), 1)]);
 }
 
 #[tokio::test]

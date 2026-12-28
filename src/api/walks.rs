@@ -2,9 +2,9 @@
 
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderValue, StatusCode, header},
+    body::Body as Raw,
+    extract::{Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -14,27 +14,24 @@ use serde::Deserialize;
 use super::{
     Shared,
     auth::{self, OwnPhoto, OwnWalk, Viewer},
-    error::{Body, Params, Problem, body_error},
+    error::{Body, Params, Problem},
     rfc3339,
+    upload::{self, Received},
 };
 use crate::{
-    app, images,
+    app,
+    images::{self, ImageError, Turn},
     store::{
         photos::{self, ImageData, MimeType, Size},
         walks,
     },
 };
 
-const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
-
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/walks", get(list))
         .route("/walks/{id}", put(put_walk).get(show))
-        .route(
-            "/walks/{id}/photos",
-            post(add_photo).layer(DefaultBodyLimit::max(MAX_PHOTO_BYTES)),
-        )
+        .route("/walks/{id}/photos", post(add_photo))
         .route("/photos/{id}/thumbnail", get(thumbnail))
         .route("/photos/{id}/large", get(large))
         .route("/photos/{id}/original", get(original))
@@ -105,15 +102,19 @@ async fn add_photo(
     State(context): State<Shared>,
     OwnWalk(walk_id): OwnWalk,
     Params(upload): Params<Upload>,
-    bytes: Result<Bytes, axum::extract::rejection::BytesRejection>,
+    headers: HeaderMap,
+    body: Raw,
 ) -> Result<(StatusCode, Json<json::AddedPhoto>), Problem> {
-    let bytes = bytes.map_err(|error| body_error(&error))?;
-    // Decoded photos are large, so prepare one at a time.
-    let _turn = context.images.acquire().await;
-    let photo = tokio::task::spawn_blocking(move || images::prepare(bytes.into(), upload.name))
+    let Received { bytes, room } = upload::receive(&context.upload_room, &headers, body).await?;
+    let (photo, held) = Turn::wait()
         .await
-        .map_err(|error| Problem::internal(&error))??;
+        .run(move || images::prepare(bytes, upload.name).map(|photo| (photo, room)))
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let (photo, room) = photo?;
     let added = app::add_photo(&context.store, &walk_id, &photo, app::now()).await?;
+    // Storing it also takes memory, for copies of it in the database.
+    drop((photo, held, room));
     context.wake.notify_waiters();
     let status = if added.duplicate {
         StatusCode::OK
@@ -141,14 +142,21 @@ async fn original(context: State<Shared>, id: OwnPhoto) -> Result<Response, Prob
 
 /// Made when asked for. The phone keeps its copy.
 async fn large(State(context): State<Shared>, OwnPhoto(id): OwnPhoto) -> Result<Response, Problem> {
+    // Before loading it, so that no more than one is in memory.
+    let turn = Turn::wait().await;
     let (image, bytes) = load(&context, &id, Size::Original).await?;
     if image.shrunk {
         return Ok(serve(image.mime_type, bytes));
     }
-    let _turn = context.images.acquire().await;
-    let bytes = tokio::task::spawn_blocking(move || images::large(&bytes))
+    let (copy, _) = turn
+        .run(move || images::large(&bytes))
         .await
-        .map_err(|error| Problem::internal(&error))??;
+        .map_err(|error| Problem::internal(&error))?;
+    let bytes = match copy {
+        // It was stored when larger ones were allowed. A small picture is better than none.
+        Err(ImageError::TooLarge) => load(&context, &id, Size::Thumbnail).await?.1,
+        copy => copy?,
+    };
     Ok(serve(MimeType::Jpeg, bytes))
 }
 

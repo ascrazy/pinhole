@@ -190,6 +190,9 @@ fn explain(code: &str) -> &'static str {
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",
         "photo_purged" => "The photo was deleted.",
+        "photo_too_large" => "The photo has too many pixels to be read.",
+        "photo_damaged" => "The photo is damaged.",
+        "crashed" => "The service stopped while it worked on this photo.",
         "osm_unavailable" => "The map data service did not answer.",
         _ => "Something went wrong; see the service log.",
     }

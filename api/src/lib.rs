@@ -30,6 +30,13 @@ pub const GENERATION_HEADER: &str = "x-app-generation";
 /// older servers refuse fields that they do not know.
 pub const COMMAND_HEADER: &str = "x-command-id";
 
+/// The server refuses larger photos, so the app does not even send them.
+pub const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
+
+/// Follows "A photo was not accepted:" in the app.
+pub const PHOTO_TOO_LARGE: &str =
+    "it has more than 25 MB. Choose a lower resolution in the camera app and take it again";
+
 /// The header of the answer to a decision with the ticket's revision right after it was carried out.
 /// The ticket itself can be newer.
 pub const REVISION_HEADER: &str = "x-command-revision";
