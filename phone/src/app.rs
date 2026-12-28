@@ -2759,7 +2759,9 @@ mod tests {
         let is_off = |rt: &Runtime<State>, key: &str, words: &str| {
             let node = heard(rt, key);
             assert_eq!((node.role(), node.label()), (Role::Button, Some(words)));
-            node.is_disabled() && !node.supports_action(Press::Click)
+            // Without the focus, TalkBack skips it.
+            let is_off = node.is_disabled() && node.supports_action(Press::Focus);
+            is_off && !node.supports_action(Press::Click)
         };
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t1");

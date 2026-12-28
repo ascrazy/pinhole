@@ -92,8 +92,13 @@ pub fn filled(t: &Theme, key: &str, words: &str, back: Color, front: Color) -> E
 /// A button that cannot be used now. Its words can still say what to do, so they stay readable.
 #[must_use]
 pub fn disabled(button: El) -> El {
-    // Rune takes for a button what can be pressed, so this one has to say that it is one.
-    button.role("button").disabled(true).opacity(0.45)
+    button
+        // Rune takes for a button what can be pressed, so this one has to say that it is one.
+        .role("button")
+        // TalkBack only stops at it, and says that it is off, as long as it can have the focus.
+        .focusable(true)
+        .aria_disabled(true)
+        .opacity(0.45)
 }
 
 /// `send_button` as long as something has to be done first. The second line says what. It has the same
