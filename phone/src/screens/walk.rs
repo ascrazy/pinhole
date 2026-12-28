@@ -1,7 +1,7 @@
 //! One walk: what is to do, done and skipped, each a list of its own. While photos are on their way,
 //! a panel floats above them.
 
-use osm_companion_api::{Outcome, Ticket};
+use osm_companion_api::{Outcome, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, TextSize, Theme, empty, floating,
     link_row, menu_item, page_title, raised, shortened, soft,
@@ -213,8 +213,9 @@ fn tabs(s: &State, ui: &Ui, groups: Option<&Vec<Group>>) -> El {
 
 /// What an empty list says.
 fn nothing(t: &Theme, tab: Tab, is_waiting: bool, tickets: &[Ticket]) -> El {
-    let has = |wanted| tickets.iter().filter(|t| t.outcome() == wanted).count();
-    let (sent, unsent) = (has(Outcome::Sent), has(Outcome::NotSent));
+    let has = |wanted| tickets.iter().filter(|t| t.state == wanted).count();
+    // "Publish" can still be taken back or fail, so only what has arrived is on the map.
+    let (sent, unsent) = (has(TicketState::Sent), has(TicketState::Ready));
     let are = |n| if n == 1 { "is" } else { "are" };
     let (title, words) = match tab {
         Tab::ToDo if is_waiting => (None, "Photos appear here as soon as they are read.".into()),
