@@ -23,7 +23,7 @@ use axum::{
 };
 use companion::{
     background::Transfer,
-    decisions::{Decided, Decisions},
+    decisions::{Decided, Decisions, Seen},
     edits::{Answer, Wish},
     outbox::new_id,
     server::Act,
@@ -388,6 +388,8 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
             ticket_id: ticket.id.clone(),
             revision: ticket.revision,
             after: None,
+            seen: None,
+            known: None,
             act: Act::Remove,
         };
         phone.commands.send(Command::Act(decided)).unwrap();
@@ -923,6 +925,8 @@ impl Checking {
             ticket_id: ticket.id.clone(),
             revision: ticket.revision,
             after: after.map(|after| after.id.clone()),
+            seen: None,
+            known: None,
             act,
         }
     }
@@ -1390,4 +1394,212 @@ fn nobody_gets_what_was_fetched_for_someone_else() {
         _ => false,
     };
     assert!(!news.iter().any(is_hers), "{news:?}");
+}
+
+/// A walk whose photos were read, next to a place that the map calls by another name.
+struct Choosing {
+    checking: Checking,
+    /// The first ticket as the phone shows it, after all that was decided so far.
+    ticket: Ticket,
+    made: Vec<Decided>,
+}
+
+impl Choosing {
+    fn new() -> (Self, Phone) {
+        let (mut checking, phone) = Checking::new();
+        for sql in [
+            "UPDATE tickets SET state = 'needs_choice', place_answer = NULL, place_answered_by = NULL,
+                 target_type = NULL, target_id = NULL, lat = 52.0, lon = 21.0,
+                 location_source = 'user'",
+            "DELETE FROM edits",
+            "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
+                 sent_sha256, sent_width, sent_height, started_at)
+             SELECT 'r' || id, id, 'succeeded', 'm', 1, 1, 'x', 1, 1, 1 FROM photos",
+            r#"INSERT INTO facts (id, reading_id, kind, value_json, owner, certainty)
+             SELECT 'n' || id, 'r' || id, 'name', '{"text":"Thaim"}', 'business', 'clear' FROM photos"#,
+            r#"INSERT INTO osm_areas (id, walk_id, points_json, radius_m, places_json, fetched_at)
+             SELECT 'a', id, '[[52.0,21.0]]', 500, '[{"object":"node/5","version":1,"lat":52.0,
+                 "lon":21.0,"tags":{"shop":"massage","name":"Tao","phone":"+48 22 111 11 11"}}]', 1
+             FROM walks"#,
+        ] {
+            checking.sql(sql);
+        }
+        checking.walk = phone_with_walk(&phone);
+        let ticket = checking.walk.tickets[0].clone();
+        let made = Vec::new();
+        (
+            Self {
+                checking,
+                ticket,
+                made,
+            },
+            phone,
+        )
+    }
+
+    /// What the app does, without its screen: it saves a decision, and shows the result.
+    fn decide(&mut self, act: Act) {
+        use osm_companion_rules::review::{Known, answered, decide};
+        let mut decided = self.checking.decide(0, act, self.made.last());
+        decided.seen = self.made.last().map(|_| Seen::of(&self.ticket));
+        match &decided.act {
+            Act::Place(answer) => {
+                let tags = [
+                    ("name", "Tao"),
+                    ("phone", "+48 22 111 11 11"),
+                    ("shop", "massage"),
+                ];
+                let tags = tags.map(|(key, value)| (key.to_owned(), value.to_owned()));
+                let known = Known {
+                    location: self.ticket.location,
+                    tags: tags.into(),
+                };
+                self.ticket = answered(&self.ticket, answer, Some(&known)).unwrap();
+                decided.known = Some(known);
+            }
+            Act::Decide(it) => {
+                let place = self.ticket.place.as_ref().map(|place| place.answer);
+                let value = it.value.as_deref();
+                decide(&mut self.ticket.changes, place, &it.key, it.decision, value).unwrap();
+            }
+            _ => {}
+        }
+        self.made.push(decided);
+    }
+
+    /// Everything about one photo: another name, no phone number any more, and "Publish".
+    fn decide_all(&mut self) {
+        use osm_companion_api::{AnswerPlace, Decide, Decision, PlaceAnswer};
+        self.decide(Act::Place(AnswerPlace {
+            expected_revision: 0,
+            answer: PlaceAnswer::Same,
+            object: "node/5".parse().ok(),
+            replaces: None,
+            location: None,
+            kind: None,
+        }));
+        for (key, decision) in [("name", Decision::Accepted), ("phone", Decision::Rejected)] {
+            self.decide(Act::Decide(Decide {
+                expected_revision: 0,
+                key: key.into(),
+                decision,
+                value: None,
+            }));
+        }
+        self.decide(Act::Done);
+        assert_eq!(self.ticket.pending(), 0);
+    }
+
+    fn approvals(&self) -> i64 {
+        self.checking.count("SELECT count(*) FROM approvals")
+    }
+}
+
+#[test]
+fn a_photo_that_was_finished_offline_is_published_once() {
+    let (mut choosing, phone) = Choosing::new();
+    choosing.checking.network.is(Line::Down);
+    choosing.decide_all();
+    for decided in &choosing.made {
+        phone.commands.send(Command::Act(decided.clone())).unwrap();
+    }
+    phone.stop();
+    assert_eq!(choosing.checking.waiting(), choosing.made);
+
+    // Answers get lost, and the app is closed again and again.
+    let events = "SELECT count(*) FROM handled_commands";
+    while !choosing.checking.waiting().is_empty() {
+        let before = choosing.checking.count(events);
+        choosing.checking.network.is(Line::LosesAnswers);
+        let phone = choosing.checking.start();
+        choosing.checking.wait_for("decision", || {
+            before == 4 || choosing.checking.count(events) > before
+        });
+        phone.stop();
+        choosing.checking.network.is(Line::Good);
+        let phone = choosing.checking.start();
+        phone.until("answer", is_saved);
+        phone.stop();
+    }
+    assert_eq!(
+        (choosing.approvals(), choosing.checking.count(events)),
+        (1, 4)
+    );
+    assert_eq!(
+        choosing.checking.count(
+            r#"SELECT count(*) FROM approvals WHERE json_extract(payload_json, '$.changes[0].new') = 'Thaim'
+                 AND payload_json NOT LIKE '%phone%'"#
+        ),
+        1
+    );
+}
+
+#[test]
+fn nothing_is_published_that_the_mapper_did_not_see() {
+    // Someone else changes the map while the phone has no connection.
+    let changes = [
+        "UPDATE osm_areas SET places_json = replace(places_json, '+48 22 111', '+48 22 222')",
+        r#"UPDATE osm_areas SET places_json = replace(places_json, '"name"', '"website":"https://tao.example","name"')"#,
+        "UPDATE osm_areas SET places_json = replace(places_json, 'Tao', 'Thaim')",
+    ];
+    // With a restart, the phone has to ask what the server came to.
+    for (change, restarts) in changes.into_iter().zip([false, true, false]) {
+        let (mut choosing, mut phone) = Choosing::new();
+        choosing.checking.network.is(Line::Down);
+        choosing.decide_all();
+        for decided in &choosing.made {
+            phone.commands.send(Command::Act(decided.clone())).unwrap();
+        }
+        let id = choosing.ticket.id.clone();
+        choosing
+            .checking
+            .wait_for("saved decisions", || choosing.checking.waiting().len() == 4);
+        choosing.checking.sql(change);
+        choosing.checking.network.is(Line::Good);
+        if restarts {
+            phone.stop();
+            phone = choosing.checking.start();
+        }
+        let news = phone.until("refusal", |news| *news == News::LookAgain(id.clone()));
+        assert!(all_well(&news), "it is no error: {news:?}");
+        // The place counts, and nothing that was decided after it.
+        assert_eq!(news.iter().filter(|news| is_saved(news)).count(), 1);
+        phone
+            .commands
+            .send(Command::Show(Some(choosing.checking.walk.walk.id.clone())))
+            .unwrap();
+        phone.until("walk", walk_with(3));
+        phone.stop();
+        assert_eq!(choosing.checking.waiting(), []);
+        assert_eq!(choosing.approvals(), 0);
+        let decided = "SELECT count(*) FROM changes WHERE decided_by = 'user'";
+        assert_eq!(choosing.checking.count(decided), 0);
+        let state = "SELECT count(*) FROM tickets WHERE state = 'needs_review'";
+        assert_eq!(choosing.checking.count(state), 1);
+    }
+}
+
+#[test]
+fn after_a_restart_the_phone_asks_what_the_server_came_to() {
+    let (mut choosing, phone) = Choosing::new();
+    choosing.decide_all();
+    // Only the place reaches the server.
+    let mut made = choosing.made.clone().into_iter();
+    phone
+        .commands
+        .send(Command::Act(made.next().unwrap()))
+        .unwrap();
+    phone.until("answer", is_saved);
+    choosing.checking.network.is(Line::Down);
+    for decided in made {
+        phone.commands.send(Command::Act(decided)).unwrap();
+    }
+    phone.stop();
+    choosing.checking.network.is(Line::Good);
+    let phone = choosing.checking.start();
+    choosing
+        .checking
+        .wait_for("the end", || choosing.checking.waiting().is_empty());
+    phone.stop();
+    assert_eq!(choosing.approvals(), 1);
 }

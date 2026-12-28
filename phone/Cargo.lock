@@ -1400,8 +1400,8 @@ dependencies = [
  "clap",
  "image",
  "kamadak-exif",
- "opening-hours-syntax",
  "osm-companion-api",
+ "osm-companion-rules",
  "reqwest",
  "roxmltree",
  "rustix",
@@ -1437,6 +1437,7 @@ dependencies = [
  "kamadak-exif",
  "osm-companion",
  "osm-companion-api",
+ "osm-companion-rules",
  "pinhole-design",
  "rune",
  "rune-kit",
@@ -1449,6 +1450,16 @@ dependencies = [
  "tokio",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "osm-companion-rules"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "opening-hours-syntax",
+ "osm-companion-api",
+ "serde",
 ]
 
 [[package]]

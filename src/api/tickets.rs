@@ -21,7 +21,10 @@ use crate::{
     app, finder,
     places::{Element, Point},
     review,
-    rules::hours::{self, Comparison},
+    rules::{
+        hours::{self, Comparison},
+        review::read_hours,
+    },
     store::{
         Tx, edits, jobs, photos, places, readings, sending,
         tickets::{self, Ticket},
@@ -115,10 +118,7 @@ pub(crate) async fn of_walk(
     let sent: HashMap<_, _> = sent.into_iter().collect();
     let is_connected = users::owner_can_send(tx, walk_id).await?;
     for change in changes.values_mut().flatten() {
-        if change.key == "opening_hours" {
-            change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
-            change.new_hours = change.value.as_deref().and_then(hours::as_on_sign);
-        }
+        read_hours(change);
     }
     for (ticket_id, suggestion) in &mut suggestions {
         let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);

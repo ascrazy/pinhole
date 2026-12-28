@@ -21,6 +21,7 @@ use osm_companion::{
     places::{matcher::Matcher, overpass::Overpass},
     queue::Queue,
     review,
+    rules::review::{Known, answered, decide, is_answered, is_near, read_hours},
     store::{Store, jobs, tickets},
     vision,
 };
@@ -745,4 +746,117 @@ async fn the_ids_of_decisions_belong_to_a_ticket() {
         .await
         .unwrap();
     assert_eq!(left, [second]);
+}
+
+/// What the phone shows before the server has answered, and then what the server says.
+async fn both(service: &Service, before: &Ticket, answer: Value) -> (Ticket, Ticket) {
+    let (_, near) = service
+        .call(
+            "GET",
+            &format!("/tickets/{}/places", before.id),
+            &Value::Null,
+        )
+        .await;
+    let near: osm_companion_api::Places = serde_json::from_value(near).unwrap();
+    let mut body = answer.clone();
+    body["expected_revision"] = json!(before.revision);
+    let body: osm_companion_api::AnswerPlace = serde_json::from_value(body).unwrap();
+    let wanted = body.object.or(body.replaces);
+    let known = near.places.iter().find(|it| Some(it.object) == wanted);
+    let known = known.map(|place| Known {
+        location: Some(place.location),
+        tags: place.tags.clone(),
+    });
+    let phone = answered(before, &body, known.as_ref()).unwrap();
+    assert!(is_answered(&phone, &body) && !is_answered(before, &body));
+    let server = service.act(&before.id, "place", answer).await;
+    (phone, server)
+}
+
+#[tokio::test]
+async fn the_phone_knows_what_the_server_will_suggest() {
+    let old = json!({ "amenity": "cafe", "name": "Kawa", "phone": "+48 22 111 11 11", "cuisine": "coffee",
+        "opening_hours": "Mo-Fr 09:00-17:00", "website": "https://kawa.example", "addr:street": "Prosta" });
+    let places = [
+        place(1, 0.0, old),
+        place(2, 0.0011, json!({ "shop": "massage", "name": "Thaim" })),
+        // Not among the likely ones.
+        place(
+            3,
+            0.002,
+            json!({ "shop": "massage", "name": "Tao", "opening_hours": "Mo-Fr sunrise-sunset" }),
+        ),
+    ];
+    let chances = json!({ "p001": 0.5, "none": 0.5 });
+    let service = Service::new(&places, chances, "renamed").await;
+    let id = service.add(1, &sign("THAIM MASSAGE", "10:00")).await;
+    let mut now = service.found(&id).await;
+    assert_eq!(now.state, TicketState::NeedsChoice);
+    let here = json!({ "lat": 52.370_123_456_789, "lon": 4.895_198_765_432_1 });
+    let there = json!({ "lat": 52.1, "lon": 4.9 });
+    let name = |decision: &str| json!({ "key": "name", "decision": decision });
+    for (what, answer, then) in [
+        (
+            "the hours differ",
+            json!({ "answer": "same", "object": "node/2" }),
+            name("accepted"),
+        ),
+        (
+            "unusual hours far away",
+            json!({ "answer": "same", "object": "node/3" }),
+            name("rejected"),
+        ),
+        (
+            "another name and type",
+            json!({ "answer": "same", "object": "node/1" }),
+            name("rejected"),
+        ),
+        (
+            "another type than guessed",
+            json!({ "answer": "same", "object": "node/1", "kind": "shop=tea" }),
+            json!({ "key": "opening_hours", "decision": "accepted", "value": " Mo-Fr 10:00-18:00 " }),
+        ),
+        (
+            "a new place",
+            json!({ "answer": "new", "location": here }),
+            name("accepted"),
+        ),
+        (
+            "with a type",
+            json!({ "answer": "new", "location": here, "kind": "shop=beauty beauty=nails" }),
+            json!({ "key": "internet_access", "decision": "accepted" }),
+        ),
+        (
+            "moved",
+            json!({ "answer": "new", "location": there }),
+            name("pending"),
+        ),
+        (
+            "instead of an old one",
+            json!({ "answer": "new", "replaces": "node/1" }),
+            name("accepted"),
+        ),
+    ] {
+        let (mut phone, server) = both(&service, &now, answer).await;
+        let near = |ticket: &Ticket| ticket.place.as_ref().unwrap().location;
+        assert!(is_near(near(&phone), near(&server)), "{what}");
+        phone.place.as_mut().unwrap().location = near(&server);
+        phone.revision = server.revision;
+        assert_eq!(phone, server, "{what}");
+
+        // And what a decision after that leads to.
+        let place = phone.place.as_ref().map(|place| place.answer);
+        let (key, value) = (then["key"].as_str().unwrap(), then["value"].as_str());
+        let decision = serde_json::from_value(then["decision"].clone()).unwrap();
+        let exists = phone.changes.iter().any(|change| change.key == key);
+        let result = decide(&mut phone.changes, place, key, decision, value);
+        assert_eq!(result.is_ok(), exists, "{what}");
+        if exists {
+            phone.changes.iter_mut().for_each(read_hours);
+            now = service.act(&id, "decision", then).await;
+            assert_eq!(phone.changes, now.changes, "{what}");
+        } else {
+            now = server;
+        }
+    }
 }

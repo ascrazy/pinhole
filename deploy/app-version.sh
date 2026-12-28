@@ -3,5 +3,5 @@
 # If only the backend or the gallery changes, the app keeps its version, so nobody has to update.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(phone ':!phone/gallery' api deploy/build-app.sh)
+parts=(phone ':!phone/gallery' api rules deploy/build-app.sh)
 git rev-list --count "$(git log -1 --first-parent --format=%H -- "${parts[@]}")"

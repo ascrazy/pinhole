@@ -8,6 +8,7 @@ Its first name was OSM Companion. The code, the folders, the service and the app
 | --- | --- |
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
+| `rules/` | What signs and decisions change on the map, shared by the backend and the app |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |

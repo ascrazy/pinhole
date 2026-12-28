@@ -2,7 +2,7 @@
 //! returns the ticket's revision right afterwards.
 
 use osm_companion_api::{
-    Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
+    Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
 };
 use serde_json::json;
 
@@ -10,7 +10,10 @@ use crate::{
     app::{Error, Result, new_id},
     osm::Object,
     places::{self, Element, Point},
-    rules::{edit, hours},
+    rules::{
+        edit,
+        review::{self as rules, Wrong},
+    },
     store::{
         Store, Tx, commands, edits,
         jobs::{self, JobKind},
@@ -24,9 +27,6 @@ use crate::{
 pub const CHANGED: &str = "changed";
 /// The place cannot be deleted, because it is a corner of something else.
 pub const IN_USE: &str = "in_use";
-
-/// The longest value OpenStreetMap accepts.
-const LONGEST: usize = 255;
 
 /// What comes with every decision of the mapper.
 #[derive(Debug, Clone, Copy)]
@@ -124,51 +124,16 @@ async fn build(
     let facts = readings::facts_of_ticket(tx, ticket_id).await?;
     let day = tickets::capture_day(tx, ticket_id).await?;
     let known = edits::changes_of_ticket(tx, ticket_id).await?;
-    let changes = edit::changes(edit::Input {
+    let decided = known.into_iter().filter(|(_, by_user)| *by_user);
+    let decided: Vec<_> = decided.map(|(change, _)| change).collect();
+    let input = edit::Input {
         answer: placed.answer,
         tags,
         facts: &facts,
         kind: placed.kind.as_deref(),
         day,
-    });
-    let changes: Vec<_> = changes
-        .into_iter()
-        .map(|change| {
-            let mut change = Change {
-                key: change.key,
-                action: change.action,
-                old: change.old,
-                value: change.new.clone(),
-                suggested: change.new,
-                decision: change.decision,
-                source: change.source.as_str().into(),
-                fact_id: change.fact_id,
-                optional: change.optional,
-                issues: change.issues.into_iter().map(str::to_owned).collect(),
-                old_hours: None,
-                new_hours: None,
-            };
-            if change
-                .value
-                .as_ref()
-                .is_some_and(|value| value.chars().count() > LONGEST)
-            {
-                change.value = None;
-                change.decision = Decision::Pending;
-                change.issues.push("too_long".into());
-            }
-            let before = known.iter().find(|(before, by_user)| {
-                *by_user
-                    && (&before.key, before.action, &before.old, &before.suggested)
-                        == (&change.key, change.action, &change.old, &change.suggested)
-            });
-            if let Some((before, _)) = before {
-                change.decision = before.decision;
-                change.value.clone_from(&before.value);
-            }
-            (change, before.is_some())
-        })
-        .collect();
+    };
+    let changes = rules::suggest(input, &decided);
     edits::supersede(tx, ticket_id, now).await?;
     edits::insert(tx, ticket_id, snapshot_id, edit::VERSION, &changes, now).await
 }
@@ -262,8 +227,8 @@ pub async fn answer_place(
         Some(find(&mut tx, &ticket, object).await?)
     };
     place(&mut tx, id, &placed, element.as_ref(), now).await?;
-    if answer.kind.is_some() {
-        accept_kind(&mut tx, id, answer.kind.as_deref(), now).await?;
+    if let Some(kind) = &answer.kind {
+        accept_kind(&mut tx, id, kind, now).await?;
     }
     let detail = json!({ "answer": answer.answer.as_str() });
     tickets::add_event(&mut tx, id, Actor::User, "answer_place", &detail, now).await?;
@@ -271,19 +236,30 @@ pub async fn answer_place(
 }
 
 /// What the mapper chose from the list is no question any more.
-async fn accept_kind(
-    tx: &mut Tx,
-    ticket_id: &str,
-    kind: Option<&str>,
-    now: i64,
-) -> sqlx::Result<()> {
+async fn accept_kind(tx: &mut Tx, ticket_id: &str, kind: &str, now: i64) -> sqlx::Result<()> {
     let Some(edit) = edits::current(tx, ticket_id).await? else {
         return Ok(());
     };
-    for (change, _) in edits::changes_of_ticket(tx, ticket_id).await? {
-        if change.says_kind(kind) {
-            let value = change.value.as_deref();
-            edits::decide(tx, &edit, &change.key, Decision::Accepted, value, now).await?;
+    let known = edits::changes_of_ticket(tx, ticket_id).await?;
+    let before: Vec<_> = known.into_iter().map(|(change, _)| change).collect();
+    let mut after = before.clone();
+    rules::accept_kind(&mut after, kind);
+    store_decisions(tx, &edit, &before, &after, None, now).await
+}
+
+/// Stores what the mapper decided, about `key` also if it stays the same.
+async fn store_decisions(
+    tx: &mut Tx,
+    edit: &str,
+    before: &[Change],
+    after: &[Change],
+    key: Option<&str>,
+    now: i64,
+) -> sqlx::Result<()> {
+    for (before, after) in before.iter().zip(after) {
+        if before != after || Some(after.key.as_str()) == key {
+            let value = after.value.as_deref();
+            edits::decide(tx, edit, &after.key, after.decision, value, now).await?;
         }
     }
     Ok(())
@@ -362,59 +338,17 @@ pub async fn decide(
         Begun::Before(revision) => return Ok(revision),
     };
     in_state(&ticket, &[TicketState::NeedsReview])?;
-    let changes = edits::changes_of_ticket(&mut tx, id).await?;
     let edit = edits::current(&mut tx, id).await?;
-    let found = changes.iter().find(|(change, _)| change.key == key);
-    let (Some((change, _)), Some(edit)) = (found.cloned(), edit) else {
-        return Err(Error::InvalidValue("there is no such change"));
-    };
-    let value = value.map(str::trim).filter(|value| !value.is_empty());
-    let value = match (change.action, decision) {
-        (Action::Remove, _) => None,
-        // Starting over also takes back what the mapper wrote.
-        (Action::Set, Decision::Pending) => value.map(str::to_owned).or(change.suggested),
-        (Action::Set, _) => value.map(str::to_owned).or(change.value),
-    };
-    let mut decision = decision;
-    if change.action == Action::Set && decision == Decision::Accepted {
-        let Some(value) = &value else {
-            return Err(Error::InvalidValue("write a value first"));
-        };
-        check(key, value)?;
-        if Some(value) == change.old.as_ref() {
-            // What the map already says is no change.
-            decision = Decision::Rejected;
-        }
-    }
-    edits::decide(&mut tx, &edit, key, decision, value.as_deref(), now).await?;
-    if let Some(place) = ticket.place.as_ref().filter(|_| key == "name") {
-        let followers = changes.iter().map(|(follower, _)| follower);
-        for follower in followers.filter(|follower| follower.follows_name(place.answer)) {
-            if let Some(decision) = follower.after_name(change.decision, decision) {
-                let value = follower.value.as_deref();
-                edits::decide(&mut tx, &edit, &follower.key, decision, value, now).await?;
-            }
-        }
-    }
+    let edit = edit.ok_or(Error::InvalidValue("there is no such change"))?;
+    let known = edits::changes_of_ticket(&mut tx, id).await?;
+    let before: Vec<_> = known.into_iter().map(|(change, _)| change).collect();
+    let mut after = before.clone();
+    let place = ticket.place.as_ref().map(|place| place.answer);
+    rules::decide(&mut after, place, key, decision, value)
+        .map_err(|Wrong(why)| Error::InvalidValue(why))?;
+    store_decisions(&mut tx, &edit, &before, &after, Some(key), now).await?;
     tickets::set_state(&mut tx, id, ticket.state, now).await?;
     finish(tx, id, command, now).await
-}
-
-fn check(key: &str, value: &str) -> Result<()> {
-    if value.chars().count() > LONGEST {
-        return Err(Error::InvalidValue(
-            "OpenStreetMap accepts at most 255 characters",
-        ));
-    }
-    if value.chars().any(char::is_control) {
-        return Err(Error::InvalidValue("the value must be a single line"));
-    }
-    if key == "opening_hours" && !hours::is_valid(value) {
-        return Err(Error::InvalidValue(
-            "these are not valid opening hours, such as Mo-Fr 09:00-17:00",
-        ));
-    }
-    Ok(())
 }
 
 /// The mapper has checked everything. What was accepted is frozen, and will be sent right away.

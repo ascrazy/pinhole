@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use osm_companion_api::{Change, Ticket, TicketPlace};
+use osm_companion_rules::review::{Known, is_near};
 use serde::{Deserialize, Serialize};
 
 use crate::{server::Act, session};
@@ -31,7 +33,57 @@ pub struct Decided {
     /// The decision about the same ticket that this one builds on, if the server had not confirmed
     /// that one yet. If it is refused, so is this one.
     pub after: Option<String>,
+    /// What the screen showed, if that was the phone's own result of the decisions before. Unless the
+    /// server comes to the same, this one is not sent. Apps before this check did not save it.
+    #[serde(default)]
+    pub seen: Option<Seen>,
+    /// For an answer about the place: what the phone knew about it, to show the result again after a
+    /// restart.
+    #[serde(default)]
+    pub known: Option<Known>,
     pub act: Act,
+}
+
+/// What would be sent for a ticket, and what the mapper has decided about it so far.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    pub place: Option<TicketPlace>,
+    pub changes: Vec<Change>,
+}
+
+impl Seen {
+    pub fn of(ticket: &Ticket) -> Self {
+        Self {
+            place: ticket.place.clone(),
+            changes: ticket.changes.clone(),
+        }
+    }
+
+    /// Whether the mapper would see the same. Another way to show the same opening hours is no
+    /// difference.
+    pub fn is_like(&self, ticket: &Ticket) -> bool {
+        let same_place = match (&self.place, &ticket.place) {
+            (Some(a), Some(b)) => {
+                let what = |place: &TicketPlace| {
+                    let old = place.replaces.clone();
+                    (place.answer, place.object, place.kind.clone(), old)
+                };
+                what(a) == what(b) && a.tags == b.tags && is_near(a.location, b.location)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let plain = |changes: &[Change]| -> Vec<Change> {
+            let changes = changes.iter().cloned();
+            let plain = changes.map(|change| Change {
+                old_hours: None,
+                new_hours: None,
+                ..change
+            });
+            plain.collect()
+        };
+        same_place && plain(&self.changes) == plain(&ticket.changes)
+    }
 }
 
 impl Decided {
@@ -192,6 +244,8 @@ mod tests {
             ticket_id: ticket_id.into(),
             revision: 3,
             after: None,
+            seen: None,
+            known: None,
             act,
         }
     }
@@ -232,6 +286,35 @@ mod tests {
         }
         decisions.remove_all("b").unwrap();
         assert_eq!(decisions.waiting().unwrap(), (vec![], 0));
+    }
+
+    #[test]
+    fn what_an_older_app_saved_is_understood() {
+        let old = r#"{"id":"i","osm_id":7,"order":1,"walk_id":"w","ticket_id":"t","revision":3,
+                      "after":"h","act":"Done"}"#;
+        let old: Decided = serde_json::from_str(old).unwrap();
+        assert_eq!((old.act, old.seen, old.known), (Act::Done, None, None));
+    }
+
+    #[test]
+    fn only_what_matters_makes_a_difference() {
+        use osm_companion_api::PlaceAnswer::Same;
+        let hours = crate::review::tests::change("opening_hours", Some("24/7"), Decision::Pending);
+        let ticket = crate::review::tests::answered("t", Same, vec![hours]);
+        let seen = Seen::of(&ticket);
+        let with = |change: &dyn Fn(&mut Ticket)| {
+            let mut other = ticket.clone();
+            change(&mut other);
+            seen.is_like(&other)
+        };
+        assert!(with(
+            &|it| (it.revision, it.changes[0].new_hours) = (9, Some(vec![]))
+        ));
+        assert!(!with(&|it| it.changes[0].value = Some("Mo off".into())));
+        assert!(!with(&|it| it.changes[0].issues.push("unsure".into())));
+        assert!(!with(&|it| it.changes.clear()));
+        assert!(!with(&|it| it.place = None));
+        assert!(!with(&|it| it.place.as_mut().unwrap().tags.clear()));
     }
 
     #[test]

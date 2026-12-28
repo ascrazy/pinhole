@@ -1,0 +1,17 @@
+[package]
+name = "osm-companion-rules"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "What a sign and the mapper's decisions change, shared by the backend and the phone app"
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+opening-hours-syntax = "2"
+osm-companion-api = { path = "../api" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

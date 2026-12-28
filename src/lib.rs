@@ -21,10 +21,11 @@ pub mod queue;
 pub mod reader;
 pub mod remote;
 pub mod review;
-pub mod rules;
 pub mod send;
 pub mod shrink;
 pub mod store;
 pub mod tiles;
 pub mod vault;
 pub mod vision;
+
+pub use osm_companion_rules as rules;
