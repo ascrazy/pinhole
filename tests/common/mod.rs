@@ -56,6 +56,19 @@ pub(crate) fn photo(n: usize, location: Option<(f64, f64)>) -> NewPhoto {
     }
 }
 
+/// The start of a JPEG that says it has this size. The rest is of a smaller one.
+pub(crate) fn jpeg_of_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
+    let mut jpeg = jpeg.to_vec();
+    // The frame header of a baseline JPEG, with three components. The first can be of a thumbnail.
+    let at = jpeg
+        .windows(5)
+        .rposition(|part| part == [0xff, 0xc0, 0, 17, 8])
+        .unwrap();
+    jpeg[at + 5..at + 7].copy_from_slice(&height.to_be_bytes());
+    jpeg[at + 7..at + 9].copy_from_slice(&width.to_be_bytes());
+    jpeg
+}
+
 /// Adds photo `n` to [`WALK`], creating the walk if needed.
 pub(crate) async fn add(store: &Store, n: usize, now: i64) -> Added {
     app::put_walk(store, ME, WALK, None, now).await.unwrap();

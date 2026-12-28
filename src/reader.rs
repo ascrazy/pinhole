@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::{
     app::{new_id, now},
-    images,
+    images::{self, ImageError, Turn},
     queue::{Failure, Work, millis},
     remote::{RemoteError, Retry},
     store::{
@@ -65,6 +65,8 @@ impl Work for Reader {
 
 impl Reader {
     async fn read_photo(&self, job: &Job, photo_id: &str) -> Result<(), Failure> {
+        // Before loading it, so that no more than one is in memory.
+        let turn = Turn::wait().await;
         let original = {
             let mut tx = self.store.read().await?;
             photos::image(&mut tx, photo_id, Size::Original).await?
@@ -73,10 +75,20 @@ impl Reader {
             let detail = "the image was deleted";
             return Err(RemoteError::new("photo_purged", Retry::Never, detail).into());
         };
-        let sent = tokio::task::spawn_blocking(move || images::for_model(&original))
+        let (sent, turn) = turn
+            .run(move || images::for_model(&original))
             .await
-            .map_err(anyhow::Error::from)?
             .map_err(anyhow::Error::from)?;
+        // Others can go on while the model reads this one.
+        drop(turn);
+        let sent = sent.map_err(|error| {
+            // Another try would end in the same way.
+            let code = match error {
+                ImageError::TooLarge => "photo_too_large",
+                ImageError::Unsupported | ImageError::Damaged(_) => "photo_damaged",
+            };
+            RemoteError::new(code, Retry::Never, error)
+        })?;
 
         let reading_id = new_id();
         let mut tx = self.store.write().await?;

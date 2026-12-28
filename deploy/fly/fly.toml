@@ -6,6 +6,11 @@ kill_timeout = 30
 [processes]
 app = "/pinhole --config /pinhole.toml serve"
 
+# Large blocks of memory go back to the system as soon as they are free. By default, the C library starts
+# to keep them after the first large photo, and holds more than twice of what is in use.
+[env]
+MALLOC_MMAP_THRESHOLD_ = "1048576"
+
 # The disk holds the database. Fly copies it every day.
 [mounts]
 source = "data"

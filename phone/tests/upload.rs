@@ -8,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread::JoinHandle,
@@ -27,14 +27,15 @@ use pinhole::{
     store::{self, Store, users},
 };
 use pinhole_api::{
-    COMMAND_HEADER, GENERATION, REVISION_HEADER, SignedIn, Ticket, TicketState, WalkDetail,
+    COMMAND_HEADER, GENERATION, MAX_PHOTO_BYTES, PHOTO_TOO_LARGE, REVISION_HEADER, SignedIn,
+    Ticket, TicketState, WalkDetail,
 };
 use pinhole_phone::{
     background::Transfer,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     outbox::new_id,
-    server::Act,
+    server::{Act, Error, Server},
     session::{self, Trouble},
     worker::{Command, Home, News, Status, Worker},
 };
@@ -351,6 +352,8 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
     // Picking one of them again is harmless, and a broken photo does not block the others.
     let mut again = photos([1]);
     again.push(FileHandle::from_bytes("broken.jpg", b"broken".to_vec()));
+    let huge = vec![0; MAX_PHOTO_BYTES + 1];
+    again.push(FileHandle::from_bytes("huge.jpg", huge));
     again.extend(photos([9]));
     phone
         .commands
@@ -371,8 +374,10 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         })
         .collect();
     notices.sort_unstable();
-    assert_eq!(notices.len(), 2, "{notices:?}");
-    assert!(notices[0].contains("not accepted") && notices[1].contains("1 photo added before"));
+    assert_eq!(notices.len(), 3, "{notices:?}");
+    assert!(notices[..2].iter().all(|n| n.contains("not accepted")));
+    assert!(notices[..2].iter().any(|n| n.ends_with(PHOTO_TOO_LARGE)));
+    assert!(notices[2].contains("1 photo added before"));
 
     // A removed one is gone. Asking twice, as after a lost answer, is harmless.
     let Some(News::Server { details, .. }) = news.last() else {
@@ -1390,4 +1395,28 @@ fn nobody_gets_what_was_fetched_for_someone_else() {
         _ => false,
     };
     assert!(!news.iter().any(is_hers), "{news:?}");
+}
+
+#[test]
+fn a_refusal_arrives_although_the_server_answers_before_it_has_everything() {
+    let folder = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let _server = serve(listener, folder.path());
+    let session = std::fs::read_to_string(folder.path().join("session")).unwrap();
+    let server = Server::for_uploads(&address, Some(&session));
+    let walk_id = new_id();
+    server.create_walk(&walk_id).unwrap();
+    // One is refused for its length, and one for what its first part says.
+    let mut heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec();
+    heic.resize(MAX_PHOTO_BYTES, 0);
+    for (photo, words) in [
+        (vec![0; MAX_PHOTO_BYTES + 5_000_000], "25 MB"),
+        (heic, "only JPEG"),
+    ] {
+        match server.add_photo(&walk_id, &photo, &AtomicU64::new(0)) {
+            Err(Error::BadPhoto(why)) => assert!(why.contains(words), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
 }

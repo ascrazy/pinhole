@@ -156,8 +156,8 @@ pub async fn retry_or_fail(
     Ok(())
 }
 
-/// After a stop or a crash: work that was cut off starts over.
-pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
+/// After the last work before a planned stop: what was cut off starts over, as if it never started.
+pub async fn interrupt(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     let jobs = sqlx::query!(
         "UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = min(run_after, ?1)
          WHERE status = 'running'",
@@ -165,13 +165,35 @@ pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     )
     .execute(&mut *db)
     .await?;
+    interrupt_readings(db, now).await?;
+    Ok(jobs.rows_affected())
+}
+
+/// After a start: what is still running was cut off by a crash. It starts over, but only once in a
+/// row, because it can be the reason for the crash.
+pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
+    let jobs = sqlx::query!(
+        "UPDATE jobs SET status = iif(error_code = 'crashed', 'failed', 'queued'),
+             finished_at = iif(error_code = 'crashed', ?1, NULL), error_code = 'crashed',
+             error_detail = 'the service stopped without finishing it',
+             run_after = min(run_after, ?1)
+         WHERE status = 'running'",
+        now
+    )
+    .execute(&mut *db)
+    .await?;
+    interrupt_readings(db, now).await?;
+    Ok(jobs.rows_affected())
+}
+
+async fn interrupt_readings(db: &mut SqliteConnection, now: i64) -> sqlx::Result<()> {
     sqlx::query!(
         "UPDATE readings SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'",
         now
     )
     .execute(db)
     .await?;
-    Ok(jobs.rows_affected())
+    Ok(())
 }
 
 /// The kind of a ticket's latest job, if that job failed.

@@ -6,6 +6,7 @@ mod edits;
 mod error;
 mod map;
 mod tickets;
+mod upload;
 mod walks;
 
 use std::{
@@ -48,8 +49,8 @@ pub struct Context {
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
     tiles: Arc<Tiles>,
-    /// Held while a photo is decoded.
-    images: Semaphore,
+    /// Free memory for photos that are being uploaded, in bytes.
+    upload_room: Arc<Semaphore>,
     /// The requests of people who are signed in.
     pub activity: Activity,
     access: Access,
@@ -99,7 +100,7 @@ impl Context {
             tiles: Arc::new(tiles),
             wake: Arc::default(),
             send: Arc::default(),
-            images: Semaphore::new(1),
+            upload_room: upload::room(),
             activity: Activity::default(),
             access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),

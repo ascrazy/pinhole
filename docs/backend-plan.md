@@ -421,9 +421,9 @@ The inbox is every ticket except `approved` and `closed`; history is those two. 
 
 ### Import
 
-1. Reject bodies over 25 MB while streaming. Detect type from the bytes, not the declared type.
+1. Reject bodies over 25 MB: by their `Content-Length` before reading them, and by counting while streaming. The first 256 KB are enough to reject a type or a size in pixels. All uploads together keep at most 75 MB in memory, and others wait. Detect type from the bytes, not the declared type.
 2. Hash the bytes. If the hash is known, return its most recently updated ticket. If that photo was purged, restore its bytes first.
-3. Outside any transaction: read EXIF, check dimensions before decoding (maximum 64 megapixels), decode one image at a time, apply orientation, make the thumbnail.
+3. Outside any transaction: read EXIF, check dimensions before decoding (maximum 210 megapixels, and 256 MB of memory while decoding), decode one image at a time in the whole service, apply orientation, make the thumbnail.
 4. In one transaction: insert photo, blobs, ticket, event and, if GPS is present, the search job.
 
 Treat GPS of exactly 0,0 or out of range as missing. Missing or damaged EXIF never blocks an import. A unique-constraint race on the hash is handled as a duplicate.

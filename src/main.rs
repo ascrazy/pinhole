@@ -223,6 +223,9 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     }
     // What is cut off now starts over after the next start.
     work.shutdown().await;
+    let mut tx = store.write().await?;
+    jobs::interrupt(&mut tx, app::now()).await?;
+    tx.commit().await?;
     drop(context);
     if let Some(store) = Arc::into_inner(store) {
         store.close().await;
@@ -240,7 +243,7 @@ async fn start_work(
     let interrupted = jobs::recover(&mut tx, app::now()).await?;
     tx.commit().await?;
     if interrupted > 0 {
-        tracing::info!(interrupted, "work that was cut off starts over");
+        tracing::warn!(interrupted, "a crash cut work off");
     }
     let mut tasks = JoinSet::new();
     if let Some(site) = &config.osm_url {
