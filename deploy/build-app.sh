@@ -2,7 +2,9 @@
 # Builds the phone app for the server in PINHOLE_SERVER, and prints where the APK is. Android
 # does not install it before sign-app.sh has signed it. Needs the tools of phone/mise.toml.
 #
-# A version that is there already is not built again.
+# A version that is there already is not built again. If the address of the real server changes, change
+# something here as well: otherwise the app keeps its version, and phones do not get the update.
+# Last time: from fly.dev to a domain of our own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PINHOLE_SERVER:?is missing}"
