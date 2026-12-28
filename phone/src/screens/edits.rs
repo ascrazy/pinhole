@@ -4,20 +4,21 @@ use std::borrow::Cow;
 
 use pinhole_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
+    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
+    empty,
     icons::{LOGO, PENCIL},
-    link_row, middle, page_title, plain_button, shortened, soft,
+    link_row, menu_item, middle, page_title, shortened, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
 use super::{
-    back, message_room, messages,
+    back, dots, menu, message_room, messages,
     summary::{self, EDGE, mark},
     waiting, waiting_page,
 };
 use crate::{
-    app::{APP_NAME, State, Ui},
+    app::{APP_NAME, Menu, State, Ui},
     details::published,
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
     labels::{clock, count},
@@ -27,6 +28,8 @@ use crate::{
 const SIGN: f32 = 36.0;
 /// Side of the mark that says what happened to an object.
 const MARK: f32 = 24.0;
+/// Side of the picture of the app, in a line of text.
+const BADGE: f32 = 20.0;
 /// About the height of a line of the list, with normal text.
 const ROW: f32 = 76.0;
 
@@ -217,13 +220,19 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .key("edit-loading")
                 .py(12.0),
             ],
-        })
-        .child(link(t, edit));
+        });
     let page = col()
         .w_full()
         .h_full()
         .gap(TOP_GAP)
-        .child(row().w_full().child(back(t, "edit", "Edits")))
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .pr(8.0)
+                .child(back(t, "edit", "Edits"))
+                .child(dots(t, Menu::Edit)),
+        )
         .child(
             col()
                 .key(format!("edit-content-{id}"))
@@ -234,32 +243,50 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .child(content),
         )
         .on_layout(move |s: &mut State, [_, _, width, _]| s.show_edit_map(id, width));
-    with_messages(s, ui, "edit", page)
+    with_messages(s, ui, "edit", page).children(more(s, ui, edit))
 }
 
-fn link(t: &Theme, edit: &Edit) -> El {
+/// The menu of an edit, below its button.
+fn more(s: &State, ui: &Ui, edit: &Edit) -> Vec<El> {
+    if s.menu != Some(Menu::Edit) {
+        return Vec::new();
+    }
+    let t = &ui.theme;
+    let mut items = Vec::new();
+    if edit.source.is_some() {
+        let id = edit.id;
+        let source = menu_item(t, "open-source", &format!("See it in {APP_NAME}"), t.text);
+        items.push(source.on_press(move |s: &mut State, tx: &mut Tx| s.open_source(id, tx)));
+    }
     let url = edit.url.clone();
-    plain_button(t, "open-edit", "See it on OpenStreetMap")
-        .w_full()
-        .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&url, tx))
+    let public = menu_item(t, "open-edit", "See it on OpenStreetMap", t.text);
+    items.push(public.on_press(move |s: &mut State, tx: &mut Tx| {
+        s.menu = None;
+        s.browse(&url, tx);
+    }));
+    menu(ui, items)
 }
 
-/// What the edit is about, when it was made and with which app.
+/// What the edit is about, and in one line when it was made and with which app.
 fn about(t: &Theme, edit: &Edit) -> El {
-    let when = clock(&edit.created_at).map(|time| time.format("%A, %-d %B %Y, %H:%M").to_string());
-    let made_with = if edit.by_pinhole {
-        format!("Made with {APP_NAME}")
-    } else {
-        match &edit.made_with {
-            Some(name) => format!("Made with {name}"),
-            None => "Made with an unknown app".into(),
-        }
-    };
-    let color = if edit.by_pinhole {
-        t.text
-    } else {
-        t.text_secondary
-    };
+    let when = clock(&edit.created_at).map(|time| time.format("%a, %-d %b %Y, %H:%M").to_string());
+    let app = app_name(edit).unwrap_or_else(|| "Unknown app".into());
+    let app = row()
+        .key("made-with")
+        .label(format!("Made with {app}"))
+        .gap(6.0)
+        .items_center()
+        .min_w(0.0)
+        .shrink()
+        .child(sign(t, edit, BADGE))
+        .child(
+            text(app)
+                .font(t.font(BODY))
+                .color(t.text_secondary)
+                .shrink()
+                .truncate(),
+        );
+    let when = when.map(|when| text(when).font(t.font(BODY)).color(t.text_secondary));
     col()
         .w_full()
         .gap(8.0)
@@ -271,19 +298,13 @@ fn about(t: &Theme, edit: &Edit) -> El {
                 .w_full()
                 .wrap(),
         )
-        .children(when.map(|when| soft(t, when)))
         .child(
-            row()
-                .key("made-with")
-                .label(made_with.clone())
+            breaking(t, row())
                 .w_full()
-                .gap(8.0)
+                .gap(12.0)
                 .items_center()
-                .child(sign(t, edit, MARK))
-                .child(shortened(
-                    t,
-                    text(made_with).font(t.font(BODY)).color(color).shrink(),
-                )),
+                .children(when)
+                .child(app),
         )
 }
 
