@@ -116,7 +116,7 @@ pub struct Held {
 }
 
 /// Why a photo is back, although the mapper was done with it.
-const LOOK_AGAIN: &str = "The suggestions have changed since you checked this, so look again.";
+const LOOK_AGAIN: &str = "The suggestions changed. Look again.";
 
 /// Of a place that the app does not know any more.
 static NO_TAGS: Tags = Tags::new();
@@ -1009,7 +1009,7 @@ impl State {
         value: Option<&str>,
     ) {
         for key in keys {
-            let Some(ticket) = self.any_ticket_mut(ticket_id) else {
+            let Some(mut ticket) = self.any_ticket(ticket_id).cloned() else {
                 continue;
             };
             let decide = Decide {
@@ -1018,8 +1018,12 @@ impl State {
                 decision,
                 value: value.map(str::to_owned),
             };
-            if show_decision(ticket, &decide) {
+            if show_decision(&mut ticket, &decide) {
+                // First, because it notes what the mapper saw before.
                 self.act(ticket_id, Act::Decide(decide));
+                if let Some(known) = self.any_ticket_mut(ticket_id) {
+                    *known = ticket;
+                }
             }
         }
     }
@@ -1806,7 +1810,7 @@ impl State {
                 }
             }
             News::LookAgain(ticket_id) => {
-                self.notice = Some("Suggestions have changed, so look at one photo again".into());
+                self.notice = Some("One photo needs another look".into());
                 self.again.insert(ticket_id);
             }
             News::Places(ticket_id, places) => {
@@ -4611,6 +4615,47 @@ mod tests {
             (&after.place, &after.changes),
             (&before.place, &before.changes)
         );
+    }
+
+    #[test]
+    fn each_decision_notes_what_was_seen_before_it() {
+        let mut rt = open_checkable();
+        for key in [
+            "ticket-t1",
+            "accept",
+            "accept",
+            "tab-t1-name",
+            "reject",
+            "done",
+        ] {
+            reach(&mut rt, key);
+        }
+        for (key, to) in [
+            ("name", Decision::Rejected),
+            ("phone", Decision::Accepted),
+            ("name", Decision::Accepted),
+            ("website", Decision::Rejected),
+        ] {
+            rt.update(|s, _| s.decide("t0", &[key.into()], to, None));
+        }
+        let mut now = checkable().tickets;
+        let mut steps = steps_of(&rt);
+        // It is the same "Publish" that was noted before.
+        steps.retain(|(what, _)| *what != "release");
+        assert_eq!(steps.iter().filter(|(_, it)| it.seen.is_some()).count(), 6);
+        for (_, decided) in steps {
+            // As the server gets there, one decision after the other.
+            let ticket = now.iter_mut().find(|it| it.id == decided.ticket_id);
+            let ticket = ticket.unwrap();
+            if let Some(seen) = &decided.seen {
+                assert!(
+                    seen.is_like(ticket),
+                    "{:?}: {seen:?} {ticket:?}",
+                    decided.act
+                );
+            }
+            show(ticket, &decided.act, decided.known.as_ref());
+        }
     }
 
     #[test]
