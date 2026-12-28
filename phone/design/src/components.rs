@@ -92,7 +92,8 @@ pub fn filled(t: &Theme, key: &str, words: &str, back: Color, front: Color) -> E
 /// A button that cannot be used now. Its words can still say what to do, so they stay readable.
 #[must_use]
 pub fn disabled(button: El) -> El {
-    button.opacity(0.45)
+    // Rune takes for a button what can be pressed, so this one has to say that it is one.
+    button.role("button").disabled(true).opacity(0.45)
 }
 
 /// `send_button` as long as something has to be done first. The second line says what. It has the same
@@ -208,7 +209,7 @@ pub fn plain_button(t: &Theme, key: &str, words: &str) -> El {
         .child(on_button(t, words, BODY, t.text))
 }
 
-/// One of several answers next to each other.
+/// One of several answers next to each other. Their row has the role "radiogroup".
 #[must_use]
 pub fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
     let (back, front) = if chosen {
@@ -217,6 +218,8 @@ pub fn option(t: &Theme, key: String, words: &str, chosen: bool) -> El {
         (t.control_track, t.text)
     };
     el().key(key)
+        .role("radio")
+        .checked(chosen)
         .label(words.to_owned())
         .min_h(t.size.high(40.0, SMALL))
         .px(14.0)
@@ -518,4 +521,37 @@ pub fn raised(t: &Theme, element: El) -> El {
 #[must_use]
 pub fn floating(element: El) -> El {
     element.shadow(3.0, 14.0, Color::BLACK.alpha(0.22))
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{
+        Cx, Env, Runtime,
+        a11y::{Role, Toggled},
+    };
+
+    use super::*;
+
+    #[test]
+    fn which_answer_is_chosen_can_be_heard() {
+        let view = |(): &(), _: &mut Cx<()>| {
+            let t = Theme::new(false, TextSize::NORMAL);
+            let answers = [("Yes", true), ("No", false)];
+            let answers = answers.map(|(words, chosen)| {
+                option(&t, words.to_owned(), words, chosen).on_press(|(): &mut ()| {})
+            });
+            row().role("radiogroup").children(answers)
+        };
+        let mut rt = Runtime::new((), view, (300.0, 300.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let nodes = rt.accessibility_tree().nodes;
+        let answers = nodes.iter().map(|(_, node)| node);
+        let answers = answers.filter(|node| node.role() == Role::RadioButton);
+        let heard: Vec<_> = answers.map(|node| (node.label(), node.toggled())).collect();
+        let wanted = [
+            (Some("Yes"), Some(Toggled::True)),
+            (Some("No"), Some(Toggled::False)),
+        ];
+        assert_eq!(heard, wanted);
+    }
 }

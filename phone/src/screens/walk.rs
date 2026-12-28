@@ -128,7 +128,7 @@ fn tabs(s: &State, ui: &Ui, groups: Option<&Vec<Group>>) -> El {
     } else {
         t.size.high(40.0, BODY)
     };
-    let mut all = row().w_full().h_full();
+    let mut all = row().role("tablist").w_full().h_full();
     for (n, tab) in Tab::ALL.into_iter().enumerate() {
         let is_now = tab == s.tab;
         let own = groups
@@ -161,6 +161,7 @@ fn tabs(s: &State, ui: &Ui, groups: Option<&Vec<Group>>) -> El {
         all = all.child(
             el().key(format!("list-{n}"))
                 .role("tab")
+                .checked(is_now)
                 .label(format!("{}, {total}{trouble}", tab.title()))
                 .grow(1.0)
                 .flex_basis(0.0)
