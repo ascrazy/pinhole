@@ -1,9 +1,9 @@
 //! What an edit does to a place, detail by detail, and what it leaves as it is.
 
-use osm_companion_api::{Action, Decision, Deed, PlaceAnswer, Ticket, kinds};
+use osm_companion_api::{Action, Decision, Deed, EditedObject, PlaceAnswer, Ticket, kinds};
 use pinhole_design::Hours;
 
-use crate::review::{self, Ask, Step, compare_hours};
+use crate::review::{self, Ask, Step, Tagged, compare_hours};
 
 const HOURS: &str = "opening_hours";
 
@@ -46,6 +46,67 @@ pub struct Detail {
     pub note: Option<&'static str>,
     /// The step that decides about it.
     pub step: Option<String>,
+}
+
+impl Detail {
+    /// The same comparison for a proposed tag and a published one.
+    fn change(key: &str, old: Tagged<'_>, new: Tagged<'_>) -> Option<Self> {
+        let fate = match (old, new) {
+            (None, None) => return None,
+            (Some((a, _)), Some((b, _))) if a == b => return None,
+            (Some(_), Some(_)) => Fate::Changed,
+            (None, _) => Fate::Added,
+            (_, None) => Fate::Removed,
+        };
+        let value = |side: Tagged<'_>| {
+            side.filter(|_| key != HOURS)
+                .map(|(value, _)| value.to_owned())
+        };
+        Some(Self {
+            key: key.into(),
+            old: value(old),
+            new: value(new),
+            hours: if key == HOURS {
+                compare_hours(old, new)
+            } else {
+                Vec::new()
+            },
+            fate,
+            note: None,
+            step: None,
+        })
+    }
+
+    fn order(&self) -> (usize, &str) {
+        (rank(&self.key), &self.key)
+    }
+}
+
+/// Only the tags that changed. For a new or deleted object the heading already
+/// gives its name and first place tag.
+pub fn published(object: &EditedObject) -> Vec<Detail> {
+    let kind = kinds::KEYS
+        .into_iter()
+        .find(|key| object.tags.contains_key(*key));
+    let mut all = Vec::new();
+    for tag in &object.changes {
+        if object.deed != Deed::Changed && (tag.key == "name" || kind == Some(tag.key.as_str())) {
+            continue;
+        }
+        let old = tag
+            .old
+            .as_deref()
+            .map(|value| (value, tag.old_hours.as_deref()));
+        let new = tag
+            .new
+            .as_deref()
+            .map(|value| (value, tag.new_hours.as_deref()));
+        if let Some(detail) = Detail::change(&tag.key, old, new) {
+            all.push(detail);
+        }
+    }
+    all.sort_by(|a, b| a.order().cmp(&b.order()));
+    all
 }
 
 /// Where a tag stands in the list. The same everywhere, so that mappers learn where to look.
@@ -105,33 +166,19 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
             continue;
         }
         let key = change.key.as_str();
-        let old = change.old.as_deref();
+        let old = change
+            .old
+            .as_deref()
+            .map(|value| (value, change.old_hours.as_deref()));
         let new = change
             .value
             .as_deref()
-            .filter(|_| change.action == Action::Set);
-        let fate = match (old, new) {
-            (None, None) => continue,
-            (Some(old), Some(new)) if old == new => continue,
-            (Some(_), Some(_)) => Fate::Changed,
-            (None, _) => Fate::Added,
-            (_, None) => Fate::Removed,
-        };
-        let is_hours = key == HOURS;
-        all.push(Detail {
-            key: key.into(),
-            old: old.filter(|_| !is_hours).map(str::to_owned),
-            new: new.filter(|_| !is_hours).map(str::to_owned),
-            hours: if is_hours {
-                let old = old.map(|old| (old, change.old_hours.as_deref()));
-                compare_hours(old, new.map(|new| (new, change.new_hours.as_deref())))
-            } else {
-                Vec::new()
-            },
-            fate,
-            note: None,
-            step: step_of(key),
-        });
+            .filter(|_| change.action == Action::Set)
+            .map(|value| (value, change.new_hours.as_deref()));
+        if let Some(mut detail) = Detail::change(key, old, new) {
+            detail.step = step_of(key);
+            all.push(detail);
+        }
     }
 
     let is_edited = |key: &str| {
@@ -166,7 +213,7 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
             step: step.or_else(|| same.map(|step| step.id.clone())),
         });
     }
-    all.sort_by(|a, b| (rank(&a.key), &a.key).cmp(&(rank(&b.key), &b.key)));
+    all.sort_by(|a, b| a.order().cmp(&b.order()));
     // The old place is deleted with everything the map says about it.
     if let Some(old) = &place.replaces {
         all.insert(
@@ -208,7 +255,7 @@ fn agrees(step: &Step, key: &str, ticket: &Ticket) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{Change, Day, HoursRule, Interval, Replaced, Tags};
+    use osm_companion_api::{Change, Day, EditedTag, HoursRule, Interval, Replaced, Tags};
 
     use super::*;
     use crate::review::tests::{answered, change, fact};
@@ -237,6 +284,67 @@ mod tests {
         all.iter()
             .map(|d| (d.key.as_str(), line(d).0, d.new.as_deref(), line(d).1))
             .collect()
+    }
+
+    fn edited(key: &str, old: Option<&str>, new: Option<&str>) -> EditedTag {
+        EditedTag {
+            key: key.into(),
+            old: old.map(str::to_owned),
+            new: new.map(str::to_owned),
+            old_hours: None,
+            new_hours: None,
+        }
+    }
+
+    #[test]
+    fn history_shows_only_changes_in_the_order_of_the_photo() {
+        let mut object = crate::edits::tests::detail(1).objects.remove(0);
+        object.tags.insert("shop".into(), "tea".into());
+        object.changes.extend([
+            edited("website", Some("tea.example"), None),
+            edited("phone", None, Some("123")),
+            edited(HOURS, Some("24/7"), Some("Mo-Fr 09:00-17:00")),
+        ]);
+        let list = published(&object);
+        assert_eq!(
+            short(&list),
+            [
+                ("name", Fate::Changed, Some("Tea & Co"), None),
+                (HOURS, Fate::Changed, None, None),
+                ("phone", Fate::Added, Some("123"), None),
+                ("website", Fate::Removed, None, None),
+            ]
+        );
+        assert_eq!(list[0].old.as_deref(), Some("Tea"));
+        assert_eq!(list[3].old.as_deref(), Some("tea.example"));
+        assert_eq!(list[1].hours[0].old.as_deref(), Some("24/7"));
+        assert_eq!(list[1].hours[1].new.as_deref(), Some("Mo-Fr 09:00-17:00"));
+        assert!(list.iter().all(|d| d.step.is_none()));
+    }
+
+    #[test]
+    fn whole_objects_leave_the_name_and_kind_to_the_heading() {
+        let mut object = crate::edits::tests::detail(1).objects.remove(0);
+        object.tags = tags(&[("name", "Tea"), ("shop", "tea"), ("phone", "123")]);
+        for deed in [Deed::Added, Deed::Deleted] {
+            object.deed = deed;
+            object.changes = object
+                .tags
+                .iter()
+                .map(|(key, value)| {
+                    let value = Some(value.as_str());
+                    if deed == Deed::Added {
+                        edited(key, None, value)
+                    } else {
+                        edited(key, value, None)
+                    }
+                })
+                .collect();
+            let list = published(&object);
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].key, "phone");
+            assert_eq!(list[0].fate.deed(), Some(deed));
+        }
     }
 
     #[test]
@@ -315,7 +423,14 @@ mod tests {
             )
         };
         let hours = [("opening_hours", "Mo-Tu 10:00-17:00")];
+        let mut object = crate::edits::tests::detail(1).objects.remove(0);
+        object.changes = vec![EditedTag {
+            old_hours: new.old_hours.clone(),
+            new_hours: new.new_hours.clone(),
+            ..edited(HOURS, new.old.as_deref(), new.value.as_deref())
+        }];
         let changed = details(&mapped(&hours, vec![new])).remove(0);
+        assert_eq!(published(&object)[0].hours, changed.hours);
         assert_eq!((changed.old, changed.new), (None, None));
         let line = |days: &str, old: &str, new: &str| Hours {
             days: days.into(),

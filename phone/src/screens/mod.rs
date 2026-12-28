@@ -7,6 +7,7 @@ pub mod edits;
 pub mod locked;
 pub mod map;
 pub mod photo;
+mod summary;
 pub mod walk;
 pub mod walks;
 

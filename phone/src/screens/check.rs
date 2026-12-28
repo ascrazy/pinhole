@@ -1,20 +1,19 @@
 //! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
 //! all the room below it, and buttons that never move.
 
-use osm_companion_api::{Change, Decision, Deed, Ticket, TicketState};
+use osm_companion_api::{Change, Decision, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME,
-    SMALL, STEP, Theme, alert, breaking, button, disabled, field, half, hours, hours_label,
-    loading, menu_item, option, plain_button, send_button, shortened, soft,
+    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, SMALL,
+    STEP, Theme, alert, breaking, button, disabled, field, half, hours, loading, menu_item, option,
+    plain_button, send_button, shortened, soft,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
 };
 
 use super::{
-    choose, dots,
-    edits::{gone, mark},
-    menu, problem,
+    choose, dots, menu, problem,
+    summary::{self, EDGE, MARK, mark},
 };
 use crate::{
     app::{Ask as Confirm, Look, Me, Menu, Page, Point, State, Ui, tab_key},
@@ -38,10 +37,6 @@ pub(crate) const BELOW: f32 = MARGIN;
 pub(crate) const ABOVE_KEYBOARD: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
-/// How far the colour behind a detail goes beyond its words.
-const EDGE: f32 = 8.0;
-/// Side of the mark that says what happens to a detail.
-const MARK: f32 = 20.0;
 
 /// One tab for each step. Recorded ones can be opened again.
 pub(crate) fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
@@ -388,7 +383,7 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
     // As long as there is something to check, the page shows it above every step.
     top = top.children(problem(t, ticket).filter(|_| !to_check(ticket)));
-    let mut list = col().w_full().gap(3.0);
+    let mut list = summary::rows();
     if is_edit {
         let all = details(ticket);
         let count = |fate| all.iter().filter(|detail| detail.fate == fate).count();
@@ -451,69 +446,9 @@ fn number_of(t: &Theme, fate: Fate, count: usize, chosen: bool) -> El {
         .on_press(move |s: &mut State| s.only = (!chosen).then_some(fate))
 }
 
-/// A detail of the place. Only what the edit touches has a mark, a colour and dark words.
+/// A tap can reopen the step only while the photo is being checked.
 fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
-    let deed = detail.fate.deed();
-    let (back, color, word) = match deed {
-        Some(Deed::Changed) => (t.action_back, t.action_text, "Changed"),
-        Some(Deed::Added) => (t.done_back, t.done_text, "Added"),
-        Some(Deed::Deleted) => (t.danger_back, t.danger_text, "Removed"),
-        None => (
-            Color::TRANSPARENT,
-            t.text_secondary,
-            detail.note.unwrap_or_default(),
-        ),
-    };
-    let title = text(detail.key.clone())
-        .font(t.font(SMALL))
-        .color(t.text_secondary)
-        .shrink()
-        .truncate();
-    let top = breaking(t, row())
-        .w_full()
-        .justify_between()
-        .gap(8.0)
-        .child(title)
-        .child(text(word).font(t.font(SMALL)).color(color));
-    let (font, color) = match deed {
-        Some(_) => (CHOSEN, t.text),
-        None => (BODY, t.text_secondary),
-    };
-    let new = detail.new.as_ref().map(|new| {
-        let words = text(new.clone()).font(t.font(font)).color(color);
-        words.w_full().wrap_anywhere()
-    });
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(top)
-        .children(detail.old.as_ref().map(|old| gone(t, old)))
-        .children((!detail.hours.is_empty()).then(|| {
-            let look = if deed.is_some() {
-                HoursLook::Usual
-            } else {
-                HoursLook::Quiet
-            };
-            hours(t, look, &detail.hours)
-        }))
-        .children(new);
-    let mark = deed.map_or_else(|| el().size(MARK, MARK), |deed| mark(t, deed, MARK));
-    let values = [&detail.old, &detail.new].into_iter().flatten();
-    let values = values.cloned().chain(hours_label(&detail.hours));
-    let values = values.collect::<Vec<_>>().join(", ");
-    let line = row()
-        .key(format!("detail-{}", detail.key))
-        .label(format!("{}, {word}: {values}", detail.key))
-        .w_full()
-        .px(EDGE)
-        .py(if deed.is_some() { 8.0 } else { 6.0 })
-        .gap(10.0)
-        .items_start()
-        .radius(12.0)
-        .fill(back)
-        .child(mark)
-        .child(words);
+    let line = summary::detail(t, detail).key(format!("detail-{}", detail.key));
     let Some(step) = detail.step.clone().filter(|_| to_check(ticket)) else {
         return line;
     };
