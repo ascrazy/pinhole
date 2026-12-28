@@ -211,6 +211,16 @@ Invite people while the service is awake, for example right after opening the ap
 
 Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
 
+#### An address of your own
+
+1. `flyctl certs add pinhole.example.org --app <app>` shows which DNS records it needs. Add them, also `_acme-challenge` and `_fly-ownership`, with which the certificate can be renewed behind a proxy. `flyctl certs check` says when it is ready.
+2. Add `https://pinhole.example.org/auth/callback` to the redirect URIs of the OAuth application, or nobody can sign in.
+3. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Then change `deploy/build-app.sh`, which says why.
+
+The address from Fly.io keeps working, also for older versions of the app.
+
+If Cloudflare proxies the address, its encryption mode has to be *Full (strict)*. With *Flexible*, every request is redirected to itself forever. A configuration rule sets it for one address only. The same rule should turn off the *Browser Integrity Check*, because the phone app is no browser.
+
 ### Releases
 
 1. A push to `main` starts the checks. Next to them, GitHub builds the backend and the phone app. If all of that works, it makes a release such as `v0.1.60`, as a draft.
@@ -220,7 +230,7 @@ So a release holds exactly the programs that were deployed. The settings in `dep
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
-On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev`. The computer needs:
+On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev` or [an address of your own](#an-address-of-your-own). The computer needs:
 
 - [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
 - The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).
@@ -229,6 +239,7 @@ On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks t
 ```sh
 FLY_APP=<app>
 FLY_API_TOKEN="FlyV1 ..."
+PINHOLE_URL=https://pinhole.example.org   # only with an address of your own
 ```
 
 Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh` or `deploy/fly/upload.sh`**, because a release cannot change what runs on that computer.

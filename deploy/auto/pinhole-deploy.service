@@ -5,7 +5,7 @@ Description=Deploy the newest release of Pinhole
 [Service]
 Type=oneshot
 WorkingDirectory=%h/.local/share/pinhole-deploy
-# FLY_APP and FLY_API_TOKEN
+# FLY_APP, FLY_API_TOKEN and PINHOLE_URL
 EnvironmentFile=%h/.config/pinhole/deploy.env
 Environment=GH_REPO=ascrazy/pinhole
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
