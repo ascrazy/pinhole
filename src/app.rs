@@ -1,6 +1,6 @@
 //! Commands: each does its work in one transaction.
 
-use osm_companion_api::TicketState;
+use pinhole_api::TicketState;
 use serde_json::json;
 use uuid::Uuid;
 

@@ -9,7 +9,7 @@ use std::{
 use anyhow::Context;
 use serde::Deserialize;
 
-pub const DEFAULT_FILE: &str = "osm-companion.toml";
+pub const DEFAULT_FILE: &str = "pinhole.toml";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -108,8 +108,7 @@ mod tests {
 
     #[test]
     fn the_example_file_matches_the_defaults() {
-        let example: Config =
-            toml::from_str(include_str!("../osm-companion.example.toml")).unwrap();
+        let example: Config = toml::from_str(include_str!("../pinhole.example.toml")).unwrap();
         let defaults = Config::default();
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);

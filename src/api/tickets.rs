@@ -8,7 +8,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     routing::{delete, get, post, put},
 };
-use osm_companion_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
+use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
 use uuid::Uuid;
 

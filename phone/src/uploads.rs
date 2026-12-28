@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-use osm_companion_api::AddedPhoto;
+use pinhole_api::AddedPhoto;
 
 use crate::{
     outbox::Waiting,

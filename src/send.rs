@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use osm_companion_api::{Tags, TicketState, kinds};
+use pinhole_api::{Tags, TicketState, kinds};
 use serde_json::json;
 use tokio::{sync::Notify, time::sleep};
 

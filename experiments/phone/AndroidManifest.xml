@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="app.osmcompanion.phonetest"
+    package="me.ascrazy.pinhole.phonetest"
     android:versionCode="1"
     android:versionName="0.1.0">
 
@@ -17,7 +17,7 @@
         android:hasCode="true">
         <uses-library android:name="androidx.window.extensions" android:required="false" />
         <activity
-            android:name="app.osmcompanion.phonetest.PhotoActivity"
+            android:name="me.ascrazy.pinhole.phonetest.PhotoActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:hardwareAccelerated="false"

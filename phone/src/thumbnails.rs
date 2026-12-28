@@ -111,7 +111,7 @@ mod tests {
             let photo = image::load_from_memory(bytes).unwrap();
             (photo.width(), photo.height())
         };
-        let theirs = osm_companion::images::large(SIGN).unwrap();
+        let theirs = pinhole::images::large(SIGN).unwrap();
         assert_eq!(size(&shrink(SIGN, LARGE_EDGE).unwrap()), size(&theirs));
 
         let folder = tempfile::tempdir().unwrap();

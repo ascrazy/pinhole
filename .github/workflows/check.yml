@@ -96,7 +96,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package osm-companion --package osm-companion-api
+        run: cargo clean --package pinhole --package pinhole-api
 
   # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
@@ -138,8 +138,8 @@ jobs:
         run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
         run: |
-          cargo clean --package osm-companion-phone --package pinhole-design --package pinhole-gallery --package osm-companion --package osm-companion-api
-          cargo clean --target aarch64-linux-android --package osm-companion-phone --package pinhole-design --package osm-companion-api
+          cargo clean --package pinhole-phone --package pinhole-design --package pinhole-gallery --package pinhole --package pinhole-api
+          cargo clean --target aarch64-linux-android --package pinhole-phone --package pinhole-design --package pinhole-api
 
   # What follows builds a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
@@ -177,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      OSM_COMPANION_SERVER: ${{ vars.OSM_COMPANION_SERVER }}
+      PINHOLE_SERVER: ${{ vars.PINHOLE_SERVER }}
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
       # The Android SDK is here already.
@@ -195,7 +195,7 @@ jobs:
         id: built
         with:
           path: phone/target/publish
-          key: app-${{ steps.app.outputs.version }}-${{ vars.OSM_COMPANION_SERVER }}
+          key: app-${{ steps.app.outputs.version }}-${{ vars.PINHOLE_SERVER }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.built.outputs.cache-hit != 'true'
         with:
@@ -216,7 +216,7 @@ jobs:
         working-directory: phone
         run: mise exec -- ../deploy/build-app.sh
       - name: Collect
-        run: install -D -t dist phone/target/publish/*/osm-companion-0.1.${{ steps.app.outputs.version }}-unsigned.apk
+        run: install -D -t dist phone/target/publish/*/pinhole-0.1.${{ steps.app.outputs.version }}-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app

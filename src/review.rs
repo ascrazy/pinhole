@@ -1,7 +1,7 @@
 //! What the mapper decides: which place a photo shows, and what to change about it. Each decision
 //! returns the ticket's revision right afterwards.
 
-use osm_companion_api::{
+use pinhole_api::{
     Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
 };
 use serde_json::json;

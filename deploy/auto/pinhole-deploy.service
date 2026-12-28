@@ -6,8 +6,8 @@ Description=Deploy the newest release of Pinhole
 Type=oneshot
 WorkingDirectory=%h/.local/share/pinhole-deploy
 # FLY_APP and FLY_API_TOKEN
-EnvironmentFile=%h/.config/osm-companion/deploy.env
-Environment=GH_REPO=ascrazy/osm-companion
+EnvironmentFile=%h/.config/pinhole/deploy.env
+Environment=GH_REPO=ascrazy/pinhole
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
 Environment=MISE_TRUSTED_CONFIG_PATHS=%h/.local/share/pinhole-deploy
 StateDirectory=pinhole-deploy

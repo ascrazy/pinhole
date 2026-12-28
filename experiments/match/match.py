@@ -2,11 +2,11 @@
 
     mise exec -- python3 experiments/match/match.py jev openai gemini ember rules
 
-Facts, places and correct answers stay outside the repository, in ~/osm-companion-m0/match.
+Facts, places and correct answers stay outside the repository, in ~/pinhole-m0/match.
 """
 import concurrent.futures, json, os, pathlib, re, sys, time, unicodedata, urllib.error, urllib.request
 
-DATA = pathlib.Path.home() / "osm-companion-m0" / "match"
+DATA = pathlib.Path.home() / "pinhole-m0" / "match"
 FEE = 1.05
 # API, model, dollars per million input and output tokens
 MODELS = {
@@ -83,7 +83,7 @@ def post(path, body):
     request = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/{path}", json.dumps(body).encode(),
         {"Authorization": "Bearer " + os.environ["CLOUDFLARE_AI_GATEWAY_TOKEN"], "Content-Type": "application/json",
-         "User-Agent": "osm-companion/0.1", "cf-aig-gateway-id": os.environ["CLOUDFLARE_GATEWAY_ID"],
+         "User-Agent": "pinhole/0.1", "cf-aig-gateway-id": os.environ["CLOUDFLARE_GATEWAY_ID"],
          "cf-aig-collect-log-payload": "false", "cf-aig-skip-cache": "true"})
     started = time.monotonic()
     try:

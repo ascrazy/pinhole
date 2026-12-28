@@ -6,11 +6,11 @@ mod common;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use common::{PLACE, WALK, add, photo};
-use osm_companion::{
+use pinhole::{
     app,
     store::{MIGRATIONS, OpenError, Store, backup, database_path, tickets},
 };
-use osm_companion_api::TicketState;
+use pinhole_api::TicketState;
 use sqlx::{ConnectOptions, Connection, migrate::Migrator, sqlite::SqliteConnectOptions};
 
 async fn count(store: &Store, table: &'static str) -> i64 {
@@ -82,6 +82,20 @@ async fn one_data_directory_has_one_service() {
 }
 
 #[tokio::test]
+async fn a_database_from_before_the_new_name_stays_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("osm-companion.db");
+    let new = dir.path().join("pinhole.db");
+    assert_eq!(database_path(dir.path()), new);
+    Store::open(dir.path()).await.unwrap().close().await;
+    fs::rename(&new, &old).unwrap();
+
+    Store::open(dir.path()).await.unwrap().close().await;
+    assert_eq!(database_path(dir.path()), old);
+    assert!(!new.exists());
+}
+
+#[tokio::test]
 async fn files_are_private() {
     let (dir, store) = common::store().await;
     add(&store, 1, 1000).await;
@@ -92,7 +106,7 @@ async fn files_are_private() {
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&data), 0o700);
     assert_eq!(mode(&database_path(&data)), 0o600);
-    assert_eq!(mode(&data.join("osm-companion.db-wal")), 0o600);
+    assert_eq!(mode(&data.join("pinhole.db-wal")), 0o600);
     assert_eq!(mode(&copy), 0o600);
     assert_eq!(mode(copy.parent().unwrap()), 0o700);
 }
@@ -139,13 +153,13 @@ async fn old_backups_are_removed_but_other_files_are_not() {
     let target = dir.path().join("backups");
     fs::create_dir(&target).unwrap();
     for name in [
-        "osm-companion-notes.db",
+        "pinhole-notes.db",
         "photos.zip",
-        "osm-companion-20260101T000000000Z.db.txt",
+        "pinhole-20260101T000000000Z.db.txt",
     ] {
         fs::write(target.join(name), "keep me").unwrap();
     }
-    fs::write(target.join("osm-companion-20260101T000000000Z.db"), "old").unwrap();
+    fs::write(target.join("pinhole-20260101T000000000Z.db"), "old").unwrap();
     let mut newest = Vec::new();
     for _ in 0..3 {
         newest.push(
@@ -157,7 +171,7 @@ async fn old_backups_are_removed_but_other_files_are_not() {
     }
     assert!(!newest[0].exists());
     assert!(newest[1].exists() && newest[2].exists());
-    assert!(!target.join("osm-companion-20260101T000000000Z.db").exists());
+    assert!(!target.join("pinhole-20260101T000000000Z.db").exists());
     assert_eq!(fs::read_dir(&target).unwrap().count(), 5);
 }
 
@@ -326,10 +340,10 @@ async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
     }
     let started = std::time::Instant::now();
     let mut tx = store.read().await.unwrap();
-    let walks = osm_companion::store::walks::list(&mut tx, common::ME)
+    let walks = pinhole::store::walks::list(&mut tx, common::ME)
         .await
         .unwrap();
-    let tickets = osm_companion::store::tickets::of_walk(&mut tx, WALK)
+    let tickets = pinhole::store::tickets::of_walk(&mut tx, WALK)
         .await
         .unwrap();
     let elapsed = started.elapsed();

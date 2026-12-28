@@ -1,4 +1,4 @@
-package app.osmcompanion.phonetest
+package me.ascrazy.pinhole.phonetest
 
 import android.Manifest
 import android.content.ContentUris

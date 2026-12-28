@@ -8,7 +8,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post},
 };
-use osm_companion_api as json;
+use pinhole_api as json;
 use serde::Deserialize;
 
 use super::{
@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// Opens the app, which alone knows what to do with the rest of the address.
-const APP: &str = "app.osmcompanion://signed-in";
+const APP: &str = "me.ascrazy.pinhole://signed-in";
 
 /// For those who are not signed in yet.
 pub(crate) fn public_routes() -> Router<Shared> {

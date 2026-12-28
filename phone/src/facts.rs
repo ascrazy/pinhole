@@ -1,6 +1,6 @@
 //! The facts of a ticket as the photo screen lists them.
 
-use osm_companion_api::{Area, Day, Fact, HoursRule, Owner};
+use pinhole_api::{Area, Day, Fact, HoursRule, Owner};
 use pinhole_design::Hours;
 
 use crate::viewer::around;
@@ -201,7 +201,7 @@ pub fn days(all: &[Day]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use osm_companion_api::Interval;
+    use pinhole_api::Interval;
 
     use super::*;
 

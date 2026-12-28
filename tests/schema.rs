@@ -3,7 +3,7 @@
 
 mod common;
 
-use osm_companion::store::{Store, Tx};
+use pinhole::store::{Store, Tx};
 use sqlx::AssertSqlSafe;
 
 async fn run(tx: &mut Tx, sql: &str) -> sqlx::Result<()> {

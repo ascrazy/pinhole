@@ -1,4 +1,4 @@
-package app.osmcompanion
+package me.ascrazy.pinhole
 
 import android.annotation.TargetApi
 import android.app.Notification
@@ -154,7 +154,7 @@ class UploadJob : JobService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW),
         )
-        val open = Intent(this, CompanionActivity::class.java)
+        val open = Intent(this, PinholeActivity::class.java)
             .setAction(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
         val notification = Notification.Builder(this, CHANNEL)

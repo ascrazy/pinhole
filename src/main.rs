@@ -2,7 +2,7 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Du
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use osm_companion::{
+use pinhole::{
     accounts,
     activity::{self, Works},
     api, app,
@@ -32,11 +32,11 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 
 #[derive(Parser)]
 #[command(
-    version = osm_companion::VERSION,
+    version = pinhole::VERSION,
     about = "Turns photos of business signs into reviewed OpenStreetMap edits"
 )]
 struct Cli {
-    /// Settings file. By default, osm-companion.toml if it exists.
+    /// Settings file. By default, pinhole.toml if it exists.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -169,10 +169,10 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     if !config.moved && !context.accounts.is_set_up() {
         tracing::warn!("nobody can sign in: set osm_url, osm_client_id and public_url");
     }
-    if !config.moved && osm_companion::remote::contact().is_none() {
+    if !config.moved && pinhole::remote::contact().is_none() {
         tracing::warn!(
             "OpenStreetMap's services cannot reach whoever runs this: set {}",
-            osm_companion::remote::CONTACT
+            pinhole::remote::CONTACT
         );
     }
     let (stop, stopped) = watch::channel(false);

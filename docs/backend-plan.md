@@ -566,7 +566,7 @@ out meta center;
 - A 200 can still contain an `error` element if generation failed midway. Require exactly one element with the expected type and ID, otherwise retry.
 - Overpass can lag behind. Show current tags from this read, and base every diff on it, never on a candidate.
 - The [API usage policy](https://operations.osmfoundation.org/policies/api/) says the API is for editing, not read-only projects. Read one object, only after the mapper selects it or asks for a refresh. Never use it for browsing or polling.
-- Send `User-Agent: osm-companion/<version> (<contact>)` to both services, with the contact taken from required configuration.
+- Send `User-Agent: pinhole/<version> (<contact>)` to both services, with the contact taken from required configuration.
 
 ## 8. Vision extraction
 

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use osm_companion_api::{
+use pinhole_api::{
     Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
     SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
 };
@@ -1100,7 +1100,7 @@ impl State {
     }
 
     /// Hands everything about a photo over to ChatGPT, where the mapper asks how to map it.
-    /// CompanionActivity.kt opens that app, or lets the mapper choose another one.
+    /// PinholeActivity.kt opens that app, or lets the mapper choose another one.
     pub fn ask_chatgpt(&mut self, ticket_id: &str, tx: &mut Tx) {
         self.menu = None;
         let Some(ticket) = self.any_ticket(ticket_id) else {
@@ -1989,9 +1989,9 @@ fn folders() -> (PathBuf, PathBuf) {
     if let Some(folders) = rune::android::files_dir().zip(rune::android::cache_dir()) {
         return folders;
     }
-    match rune::dirs::AppDirs::new("osm-companion") {
+    match rune::dirs::AppDirs::new("pinhole") {
         Some(dirs) => (dirs.data().to_owned(), dirs.cache().to_owned()),
-        None => ("osm-companion".into(), "osm-companion/cache".into()),
+        None => ("pinhole".into(), "pinhole/cache".into()),
     }
 }
 
@@ -2032,7 +2032,7 @@ pub fn start() {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::{
+    use pinhole_api::{
         Action, Area, Change, Cover, Fact, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
     };
     use rune::{Env, Runtime, TouchPhase};
@@ -2218,7 +2218,7 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("sign-in-page").is_some() && rt.find("add").is_none());
         tap(&mut rt, "sign-in");
-        rt.update(|s, _| s.returned("app.osmcompanion://signed-in?code=x"));
+        rt.update(|s, _| s.returned("me.ascrazy.pinhole://signed-in?code=x"));
         settle(&mut rt);
         assert!(rt.find("arriving").is_some());
         for (trouble, key) in [

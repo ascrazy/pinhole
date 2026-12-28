@@ -145,7 +145,7 @@ mod kotlin {
     use super::OURS;
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_app_osmcompanion_Uploads_next(
+    extern "system" fn Java_me_ascrazy_pinhole_Uploads_next(
         _env: *mut c_void,
         _this: *mut c_void,
         seen: i64,
@@ -155,7 +155,7 @@ mod kotlin {
 
     /// Android has started the job, so there is reason to hope again.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_app_osmcompanion_Uploads_hope(_env: *mut c_void, _this: *mut c_void) {
+    extern "system" fn Java_me_ascrazy_pinhole_Uploads_hope(_env: *mut c_void, _this: *mut c_void) {
         OURS.worked();
     }
 }

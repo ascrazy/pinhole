@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use osm_companion_api::TicketState;
+use pinhole_api::TicketState;
 use serde_json::json;
 
 use crate::{

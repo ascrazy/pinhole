@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 pub const USER_AGENT: &str = concat!(
-    "osm-companion-m0/",
+    "pinhole-m0/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/ascrazy/osm-companion)"
+    " (https://github.com/ascrazy/pinhole)"
 );
 
 #[derive(Parser)]

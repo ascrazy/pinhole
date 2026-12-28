@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use osm_companion_api::{
+use pinhole_api::{
     Account, AddedPhoto, Edits, Location, Place, Places, SignedIn, Ticket, Walk, WalkDetail, Walks,
 };
 use rune::{FileHandle, credentials::Credentials};
@@ -441,9 +441,6 @@ impl Worker {
                 self.notice(format!("cannot move waiting photos: {error}"));
             }
         }
-        // Apps before 0.1.50 had one token for everyone.
-        #[expect(clippy::let_underscore_must_use, reason = "most phones have none")]
-        let _ = self.home.credentials.delete("app.osmcompanion.token");
         for entry in fs::read_dir(&self.home.cache)
             .into_iter()
             .flatten()

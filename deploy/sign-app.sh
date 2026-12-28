@@ -5,7 +5,7 @@ set -euo pipefail
 usage="usage: sign-app.sh <unsigned APK> <signed APK>"
 unsigned=${1:?"$usage"}
 signed=${2:?"$usage"}
-key=~/.config/osm-companion/android.keystore
+key=~/.config/pinhole/android.keystore
 if [ ! -f "$key" ]; then
     echo "Missing $key. See \"The phone app\" in README.md." >&2
     exit 1

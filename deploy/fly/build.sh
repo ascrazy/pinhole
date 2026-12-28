@@ -13,7 +13,7 @@ export PINHOLE_VERSION
 cargo build --release --locked
 
 mkdir -p "$to"
-install -m 755 target/release/osm-companion "$to/pinhole"
+install -m 755 target/release/pinhole "$to/pinhole"
 # The schema is how many migrations there are. The last one says too little, because one with an earlier
 # time can arrive after it.
 jq -n --arg version "$PINHOLE_VERSION" --arg commit "$(git rev-parse HEAD)" --arg base "$base" \

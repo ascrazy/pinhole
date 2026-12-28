@@ -1389,69 +1389,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "osm-companion"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.23.1",
- "chacha20poly1305",
- "chrono",
- "clap",
- "image",
- "kamadak-exif",
- "opening-hours-syntax",
- "osm-companion-api",
- "reqwest",
- "roxmltree",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "thiserror",
- "tokio",
- "toml",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "osm-companion-api"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "osm-companion-phone"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "chrono",
- "image",
- "kamadak-exif",
- "osm-companion",
- "osm-companion-api",
- "pinhole-design",
- "rune",
- "rune-kit",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "tempfile",
- "thiserror",
- "tokio",
- "ureq",
- "uuid",
-]
-
-[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1546,6 +1483,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pinhole"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "chrono",
+ "clap",
+ "image",
+ "kamadak-exif",
+ "opening-hours-syntax",
+ "pinhole-api",
+ "reqwest",
+ "roxmltree",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "pinhole-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "pinhole-design"
 version = "0.1.0"
 dependencies = [
@@ -1560,6 +1535,31 @@ dependencies = [
  "pinhole-design",
  "rune",
  "rune-kit",
+]
+
+[[package]]
+name = "pinhole-phone"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "image",
+ "kamadak-exif",
+ "pinhole",
+ "pinhole-api",
+ "pinhole-design",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

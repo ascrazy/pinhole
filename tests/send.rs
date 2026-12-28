@@ -23,7 +23,7 @@ use axum::{
 };
 use common::{ME, PLACE, WALK};
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     accounts::Accounts,
     api::{self, Context},
     app,
@@ -37,7 +37,7 @@ use osm_companion::{
     vault::Vault,
     vision,
 };
-use osm_companion_api::{Decision, PlaceAnswer, TicketState, WalkDetail};
+use pinhole_api::{Decision, PlaceAnswer, TicketState, WalkDetail};
 use roxmltree::Document;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -425,7 +425,7 @@ impl Service {
             };
             world.objects.iter().map(element).collect()
         };
-        let area = osm_companion::places::overpass::Area {
+        let area = pinhole::places::overpass::Area {
             points: vec![PLACE],
             radius: 300,
             as_of: None,
@@ -462,7 +462,7 @@ impl Service {
 
     async fn decide_all(&self, id: &str) {
         let mut tx = self.store.read().await.unwrap();
-        let changes = osm_companion::store::edits::changes_of_ticket(&mut tx, id)
+        let changes = pinhole::store::edits::changes_of_ticket(&mut tx, id)
             .await
             .unwrap();
         drop(tx);
@@ -785,7 +785,7 @@ async fn only_the_same_place_counts_as_sent_before() {
     let service = Service::new(&[]).await;
     let id = service.done(1, "Coffee", New, None).await;
     let mut tx = service.store.read().await.unwrap();
-    let approved = osm_companion::store::sending::ready(&mut tx, &id).await;
+    let approved = pinhole::store::sending::ready(&mut tx, &id).await;
     drop(tx);
     let changes = approved.unwrap().unwrap().payload.changes;
     let tags: BTreeMap<_, _> = changes.into_iter().map(|c| (c.key, c.new)).collect();
@@ -883,7 +883,7 @@ async fn a_conflict_goes_back_to_the_mapper() {
         TicketState::NeedsReview
     );
     let mut tx = service.store.read().await.unwrap();
-    let changes = osm_companion::store::edits::changes_of_ticket(&mut tx, &conflict)
+    let changes = pinhole::store::edits::changes_of_ticket(&mut tx, &conflict)
         .await
         .unwrap();
     drop(tx);

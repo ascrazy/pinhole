@@ -1,8 +1,6 @@
 //! Places in OpenStreetMap: what is around a walk, what a photo may show, and what it shows.
 
-use osm_companion_api::{
-    Location, ObjectId, ObjectType, Place, PlaceAnswer, Replaced, Suggestion, Tags,
-};
+use pinhole_api::{Location, ObjectId, ObjectType, Place, PlaceAnswer, Replaced, Suggestion, Tags};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json, to_json};

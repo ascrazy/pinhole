@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use osm_companion_api::{ReadingState, Ticket, TicketState};
+use pinhole_api::{ReadingState, Ticket, TicketState};
 
 use crate::{cells::Cell, worker::Status};
 
@@ -189,7 +189,7 @@ impl View<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use osm_companion_api::Photo;
+    use pinhole_api::Photo;
 
     use super::*;
     use crate::review::tests::ticket;

@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use osm_companion_api::{
+use pinhole_api::{
     AddedPhoto, AnswerPlace, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits, FinishSignIn,
     GENERATION, GENERATION_HEADER, Places, Problem, PutWalk, REVISION_HEADER, SetLocation,
     SignedIn, Ticket, WalkDetail, Walks,
@@ -24,7 +24,7 @@ use crate::{decisions::Decided, map::TileId};
 const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
 
 /// Set when the app is built, for example `http://100.64.0.1:8700`.
-pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
+pub const ADDRESS: &str = match option_env!("PINHOLE_SERVER") {
     Some(address) => address,
     None => "http://127.0.0.1:8700",
 };
@@ -34,7 +34,7 @@ pub const ADDRESS: &str = match option_env!("OSM_COMPANION_SERVER") {
 /// with `adb reverse`.
 const _: () = assert!(
     VERSION.is_some() || is_this_computer(ADDRESS),
-    "only deploy/build-app.sh builds apps for a real server: unset OSM_COMPANION_SERVER, or set it to http://127.0.0.1:<port>"
+    "only deploy/build-app.sh builds apps for a real server: unset PINHOLE_SERVER, or set it to http://127.0.0.1:<port>"
 );
 
 /// Whether it is `http://127.0.0.1:` and a port, and nothing else.

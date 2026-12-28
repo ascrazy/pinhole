@@ -3,11 +3,11 @@
 # phone's updater finds it.
 set -euo pipefail
 here=$(dirname "$0")
-apps=~/.local/share/osm-companion/app
+apps=~/.local/share/pinhole/app
 unsigned=$("$here/build-app.sh")
 apk=$apps/$(basename "$unsigned" -unsigned.apk).apk
 install -d -m 700 "$apps"
 "$here/sign-app.sh" "$unsigned" "$apk"
 # Keep the last three.
-ls "$apps"/osm-companion-*.apk | sort -V | head -n -3 | xargs -r rm --
-echo "Published $(basename "$apk" .apk) for $OSM_COMPANION_SERVER"
+ls "$apps"/pinhole-*.apk | sort -V | head -n -3 | xargs -r rm --
+echo "Published $(basename "$apk" .apk) for $PINHOLE_SERVER"

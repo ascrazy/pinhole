@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
-use osm_companion_api::{ObjectId, ObjectType, Tags};
+use pinhole_api::{ObjectId, ObjectType, Tags};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 

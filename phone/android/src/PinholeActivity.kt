@@ -1,4 +1,4 @@
-package app.osmcompanion
+package me.ascrazy.pinhole
 
 import android.app.Activity
 import android.app.ActivityOptions
@@ -14,7 +14,7 @@ import dev.rune.RuneActivity
  * Rune's activity, whose photo picker also asks to keep each photo's location, whose links open over
  * the app, and which shares with ChatGPT.
  */
-class CompanionActivity : RuneActivity() {
+class PinholeActivity : RuneActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keeps the last picture while something covers the app. Otherwise it is black for a moment
@@ -96,7 +96,7 @@ class ReturnActivity : Activity() {
     /** Android only lets an activity that is in front choose the animation. */
     override fun onResume() {
         super.onResume()
-        startActivity(Intent(Intent.ACTION_VIEW, intent.data, this, CompanionActivity::class.java))
+        startActivity(Intent(Intent.ACTION_VIEW, intent.data, this, PinholeActivity::class.java))
         // Android puts the app on top of the page at once, so the app pushes it out instead of
         // coming from behind.
         @Suppress("DEPRECATION")

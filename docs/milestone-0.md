@@ -15,20 +15,20 @@ Experiments for [Milestone 0 of the backend plan](backend-plan.md#0-check-the-as
 
 Install the tools first; see the [README](../README.md#setup).
 
-Keep photos, places and results outside the repository, for example in `~/osm-companion-m0`. Run commands from `experiments/m0`.
+Keep photos, places and results outside the repository, for example in `~/pinhole-m0`. Run commands from `experiments/m0`.
 
 **Photos.** Transfer about ten photos the way you normally would, then:
 
 ```sh
-cargo run -- photos ~/osm-companion-m0/photos
+cargo run -- photos ~/pinhole-m0/photos
 ```
 
 It reports whether GPS exists without printing coordinates. Add `--show-gps` to see them.
 
-**Nearby search.** Copy `places.example.toml` to `~/osm-companion-m0/places.toml`, fill in five places, then:
+**Nearby search.** Copy `places.example.toml` to `~/pinhole-m0/places.toml`, fill in five places, then:
 
 ```sh
-cargo run -- nearby ~/osm-companion-m0/places.toml
+cargo run -- nearby ~/pinhole-m0/places.toml
 ```
 
 Add `--all` to list every candidate.
@@ -44,13 +44,13 @@ cargo run -- hours
 **Model.** Put the Cloudflare settings in `mise.local.toml`; see the [README](../README.md#secrets). Start with the made-up sign, which contains nothing private:
 
 ```sh
-cargo run -- vision fixtures/sign-rotated-gps.jpg --out ~/osm-companion-m0/results
+cargo run -- vision fixtures/sign-rotated-gps.jpg --out ~/pinhole-m0/results
 ```
 
 Then use real photos, naming the business as OpenStreetMap does:
 
 ```sh
-cargo run -- vision ~/osm-companion-m0/photos/IMG_1.jpg --out ~/osm-companion-m0/results \
+cargo run -- vision ~/pinhole-m0/photos/IMG_1.jpg --out ~/pinhole-m0/results \
   --name "Bakkerij Voorbeeld" --category shop=bakery
 ```
 

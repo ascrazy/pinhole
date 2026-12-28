@@ -23,7 +23,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use osm_companion_api::{GENERATION, GENERATION_HEADER, ObjectId};
+use pinhole_api::{GENERATION, GENERATION_HEADER, ObjectId};
 use serde::Serialize;
 use tokio::sync::{Notify, Semaphore};
 

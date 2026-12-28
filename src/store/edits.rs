@@ -1,6 +1,6 @@
 //! What would be sent to OpenStreetMap for a ticket, and what the mapper decided about it.
 
-use osm_companion_api::{Action, Change, Decision};
+use pinhole_api::{Action, Change, Decision};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json, sending::Payload, to_json};

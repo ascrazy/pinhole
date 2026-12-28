@@ -12,7 +12,7 @@ use sqlx::{ConnectOptions, Connection, Row, SqliteConnection, sqlite::SqliteConn
 
 use super::{MIGRATIONS, database_path, private_file};
 
-const PREFIX: &str = "osm-companion-";
+const PREFIX: &str = "pinhole-";
 const LAST_BACKUP: &str = "last-backup";
 
 #[derive(Debug, thiserror::Error)]

@@ -6,7 +6,7 @@ mod xml;
 
 use std::{collections::BTreeMap, time::Duration};
 
-use osm_companion_api::{ObjectId, ObjectType, Tags};
+use pinhole_api::{ObjectId, ObjectType, Tags};
 use serde::Deserialize;
 
 use crate::{

@@ -6,15 +6,15 @@ use std::{
 };
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use osm_companion_api::SignedIn;
+use pinhole_api::SignedIn;
 use rune::credentials::{CredentialError, Credentials};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-const SERVICE: &str = "app.osmcompanion";
+const SERVICE: &str = "me.ascrazy.pinhole";
 const ACCOUNT: &str = "session";
 /// The address that opens the app after signing in. AndroidManifest.xml has it as well.
-const BACK: &str = "app.osmcompanion://signed-in?";
+const BACK: &str = "me.ascrazy.pinhole://signed-in?";
 
 /// Why signing in did not work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub fn read_link(link: &str) -> Option<Result<String, Trouble>> {
     Some(Err(trouble))
 }
 
-/// The session in a link for development, such as `app.osmcompanion://signed-in?session=...`. Only
+/// The session in a link for development, such as `me.ascrazy.pinhole://signed-in?session=...`. Only
 /// apps for a server without HTTPS know it, and never those that are published.
 pub fn read_dev_link(server: &str, link: &str) -> Option<String> {
     let session = link.strip_prefix(BACK)?.strip_prefix("session=")?;
@@ -105,9 +105,9 @@ pub fn folder(osm_id: i64) -> String {
 }
 
 pub fn load(credentials: &Credentials) -> Result<Option<SignedIn>, CredentialError> {
-    // For development, where the browser cannot open the app: `osm-companion dev-session`.
+    // For development, where the browser cannot open the app: `pinhole dev-session`.
     #[cfg(not(target_os = "android"))]
-    if let Ok(token) = std::env::var("OSM_COMPANION_SESSION") {
+    if let Ok(token) = std::env::var("PINHOLE_SESSION") {
         return Ok(Some(SignedIn {
             token,
             osm_id: 1,

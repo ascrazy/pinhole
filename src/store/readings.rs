@@ -1,6 +1,6 @@
 //! What the vision model read in each photo.
 
-use osm_companion_api::{Area, Fact, HoursRule, Owner};
+use pinhole_api::{Area, Fact, HoursRule, Owner};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 

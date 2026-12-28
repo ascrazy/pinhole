@@ -3,7 +3,7 @@
 # files below: a release cannot change what runs here.
 set -euo pipefail
 cd "$(dirname "$0")"
-settings=~/.config/osm-companion
+settings=~/.config/pinhole
 for file in deploy.env android.keystore; do
     if [ ! -f "$settings/$file" ]; then
         echo "Missing $settings/$file. See \"Releases\" in README.md." >&2

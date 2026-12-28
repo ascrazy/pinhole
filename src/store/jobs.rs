@@ -1,6 +1,6 @@
 //! The queue of work on tickets. A ticket has at most one job that is queued or running.
 
-use osm_companion_api::{ReadingState, text_enum};
+use pinhole_api::{ReadingState, text_enum};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqliteConnection;

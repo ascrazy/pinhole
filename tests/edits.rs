@@ -19,11 +19,11 @@ use axum::{
 };
 use common::BEARER;
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     api::{self, Context},
     config::Config,
 };
-use osm_companion_api::{Deed, EditDetail, Edits, Problem};
+use pinhole_api::{Deed, EditDetail, Edits, Problem};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -236,7 +236,7 @@ async fn an_edit_shows_what_was_there_before() {
     };
     let hours = &tea.changes[..];
     assert_eq!((tea.deed, hours.len()), (Deed::Changed, 1));
-    let close = |rules: &Option<Vec<osm_companion_api::HoursRule>>| {
+    let close = |rules: &Option<Vec<pinhole_api::HoursRule>>| {
         rules.as_ref().unwrap()[0].intervals[0].close.clone()
     };
     assert_eq!(close(&hours[0].old_hours), "17:00");

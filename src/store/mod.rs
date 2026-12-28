@@ -31,14 +31,16 @@ use sqlx::{
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
-const DATABASE: &str = "osm-companion.db";
+const DATABASE: &str = "pinhole.db";
+/// What it was called before the app was renamed.
+const OLD_DATABASE: &str = "osm-companion.db";
 const READERS: u32 = 4;
 
 pub type Tx = Transaction<'static, Sqlite>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
-    #[error("another osm-companion is already using {0}")]
+    #[error("another pinhole is already using {0}")]
     InUse(PathBuf),
     #[error("cannot use the data directory {path}")]
     Directory { path: PathBuf, source: io::Error },
@@ -61,8 +63,15 @@ pub struct Store {
     _lock: File,
 }
 
+/// An old database keeps its name. If it were renamed, going back to an older version of the service
+/// would start with an empty one.
 pub fn database_path(dir: &Path) -> PathBuf {
-    dir.join(DATABASE)
+    let old = dir.join(OLD_DATABASE);
+    if old.exists() {
+        old
+    } else {
+        dir.join(DATABASE)
+    }
 }
 
 /// Opens a file that only the current user can read.
@@ -230,7 +239,7 @@ impl<T> sqlx::Type<Sqlite> for Text<T> {
     }
 }
 
-impl<'r, T: TryFrom<String, Error = osm_companion_api::UnknownValue>> sqlx::Decode<'r, Sqlite>
+impl<'r, T: TryFrom<String, Error = pinhole_api::UnknownValue>> sqlx::Decode<'r, Sqlite>
     for Text<T>
 {
     fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {

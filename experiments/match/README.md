@@ -6,7 +6,7 @@ Which nearby place is the business on a photo? Each method gets the facts read f
 mise exec -- python3 experiments/match/match.py rules jev gemini
 ```
 
-The facts, places and correct answers stay in `~/osm-companion-m0/match`.
+The facts, places and correct answers stay in `~/pinhole-m0/match`.
 
 ## Result, 2026-12-25
 

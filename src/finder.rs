@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use osm_companion_api::{PlaceAnswer, TicketState};
+use pinhole_api::{PlaceAnswer, TicketState};
 use serde_json::json;
 
 use crate::{

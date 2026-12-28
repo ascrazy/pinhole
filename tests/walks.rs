@@ -13,13 +13,13 @@ use axum::{
 };
 use common::WALK;
 use http_body_util::BodyExt;
-use osm_companion::{
+use pinhole::{
     activity::{self, Works},
     api::{self, Context},
     config::Config,
     shrink,
 };
-use osm_companion_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
+use pinhole_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
@@ -241,7 +241,7 @@ async fn walks_are_newest_first_and_show_a_few_covers() {
     api.add(WALK, png(100)).await;
     let order = async || -> Vec<(String, u32, usize)> {
         let home: Walks = api.call("GET", "/walks", "").await.json();
-        let row = |w: osm_companion_api::Walk| {
+        let row = |w: pinhole_api::Walk| {
             assert_eq!(w.unread_count, w.photo_count);
             (w.id, w.photo_count, w.covers.len())
         };
@@ -440,9 +440,9 @@ async fn behind_a_proxy_the_original_device_counts() {
 async fn the_newest_app_is_offered() {
     let folder = tempfile::tempdir().unwrap();
     for (file, content) in [
-        ("osm-companion-0.1.9.apk", "old"),
-        ("osm-companion-0.1.10.apk", "the new app"),
-        ("osm-companion-0.1.11.apk.partial", ""),
+        ("pinhole-0.1.9.apk", "old"),
+        ("pinhole-0.1.10.apk", "the new app"),
+        ("pinhole-0.1.11.apk.partial", ""),
         ("notes.txt", ""),
     ] {
         std::fs::write(folder.path().join(file), content).unwrap();
@@ -467,22 +467,22 @@ async fn the_newest_app_is_offered() {
     let (_, page) = get("/app/", None).await;
     let page = String::from_utf8(page.to_vec()).unwrap();
     assert_eq!(page.matches(".apk").count(), 1, "{page}");
-    assert!(page.contains("href=\"/app/files/osm-companion-0.1.10.apk\""));
+    assert!(page.contains("href=\"/app/files/pinhole-0.1.10.apk\""));
     assert!(page.contains("obtainium://add/https://localhost:8700/app/"));
     assert!(page.contains("src=\"/app/logo.svg\""));
     let (parts, body) = get("/app/logo.svg", None).await;
     assert_eq!(parts.headers["content-type"], "image/svg+xml");
     assert!(body.starts_with(b"<svg"));
-    let (parts, body) = get("/app/files/osm-companion-0.1.10.apk", None).await;
+    let (parts, body) = get("/app/files/pinhole-0.1.10.apk", None).await;
     assert_eq!(&body[..], b"the new app");
     assert_eq!(
         parts.headers["content-type"],
         "application/vnd.android.package-archive"
     );
     // Updaters read only the part with the version.
-    let (parts, body) = get("/app/files/osm-companion-0.1.10.apk", Some("bytes=4-6")).await;
+    let (parts, body) = get("/app/files/pinhole-0.1.10.apk", Some("bytes=4-6")).await;
     assert_eq!((parts.status.as_u16(), &body[..]), (206, &b"new"[..]));
-    let (parts, _) = get("/app/files/../../data/osm-companion.db", None).await;
+    let (parts, _) = get("/app/files/../../data/pinhole.db", None).await;
     assert_eq!(parts.status, 404);
 }
 
@@ -509,12 +509,8 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
         }
         router.clone().oneshot(request).await.unwrap().status()
     };
-    std::fs::write(dir.path().join("osm-companion-0.1.50.apk"), "the app").unwrap();
-    for path in [
-        "/app/",
-        "/app/logo.svg",
-        "/app/files/osm-companion-0.1.50.apk",
-    ] {
+    std::fs::write(dir.path().join("pinhole-0.1.50.apk"), "the app").unwrap();
+    for path in ["/app/", "/app/logo.svg", "/app/files/pinhole-0.1.50.apk"] {
         assert_eq!(status(path, None).await, 200, "{path} is for everyone");
     }
     for path in ["/api/v1/walks", "/api/v1/account", "/healthz"] {
