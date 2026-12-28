@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "rune::TextStyle::new", reason = "it ignores the text size that is set in Android; use `Theme::font` with a style of pinhole-design", allow-invalid = true },
+]

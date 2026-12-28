@@ -2,17 +2,17 @@
 
 use osm_companion_api::{Location, ObjectType, Place, Ticket, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, TOOL,
-    Theme, button, floating,
+    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, PlaceKind, SMALL, Style,
+    TOOL, TextSize, Theme, breaking, button, floating,
     icons::{BACK, EXPAND, NEW_PIN},
-    map_button, map_tool, place_pin, plain_button, raised,
+    map_button, map_tool, message_height, place_pin, plain_button, raised, shortened,
 };
 use rune::{
-    Align, Color, Drag, El, GesturePhase, MagnifyEvent, Spring, SpringPair, TextStyle, Transition,
+    Align, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Spring, SpringPair, Transition,
     Tx, Vec2, col, el, icon, row, text,
 };
 
-use super::messages;
+use super::{MESSAGE_GAP, messages};
 use crate::{
     app::{Point, State, Ui},
     facts,
@@ -23,27 +23,120 @@ use crate::{
 /// From here on, there is room for pins with icons. Farther out, places are dots.
 const ICONS: f64 = 17.2;
 const NAMES: f64 = 17.8;
+/// Width of a name on the map, and of a card, with normal text.
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
+/// Between the edge of a card and its words.
+const INSIDE: f32 = 14.0;
 /// The map's own colour, until its pieces are there.
 pub fn paper() -> Color {
     Color::srgb_u8(0xf2, 0xef, 0xe9)
 }
 /// Between the edge of the screen and what floats on the map.
 const EDGE: f32 = 12.0;
+/// What marks the end of a card's words, from the point that it is about.
+const ABOVE_PIN: f32 = CHOSEN_PIN / 2.0 + 12.0;
 /// Below the buttons. The line with the map's authors is there, which nothing may cover.
 const ABOVE_CREDIT: f32 = 28.0;
+
+/// Height of the row with the way back and the question. With large text, the question can always need
+/// a second line, so that nothing moves with another question.
+fn top_height(size: TextSize) -> f32 {
+    if size.is_large() {
+        (2.0 * size.line(BODY) + 10.0).max(46.0)
+    } else {
+        46.0
+    }
+}
+
 /// Where messages begin, below the way back.
-const BELOW_TOP: f32 = 60.0;
+fn below_top(size: TextSize) -> f32 {
+    14.0 + top_height(size)
+}
+
+fn card_width(size: TextSize, map: f32) -> f32 {
+    let widest = (map - 2.0 * EDGE).max(0.0);
+    size.wide(CARD, SMALL).min(widest)
+}
+
+/// What the card of a place says.
+struct About {
+    name: String,
+    what: Vec<String>,
+    /// Days and times.
+    hours: Vec<(String, String)>,
+    same_hours: Option<bool>,
+    contact: Vec<String>,
+}
+
+impl About {
+    fn new(place: &Place) -> Self {
+        let street = place.tags.get("addr:street").map(|street| {
+            let number = place.tags.get("addr:housenumber");
+            number.map_or_else(|| street.clone(), |number| format!("{street} {number}"))
+        });
+        let what: Vec<_> = kinds::place_tag(&place.tags)
+            .into_iter()
+            .chain(street)
+            .collect();
+        let far = format!("{:.0} m from the photo", place.distance_m);
+        let mut hours = match (&place.hours, place.tags.get("opening_hours")) {
+            (Some(rules), _) => facts::hours(rules),
+            // Not in an ordinary form, so as it is on the map.
+            (None, Some(tag)) => vec![(tag.clone(), String::new())],
+            (None, None) => Vec::new(),
+        };
+        // More lines hardly ever help to recognise a place.
+        hours.truncate(4);
+        let contact = ["phone", "contact:phone", "website", "contact:website"];
+        let contact = contact.iter().filter_map(|key| place.tags.get(*key));
+        Self {
+            name: place_name(place),
+            what: [what.join(" · "), far]
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect(),
+            hours,
+            same_hours: place.same_hours,
+            contact: contact.take(2).cloned().collect(),
+        }
+    }
+
+    /// About how high the words are, without the lines between them.
+    fn height(&self, size: TextSize, width: f32) -> f32 {
+        let high = |words: &str, style| size.height_of(words, style, width);
+        let name = high(&self.name, NAME).min(2.0 * size.line(NAME));
+        let what = self.what.iter().map(|words| high(words, SMALL));
+        let hours = self.hours.iter().map(|(days, times)| {
+            let both = size.width_of(days, SMALL) + size.width_of(times, SMALL) + 10.0;
+            let lines = if both > width { 2.0 } else { 1.0 };
+            lines * size.line(SMALL)
+        });
+        let hint = self.same_hours.map(|same| high(hint_words(same), SMALL));
+        let contact = self.contact.len() as f32 * size.line(SMALL);
+        name + what.chain(hours).chain(hint).sum::<f32>() + contact
+    }
+}
+
+/// What floats at the top of the map: the clock, the way back and the messages.
+fn top_room(messages: &[&str], size: TextSize, map: f32) -> f32 {
+    /// The clock and the way back.
+    const TOP: f32 = 116.0;
+    let height = |words: &&str| message_height(size, words, map - 2.0 * EDGE) + MESSAGE_GAP;
+    TOP + top_height(size) - 46.0 + messages.iter().map(height).sum::<f32>()
+}
+
+/// The most that a card gets, so that both the messages above it and its pin stay visible.
+fn highest_card(messages: &[&str], size: TextSize, map: (f32, f32)) -> f32 {
+    /// Between the pin and the lower edge.
+    const LEFT: f32 = 60.0;
+    (map.1 - top_room(messages, size, map.0) - ABOVE_PIN - LEFT).max(0.0)
+}
 
 /// What a marked place needs around it, so that its card fits above it and below the messages: left,
 /// top, right, bottom.
-pub fn room(place: &Place, messages: usize) -> [f32; 4] {
+pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -> [f32; 4] {
     const LINE: f32 = 20.0;
-    /// The clock and the way back.
-    const TOP: f32 = 116.0;
-    /// A message with one line, and the space below it.
-    const MESSAGE: f32 = 48.0;
     let has = |keys: &[&str]| {
         keys.iter()
             .filter(|key| place.tags.contains_key(**key))
@@ -67,9 +160,17 @@ pub fn room(place: &Place, messages: usize) -> [f32; 4] {
     } else {
         0.0
     };
-    let card = 28.0 + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
-    let top = TOP + messages as f32 * MESSAGE;
-    [48.0, top + card + CHOSEN_PIN / 2.0 + 12.0, 48.0, 90.0]
+    let mut card = 28.0 + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
+    if size.is_large() {
+        let about = About::new(place);
+        let height = |size| about.height(size, card_width(size, map.0) - 2.0 * INSIDE);
+        let button = size.high(COMPACT_HEIGHT, NAME) - COMPACT_HEIGHT;
+        let buttons = if can_replace(place) { 2.0 } else { 1.0 };
+        card += (height(size) - height(TextSize::NORMAL)).max(0.0) + buttons * button;
+        card = card.min(highest_card(messages, size, map));
+    }
+    let top = top_room(messages, size, map.0);
+    [48.0, top + card + ABOVE_PIN, 48.0, 90.0]
 }
 
 /// Only a point can be deleted, and not a building that also is a shop.
@@ -95,13 +196,13 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
     let buttons = match what {
         Point::Photo => Some(
             row().child(
-                map_button("use-position", "I was here")
+                map_button(t, "use-position", "I was here")
                     .on_press(move |s: &mut State, tx: &mut Tx| s.use_position(&id, tx)),
             ),
         ),
         Point::Place if draft.placing.is_some() => {
             let cancel = raised(t, plain_button(t, "stop-placing", "Cancel").px(22.0));
-            let put = map_button("put-here", "Put it here")
+            let put = map_button(t, "put-here", "Put it here")
                 .grow(1.0)
                 .flex_basis(0.0);
             Some(
@@ -116,7 +217,9 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
             row().justify_center().child(
                 raised(
                     t,
-                    plain_button(t, "start-placing", "It's not on the map yet").px(24.0),
+                    plain_button(t, "start-placing", "It's not on the map yet")
+                        .px(24.0)
+                        .max_w_full(),
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&id, tx)),
             ),
@@ -134,7 +237,12 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
         .child(top(ui, hint))
         .child(
             col()
-                .pin(Some(EDGE), Some(ui.top + BELOW_TOP), Some(EDGE), None)
+                .pin(
+                    Some(EDGE),
+                    Some(ui.top + below_top(t.size)),
+                    Some(EDGE),
+                    None,
+                )
                 .child(messages(s, ui, "map", true)),
         )
         .children(buttons.map(|buttons| {
@@ -150,7 +258,7 @@ fn top(ui: &Ui, hint: String) -> El {
     row()
         .pin(Some(EDGE), Some(ui.top + 6.0), Some(EDGE), None)
         .gap(8.0)
-        .items_center()
+        .items_start()
         .child(
             raised(
                 t,
@@ -167,9 +275,18 @@ fn top(ui: &Ui, hint: String) -> El {
         .child(
             raised(
                 t,
-                row().h(46.0).px(18.0).shrink().items_center().radius(23.0),
+                row()
+                    .min_h(46.0)
+                    .px(18.0)
+                    .py(5.0)
+                    .shrink()
+                    .items_center()
+                    .radius(23.0),
             )
-            .child(text(hint).font(BODY).color(t.text).shrink().truncate()),
+            .child(shortened(
+                t,
+                text(hint).font(t.font(BODY)).color(t.text).shrink(),
+            )),
         )
 }
 
@@ -181,13 +298,30 @@ pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
     area.child(map(s, ui, id, Point::Place, true))
 }
 
-pub fn preview_room((w, h): (f32, f32)) -> [f32; 4] {
+/// How many lines the small card has below the name, on a map with this height.
+fn preview_lines(size: TextSize, height: f32) -> usize {
+    if !size.is_large() {
+        return if height >= 165.0 { 2 } else { 1 };
+    }
+    // Below the name there have to be at least the pin and the space around the card.
+    let left = height - 40.0 - ABOVE_PIN - 24.0 - size.line(NAME);
+    (left / size.line(SMALL)).clamp(0.0, 2.0) as usize
+}
+
+/// What a marked place needs around it on the map below a photo.
+pub fn preview_room((w, h): (f32, f32), size: TextSize) -> [f32; 4] {
     const ABOVE: f32 = 128.0;
     /// The marked pin stays clear of the buttons in the corner.
     const BELOW: f32 = EDGE + TOOL + CHOSEN_PIN / 2.0 + 4.0;
-    let side = (CARD / 2.0 + EDGE).min(w / 2.0);
-    let below = if h < ABOVE + BELOW { 40.0 } else { BELOW };
-    [side, ABOVE.min((h - below).max(0.0)), side, below]
+    let side = (card_width(size, w) / 2.0 + EDGE).min(w / 2.0);
+    let above = if size.is_large() {
+        let lines = preview_lines(size, h) as f32;
+        24.0 + size.line(NAME) + lines * size.line(SMALL) + ABOVE_PIN
+    } else {
+        ABOVE
+    };
+    let below = if h < above + BELOW { 40.0 } else { BELOW };
+    [side, above.min((h - below).max(0.0)), side, below]
 }
 
 /// The buttons on the map below a photo: a new pin, and the whole screen. They are at the bottom
@@ -216,6 +350,15 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     let size = s.map_size;
     let id = ticket_id.to_owned();
     let layout_id = id.clone();
+    let text_size = ui.theme.size;
+    // The room for a card depends on the text size too. With another one, this is another element, so
+    // that it tells its size again.
+    let measured = el()
+        .key(format!("map-size-{text_size:?}"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_layout(move |s: &mut State, [_, _, w, h]| {
+            s.size_map(&layout_id, inline, (w, h), text_size);
+        });
     let map = el()
         .key(if inline { "place-map" } else { "map" })
         .label("Map")
@@ -225,9 +368,6 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         .min_h(0.0)
         .clip_rounded(if inline { CARD_RADIUS } else { 0.0 })
         .fill(paper())
-        .on_layout(move |s: &mut State, [_, _, w, h]| {
-            s.size_map(&layout_id, inline, (w, h));
-        })
         .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
             s.touch_map(&id, what, drag, tx);
         })
@@ -236,25 +376,30 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
             s.pinch_map((!is_over).then_some((pinch.x, pinch.y)), pinch.delta);
             true
         });
-    let mut map = map.children(squares(s, &s.map, size));
+    let mut map = map.child(measured).children(squares(s, &s.map, size));
     let ticket = s.any_ticket(ticket_id);
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
         map = map.child(photo_point(&ui.theme, at));
     }
     let has_mark = what == Point::Photo || s.draft(ticket_id).placing.is_some();
-    map = map.children(places(s, ticket, ticket_id, what, has_mark));
+    map = map.children(places(s, text_size, ticket, ticket_id, what, has_mark));
     if has_mark {
         map = map.child(mark(&ui.theme, size));
-        if inline && size.1 > 190.0 {
+        const DOOR: &str = "Move the pin to the door";
+        let width = size.0 - 40.0;
+        if inline && size.1 > 190.0 + 2.0 * text_size.more(DOOR, SMALL, width) {
             map = map.child(
                 row()
                     .pin(Some(0.0), Some(8.0), Some(0.0), None)
                     .justify_center()
                     .child(
                         raised(&ui.theme, el().px(12.0).py(6.0).radius(15.0)).child(
-                            text("Move the pin to the door")
-                                .font(SMALL)
-                                .color(ui.theme.text),
+                            text(DOOR)
+                                .font(ui.theme.font(SMALL))
+                                .color(ui.theme.text)
+                                .align(Align::Center)
+                                .max_w(width)
+                                .wrap(),
                         ),
                     ),
             );
@@ -265,7 +410,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     if inline {
         map = map.child(tools(s, &ui.theme, ticket_id));
     }
-    map.child(credit())
+    map.child(credit(text_size))
 }
 
 /// The pieces of the map that are there already.
@@ -283,7 +428,7 @@ pub fn squares(s: &State, view: &View, size: (f32, f32)) -> Vec<El> {
 }
 
 /// Asked for by everyone who shows this map, with a way to its licence.
-pub fn credit() -> El {
+pub fn credit(size: TextSize) -> El {
     el().key("map-authors")
         .label("© OpenStreetMap contributors")
         .pin(None, None, Some(0.0), Some(0.0))
@@ -292,7 +437,7 @@ pub fn credit() -> El {
         .fill(Color::WHITE.alpha(0.8))
         .child(
             text("© OpenStreetMap contributors")
-                .font(TextStyle::new(11.0, 400.0))
+                .font(size.on_map(Style::new(11.0, 400.0)))
                 .color(Color::BLACK),
         )
         .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx))
@@ -321,6 +466,7 @@ fn marked<'a>(s: &'a State, ticket_id: &str) -> Option<&'a Place> {
 /// Pins for all places, and names for as many as there is room for.
 fn places(
     s: &State,
+    size: TextSize,
     ticket: Option<&Ticket>,
     ticket_id: &str,
     what: Point,
@@ -385,10 +531,10 @@ fn places(
             };
             taken.iter().any(hits)
         };
-        let free = label_areas((*x, *y), half, label_size(&name));
+        let free = label_areas((*x, *y), half, label_size(size, &name));
         if let Some(area) = free.into_iter().find(|area| !overlaps(area)) {
             taken.push(area);
-            names.push(label(place, name, area));
+            names.push(label(size, place, name, area));
         }
     }
     // The most important one is drawn last, above the others.
@@ -398,7 +544,7 @@ fn places(
 
 /// A tag has no spaces, so a long one goes on below its key.
 fn on_pin(tag: String) -> String {
-    if label_size(&tag).0 < LABEL_WIDTH {
+    if label_size(TextSize::NORMAL, &tag).0 < LABEL_WIDTH {
         tag
     } else {
         tag.replacen('=', "=\n", 1)
@@ -406,13 +552,18 @@ fn on_pin(tag: String) -> String {
 }
 
 /// About how much room a name takes, in one or two lines.
-fn label_size(name: &str) -> (f32, f32) {
+fn label_size(size: TextSize, name: &str) -> (f32, f32) {
+    let grown = label_growth(size);
     let width = name.chars().count() as f32 * 6.0 + 6.0;
     if width <= LABEL_WIDTH {
-        (width, 16.0)
+        (width * grown, 16.0 * grown)
     } else {
-        (LABEL_WIDTH, 29.0)
+        (LABEL_WIDTH * grown, 29.0 * grown)
     }
+}
+
+fn label_growth(size: TextSize) -> f32 {
+    (size.on_map(LABEL).size / LABEL.size).max(1.0)
 }
 
 /// Where a name can go: below the pin, above it, or beside it.
@@ -427,7 +578,7 @@ fn label_areas((x, y): (f32, f32), half: f32, (w, h): (f32, f32)) -> [[f32; 4]; 
     ]
 }
 
-fn label(place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
+fn label(size: TextSize, place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
     col()
         .key(format!("name-{}", place.object))
         .absolute(left, top)
@@ -439,9 +590,9 @@ fn label(place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
                 .fill(Color::WHITE.alpha(0.92))
                 .child(
                     text(name)
-                        .font(LABEL)
+                        .font(size.on_map(LABEL))
                         .color(Color::srgb_u8(0x20, 0x21, 0x24))
-                        .max_w(LABEL_WIDTH)
+                        .max_w(LABEL_WIDTH * label_growth(size))
                         .align(Align::Center)
                         .wrap()
                         .max_lines(2),
@@ -503,6 +654,7 @@ fn card(
 ) -> Vec<El> {
     let t = &ui.theme;
     let size = s.map_size;
+    let width = card_width(t.size, size.0);
     let Some((x, y)) = visible(s, place.location, CHOSEN_PIN) else {
         return Vec::new();
     };
@@ -510,7 +662,7 @@ fn card(
         let expand = ticket_id.to_owned();
         let line = |words: String| {
             text(words)
-                .font(SMALL)
+                .font(t.font(SMALL))
                 .color(t.text_secondary)
                 .w_full()
                 .truncate()
@@ -518,100 +670,97 @@ fn card(
         let likely = ticket.is_some_and(|t| {
             t.place.is_none() && crate::review::initial_object(t) == Some(place.object)
         });
-        let preview = raised(
-            t,
-            col()
-                .w(CARD.min((size.0 - EDGE * 2.0).max(0.0)))
-                .px(12.0)
-                .py(8.0)
-                .radius(CARD_RADIUS),
-        )
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(6.0)
-                .child(
-                    text(place_name(place))
-                        .font(NAME)
-                        .color(t.text)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                )
-                .children(likely.then(|| text("likely").font(SMALL).color(t.text_secondary))),
-        )
-        .child(line(place_details(place)))
-        .children(
-            place_hint(place)
-                .filter(|_| size.1 >= 165.0)
-                .map(|hint| line(hint.to_owned())),
-        )
-        .key("preview")
-        .label(format!("{}: more on the full map", place_name(place)))
-        .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
-        return popup(t, size, (x, y), place, preview);
+        let preview = raised(t, col().w(width).px(12.0).py(8.0).radius(CARD_RADIUS))
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(6.0)
+                    .child(
+                        text(place_name(place))
+                            .font(t.font(NAME))
+                            .color(t.text)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .children(
+                        likely.then(|| text("likely").font(t.font(SMALL)).color(t.text_secondary)),
+                    ),
+            )
+            .children(
+                [
+                    Some(place_details(place)),
+                    place_hint(place).map(str::to_owned),
+                ]
+                .into_iter()
+                .flatten()
+                .take(preview_lines(t.size, size.1))
+                .map(line),
+            )
+            .key("preview")
+            .label(format!("{}: more on the full map", place_name(place)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
+        return popup(t, size, width, (x, y), place, preview);
     }
     let small = |words: String| {
         text(words)
-            .font(SMALL)
+            .font(t.font(SMALL))
             .color(t.text_secondary)
             .w_full()
             .wrap()
     };
-    let street = place.tags.get("addr:street").map(|street| {
-        let number = place.tags.get("addr:housenumber");
-        number.map_or_else(|| street.clone(), |number| format!("{street} {number}"))
-    });
-    let what: Vec<_> = kinds::place_tag(&place.tags)
-        .into_iter()
-        .chain(street)
-        .collect();
+    let about = About::new(place);
     let mut lines = col().w_full().gap(3.0).child(
-        text(place_name(place))
-            .font(NAME)
+        text(about.name)
+            .font(t.font(NAME))
             .color(t.text)
             .w_full()
             .wrap()
             .max_lines(2),
     );
-    if !what.is_empty() {
-        lines = lines.child(small(what.join(" · ")));
-    }
-    lines = lines.child(small(format!("{:.0} m from the photo", place.distance_m)));
-    let hours = match (&place.hours, place.tags.get("opening_hours")) {
-        (Some(rules), _) => facts::hours(rules),
-        // Not in an ordinary form, so as it is on the map.
-        (None, Some(tag)) => vec![(tag.clone(), String::new())],
-        (None, None) => Vec::new(),
-    };
-    if !hours.is_empty() {
+    lines = lines.children(about.what.into_iter().map(small));
+    if !about.hours.is_empty() {
         lines = lines.child(line(t));
     }
-    // More lines hardly ever help to recognise a place.
-    for (days, times) in hours.into_iter().take(4) {
+    for (days, times) in about.hours {
+        let days = text(days).font(t.font(SMALL)).color(t.text);
         lines = lines.child(
-            row()
+            breaking(t, row())
                 .w_full()
                 .gap(10.0)
                 .justify_between()
-                .child(text(days).font(SMALL).color(t.text).shrink().truncate())
-                .child(text(times).font(SMALL).color(t.text)),
+                .child(days.shrink().truncate())
+                .child(text(times).font(t.font(SMALL)).color(t.text)),
         );
     }
-    lines = lines.children(place.same_hours.map(|same| hint(t, same)));
-    let contact = ["phone", "contact:phone", "website", "contact:website"];
-    let contact: Vec<_> = contact
-        .iter()
-        .filter_map(|key| place.tags.get(*key))
-        .cloned()
-        .collect();
-    if !contact.is_empty() {
+    lines = lines.children(about.same_hours.map(|same| hint(t, same)));
+    if !about.contact.is_empty() {
         lines = lines.child(line(t));
-        for value in contact.into_iter().take(2) {
-            lines = lines.child(text(value).font(SMALL).color(t.text).w_full().truncate());
+        for value in about.contact {
+            lines = lines.child(
+                text(value)
+                    .font(t.font(SMALL))
+                    .color(t.text)
+                    .w_full()
+                    .truncate(),
+            );
         }
     }
+    let card = col().w(width).padding(INSIDE).gap(12.0).radius(CARD_RADIUS);
+    // The buttons stay on the screen, however much there is to read.
+    let (card, lines) = if t.size.is_large() {
+        let most = highest_card(&s.messages(), t.size, size);
+        let area = col()
+            .key("card-words")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default());
+        (card.max_h(most), area.child(lines))
+    } else {
+        (card, lines)
+    };
     let known = ticket.and_then(|ticket| ticket.place.as_ref()?.object);
     let id = ticket_id.to_owned();
     let (object, old) = (place.object, id.clone());
@@ -620,7 +769,8 @@ fn card(
     } else {
         "Use this place"
     };
-    let content = raised(t, col().w(CARD).padding(14.0).gap(12.0).radius(CARD_RADIUS))
+    let height = t.size.high(COMPACT_HEIGHT, NAME);
+    let content = raised(t, card)
         .child(lines)
         .child(
             col()
@@ -628,13 +778,13 @@ fn card(
                 .gap(8.0)
                 .child(
                     button(t, "use-place", words)
-                        .h(COMPACT_HEIGHT)
+                        .min_h(height)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.use_place(&id, object, tx)),
                 )
                 .children(can_replace(place).then(|| {
                     plain_button(t, "replace-place", "Replace this place")
                         .w_full()
-                        .h(COMPACT_HEIGHT)
+                        .min_h(height)
                         .fill(t.control_track)
                         .on_press(move |s: &mut State, tx: &mut Tx| {
                             s.replace_place(&old, object, tx)
@@ -643,13 +793,19 @@ fn card(
         )
         // A tap on the card is not a tap on the map.
         .on_press(|_: &mut State| {});
-    popup(t, size, (x, y), place, content)
+    popup(t, size, width, (x, y), place, content)
 }
 
-fn popup(t: &Theme, size: (f32, f32), (x, y): (f32, f32), place: &Place, content: El) -> Vec<El> {
-    let left = (x - CARD / 2.0).clamp(EDGE, (size.0 - CARD - EDGE).max(EDGE));
-    let above = CHOSEN_PIN / 2.0 + 12.0;
-    let tip = ((x - left) / CARD).clamp(0.0, 1.0);
+fn popup(
+    t: &Theme,
+    size: (f32, f32),
+    width: f32,
+    (x, y): (f32, f32),
+    place: &Place,
+    content: El,
+) -> Vec<El> {
+    let left = (x - width / 2.0).clamp(EDGE, (size.0 - width - EDGE).max(EDGE));
+    let tip = ((x - left) / width).clamp(0.0, 1.0);
     let arrow = el()
         .absolute(x - left - 8.0, 0.0)
         .size(16.0, 16.0)
@@ -658,7 +814,7 @@ fn popup(t: &Theme, size: (f32, f32), (x, y): (f32, f32), place: &Place, content
     vec![
         col()
             .key(format!("card-{}", place.object))
-            .pin(Some(left), None, None, Some(size.1 - y + above))
+            .pin(Some(left), None, None, Some(size.1 - y + ABOVE_PIN))
             .transition(
                 Transition::scale_anchor(0.92, Vec2::new(tip, 1.0))
                     .springs(SpringPair::new(Spring::new(0.22, 0.0), Spring::NONE)),
@@ -674,13 +830,22 @@ fn line(t: &Theme) -> El {
 }
 
 /// Whether the hours speak for this place.
-fn hint(t: &Theme, same: bool) -> El {
-    let (words, color) = if same {
-        ("✓ Same hours as on the sign", t.text)
+fn hint_words(same: bool) -> &'static str {
+    if same {
+        "✓ Same hours as on the sign"
     } else {
-        ("Other hours than on the sign", t.text_secondary)
-    };
-    text(words).font(SMALL).color(color).pt(2.0)
+        "Other hours than on the sign"
+    }
+}
+
+fn hint(t: &Theme, same: bool) -> El {
+    let color = if same { t.text } else { t.text_secondary };
+    text(hint_words(same))
+        .font(t.font(SMALL))
+        .color(color)
+        .pt(2.0)
+        .w_full()
+        .wrap()
 }
 
 /// Which pin a place gets.

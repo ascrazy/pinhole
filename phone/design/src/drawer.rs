@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use rune::{BackGestureEvent, Color, El, Transition, Tx, col, el, text};
+use rune::{BackGestureEvent, Color, El, ScrollSpec, Transition, Tx, col, el, text};
 
 use crate::{
     components::{button, filled, quiet_button, send_button, soft},
@@ -17,8 +17,34 @@ pub fn rising() -> Transition {
     Transition::offset(0.0, 60.0).combined(Transition::opacity())
 }
 
-/// A drawer with any `content`, and everything else dark and out of reach. A tap beside it calls
+/// Lies behind something that is open and has `modal_trap`, down to `below` the page. A tap on it calls
 /// `close`, and so does going back.
+///
+/// The modal could close itself, but does so when a finger comes down. That is also how the gesture for
+/// going back begins, which would then leave the page as well.
+pub(crate) fn beside<S: 'static>(
+    key: &str,
+    below: f32,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let close = Rc::new(close);
+    let back = Rc::clone(&close);
+    el().key(format!("{key}-away"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(-below))
+        .modal_exempt(true)
+        // Screen readers have the gesture for going back.
+        .a11y_hidden()
+        .on_press(move |s: &mut S, tx: &mut Tx| close(s, tx))
+        .on_back_gesture(move |s: &mut S, event, tx: &mut Tx| {
+            if matches!(event, BackGestureEvent::Committed) {
+                back(s, tx);
+            }
+            true
+        })
+}
+
+/// A drawer with any `content`, and everything else dark and out of reach, also for screen readers,
+/// which call it by its `name`. A tap beside it calls `close`, and so does going back.
 ///
 /// Both elements go at the end of a page that fills the screen down to Android's own buttons. `below`
 /// is the height of those: the drawer reaches behind them, and its content stays above them.
@@ -27,26 +53,18 @@ pub fn drawer<S: 'static>(
     t: &Theme,
     key: &str,
     below: f32,
+    name: &str,
     close: impl Fn(&mut S, &mut Tx) + 'static,
     content: Vec<El>,
 ) -> Vec<El> {
-    let close = Rc::new(close);
-    let back = Rc::clone(&close);
-    let edge = Some(-below);
     vec![
-        el().key(format!("{key}-away"))
-            .pin(Some(0.0), Some(0.0), Some(0.0), edge)
-            .fill(Color::BLACK.alpha(0.45))
-            .on_press(move |s: &mut S, tx: &mut Tx| close(s, tx))
-            .on_back_gesture(move |s: &mut S, event, tx: &mut Tx| {
-                if matches!(event, BackGestureEvent::Committed) {
-                    back(s, tx);
-                }
-                true
-            }),
+        beside(key, below, close).fill(Color::BLACK.alpha(0.45)),
         col()
             .key(key.to_owned())
-            .pin(Some(0.0), None, Some(0.0), edge)
+            .label(name.to_owned())
+            .modal_trap()
+            .pin(Some(0.0), None, Some(0.0), Some(-below))
+            .max_h_full()
             .px(MARGIN)
             .pt(22.0)
             .pb(MARGIN + below)
@@ -99,19 +117,35 @@ pub fn confirmation<S: 'static>(
     let yes = match asked.effect {
         Effect::Plain => button(t, "confirm", asked.confirm),
         Effect::Send => send_button(t, "confirm", asked.confirm),
-        Effect::Destroy => filled("confirm", asked.confirm, t.danger, t.on_color),
+        Effect::Destroy => filled(t, "confirm", asked.confirm, t.danger, t.on_color),
     };
+    let title = text(asked.title.to_owned())
+        .font(t.font(TITLE))
+        .color(t.text);
     let content = vec![
-        text(asked.title.to_owned()).font(TITLE).color(t.text),
-        soft(t, asked.words),
+        // The buttons stay on the screen, however much there is to read.
+        col()
+            .key(format!("{key}-words"))
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .gap(12.0)
+                    .child(title.w_full().wrap())
+                    .child(soft(t, asked.words)),
+            ),
         yes.on_press(confirm),
-        quiet_button("cancel", asked.cancel, t.text_secondary)
+        quiet_button(t, "cancel", asked.cancel, t.text_secondary)
             .on_press(move |s: &mut S, tx: &mut Tx| cancel(s, tx)),
     ];
     drawer(
         t,
         key,
         below,
+        asked.title,
         move |s: &mut S, tx: &mut Tx| close(s, tx),
         content,
     )

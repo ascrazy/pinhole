@@ -6,15 +6,14 @@ use osm_companion_api::{
     Deed, Edit, EditDetail, EditedObject, EditedTag, HoursRule, ObjectType, kinds,
 };
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, HEADING, MARGIN, NAME, ROW_RADIUS, SMALL, TITLE, Theme, alert, arrow,
-    button, empty,
+    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
     icons::{LOGO, MINUS, PENCIL, PLUS},
-    middle, plain_button, soft,
+    link_row, middle, page_title, plain_button, shortened, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, check, messages, waiting, waiting_page};
+use super::{back, check, message_room, messages, waiting, waiting_page};
 use crate::{
     app::{APP_NAME, State, Ui},
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
@@ -23,9 +22,11 @@ use crate::{
 
 /// Side of the picture beside an edit.
 const SIGN: f32 = 36.0;
+/// Between the edge of an object and what it says.
+const INSIDE: f32 = 14.0;
 /// Side of the mark that says what happened to an object.
 const MARK: f32 = 24.0;
-/// About the height of a line of the list.
+/// About the height of a line of the list, with normal text.
 const ROW: f32 = 76.0;
 
 /// Whether this app made an edit, as a picture: the app's own one, or a grey pencil.
@@ -62,7 +63,7 @@ pub fn list(s: &State, ui: &Ui) -> El {
         lines(s, ui)
     } else if let Some(why) = &log.trouble {
         let again = button(t, "retry-edits", "Try again");
-        middle()
+        middle(t)
             .px(16.0)
             .gap(12.0)
             .child(alert(t, Alert::Error, why))
@@ -77,14 +78,9 @@ pub fn list(s: &State, ui: &Ui) -> El {
     let page = col()
         .w_full()
         .h_full()
+        .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "edits", "Account")))
-        .child(
-            col()
-                .w_full()
-                .px(16.0)
-                .pb(8.0)
-                .child(text("Your edits").font(HEADING).color(t.text)),
-        )
+        .child(page_title(t, "Your edits", None))
         .child(content);
     with_messages(s, ui, "edits", page)
 }
@@ -109,11 +105,11 @@ fn line_key(s: &State, n: usize) -> Cow<'_, str> {
 fn lines(s: &State, ui: &Ui) -> El {
     let (t, kit) = (ui.theme, ui.kit.clone());
     let line = move |s: &State, n: usize| match &s.log.lines[n] {
-        Line::Day(day) => col()
-            .w_full()
-            .pt(12.0)
-            .pb(2.0)
-            .child(text(day.clone()).font(SMALL).color(t.text_secondary)),
+        Line::Day(day) => col().w_full().pt(12.0).pb(2.0).child(
+            text(day.clone())
+                .font(t.font(SMALL))
+                .color(t.text_secondary),
+        ),
         Line::Edit(n) => entry(&t, &s.log.edits[*n]),
         Line::More => match &s.log.trouble {
             Some(why) => {
@@ -131,14 +127,15 @@ fn lines(s: &State, ui: &Ui) -> El {
             }
         },
     };
+    let row_height = t.size.high(t.size.high(ROW, BODY), SMALL);
     let list = col()
         .key("edits")
         .w_full()
         .px(16.0)
-        .pb(24.0)
+        .pb(MARGIN + message_room(ui))
         .gap(8.0)
         .growth(GrowthSpec::default())
-        .virtual_rows(s.log.lines.len(), ROW, line_key, line);
+        .virtual_rows(s.log.lines.len(), row_height, line_key, line);
     col()
         .key("edits-list")
         .w_full()
@@ -163,37 +160,26 @@ fn entry(t: &Theme, edit: &Edit) -> El {
         t.text_secondary
     };
     let words = col()
-        .grow(1.0)
-        .min_w(0.0)
         .gap(3.0)
         .child(
             text(comment(edit).to_owned())
-                .font(BODY)
+                .font(t.font(BODY))
                 .color(color)
                 .w_full()
                 .wrap()
-                .max_lines(2),
+                .max_lines(if t.size.is_large() { 3 } else { 2 }),
         )
-        .child(
+        .child(shortened(
+            t,
             text(about.clone())
-                .font(SMALL)
+                .font(t.font(SMALL))
                 .color(t.text_secondary)
-                .w_full()
-                .truncate(),
-        );
+                .w_full(),
+        ));
     let id = edit.id;
-    row()
-        .label(format!("{}, {about}", comment(edit)))
-        .w_full()
-        .items_center()
-        .gap(12.0)
-        .padding(12.0)
-        .radius(ROW_RADIUS)
-        .fill(t.card)
-        .press_scale(0.99)
-        .child(sign(t, edit, SIGN))
-        .child(words)
-        .child(arrow(t))
+    let label = format!("{}, {about}", comment(edit));
+    let picture = Some(sign(t, edit, SIGN));
+    link_row(t, &format!("edit-{id}"), label, picture, words)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_edit(id, tx))
 }
 
@@ -207,12 +193,12 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
     let content = col()
         .w_full()
         .px(MAP_SIDE)
-        .pb(24.0)
+        .pb(MARGIN + message_room(ui))
         .gap(12.0)
         .children(map(s, ui, edit, known))
         .child(about(t, edit))
         .children(match detail {
-            Some(Ok(detail)) => changes(t, detail),
+            Some(Ok(detail)) => changes(ui, detail),
             Some(Err(why)) => {
                 let again = button(t, "retry-edit", "Try again");
                 vec![
@@ -235,7 +221,8 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
     let page = col()
         .w_full()
         .h_full()
-        .child(row().w_full().pb(8.0).child(back(t, "edit", "Edits")))
+        .gap(TOP_GAP)
+        .child(row().w_full().child(back(t, "edit", "Edits")))
         .child(
             col()
                 .key(format!("edit-content-{id}"))
@@ -278,7 +265,7 @@ fn about(t: &Theme, edit: &Edit) -> El {
         .py(4.0)
         .child(
             text(comment(edit).to_owned())
-                .font(TITLE)
+                .font(t.font(TITLE))
                 .color(t.text)
                 .w_full()
                 .wrap(),
@@ -292,7 +279,10 @@ fn about(t: &Theme, edit: &Edit) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(sign(t, edit, MARK))
-                .child(text(made_with).font(BODY).color(color).shrink().truncate()),
+                .child(shortened(
+                    t,
+                    text(made_with).font(t.font(BODY)).color(color).shrink(),
+                )),
         )
 }
 
@@ -336,7 +326,7 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
             .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
         Some(mark)
     });
-    Some(map.children(marks).child(super::map::credit()))
+    Some(map.children(marks).child(super::map::credit(ui.theme.size)))
 }
 
 /// What happened to an object, on the map and beside its name.
@@ -353,8 +343,9 @@ pub fn mark(t: &Theme, deed: Deed, side: f32) -> El {
         .child(icon(sign, side * 0.55).color(t.on_color))
 }
 
-fn changes(t: &Theme, detail: &EditDetail) -> Vec<El> {
-    let mut all: Vec<_> = detail.objects.iter().map(|each| object(t, each)).collect();
+fn changes(ui: &Ui, detail: &EditDetail) -> Vec<El> {
+    let t = &ui.theme;
+    let mut all: Vec<_> = detail.objects.iter().map(|each| object(ui, each)).collect();
     let mut rest = Vec::new();
     if detail.bare_points > 0 {
         let points = count(detail.bare_points as usize, "point");
@@ -415,7 +406,8 @@ fn object_name(object: &EditedObject) -> String {
     })
 }
 
-fn object(t: &Theme, object: &EditedObject) -> El {
+fn object(ui: &Ui, object: &EditedObject) -> El {
+    let t = &ui.theme;
     let word = match object.deed {
         Deed::Added => "added",
         Deed::Changed => "changed",
@@ -432,10 +424,19 @@ fn object(t: &Theme, object: &EditedObject) -> El {
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(name.clone()).font(NAME).color(t.text).w_full().wrap())
-                .children(kind.map(|kind| text(kind).font(SMALL).color(t.text_secondary))),
+                .child(
+                    text(name.clone())
+                        .font(t.font(NAME))
+                        .color(t.text)
+                        .w_full()
+                        .wrap(),
+                )
+                .children(kind.map(|kind| {
+                    let kind = text(kind).font(t.font(SMALL)).color(t.text_secondary);
+                    kind.w_full().wrap()
+                })),
         )
-        .child(text(word).font(SMALL).color(t.text_secondary));
+        .child(text(word).font(t.font(SMALL)).color(t.text_secondary));
     // For an object that is new or gone, the heading says those two already.
     let is_said = |tag: &&EditedTag| {
         object.deed != Deed::Changed
@@ -462,7 +463,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         facts.push(fact(t, title, "changed"));
     }
     let told = object.changes.iter().filter(|tag| !is_said(tag));
-    facts.extend(told.map(|tag| change(t, object.deed, tag)));
+    facts.extend(told.map(|tag| change(ui, object.deed, tag)));
     if facts.is_empty() && object.deed == Deed::Changed {
         facts.push(soft(t, "Nothing that can be shown here."));
     }
@@ -471,7 +472,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
         .key(format!("object-{}", object.object))
         .label(format!("{name}, {word}"))
         .w_full()
-        .padding(14.0)
+        .padding(INSIDE)
         .gap(12.0)
         .radius(CARD_RADIUS)
         .fill(t.card)
@@ -489,20 +490,21 @@ fn fact(t: &Theme, title: &str, word: &str) -> El {
 }
 
 fn value(t: &Theme, words: &str) -> El {
-    let words = text(words.to_owned()).font(BODY).color(t.text);
+    let words = text(words.to_owned()).font(t.font(BODY)).color(t.text);
     words.w_full().wrap_anywhere()
 }
 
 /// What is not on the map any more.
 pub fn gone(t: &Theme, words: &str) -> El {
     let words = text(words.to_owned())
-        .font(BODY)
+        .font(t.font(BODY))
         .color(t.text_secondary)
         .strike(0, words.len(), None);
     words.w_full().wrap_anywhere()
 }
 
-fn change(t: &Theme, deed: Deed, tag: &EditedTag) -> El {
+fn change(ui: &Ui, deed: Deed, tag: &EditedTag) -> El {
+    let t = &ui.theme;
     // For an object that is new or gone, that goes for all of it.
     let word = match (&tag.old, &tag.new) {
         _ if deed != Deed::Changed => "",
@@ -514,15 +516,16 @@ fn change(t: &Theme, deed: Deed, tag: &EditedTag) -> El {
     if let Some(new) = &tag.new_hours
         && (tag.old_hours.is_some() || tag.old.is_none())
     {
-        return fact.child(hours(t, tag.old_hours.as_deref(), new).pt(4.0));
+        return fact.child(hours(ui, tag.old_hours.as_deref(), new).pt(4.0));
     }
     let old = tag.old.as_ref().map(|old| gone(t, old));
     let new = tag.new.as_ref().map(|new| value(t, new));
     fact.children(old).children(new)
 }
 
-fn hours(t: &Theme, old: Option<&[HoursRule]>, new: &[HoursRule]) -> El {
-    check::hours(t, old, new, ["Before", "After"])
+fn hours(ui: &Ui, old: Option<&[HoursRule]>, new: &[HoursRule]) -> El {
+    let width = ui.width - 2.0 * (MAP_SIDE + INSIDE);
+    check::hours(&ui.theme, width, old, new, ["Before", "After"])
 }
 
 #[cfg(test)]
