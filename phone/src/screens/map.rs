@@ -5,7 +5,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
     PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
     icons::{BACK, EXPAND, NEW_PIN},
-    map_button, map_tool, message_height, place_pin, plain_button, raised, shortened,
+    map_button, map_tool, message_height, place_pin, plain_button, raised, shortened, small,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Spring, SpringPair, Transition,
@@ -715,13 +715,6 @@ fn card(
             .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
         return popup(t, size, width, (x, y), place, preview);
     }
-    let small = |words: String| {
-        text(words)
-            .font(t.font(SMALL))
-            .color(t.text_secondary)
-            .w_full()
-            .wrap()
-    };
     let about = About::new(place);
     let mut lines = col().w_full().gap(3.0).child(
         text(about.name)
@@ -731,7 +724,7 @@ fn card(
             .wrap()
             .max_lines(2),
     );
-    lines = lines.children(about.what.into_iter().map(small));
+    lines = lines.children(about.what.into_iter().map(|words| small(t, words)));
     if !about.hours.is_empty() {
         let hours = hours(t, HoursLook::Small, &about.hours);
         lines = lines.child(line(t)).child(hours);

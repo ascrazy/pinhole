@@ -6,7 +6,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
     PlaceKind, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button, disabled, field, half,
     hours, link_row, loading, locked_send_button, menu_item, place_pin, plain_button, send_button,
-    shortened, soft, tick,
+    shortened, small, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -198,14 +198,6 @@ pub(crate) fn heading(t: &Theme, title: &str, word: &str) -> El {
                 .font(t.font(SMALL))
                 .color(t.text_secondary),
         )
-}
-
-fn small(t: &Theme, words: impl Into<String>) -> El {
-    text(words.into())
-        .font(t.font(SMALL))
-        .color(t.text_secondary)
-        .w_full()
-        .wrap()
 }
 
 fn large(t: &Theme, words: impl Into<String>) -> El {
@@ -558,13 +550,7 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
     let words = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(
-            text(extra.title.clone())
-                .font(t.font(SMALL))
-                .color(t.text_secondary)
-                .w_full()
-                .wrap(),
-        )
+        .child(small(t, extra.title.clone()))
         .child(
             text(extra.value.clone())
                 .font(t.font(BODY))

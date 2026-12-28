@@ -7,7 +7,7 @@ use pinhole_design::{
     confirmation, contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row,
     loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_item, message,
     middle, option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised,
-    send_button, soft, tick,
+    send_button, small, soft, tick,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -304,13 +304,7 @@ fn colors(t: &Theme, width: f32) -> El {
             )
             .child(text(name).font(t.font(NAME)).color(t.text).pt(4.0))
             .child(soft(t, job))
-            .child(
-                text(details)
-                    .font(t.font(SMALL))
-                    .color(t.text_secondary)
-                    .w_full()
-                    .wrap(),
-            )
+            .child(small(t, details))
     });
     section(t, "Colours").child(grid(width, 150.0, cells.collect()))
 }
@@ -585,7 +579,11 @@ fn parts(t: &Theme, kit: &Kit, width: f32) -> El {
         let all = all.map(|(kind, words)| alert(t, kind, words));
         around.w_full().gap(8.0).children(all)
     };
+    let words = "It has no location, so the app can't look for the place on the map.";
+    let on_card = |words: El| card().padding(14.0).child(words);
     let cells = vec![
+        example(t, "soft, on a card", on_card(soft(t, words))),
+        example(t, "small, on a card", on_card(small(t, words))),
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
         example(t, "pill and soft, on a card", walk),

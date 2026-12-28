@@ -270,6 +270,17 @@ pub fn soft(t: &Theme, words: impl Into<String>) -> El {
         .wrap()
 }
 
+/// A remark about what is next to it, such as where a value comes from, or something that only has to
+/// be there, such as a licence. A sentence that stands on its own is `soft` instead.
+#[must_use]
+pub fn small(t: &Theme, words: impl Into<String>) -> El {
+    text(words.into())
+        .font(t.font(SMALL))
+        .color(t.text_secondary)
+        .w_full()
+        .wrap()
+}
+
 /// Which kind of alert it is. What counts is whether the mapper has to do something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alert {

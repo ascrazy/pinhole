@@ -7,7 +7,7 @@ use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
     empty,
     icons::{LOGO, PENCIL},
-    link_row, menu_item, middle, page_title, shortened, soft,
+    link_row, menu_item, middle, page_title, shortened, small, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -437,10 +437,7 @@ fn object(t: &Theme, object: &EditedObject) -> El {
                         .w_full()
                         .wrap(),
                 )
-                .children(kind.map(|kind| {
-                    let kind = text(kind).font(t.font(SMALL)).color(t.text_secondary);
-                    kind.w_full().wrap()
-                })),
+                .children(kind.map(|kind| small(t, kind))),
         )
         .child(text(word).font(t.font(SMALL)).color(t.text_secondary));
     let mut card = col()
