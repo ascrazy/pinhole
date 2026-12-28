@@ -1,6 +1,6 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use pinhole_api::{Location, ObjectId, ObjectType, Replaced};
+use pinhole_api::{EditSource, Location, ObjectId, ObjectType, Replaced};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
@@ -191,6 +191,36 @@ pub async fn is_known(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<bo
         osm_id
     )
     .fetch_one(db)
+    .await
+}
+
+/// Where someone's edits came from, by the numbers of OpenStreetMap's changesets. Those that are not
+/// from here are left out.
+pub async fn sources(
+    db: &mut SqliteConnection,
+    user_id: &str,
+    osm_ids: &[i64],
+) -> sqlx::Result<Vec<(i64, EditSource)>> {
+    let osm_ids = serde_json::json!(osm_ids).to_string();
+    sqlx::query!(
+        r#"SELECT c.osm_id AS "osm_id!", t.id AS "ticket_id!", t.walk_id AS "walk_id!"
+         FROM walks w
+         JOIN changesets c ON c.walk_id = w.id
+         JOIN results r ON r.changeset_id = c.id
+         JOIN approvals a ON a.id = r.approval_id
+         JOIN tickets t ON t.id = a.ticket_id
+         WHERE w.user_id = ?1 AND c.osm_id IN (SELECT value FROM json_each(?2))"#,
+        user_id,
+        osm_ids
+    )
+    .map(|row| {
+        let source = EditSource {
+            walk_id: row.walk_id,
+            ticket_id: row.ticket_id,
+        };
+        (row.osm_id, source)
+    })
+    .fetch_all(db)
     .await
 }
 

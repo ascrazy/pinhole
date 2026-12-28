@@ -50,7 +50,9 @@ The account page leads to a list of all the mapper's edits, newest first and gro
 
 Tapping one opens it at once with what the list knows: a small map, the comment, the time and the app. What it changed follows a moment later, one card per object. Changed tags use the same order, marks, colours and opening hours as [while checking](#checking-a-photo), with old values struck out above the new ones. Only the photo has filters and unchanged tags. For a whole object added or deleted, the heading says so once and the tags share one background. Moves and changes to shapes or relation members appear below the object name. Points without a name or any other tag are only counted. An edit with more than 1000 objects is not taken apart, but it has a link to its page on OpenStreetMap, like all others.
 
-All of this is public and read from OpenStreetMap each time, through our server, which stores nothing of it. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
+If the edit came from a photo, "See it in Pinhole" stands in place of the name of the app. It opens the page of that photo, with the sign and what was sent, and the way back leads to the edit again. An edit whose photo is not in Pinhole any more still says "Made with Pinhole".
+
+All of this is public and read from OpenStreetMap each time, through our server, which stores nothing of it. The server only adds which photo an edit came from. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
 
 The pages only show edits. Reverting one may come later.
 

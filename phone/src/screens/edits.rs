@@ -272,7 +272,9 @@ fn about(t: &Theme, edit: &Edit) -> El {
                 .wrap(),
         )
         .children(when.map(|when| soft(t, when)))
-        .child(
+        .child(if edit.source.is_some() {
+            source(t, edit)
+        } else {
             row()
                 .key("made-with")
                 .label(made_with.clone())
@@ -283,8 +285,24 @@ fn about(t: &Theme, edit: &Edit) -> El {
                 .child(shortened(
                     t,
                     text(made_with).font(t.font(BODY)).color(color).shrink(),
-                )),
-        )
+                ))
+        })
+}
+
+/// Leads to the photo that the edit came from.
+fn source(t: &Theme, edit: &Edit) -> El {
+    let words = format!("See it in {APP_NAME}");
+    let id = edit.id;
+    let line = text(words.clone()).font(t.font(BODY)).color(t.text);
+    link_row(
+        t,
+        "open-source",
+        words,
+        Some(sign(t, edit, MARK)),
+        line.w_full().wrap(),
+    )
+    .mt(4.0)
+    .on_press(move |s: &mut State, tx: &mut Tx| s.open_source(id, tx))
 }
 
 /// The part of the map that the edit touched, with a mark on each point.
