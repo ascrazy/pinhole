@@ -68,6 +68,7 @@ pub enum Page {
 pub enum Menu {
     Walk,
     Photo,
+    Edit,
 }
 
 /// Who uses the app.
@@ -443,10 +444,14 @@ impl State {
             // Large text can push it off the screen.
             tx.scroll_into_view("sign-in-problem");
         }
+        let missing = self.missing_photo();
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
             news => self.apply(news),
+        }
+        if let Some((walk_id, ticket_id)) = missing {
+            self.enlarge(&walk_id, &ticket_id);
         }
         self.track(tx);
         self.follow();
@@ -508,13 +513,26 @@ impl State {
         }
     }
 
-    fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
+    pub fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
         self.menu = None;
-        let Some(ticket) = self.ticket(&walk_id, &ticket_id) else {
+        // The phone only knows the photo of an edit if it knows its walk.
+        if self.ticket(&walk_id, &ticket_id).is_none() && !self.is_from_edit() {
+            return;
+        }
+        self.enlarge(&walk_id, &ticket_id);
+        self.forget_inputs();
+        NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
+        self.follow();
+    }
+
+    /// Fetches the large copy of a photo, if the phone knows the photo.
+    fn enlarge(&self, walk_id: &str, ticket_id: &str) {
+        let Some(ticket) = self.ticket(walk_id, ticket_id) else {
             return;
         };
         // The following one is fetched already, because it is probably next.
-        let after = self.after(&walk_id, &ticket_id);
+        let after = self.after(walk_id, ticket_id);
+        let after = after.filter(|_| !self.is_from_edit());
         let photos: Vec<_> = [Some(ticket), after]
             .into_iter()
             .flatten()
@@ -526,9 +544,16 @@ impl State {
                 self.send(Command::Enlarge { sha256, photo_id });
             }
         }
-        self.forget_inputs();
-        NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
-        self.follow();
+    }
+
+    /// The photo on the screen, by its walk and ticket, if the phone does not know it yet.
+    fn missing_photo(&self) -> Option<(String, String)> {
+        match self.pages.top() {
+            Page::Photo { walk_id, ticket_id } if self.ticket(walk_id, ticket_id).is_none() => {
+                Some((walk_id.clone(), ticket_id.clone()))
+            }
+            _ => None,
+        }
     }
 
     fn forget_inputs(&mut self) {
@@ -950,6 +975,9 @@ impl State {
         }
         if matches!(page, Page::Photo { .. }) {
             self.forget_inputs();
+            if self.is_from_edit() {
+                self.send(Command::Show(None));
+            }
         }
         if matches!(page, Page::Edits | Page::Edit(_)) {
             self.left_edits(page);
@@ -2103,8 +2131,8 @@ pub fn start() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use pinhole_api::{
-        Action, Area, Change, Cover, Day, Fact, HoursRule, Interval, Owner, ReadingState, Replaced,
-        Suggestion, TicketPlace,
+        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner,
+        ReadingState, Replaced, Suggestion, TicketPlace,
     };
     use rune::{Env, Runtime, TouchPhase};
 
@@ -2494,7 +2522,7 @@ mod tests {
             let answer = Answer::Detail(Ok(Box::new(edit_detail(1))));
             tell(&mut rt, News::Edits(Wish::Detail(1), answer));
             settle(&mut rt);
-            check(&mut rt, "edit", "edit-content-1", "open-edit");
+            check(&mut rt, "edit", "edit-content-1", "object-node/1");
         }
     }
 
@@ -5019,5 +5047,66 @@ mod tests {
         settle(&mut rt);
         assert_eq!(wishes(&rt), [Vec::new()]);
         assert!(rt.find("object-node/1").is_some());
+        tap(&mut rt, "edit-menu");
+        settle(&mut rt);
+        assert!(rt.find("open-source").is_none(), "it has no photo here");
+        tap(&mut rt, "open-edit");
+        settle(&mut rt);
+        assert!(rt.find("menu").is_none(), "it closes");
+    }
+
+    #[test]
+    fn an_edit_leads_to_its_photo_and_back() {
+        let mut rt = runtime();
+        open_edits(&mut rt);
+        let mut page = edits_page([9], None);
+        page.edits[0].source = Some(EditSource {
+            walk_id: "a".into(),
+            ticket_id: "t2".into(),
+        });
+        tell(&mut rt, News::Edits(Wish::Newest, Answer::Edits(Ok(page))));
+        settle(&mut rt);
+        tap(&mut rt, "edit-9");
+        settle(&mut rt);
+        assert!(rt.find("made-with").is_some() && rt.find("open-source").is_none());
+        tap(&mut rt, "edit-menu");
+        settle(&mut rt);
+        commands(&rt);
+        tap(&mut rt, "open-source");
+        settle(&mut rt);
+        // This phone has never seen the walk.
+        assert!(rt.find("photo-loading").is_some());
+        let shows = |all: &[Command], walk: Option<&str>| {
+            let is_it = |c: &Command| matches!(c, Command::Show(id) if id.as_deref() == walk);
+            all.iter().any(is_it)
+        };
+        assert!(shows(&commands(&rt), Some("a")));
+        // News about the list must not make the worker forget what the edit below waits for.
+        rt.state.refresh_edits();
+        assert_eq!(wishes(&rt), [[Wish::Detail(9), Wish::Newest]]);
+
+        let mut walk = checkable();
+        walk.tickets[2].state = TicketState::Sent;
+        walk.tickets[2].map_url = Some("https://example.org/node/1".into());
+        tell(&mut rt, server(walk.clone()));
+        settle(&mut rt);
+        assert!(rt.find("photo-loading").is_none() && rt.find("open-map").is_some());
+        assert!(
+            rt.find("photo-remaining").is_none(),
+            "nobody checks the walk now"
+        );
+        let large = |all: &[Command]| {
+            let is_large = |c: &&Command| matches!(c, Command::Enlarge { .. });
+            all.iter().filter(is_large).count()
+        };
+        assert_eq!(large(&commands(&rt)), 1, "only this photo");
+        tell(&mut rt, server(walk));
+        assert_eq!(large(&commands(&rt)), 0, "only once");
+
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Edit(9));
+        assert!(rt.find("menu").is_none(), "it is closed again");
+        assert!(shows(&commands(&rt), None));
     }
 }

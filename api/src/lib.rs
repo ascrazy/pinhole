@@ -10,7 +10,7 @@ mod text;
 
 use std::collections::BTreeMap;
 
-pub use edits::{Bounds, Deed, Edit, EditDetail, EditedObject, EditedTag, Edits};
+pub use edits::{Bounds, Deed, Edit, EditDetail, EditSource, EditedObject, EditedTag, Edits};
 pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use text::UnknownValue;

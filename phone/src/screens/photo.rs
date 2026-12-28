@@ -12,7 +12,7 @@ use rune::{
     text,
 };
 
-use super::{OFFLINE, back, check, countdown, messages_or, problem, waiting};
+use super::{OFFLINE, back, check, countdown, messages_or, problem, waiting, waiting_page};
 use crate::{
     app::{Look, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
@@ -161,6 +161,7 @@ fn content(
             // Out of a tag or the map, and not out of the photo.
             Some(ticket) => pinhole_design::back(t, "step-back", &title(ticket))
                 .on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx)),
+            None if s.is_from_edit() => back(t, "photo", "Edit"),
             None => back(t, "photo", &name),
         },
     );
@@ -171,7 +172,7 @@ fn content(
         .pr(if menu.is_some() { 8.0 } else { 16.0 });
     if let Some(status) = sending {
         right = right.child(status);
-    } else if left > 0 {
+    } else if left > 0 && !s.is_from_edit() {
         right = right.child(
             text(format!("{left} to check"))
                 .key("photo-remaining")
@@ -183,6 +184,11 @@ fn content(
     let top = top.child(right.children(menu));
     let page = col().w_full().h_full().gap(GAP).child(top);
     let Some(ticket) = ticket else {
+        if walk.is_none() {
+            let later = "This photo appears here once there is a connection.";
+            return page
+                .child(waiting_page(s, ui, "Loading the photo…", later).key("photo-loading"));
+        }
         return page.child(empty(t, None, "This photo is gone."));
     };
     let rows = facts::rows(&ticket.facts);

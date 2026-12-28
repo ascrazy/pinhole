@@ -38,6 +38,16 @@ pub struct Edit {
     pub bounds: Option<Bounds>,
     /// Its page on OpenStreetMap.
     pub url: String,
+    /// The photo that it came from. None if this server has no such photo, or is older than this field.
+    #[serde(default)]
+    pub source: Option<EditSource>,
+}
+
+/// The ticket whose changes were sent as an edit, and its walk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditSource {
+    pub walk_id: String,
+    pub ticket_id: String,
 }
 
 /// The part of the map that an edit touched.

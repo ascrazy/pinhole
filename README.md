@@ -155,7 +155,7 @@ keytool -genkeypair -keystore ~/.config/pinhole/android.keystore -storepass andr
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Pinhole
 ```
 
-`cd phone && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. The build prints harmless warnings about Kotlin metadata.
+`cd phone && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. It is only for commits on `main`: an app from a branch is called something like `0.1.412-dev.1a2b3c4d`, after the version of `main` that the branch started from, and the next release with a newer app installs over it. That uses `origin/main`, so `git fetch` first. The build prints harmless warnings about Kotlin metadata.
 
 Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `PINHOLE_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 

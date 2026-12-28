@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.osm_id AS \"osm_id!\", t.id AS \"ticket_id!\", t.walk_id AS \"walk_id!\"\n         FROM walks w\n         JOIN changesets c ON c.walk_id = w.id\n         JOIN results r ON r.changeset_id = c.id\n         JOIN approvals a ON a.id = r.approval_id\n         JOIN tickets t ON t.id = a.ticket_id\n         WHERE w.user_id = ?1 AND c.osm_id IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "osm_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changesets",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "name": "ticket_id!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "walk_id!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "walk_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "ba81af64210c2fe4378bd3ebb68cacf3311d4ebb042632cfddff4698ac67547c"
+}
