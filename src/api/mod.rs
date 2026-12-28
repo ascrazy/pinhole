@@ -5,6 +5,7 @@ mod download;
 mod edits;
 mod error;
 mod map;
+mod site;
 mod tickets;
 mod upload;
 mod walks;
@@ -129,7 +130,9 @@ impl Context {
 pub type Shared = Arc<Context>;
 
 pub fn router(context: Shared) -> Router {
-    let app = context.app_dir.as_deref().map(download::routes);
+    // The landing page leads to the app, so there is only one with the other.
+    let app = context.app_dir.as_deref();
+    let app = app.map(|folder| download::routes(folder).merge(site::routes()));
     let session = middleware::from_fn_with_state(context.clone(), auth::guard);
     let (api, sign_in) = if context.moved {
         // The phone keeps what it could not send, until its next version knows the new address.
