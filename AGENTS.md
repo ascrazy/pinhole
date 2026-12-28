@@ -5,7 +5,7 @@
 Before making changes, run `git worktree list` to identify where the session started. The first entry is the primary checkout; the others are linked worktrees.
 
 - **Linked worktree:** Stay in that worktree. Commit to its branch, push the branch, and open a pull request targeting `main`. Share the PR link and leave it open for review. Never push to `main` or switch to the primary checkout to land the changes.
-- **Primary checkout:** When working directly on `main`, commit to `main` and push to `origin/main`.
+- **Primary checkout:** Make a branch from `origin/main`, push it, and open a pull request in the same way. GitHub refuses pushes to `main`, and merges only when the checks have passed.
 - **Coordinating subagents:** Integrate their work into the coordinator's branch and follow the workflow for the checkout where the coordinator started.
 
 ## Several at once
@@ -50,9 +50,9 @@ Other agents work in other worktrees at the same time, on the same computer.
 
 ## Releases
 
-**Every push to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:
+**Everything that is merged to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:
 
-- Only push or merge to `main` what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
+- Only merge what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
 - Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
-- To take a change back, revert it on `main`.
+- To take a change back, revert it with a pull request.
 - The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.
