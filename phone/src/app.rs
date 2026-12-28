@@ -66,6 +66,7 @@ pub enum Page {
 pub enum Menu {
     Walk,
     Photo,
+    Edit,
 }
 
 /// Who uses the app.
@@ -4841,7 +4842,7 @@ mod tests {
         settle(&mut rt);
         assert_eq!(wishes(&rt), [Vec::new()]);
         assert!(rt.find("object-node/1").is_some());
-        assert!(rt.find("open-source").is_none(), "it has no photo here");
+        assert!(rt.find("edit-menu").is_none(), "it has no photo here");
     }
 
     #[test]
@@ -4857,7 +4858,9 @@ mod tests {
         settle(&mut rt);
         tap(&mut rt, "edit-9");
         settle(&mut rt);
-        assert!(rt.find("made-with").is_none());
+        assert!(rt.find("made-with").is_some() && rt.find("open-source").is_none());
+        tap(&mut rt, "edit-menu");
+        settle(&mut rt);
         commands(&rt);
         tap(&mut rt, "open-source");
         settle(&mut rt);
@@ -4893,6 +4896,7 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Edit(9));
+        assert!(rt.find("menu").is_none(), "it is closed again");
         assert!(shows(&commands(&rt), None));
     }
 }

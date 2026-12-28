@@ -154,6 +154,8 @@ impl State {
     pub fn open_edit(&mut self, id: i64, tx: &mut Tx) {
         if *self.pages.top() == Page::Edits {
             self.notice = None;
+            // Swiping an edit away leaves its menu open.
+            self.menu = None;
             // It may have grown since, or OpenStreetMap may answer now.
             let count = self.log.edit(id).map(|edit| edit.change_count);
             self.log.details.retain(|known, detail| {

@@ -53,6 +53,7 @@ fn dots(t: &Theme, menu: Menu) -> El {
     let key = match menu {
         Menu::Walk => "walk-menu",
         Menu::Photo => "photo-menu",
+        Menu::Edit => "edit-menu",
     };
     menu_button(t, key)
         .mt(8.0)
