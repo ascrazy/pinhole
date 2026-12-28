@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::{io::Cursor, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashSet, io::Cursor, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -11,11 +11,12 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Request, StatusCode},
 };
-use common::WALK;
+use common::{WALK, jpeg_of_size};
 use http_body_util::BodyExt;
 use pinhole::{
     activity::{self, Works},
     api::{self, Context},
+    app,
     config::Config,
     shrink,
 };
@@ -23,6 +24,11 @@ use pinhole_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
 use tower::ServiceExt;
 
 const SIGN: &[u8] = include_bytes!("data/sign-rotated-gps.jpg");
@@ -352,6 +358,181 @@ async fn errors_have_stable_codes() {
     assert!(api.walk(WALK).await.tickets.is_empty());
 }
 
+/// A real connection to the service, on which the head of an upload was sent.
+async fn upload(api: &Api, length: &str) -> TcpStream {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = api
+        .router
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut connection = TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "POST /api/v1/walks/{WALK}/photos HTTP/1.1\r\nhost: localhost\r\nauthorization: {}\r\n\
+         {length}\r\n\r\n",
+        common::BEARER
+    );
+    connection.write_all(head.as_bytes()).await.unwrap();
+    connection
+}
+
+async fn status(connection: &mut TcpStream) -> String {
+    let mut answer = [0; 12];
+    let read = connection.read_exact(&mut answer);
+    timeout(Duration::from_secs(10), read)
+        .await
+        .expect("no answer")
+        .unwrap();
+    String::from_utf8(answer[9..].to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn a_photo_that_says_it_is_too_large_is_refused_before_it_arrives() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let length = 30 * 1024 * 1024;
+    let mut early = upload(&api, &format!("content-length: {length}")).await;
+    assert_eq!(status(&mut early).await, "413");
+
+    // The phone only listens after it has sent everything.
+    let mut late = upload(&api, &format!("content-length: {length}")).await;
+    late.write_all(&vec![0; length]).await.unwrap();
+    assert_eq!(status(&mut late).await, "413");
+}
+
+#[tokio::test]
+async fn a_photo_is_refused_as_soon_as_its_start_says_enough() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let part = 300 * 1024;
+    for (mut start, expected) in [
+        (jpeg_of_size(SIGN, 20_000, 20_000), "422"),
+        (b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec(), "415"),
+    ] {
+        start.resize(part, 0);
+        // Without a length. The rest never comes.
+        let mut connection = upload(&api, "transfer-encoding: chunked").await;
+        let size = format!("{part:x}\r\n");
+        connection.write_all(size.as_bytes()).await.unwrap();
+        connection.write_all(&start).await.unwrap();
+        assert_eq!(status(&mut connection).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn bytes_are_counted_whatever_the_length_says() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let path = format!("/api/v1/walks/{WALK}/photos");
+    let huge = vec![0xff; 26 * 1024 * 1024];
+    for length in [None, Some("10")] {
+        let mut request = request("POST", &path, huge.clone());
+        if let Some(length) = length {
+            let headers = request.headers_mut();
+            headers.insert("content-length", length.parse().unwrap());
+        }
+        let reply = api.send(request).await;
+        assert_eq!(reply.problem(), (413, "photo_too_large".into()));
+    }
+}
+
+/// A PNG that says it has this size, with 16 bits for each of red, green, blue and transparency.
+fn deep_png(width: u32, height: u32) -> Vec<u8> {
+    let mut png = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba16(600, 400)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = png.into_inner();
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png[20..24].copy_from_slice(&height.to_be_bytes());
+    let crc = png[12..29].iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            (crc >> 1) ^ (0xedb8_8320 * (crc & 1))
+        })
+    });
+    png[29..33].copy_from_slice(&(!crc).to_be_bytes());
+    png
+}
+
+#[tokio::test]
+async fn photos_that_need_too_much_memory_are_refused() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    for photo in [
+        jpeg_of_size(SIGN, 15_000, 15_000),
+        // Fewer pixels than many phones have, but eight bytes for each.
+        deep_png(8000, 6000),
+    ] {
+        let reply = api.add(WALK, photo).await;
+        assert_eq!(reply.problem(), (422, "photo_too_large".into()));
+        let words = reply.json::<Problem>().detail;
+        assert!(words.contains("lower resolution"), "{words}");
+    }
+    let added = api.add(WALK, deep_png(600, 400)).await;
+    assert_eq!(added.status, StatusCode::CREATED);
+    let path = format!("/photos/{}/large", added.json::<AddedPhoto>().photo_id);
+    assert_eq!(api.call("GET", &path, "").await.status, StatusCode::OK);
+    // Phones have such ones. It is damaged, but not refused for its size.
+    let reply = api.add(WALK, jpeg_of_size(SIGN, 16_320, 12_240)).await;
+    assert_ne!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_stored_photo_that_is_too_large_now_can_still_be_seen() {
+    let api = Api::new().await;
+    let mut photo = common::photo(1, None);
+    photo.original = deep_png(8000, 6000);
+    app::put_walk(&api.context.store, common::ME, WALK, None, 1)
+        .await
+        .unwrap();
+    let added = app::add_photo(&api.context.store, WALK, &photo, 1)
+        .await
+        .unwrap();
+    let path = format!("/photos/{}/large", added.photo_id);
+    let shown = api.call("GET", &path, "").await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert_eq!(shown.body, photo.thumbnail);
+
+    let mut tx = api.context.store.write().await.unwrap();
+    sqlx::query(
+        "UPDATE tickets SET state = 'sent', place_answer = 'same', place_answered_by = 'user',
+             target_type = 'node', target_id = 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut kept = HashSet::new();
+    let shrunk = shrink::all(&api.context.store, &mut kept).await.unwrap();
+    assert_eq!((shrunk, kept.contains(&added.photo_id)), (0, true));
+    let path = format!("/photos/{}/original", added.photo_id);
+    assert_eq!(api.call("GET", &path, "").await.body, photo.original);
+}
+
+#[tokio::test]
+async fn uploads_wait_when_the_memory_for_them_is_taken() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let mut open = Vec::new();
+    for _ in 0..3 {
+        // One that arrives slowly.
+        let mut connection = upload(&api, "content-length: 26214400").await;
+        connection.write_all(&SIGN[..100]).await.unwrap();
+        open.push(connection);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut next = Box::pin(api.add(WALK, SIGN));
+    assert!(
+        timeout(Duration::from_millis(300), &mut next)
+            .await
+            .is_err()
+    );
+    drop(open.pop());
+    let added = timeout(Duration::from_secs(10), next).await.unwrap();
+    assert_eq!(added.status, StatusCode::CREATED);
+}
+
 #[tokio::test]
 async fn only_known_devices_hosts_and_origins_are_served() {
     let api = Api::new().await;
@@ -579,12 +760,27 @@ async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
     };
     let shown = image("large").await.body;
     sent(&added.ticket_id).await;
-    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    assert_eq!(
+        shrink::all(&api.context.store, &mut HashSet::new())
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(image("original").await.body, SIGN);
 
     sent(&other.ticket_id).await;
-    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 2);
-    assert_eq!(shrink::all(&api.context.store).await.unwrap(), 0);
+    assert_eq!(
+        shrink::all(&api.context.store, &mut HashSet::new())
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        shrink::all(&api.context.store, &mut HashSet::new())
+            .await
+            .unwrap(),
+        0
+    );
     let copy = image("original").await;
     assert_eq!(copy.headers["content-type"], "image/jpeg");
     assert!(copy.body == shown && image("large").await.body == shown);

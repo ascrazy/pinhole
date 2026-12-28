@@ -6,6 +6,7 @@ mod edits;
 mod error;
 mod map;
 mod tickets;
+mod upload;
 mod walks;
 
 use std::{
@@ -35,6 +36,7 @@ use crate::{
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
+        usage::Limits,
     },
     tiles::Tiles,
 };
@@ -48,8 +50,8 @@ pub struct Context {
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
     tiles: Arc<Tiles>,
-    /// Held while a photo is decoded.
-    images: Semaphore,
+    /// Free memory for photos that are being uploaded, in bytes.
+    upload_room: Arc<Semaphore>,
     /// The requests of people who are signed in.
     pub activity: Activity,
     access: Access,
@@ -59,7 +61,7 @@ pub struct Context {
     osm_url: Option<String>,
     /// Of the same site.
     history: Option<History>,
-    max_per_user: u32,
+    readings: Limits,
 }
 
 /// Who may use the service.
@@ -99,7 +101,7 @@ impl Context {
             tiles: Arc::new(tiles),
             wake: Arc::default(),
             send: Arc::default(),
-            images: Semaphore::new(1),
+            upload_room: upload::room(),
             activity: Activity::default(),
             access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),
@@ -107,7 +109,7 @@ impl Context {
             moved: config.moved,
             history: config.osm_url.as_deref().map(History::new).transpose()?,
             osm_url: config.osm_url.clone(),
-            max_per_user: config.max_readings_per_user,
+            readings: config.readings(),
         })
     }
 }

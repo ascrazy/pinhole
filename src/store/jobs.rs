@@ -72,30 +72,19 @@ pub async fn claim(
     .await
 }
 
-/// Users with jobs that wait, and how many of their jobs are running.
+/// Users with jobs that wait, and OpenStreetMap's numbers for them.
 pub async fn users_waiting(
     db: &mut SqliteConnection,
     kind: JobKind,
-) -> sqlx::Result<Vec<(String, u32)>> {
+) -> sqlx::Result<Vec<(String, i64)>> {
     sqlx::query!(
-        r#"SELECT w.user_id AS "user_id!",
-                count(*) FILTER (WHERE j.status = 'running') AS "running: u32"
+        "SELECT DISTINCT u.id, u.osm_id
          FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id
-         WHERE j.kind = ?1 AND j.status IN ('queued', 'running') AND w.user_id IS NOT NULL
-         GROUP BY w.user_id"#,
+         JOIN users u ON u.id = w.user_id WHERE j.kind = ?1 AND j.status = 'queued'",
         kind
     )
-    .map(|row| (row.user_id, row.running))
+    .map(|row| (row.id, row.osm_id))
     .fetch_all(db)
-    .await
-}
-
-pub async fn running(db: &mut SqliteConnection, kind: JobKind) -> sqlx::Result<u32> {
-    sqlx::query_scalar!(
-        r#"SELECT count(*) AS "running: u32" FROM jobs WHERE kind = ?1 AND status = 'running'"#,
-        kind
-    )
-    .fetch_one(db)
     .await
 }
 
@@ -156,8 +145,22 @@ pub async fn retry_or_fail(
     Ok(())
 }
 
-/// After a stop or a crash: work that was cut off starts over.
-pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
+/// Queues a running job again that could not do anything yet. That was no attempt, and no crash either.
+pub async fn put_back(db: &mut SqliteConnection, id: &str, next: i64) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = ?2,
+             error_code = nullif(error_code, 'crashed')
+         WHERE id = ?1 AND status = 'running'",
+        id,
+        next
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// After the last work before a planned stop: what was cut off starts over, as if it never started.
+pub async fn interrupt(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     let jobs = sqlx::query!(
         "UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = min(run_after, ?1)
          WHERE status = 'running'",
@@ -165,13 +168,35 @@ pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     )
     .execute(&mut *db)
     .await?;
+    interrupt_readings(db, now).await?;
+    Ok(jobs.rows_affected())
+}
+
+/// After a start: what is still running was cut off by a crash. It starts over, but only once in a
+/// row, because it can be the reason for the crash.
+pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
+    let jobs = sqlx::query!(
+        "UPDATE jobs SET status = iif(error_code = 'crashed', 'failed', 'queued'),
+             finished_at = iif(error_code = 'crashed', ?1, NULL), error_code = 'crashed',
+             error_detail = 'the service stopped without finishing it',
+             run_after = min(run_after, ?1)
+         WHERE status = 'running'",
+        now
+    )
+    .execute(&mut *db)
+    .await?;
+    interrupt_readings(db, now).await?;
+    Ok(jobs.rows_affected())
+}
+
+async fn interrupt_readings(db: &mut SqliteConnection, now: i64) -> sqlx::Result<()> {
     sqlx::query!(
         "UPDATE readings SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'",
         now
     )
     .execute(db)
     .await?;
-    Ok(jobs.rows_affected())
+    Ok(())
 }
 
 /// The kind of a ticket's latest job, if that job failed.

@@ -63,27 +63,24 @@ pub async fn finish(
     Ok(())
 }
 
-pub async fn count_since(db: &mut SqliteConnection, start: i64) -> sqlx::Result<u32> {
-    sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count: u32" FROM readings WHERE started_at >= ?1"#,
-        start
-    )
-    .fetch_one(db)
-    .await
+/// Whether a photo needs no reading now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Known {
+    /// There is a usable answer.
+    pub read: bool,
+    /// Another request is on its way, and started after `since`.
+    pub running: bool,
 }
 
-/// Like [`count_since`], for the photos of one user.
-pub async fn count_of_user(
-    db: &mut SqliteConnection,
-    user_id: &str,
-    start: i64,
-) -> sqlx::Result<u32> {
-    sqlx::query_scalar!(
-        r#"SELECT count(DISTINCT r.id) AS "count: u32" FROM readings r
-         JOIN ticket_photos tp ON tp.photo_id = r.photo_id JOIN tickets t ON t.id = tp.ticket_id
-         JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1 AND r.started_at >= ?2"#,
-        user_id,
-        start
+pub async fn known(db: &mut SqliteConnection, photo_id: &str, since: i64) -> sqlx::Result<Known> {
+    sqlx::query_as!(
+        Known,
+        r#"SELECT EXISTS (SELECT 1 FROM readings
+                          WHERE photo_id = ?1 AND status = 'succeeded') AS "read: bool",
+                  EXISTS (SELECT 1 FROM readings WHERE photo_id = ?1 AND status = 'running'
+                            AND started_at > ?2) AS "running: bool""#,
+        photo_id,
+        since
     )
     .fetch_one(db)
     .await

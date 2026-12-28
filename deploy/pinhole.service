@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 [Service]
 # The Cloudflare settings. Without them, photos are stored but not read.
 EnvironmentFile=-%h/.config/pinhole/secrets.env
+# Gives the memory for large photos back at once. See deploy/fly/fly.toml.
+Environment=MALLOC_MMAP_THRESHOLD_=1048576
 ExecStart=%h/.local/share/pinhole/pinhole --config %h/.config/pinhole/config.toml serve
 # At boot, Tailscale's address may not exist yet.
 Restart=on-failure

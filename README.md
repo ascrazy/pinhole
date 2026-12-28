@@ -178,7 +178,9 @@ An invitation is tied to the account at the first sign-in, so a changed name doe
 
 **Updating from a version without accounts:** if the data folder has an `osm-token`, the service asks OpenStreetMap whose it is, invites that mapper and gives them all existing walks. The file is then deleted. A backup is made before the schema changes. Publish the new phone app as well: the old one cannot sign in.
 
-Each user gets `max_readings_per_user` photos read in 24 hours, and all together `max_readings_per_day`. OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
+Each user gets `max_readings_per_user` photos read in 24 hours, and all together `max_readings_per_day`. The rest wait and are read later. Each request to the AI counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays with the times of those requests. They are deleted once they are 24 hours old: within an hour, or at the next start if the service is stopped by then. The invitation stays as well, until `pinhole uninvite`.
+
+OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 

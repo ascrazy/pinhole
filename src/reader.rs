@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::{
     app::{new_id, now},
-    images,
+    images::{self, ImageError, Turn},
     queue::{Failure, Work, millis},
     remote::{RemoteError, Retry},
     store::{
@@ -16,17 +16,20 @@ use crate::{
         photos::{self, Size},
         readings,
         tickets::{self, Actor},
+        usage::{self, Limits, Use},
     },
     vision::Vision,
 };
 
-pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long to wait while the same photo is read for someone else.
+const ELSEWHERE: Duration = Duration::from_secs(5);
+/// No request takes this long.
+const LONGEST: Duration = Duration::from_secs(3 * 60);
 
 pub struct Reader {
     pub store: Arc<Store>,
     pub vision: Vision,
-    pub max_per_day: u32,
-    pub max_per_user: u32,
+    pub limits: Limits,
 }
 
 impl Work for Reader {
@@ -34,17 +37,16 @@ impl Work for Reader {
     const AT_ONCE: usize = 3;
 
     async fn may_start(&self, tx: &mut Tx) -> sqlx::Result<bool> {
-        // Jobs that just started may not have their reading yet, so count them too.
-        let used = readings::count_since(tx, now() - millis(DAY)).await?
-            + jobs::running(tx, JobKind::ReadPhotos).await?;
-        Ok(used < self.max_per_day)
+        // Only saves work. What counts is the check right before each request.
+        let again = usage::again_at(tx, None, Use::ReadPhoto, self.limits, now()).await?;
+        Ok(again.is_none())
     }
 
     async fn resting(&self, tx: &mut Tx) -> sqlx::Result<Vec<String>> {
         let mut resting = Vec::new();
-        for (user_id, running) in jobs::users_waiting(tx, JobKind::ReadPhotos).await? {
-            let read = readings::count_of_user(tx, &user_id, now() - millis(DAY)).await?;
-            if read + running >= self.max_per_user {
+        for (user_id, osm_id) in jobs::users_waiting(tx, JobKind::ReadPhotos).await? {
+            let again = usage::again_at(tx, Some(osm_id), Use::ReadPhoto, self.limits, now());
+            if again.await?.is_some() {
                 resting.push(user_id);
             }
         }
@@ -65,6 +67,8 @@ impl Work for Reader {
 
 impl Reader {
     async fn read_photo(&self, job: &Job, photo_id: &str) -> Result<(), Failure> {
+        // Before loading it, so that no more than one is in memory.
+        let turn = Turn::wait().await;
         let original = {
             let mut tx = self.store.read().await?;
             photos::image(&mut tx, photo_id, Size::Original).await?
@@ -73,22 +77,40 @@ impl Reader {
             let detail = "the image was deleted";
             return Err(RemoteError::new("photo_purged", Retry::Never, detail).into());
         };
-        let sent = tokio::task::spawn_blocking(move || images::for_model(&original))
+        let (sent, turn) = turn
+            .run(move || images::for_model(&original))
             .await
-            .map_err(anyhow::Error::from)?
             .map_err(anyhow::Error::from)?;
+        // Others can go on while the model reads this one.
+        drop(turn);
+        let sent = sent.map_err(|error| {
+            // Another try would end in the same way.
+            let code = match error {
+                ImageError::TooLarge => "photo_too_large",
+                ImageError::Unsupported | ImageError::Damaged(_) => "photo_damaged",
+            };
+            RemoteError::new(code, Retry::Never, error)
+        })?;
 
         let reading_id = new_id();
-        let mut tx = self.store.write().await?;
-        readings::start(
-            &mut tx,
-            &reading_id,
-            photo_id,
-            self.vision.model(),
-            &sent,
-            now(),
-        )
-        .await?;
+        let (mut tx, time) = (self.store.write().await?, now());
+        // Deleted in the meantime, but someone else may still have the photo.
+        if tickets::get(&mut tx, &job.ticket_id).await?.is_none() {
+            return Ok(());
+        }
+        let known = readings::known(&mut tx, photo_id, time - millis(LONGEST)).await?;
+        if known.read {
+            return Ok(());
+        }
+        if known.running {
+            return Err(Failure::NotYet(ELSEWHERE));
+        }
+        let kind = Use::ReadPhoto;
+        if !usage::charge(&mut tx, &job.ticket_id, kind, self.limits, time).await? {
+            return Err(Failure::NotYet(Duration::ZERO));
+        }
+        let model = self.vision.model();
+        readings::start(&mut tx, &reading_id, photo_id, model, &sent, time).await?;
         tx.commit().await?;
 
         let started = std::time::Instant::now();

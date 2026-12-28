@@ -13,6 +13,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+http-body-util = "0.1.5"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = "0.6"
 pinhole-api = { path = "api" }
@@ -32,6 +34,9 @@ tracing = "0.1.45"
 tracing-subscriber = "0.3.24"
 uuid = { version = "1.30", features = ["v4", "v7"] }
 chacha20poly1305 = "0.11.0"
+# The JPEG decoder of `image`, which does not pass on that it can decode to a smaller size.
+zune-core = "0.5.6"
+zune-jpeg = "0.5.19"
 
 [lints]
 workspace = true
@@ -53,6 +58,12 @@ unwrap_used = "warn"
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["form"] }
-http-body-util = "0.1.5"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
+
+# Without this, tests with photos take many times as long.
+[profile.dev.package]
+fast_image_resize.opt-level = 3
+image.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3

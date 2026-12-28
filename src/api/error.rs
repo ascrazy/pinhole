@@ -6,7 +6,7 @@ use axum::{
     Json,
     extract::{
         FromRequest, FromRequestParts, Query, Request,
-        rejection::{BytesRejection, JsonRejection, QueryRejection},
+        rejection::{JsonRejection, QueryRejection},
     },
     http::{HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
@@ -109,23 +109,11 @@ impl From<ImageError> for Problem {
     fn from(error: ImageError) -> Self {
         let (status, code) = match error {
             ImageError::Unsupported => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
-            ImageError::TooManyPixels | ImageError::Damaged(_) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_image")
-            }
+            ImageError::TooLarge => (StatusCode::UNPROCESSABLE_ENTITY, "photo_too_large"),
+            ImageError::Damaged(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_image"),
         };
         Self::new(status, code, error.to_string())
     }
-}
-
-pub(crate) fn body_error(error: &BytesRejection) -> Problem {
-    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        return Problem::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "photo_too_large",
-            "a photo can have at most 25 MB",
-        );
-    }
-    Problem::malformed(error.body_text())
 }
 
 /// A JSON body, with our error format if it is wrong.

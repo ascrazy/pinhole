@@ -29,10 +29,15 @@ use pinhole::{
     images,
     queue::Queue,
     reader::Reader,
-    store::{Store, jobs},
+    store::{
+        Store, jobs,
+        photos::NewPhoto,
+        usage::{self, Limits, Use},
+        users,
+    },
     vision::Vision,
 };
-use pinhole_api::{Day, Owner, ReadingState, Ticket, WalkDetail};
+use pinhole_api::{Account, Day, Owner, ReadingState, Ticket, WalkDetail};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::sleep};
@@ -140,8 +145,10 @@ impl Service {
             work: Reader {
                 store: Arc::clone(&self.store),
                 vision: Vision::new(gateway, model),
-                max_per_day,
-                max_per_user: self.max_per_user,
+                limits: Limits {
+                    everyone: max_per_day,
+                    per_user: self.max_per_user,
+                },
             },
             wake: Arc::clone(&self.wake),
             pauses: vec![Duration::from_millis(20); 3],
@@ -191,7 +198,7 @@ impl Service {
 
     /// The first ticket, once reading it has come this far.
     async fn until(&self, state: ReadingState) -> Ticket {
-        for _ in 0..500 {
+        for _ in 0..3000 {
             let ticket = self.tickets().await.remove(0);
             if ticket.reading == state {
                 return ticket;
@@ -206,11 +213,56 @@ impl Service {
         sqlx::query_as(sql).fetch_all(&mut *tx).await.unwrap()
     }
 
+    async fn account(&self) -> Account {
+        let (_, body) = self.call("GET", "/account", "").await;
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    /// Adds plain pictures to a walk without uploading them.
+    async fn add_plain(&self, walk: &str, shades: std::ops::Range<u8>) -> Vec<app::Added> {
+        let mut added = Vec::new();
+        for shade in shades {
+            let photo = plain(shade);
+            let photo = app::add_photo(&self.store, walk, &photo, app::now()).await;
+            added.push(photo.unwrap());
+        }
+        self.wake.notify_waiters();
+        added
+    }
+
+    /// Waits until the database has these rows, and makes sure that they stay. All tests take turns to
+    /// decode photos, so on a busy computer this takes long.
+    async fn settles(&self, sql: &'static str, expected: &[(&str, i64)]) {
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(a, n)| ((*a).to_owned(), *n))
+            .collect();
+        for _ in 0..3000 {
+            if self.rows(sql).await == expected {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(self.rows(sql).await, expected);
+    }
+
     fn requests(&self) -> usize {
         self.fake.requests.lock().unwrap().len()
     }
 }
 
+fn plain(shade: u8) -> NewPhoto {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    images::prepare(bytes.into_inner(), None).unwrap()
+}
+
+/// By OpenStreetMap's number of the mapper. Mine is 7, and Anna's is 42.
+const USES: &str = "SELECT kind || ' ' || osm_id, count(*) FROM ai_uses GROUP BY 1 ORDER BY 1";
+const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
 const READINGS: &str = "SELECT coalesce(error_code, status), count(*) FROM readings GROUP BY 1";
 const JOBS: &str = "SELECT kind || ' ' || status, count(*) FROM jobs GROUP BY 1";
 
@@ -347,6 +399,8 @@ async fn an_outage_is_survived() {
             ("unavailable".into(), 1)
         ]
     );
+    // Each request may have cost money.
+    assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 3)]);
 }
 
 #[tokio::test]
@@ -395,7 +449,8 @@ async fn a_reading_that_was_cut_off_starts_over() {
     service.reading.shutdown().await;
     *service.fake.hangs.lock().unwrap() = false;
     let mut tx = service.store.write().await.unwrap();
-    assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 1);
+    assert_eq!(jobs::interrupt(&mut tx, app::now()).await.unwrap(), 1);
+    assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 0);
     tx.commit().await.unwrap();
     service.until(ReadingState::Waiting).await;
     service.start();
@@ -404,6 +459,48 @@ async fn a_reading_that_was_cut_off_starts_over() {
         service.rows(READINGS).await,
         [("interrupted".into(), 1), ("succeeded".into(), 1)]
     );
+}
+
+#[tokio::test]
+async fn a_photo_that_crashes_the_service_is_not_read_forever() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    *service.fake.hangs.lock().unwrap() = true;
+    service.add(SIGN).await;
+    for state in [ReadingState::Waiting, ReadingState::Failed] {
+        service.start();
+        service.until(ReadingState::Reading).await;
+        service.reading.shutdown().await;
+        // Nothing was written down before this start.
+        let mut tx = service.store.write().await.unwrap();
+        assert_eq!(jobs::recover(&mut tx, app::now()).await.unwrap(), 1);
+        tx.commit().await.unwrap();
+        service.until(state).await;
+    }
+    let ticket = service.tickets().await.remove(0);
+    assert!(ticket.stuck && ticket.problem.unwrap().contains("stopped"));
+
+    // The mapper can still try it again.
+    *service.fake.hangs.lock().unwrap() = false;
+    let retry = format!("/tickets/{}/retry", ticket.id);
+    let (status, _) = service.call("POST", &retry, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    service.start();
+    assert_eq!(service.until(ReadingState::Done).await.facts.len(), 5);
+}
+
+#[tokio::test]
+async fn a_stored_photo_that_is_too_large_is_not_tried_again() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    let mut photo = common::photo(1, Some(PLACE));
+    photo.original = common::jpeg_of_size(SIGN, 15_000, 15_000);
+    app::add_photo(&service.store, WALK, &photo, app::now())
+        .await
+        .unwrap();
+    service.start();
+    let ticket = service.until(ReadingState::Failed).await;
+    assert!(ticket.problem.unwrap().contains("too many pixels"));
+    assert_eq!(service.requests(), 0);
+    assert_eq!(service.rows(JOBS).await, [("read_photos failed".into(), 1)]);
 }
 
 #[tokio::test]
@@ -458,15 +555,12 @@ async fn the_daily_limit_stops_new_readings() {
             .unwrap();
     }
     service.start_with(MODEL, 2);
-    while service
-        .rows(JOBS)
-        .await
-        .iter()
-        .all(|(job, n)| job != "find_place queued" || *n < 2)
-    {
-        sleep(Duration::from_millis(10)).await;
-    }
-    sleep(Duration::from_millis(300)).await;
+    let jobs = [
+        ("find_place queued", 2),
+        ("read_photos queued", 2),
+        ("read_photos succeeded", 2),
+    ];
+    service.settles(JOBS, &jobs).await;
     assert_eq!(service.requests(), 2);
     let states: Vec<_> = service
         .tickets()
@@ -484,36 +578,19 @@ async fn the_daily_limit_stops_new_readings() {
 #[tokio::test]
 async fn a_user_at_their_limit_does_not_hold_up_the_others() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
-    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
     common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
     app::put_walk(&service.store, "anna", HERS, None, 1)
         .await
         .unwrap();
-    let mut photos: Vec<_> = (0..4)
-        .map(|shade| {
-            let mut bytes = std::io::Cursor::new(Vec::new());
-            image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
-                .write_to(&mut bytes, image::ImageFormat::Png)
-                .unwrap();
-            images::prepare(bytes.into_inner(), None).unwrap()
-        })
-        .collect();
-    let last = photos.pop().unwrap();
-    for photo in &photos {
-        app::add_photo(&service.store, WALK, photo, app::now())
-            .await
-            .unwrap();
-    }
-    app::add_photo(&service.store, HERS, &last, app::now())
-        .await
-        .unwrap();
+    service.add_plain(WALK, 0..3).await;
+    service.add_plain(HERS, 3..4).await;
     service.max_per_user = 2;
     service.start();
     let read = "SELECT w.user_id, count(*) FROM readings r JOIN ticket_photos USING (photo_id)
                 JOIN tickets t ON t.id = ticket_id JOIN walks w ON w.id = t.walk_id
                 WHERE r.status = 'succeeded' GROUP BY w.user_id ORDER BY w.user_id";
     let expected = [("anna".to_owned(), 1), (common::ME.to_owned(), 2)];
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if service.rows(read).await == expected {
             break;
         }
@@ -524,4 +601,145 @@ async fn a_user_at_their_limit_does_not_hold_up_the_others() {
     // The rest waits, without an error.
     let left = "SELECT status, attempts FROM jobs WHERE kind = 'read_photos' AND status = 'queued'";
     assert_eq!(service.rows(left).await, [("queued".to_owned(), 0)]);
+}
+
+#[tokio::test]
+async fn deleting_gives_nothing_back() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    service.max_per_user = 2;
+    service.start();
+    let read = service.add_plain(WALK, 0..2).await;
+    service.settles(USES, &[("read_photo 7", 2)]).await;
+    service.settles(READINGS, &[("succeeded", 2)]).await;
+    for added in &read {
+        let tickets = service.tickets().await;
+        let ticket = tickets.iter().find(|ticket| ticket.id == added.ticket_id);
+        app::delete_ticket(&service.store, &added.ticket_id, ticket.unwrap().revision)
+            .await
+            .unwrap();
+    }
+    service.settles(READINGS, &[]).await;
+    assert_eq!(service.account().await.photos_read, 2);
+    service.add_plain(WALK, 2..3).await;
+    service.settles(JOBS, &[("read_photos queued", 1)]).await;
+
+    // The same mapper with a new account.
+    app::delete_account(&service.store, common::ME)
+        .await
+        .unwrap();
+    let mut tx = service.store.write().await.unwrap();
+    users::put(&mut tx, "me-again", 7, "Mapper", 1)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    app::put_walk(&service.store, "me-again", HERS, None, 1)
+        .await
+        .unwrap();
+    service.add_plain(HERS, 3..4).await;
+    service.settles(JOBS, &[("read_photos queued", 1)]).await;
+    assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 2)]);
+    assert_eq!(service.requests(), 2);
+}
+
+#[tokio::test]
+async fn a_photo_that_two_mappers_have_is_charged_once() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    app::put_walk(&service.store, "anna", HERS, None, 1)
+        .await
+        .unwrap();
+    // Both wait at the same time, so two loops take them at once.
+    service.add_plain(WALK, 0..1).await;
+    service.add_plain(HERS, 0..1).await;
+    service.start();
+    let done = "SELECT status, count(*) FROM jobs WHERE kind = 'read_photos' GROUP BY 1";
+    for _ in 0..3000 {
+        if service.rows(done).await == [("succeeded".into(), 2)] {
+            break;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(service.rows(done).await, [("succeeded".into(), 2)]);
+    assert_eq!(service.requests(), 1);
+    let uses = service
+        .rows("SELECT kind, count(*) FROM ai_uses GROUP BY 1")
+        .await;
+    assert_eq!(uses, [("read_photo".into(), 1)]);
+}
+
+#[tokio::test]
+async fn jobs_at_once_cannot_pass_a_limit() {
+    for (everyone, per_user) in [(2, 100), (100, 2)] {
+        let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+        // All requests stay open, so none is finished when the next job looks.
+        *service.fake.hangs.lock().unwrap() = true;
+        service.max_per_user = per_user;
+        service.add_plain(WALK, 0..6).await;
+        service.start_with(MODEL, everyone);
+        service
+            .settles(
+                JOBS,
+                &[("read_photos queued", 4), ("read_photos running", 2)],
+            )
+            .await;
+        assert_eq!(service.requests(), 2);
+        assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 2)]);
+    }
+}
+
+#[tokio::test]
+async fn the_account_says_when_reading_goes_on() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let service = Service::new([(200, json!({}))]).await;
+    let ticket = service.add_plain(WALK, 0..1).await.remove(0).ticket_id;
+    let limits = Limits {
+        everyone: 3,
+        per_user: 2,
+    };
+    let (kind, now) = (Use::ReadPhoto, app::now());
+    let mut tx = service.store.write().await.unwrap();
+    for (at, works) in [(now, true), (now + 5, true), (now + 6, false)] {
+        let charged = usage::charge(&mut tx, &ticket, kind, limits, at).await;
+        assert_eq!(charged.unwrap(), works);
+    }
+    // When the first one is a day old. Others can go on until the limit for everyone is reached.
+    let mine = usage::again_at(&mut tx, Some(7), kind, limits, now + 6).await;
+    assert_eq!(mine.unwrap(), Some(now + DAY));
+    let hers = usage::again_at(&mut tx, Some(42), kind, limits, now + 6).await;
+    assert_eq!(hers.unwrap(), None);
+    for (at, works) in [(now + DAY - 1, false), (now + DAY, true)] {
+        let charged = usage::charge(&mut tx, &ticket, kind, limits, at).await;
+        assert_eq!(charged.unwrap(), works);
+    }
+    // Nothing is kept for longer than it counts.
+    usage::forget_old(&mut tx, now + DAY + 5).await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_uses")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    sqlx::query("DELETE FROM ai_uses")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(service.account().await.photos_again_at, None);
+    let mut tx = service.store.write().await.unwrap();
+    let limits = Limits {
+        everyone: 300,
+        per_user: 100,
+    };
+    for _ in 0..100 {
+        assert!(
+            usage::charge(&mut tx, &ticket, kind, limits, now)
+                .await
+                .unwrap()
+        );
+    }
+    tx.commit().await.unwrap();
+    let account = service.account().await;
+    assert_eq!((account.photos_read, account.photos_limit), (100, 100));
+    let again = account.photos_again_at.unwrap();
+    let again = chrono::DateTime::parse_from_rfc3339(&again).unwrap();
+    assert_eq!(again.timestamp_millis(), now + DAY);
 }

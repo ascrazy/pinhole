@@ -249,7 +249,8 @@ impl Accounts {
         tx.commit().await
     }
 
-    /// Deletes everything about someone, and gives their OpenStreetMap token back.
+    /// Deletes everything about someone, and gives their OpenStreetMap token back. Two things stay:
+    /// the invitation, and for 24 hours how many photos were read for that OpenStreetMap account.
     pub async fn delete(&self, user_id: &str) -> app::Result<()> {
         let token = self.token(user_id).await?;
         app::delete_account(&self.store, user_id).await?;

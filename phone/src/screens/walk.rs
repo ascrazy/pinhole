@@ -1,7 +1,8 @@
 //! One walk: what is to do, done and skipped, each a list of its own. While photos are on their way,
 //! a panel floats above them.
 
-use pinhole_api::{Outcome, Ticket, TicketState};
+use chrono::NaiveDate;
+use pinhole_api::{Account, Outcome, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, TextSize, Theme, empty, floating,
     link_row, menu_item, page_title, raised, shortened, soft,
@@ -17,7 +18,8 @@ use crate::{
     app::{Menu, State, Ui, pick, preview_key},
     batch::{Stage, View},
     cells::{Cell, cells},
-    labels::{count, walk_details, walk_name},
+    edits::today,
+    labels::{clock, count, walk_details, walk_name},
     review::{Group, Tab, groups, reason, title},
     worker::{Status, is_at_limit},
 };
@@ -70,7 +72,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         .gap(12.0)
         .pb(match (&panel, limited) {
             (Some(_), Some(account)) => {
-                let words = resting_words(account.photos_limit);
+                let words = resting_words(account, today());
                 room + LIMIT + t.size.more(&words, BODY, width).min(resting_height(ui))
             }
             (Some(_), None) => room,
@@ -361,8 +363,8 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
                 .fill(t.control_track),
         );
     }
-    let limit = resting(s, view);
-    let words = match limit {
+    let limit = resting(s, view).map(|account| resting_words(account, today()));
+    let words = match &limit {
         Some(_) => format!("{} for now", waiting(view.queued())),
         None => view.title(s.offline.is_some()),
     };
@@ -397,8 +399,8 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
     )
     .transition(rising())
     .child(heading)
-    .children(limit.map(|limit| {
-        let words = soft(t, resting_words(limit));
+    .children(limit.map(|words| {
+        let words = soft(t, words);
         let place = col().w_full().px(INSIDE).key("limit");
         if !t.size.is_large() {
             return place.child(words);
@@ -419,11 +421,25 @@ fn panel(s: &State, ui: &Ui, view: &View) -> El {
     )
 }
 
-fn resting_words(limit: u32) -> String {
-    format!(
-        "You reached the limit of {limit} photos in 24 hours. The rest are read by themselves, \
-         also with the app closed."
-    )
+/// Which limit is reached, and when reading goes on. A server from before `photos_again_at` does not
+/// say when.
+fn resting_words(account: &Account, today: NaiveDate) -> String {
+    let limit = if account.photos_read >= account.photos_limit {
+        let limit = account.photos_limit;
+        format!("You reached the limit of {limit} photos in 24 hours.")
+    } else {
+        "All mappers together reached the limit for 24 hours.".into()
+    };
+    let start = account.photos_again_at.as_deref().and_then(clock);
+    let start = start.map_or("by themselves".into(), |at| {
+        let day = if at.date() > today {
+            "tomorrow"
+        } else {
+            "today"
+        };
+        format!("from about {} {day}", at.format("%-H:%M"))
+    });
+    format!("{limit} The rest are read {start}, also with the app closed.")
 }
 
 /// The most that these words get when text is large. The rest can be scrolled to.
@@ -432,10 +448,10 @@ fn resting_height(ui: &Ui) -> f32 {
 }
 
 /// The daily limit, if the photos wait for nothing else.
-fn resting(s: &State, view: &View) -> Option<u32> {
+fn resting<'a>(s: &'a State, view: &View) -> Option<&'a Account> {
     let account = s.account.as_ref().filter(|account| is_at_limit(account))?;
     let is_all_there = view.uploaded == view.total && view.reading + view.finding == 0;
-    (is_all_there && view.queued() > 0).then_some(account.photos_limit)
+    (is_all_there && view.queued() > 0).then_some(account)
 }
 
 fn waiting(photos: usize) -> String {
@@ -524,4 +540,45 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
         },
     );
     menu(ui, vec![add])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limit_says_whose_it_is_and_when_it_is_over() {
+        let mut account = Account {
+            osm_id: 42,
+            name: "anna".into(),
+            profile_url: None,
+            photos_read: 100,
+            photos_limit: 100,
+            photos_again_at: None,
+            can_send: true,
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        assert_eq!(
+            resting_words(&account, today),
+            "You reached the limit of 100 photos in 24 hours. The rest are read by themselves, \
+             also with the app closed."
+        );
+        let at = "2026-12-28T12:05:00.000Z";
+        account.photos_again_at = Some(at.into());
+        account.photos_read = 3;
+        // The clock depends on where this test runs.
+        let local = clock(at).unwrap();
+        let time = local.format("%-H:%M");
+        assert_eq!(
+            resting_words(&account, local.date()),
+            format!(
+                "All mappers together reached the limit for 24 hours. The rest are read from about \
+                 {time} today, also with the app closed."
+            )
+        );
+        let yesterday = local.date().pred_opt().unwrap();
+        let words = resting_words(&account, yesterday);
+        assert!(words.contains(&format!("{time} tomorrow")), "{words}");
+    }
 }
