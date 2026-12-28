@@ -13,10 +13,10 @@ mod text_size;
 mod theme;
 
 pub use components::{
-    Alert, alert, alert_height, back, breaking, button, centered, disabled, empty, field, filled,
-    floating, half, link_row, loading, menu_item, message, message_height, middle, option,
-    page_title, pill, plain_button, portrait, quiet_button, raised, send_button, shortened, soft,
-    warning,
+    Alert, Tick, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
+    filled, floating, half, link_row, loading, locked_send_button, menu_item, message,
+    message_height, middle, option, page_title, pill, plain_button, portrait, quiet_button, raised,
+    send_button, shortened, soft, tick, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
 pub use hours::{Hours, HoursLook, hours, hours_label, hours_lines};

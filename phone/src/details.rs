@@ -3,7 +3,7 @@
 use pinhole_api::{Action, Decision, Deed, EditedObject, PlaceAnswer, Ticket, kinds};
 use pinhole_design::Hours;
 
-use crate::review::{self, Ask, Step, Tagged, compare_hours};
+use crate::review::{self, Ask, Progress, Step, Tagged, compare_hours};
 
 const HOURS: &str = "opening_hours";
 
@@ -46,6 +46,27 @@ pub struct Detail {
     pub note: Option<&'static str>,
     /// The step that decides about it.
     pub step: Option<String>,
+}
+
+/// A row of the page on which the mapper checks a place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// Mostly one. Tags that are decided together, such as those of another type, share a row.
+    pub details: Vec<Detail>,
+    /// What decides about them. None if there is nothing to decide, not even that sign and map agree.
+    pub step: Option<Step>,
+}
+
+impl Line {
+    pub fn key(&self) -> String {
+        format!("detail-{}", self.details[0].key)
+    }
+
+    /// Whether it has a button: it changes something, and the mapper has not refused that.
+    pub fn is_question(&self) -> bool {
+        let step = self.step.as_ref();
+        step.is_some_and(|step| step.progress == Progress::Open || step.is_accepted())
+    }
 }
 
 impl Detail {
@@ -124,7 +145,7 @@ fn rank(key: &str) -> usize {
         "level",
         "wheelchair",
     ];
-    if kinds::KEYS.contains(&key) {
+    if kinds::KEYS.contains(&key) || key == "Type" {
         return 1;
     }
     let first = key.trim_start_matches("contact:").split(':').next();
@@ -230,6 +251,93 @@ pub fn details(ticket: &Ticket) -> Vec<Detail> {
         );
     }
     all
+}
+
+/// The same while the mapper still checks it: every question has a row from the start, which stays in
+/// its place whatever the answer is.
+pub fn lines(ticket: &Ticket) -> Vec<Line> {
+    let steps = review::sort(ticket).steps;
+    let open = |step: &Step| step.progress == Progress::Open;
+    // What is open looks like what would happen.
+    let mut after = ticket.clone();
+    for change in &mut after.changes {
+        if change.decision == Decision::Pending && !change.optional {
+            change.decision = Decision::Accepted;
+        }
+    }
+    let mut all = details(&after);
+    for step in &steps {
+        let of_step = |detail: &Detail| detail.step.as_ref() == Some(&step.id);
+        for change in &step.changes {
+            let is_left_out = change.decision == Decision::Rejected && change.old.is_none();
+            let value = change.value.as_deref().filter(|_| is_left_out);
+            let new = value.map(|value| (value, change.new_hours.as_deref()));
+            if let Some(mut detail) = Detail::change(&change.key, None, new) {
+                detail.fate = Fate::Stays;
+                detail.note = Some("Left out");
+                detail.step = Some(step.id.clone());
+                all.push(detail);
+            }
+            let is_edited = change.decision != Decision::Rejected
+                && change.action == Action::Set
+                && change.value != change.suggested;
+            let mut mine = all.iter_mut();
+            if let Some(detail) = mine.find(|d| d.key == change.key && is_edited) {
+                detail.note = Some("Edited");
+            }
+        }
+        // Something is missing that the mapper has to choose or write.
+        if open(step) && !all.iter().any(of_step) {
+            let change = step.changes.first();
+            let (key, wanted) = match (change, step.ask) {
+                (Some(change), _) => (change.key.clone(), "Write a shorter value"),
+                (None, _) => (step.title.clone(), "Choose what it is"),
+            };
+            let old = change.and_then(|change| change.old.clone());
+            all.push(Detail {
+                key,
+                fate: if old.is_some() {
+                    Fate::Changed
+                } else {
+                    Fate::Added
+                },
+                old,
+                new: Some(wanted.into()),
+                hours: Vec::new(),
+                note: None,
+                step: Some(step.id.clone()),
+            });
+        }
+    }
+    // The old place stays at the top.
+    let first = usize::from(place_is_replaced(ticket));
+    all[first..].sort_by(|a, b| a.order().cmp(&b.order()));
+
+    let mut lines: Vec<Line> = Vec::new();
+    for detail in all {
+        let step = steps
+            .iter()
+            .find(|step| Some(&step.id) == detail.step.as_ref());
+        // Those that only match belong to the map, each for itself.
+        let together = step.filter(|step| step.changes.len() > 1);
+        let line = together.and_then(|step| {
+            let mut lines = lines.iter_mut();
+            lines.find(|line| line.step.as_ref().is_some_and(|known| known.id == step.id))
+        });
+        match line {
+            Some(line) => line.details.push(detail),
+            None => lines.push(Line {
+                details: vec![detail],
+                step: step.cloned(),
+            }),
+        }
+    }
+    lines
+}
+
+fn place_is_replaced(ticket: &Ticket) -> bool {
+    let place = ticket.place.as_ref();
+    place.is_some_and(|place| place.replaces.is_some())
 }
 
 /// Whether a step says that the sign shows this tag of the map.
@@ -516,5 +624,96 @@ mod tests {
             })
             .is_empty()
         );
+    }
+
+    #[test]
+    fn every_question_has_a_row_that_stays_in_its_place() {
+        let pending = Decision::Pending;
+        let by_answer = |change: Change| Change {
+            source: "place_answer".into(),
+            ..change
+        };
+        let removed = |key: &str, old: &str| {
+            by_answer(Change {
+                old: Some(old.into()),
+                ..change(key, None, pending)
+            })
+        };
+        let mut ticket = mapped(
+            &[
+                ("name", "Tao"),
+                ("shop", "massage"),
+                ("phone", "+48 1"),
+                ("level", "0"),
+            ],
+            vec![
+                Change {
+                    fact_id: Some("n".into()),
+                    ..replace("name", "Tao", "Thaim", pending)
+                },
+                removed("shop", "massage"),
+                by_answer(change("amenity", Some("cafe"), pending)),
+                removed("phone", "+48 1"),
+                change("website", Some("https://thaim.pl"), pending),
+                change("check_date", Some("2026-12-24"), Accepted),
+            ],
+        );
+        ticket.changes[5].source = "check_date".into();
+        ticket.place.as_mut().unwrap().kind = Some("amenity=cafe".into());
+        let short = |ticket: &Ticket| -> Vec<(String, bool)> {
+            let all = lines(ticket).into_iter();
+            all.map(|line| (line.key(), line.is_question())).collect()
+        };
+        let row = |key: &str, is: bool| (format!("detail-{key}"), is);
+        let open = [
+            row("name", true),
+            row("amenity", true),
+            row("phone", true),
+            row("website", true),
+            row("level", false),
+            row("check_date", false),
+        ];
+        assert_eq!(short(&ticket), open);
+        let kind = &lines(&ticket)[1];
+        let keys: Vec<_> = kind.details.iter().map(|d| (&*d.key, d.fate)).collect();
+        assert_eq!(keys, [("amenity", Fate::Added), ("shop", Fate::Removed)]);
+
+        ticket.changes[4].decision = Accepted;
+        ticket.changes[4].value = Some("https://thaim.eu".into());
+        assert_eq!(short(&ticket), open);
+        assert_eq!(lines(&ticket)[3].details[0].note, Some("Edited"));
+        ticket.changes[4].decision = Rejected;
+        let left_out = &lines(&ticket)[3];
+        assert!(!left_out.is_question() && left_out.step.is_some());
+        assert_eq!(left_out.details[0].note, Some("Left out"));
+
+        // The map's name is right, so its details are in no doubt. The new type was only a question.
+        for change in &mut ticket.changes[..4] {
+            change.decision = Rejected;
+        }
+        let all = lines(&ticket);
+        let keys: Vec<_> = all.iter().map(Line::key).collect();
+        let expected = ["name", "shop", "phone", "website", "level", "check_date"];
+        assert_eq!(keys, expected.map(|key| format!("detail-{key}")));
+        assert_eq!(all[0].details[0].note, Some("You kept this"));
+        assert!(!all.iter().any(Line::is_question));
+    }
+
+    #[test]
+    fn what_the_mapper_has_to_fill_in_has_a_row_too() {
+        let mut ticket = answered("t", PlaceAnswer::New, vec![]);
+        let long = Change {
+            suggested: None,
+            value: None,
+            issues: vec!["too_long".into()],
+            ..change("phone", Some(""), Decision::Pending)
+        };
+        ticket.changes = vec![change("name", Some("Thaim"), Accepted), long];
+        let all = lines(&ticket);
+        let keys: Vec<_> = all.iter().map(Line::key).collect();
+        assert_eq!(keys, ["detail-name", "detail-Type", "detail-phone"]);
+        for line in &all[1..] {
+            assert!(line.is_question() && !line.step.as_ref().unwrap().can_accept());
+        }
     }
 }

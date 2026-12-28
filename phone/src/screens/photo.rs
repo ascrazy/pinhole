@@ -7,14 +7,17 @@ use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
     SMALL, STEP, Style, TextSize, alert_height, button, empty, hours, quiet_button, soft, warning,
 };
-use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{
+    BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row,
+    text,
+};
 
 use super::{back, check, countdown, messages, problem, waiting};
 use crate::{
     app::{Look, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
     labels::walk_name,
-    review::{Step, steps, to_check},
+    review::{Step, steps, title, to_check},
     viewer::{Focus, Placement, around},
     worker::Command,
 };
@@ -46,6 +49,17 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
             .child(content(s, ui, walk_id, Some(ticket), finished, None));
     }
     let ticket = s.ticket(walk_id, ticket_id);
+    // Android's own way back leaves an open tag first, too.
+    let page = if ticket.is_some_and(|ticket| s.is_inside(ticket)) {
+        page.on_back_gesture(|s: &mut State, event, tx: &mut Tx| {
+            if matches!(event, BackGestureEvent::Committed) {
+                s.go_on(tx);
+            }
+            true
+        })
+    } else {
+        page
+    };
     let sending = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
     let notices = el()
         .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
@@ -81,9 +95,9 @@ impl Shares {
         });
         let height = ui.height - ui.top - ui.bottom;
         let left = |size: TextSize| {
-            let strip = (size.line(SMALL) + size.line(BODY) + 12.0).max(50.0);
+            let place = check::place_height(size);
             let buttons = size.high(COMPACT_HEIGHT, BODY) + size.high(BUTTON_HEIGHT, NAME) + GAP;
-            height - TOP - strip - buttons - check::BELOW - usual - 4.0 * GAP
+            height - TOP - place - buttons - check::BELOW - usual - 4.0 * GAP
         };
         // Its heading and three lines of the largest words, or what normal text gets on this phone.
         let wanted =
@@ -137,11 +151,14 @@ fn content(
     );
     let tickets = s.tickets(walk_id);
     let left = tickets.iter().filter(|ticket| to_check(ticket)).count() + finished;
-    let top = row()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .child(back(t, "photo", &name));
+    let top = row().w_full().items_center().justify_between().child(
+        match ticket.filter(|ticket| s.is_inside(ticket)) {
+            // Out of a tag or the map, and not out of the photo.
+            Some(ticket) => pinhole_design::back(t, "step-back", &title(ticket))
+                .on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx)),
+            None => back(t, "photo", &name),
+        },
+    );
     let menu = ticket.and_then(|ticket| check::menu_button(t, ticket));
     let mut right = row()
         .items_center()
@@ -200,11 +217,11 @@ fn content(
         let shares = Shares::new(ui, words);
         return page
             .children(shares.photo.map(|height| photo(pins, area, height)))
-            .child(check::strip(s, ui, ticket, now))
+            .children(check::place(s, ui, ticket, now))
             // Why it is back. It stays there for all steps, so that nothing moves.
             .children(shown.map(|words| {
                 let words = words.key("problem");
-                let place = el().w_full().px(16.0);
+                let place = el().key("problem-row").w_full().px(16.0);
                 if !ui.theme.size.is_large() {
                     return place.child(words);
                 }

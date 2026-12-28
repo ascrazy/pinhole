@@ -1,11 +1,12 @@
-//! Checking a photo, one fact at a time: a strip of tabs with what is recorded, the open step with
-//! all the room below it, and buttons that never move.
+//! Checking a photo on one page: the place, everything the map says about it, and a button for each
+//! change. A tap on a change opens it with all the room there is. The main button never moves.
 
-use pinhole_api::{Change, Decision, Ticket, TicketState};
+use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, SMALL,
-    STEP, Theme, alert, breaking, button, disabled, field, half, hours, loading, menu_item, option,
-    plain_button, send_button, shortened, soft,
+    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
+    PlaceKind, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button, disabled, field, half,
+    hours, link_row, loading, locked_send_button, menu_item, place_pin, plain_button, send_button,
+    shortened, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -16,18 +17,16 @@ use super::{
     summary::{self, EDGE, MARK, mark},
 };
 use crate::{
-    app::{Ask as Confirm, Look, Me, Menu, Page, Point, State, Ui, tab_key},
-    details::{Detail, Fate, details},
+    app::{Ask as Confirm, Look, Me, Menu, Page, Point, State, Ui},
+    details::{Fate, details, lines},
     facts::{Value, as_they_are},
     review::{
-        Ask, Extra, Progress, Sorted, Step, compare_hours, hints, kind_of, sort, steps, title,
-        to_check,
+        Ask, Extra, Progress, Sent, Sorted, Step, compare_hours, hints, kind_of, name_of,
+        new_place, open_steps, place_details, sort, steps, title, to_check,
     },
     server::Act,
 };
 
-/// Wide enough for a ticked `opening_hours`, with normal text.
-const TAB: f32 = 128.0;
 /// Between the edges of the screen and the card, and between those of the card and its words.
 const SIDE: f32 = 16.0;
 /// The room below the main button. It is the same for all steps.
@@ -38,64 +37,74 @@ pub(crate) const ABOVE_KEYBOARD: f32 = 8.0;
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
-/// One tab for each step. Recorded ones can be opened again.
-pub(crate) fn strip(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
-    let t = &ui.theme;
-    let mut tabs = row().px(16.0).gap(6.0);
-    for step in steps(ticket, &s.draft(&ticket.id)) {
-        let is_now = now.is_some_and(|now| now.id == step.id);
-        let (above, below, color) = match step.progress {
-            Progress::Recorded(_) => (format!("✓ {}", step.tab), step.value.clone(), t.text),
-            _ if is_now => (step.tab.clone(), "now".into(), t.text),
-            _ => (step.tab.clone(), "–".into(), t.text_secondary),
-        };
-        let mut tab = col()
-            .key(tab_key(&ticket.id, &step.id))
-            .label(format!("{above}: {below}"))
-            .w(t.size.wide(TAB, BODY))
-            .min_h(50.0)
-            .px(10.0)
-            .py(6.0)
-            .justify_center()
-            .radius(12.0)
-            .child(
-                text(above)
-                    .font(t.font(SMALL))
-                    .color(t.text_secondary)
-                    .w_full()
-                    .truncate(),
-            )
-            .child(
-                text(below)
-                    .font(t.font(BODY))
-                    .color(color)
-                    .w_full()
-                    .truncate(),
-            );
-        tab = if is_now {
-            tab.fill(t.card).border(2.0, t.text)
-        } else if step.is_recorded() {
-            tab.fill(t.card)
-        } else {
-            tab.border(1.5, t.control_track)
-        };
-        if !is_now && step.progress != Progress::Later && to_check(ticket) {
-            let (id, step) = (ticket.id.clone(), step.id);
-            tab = tab
-                .press_scale(0.97)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&id, &step, tx));
-        }
-        tabs = tabs.child(tab);
+/// Which place it is, above what the map says about it. A tap opens the map with all of them.
+pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> Option<El> {
+    if now.is_some() {
+        return None;
     }
-    el().key(format!("strip-{}", ticket.id))
-        .w_full()
-        .scroll_x()
-        // Shows some of the next tab as well.
-        .scroll_margin(52.0)
-        .child(tabs)
+    let t = &ui.theme;
+    let sent = s.draft(&ticket.id).sent;
+    let known = ticket.place.as_ref();
+    let object = known.and_then(|place| place.object);
+    let near = s.map_places(&ticket.id).iter();
+    let near = near.into_iter().find(|place| Some(place.object) == object);
+    let (name, about) = match (&sent, known) {
+        (Some(Sent::Place(words, "new")), _) => (title(ticket), words.clone()),
+        (Some(Sent::Place(name, _)), _) => (name.clone(), "Chosen on the map".into()),
+        (_, None) => return None,
+        (_, Some(place)) if place.answer == PlaceAnswer::New => {
+            let replaced = place.replaces.as_ref().map(|old| &old.tags);
+            (title(ticket), new_place(replaced))
+        }
+        (_, Some(place)) => {
+            let about = near.map(|place| place_details(place, "away"));
+            let about = about.or_else(|| kinds::place_tag(&place.tags));
+            (name_of(&place.tags), about.unwrap_or_default())
+        }
+    };
+    let tags = known.map(|place| &place.tags);
+    let pin = place_pin(
+        tags.map_or(PlaceKind::Other, super::map::kind_of),
+        PIN,
+        false,
+    );
+    let can_change = to_check(ticket) && sent.is_none();
+    let words = col()
+        .gap(1.0)
+        .child(
+            text(name.clone())
+                .font(t.font(NAME))
+                .color(t.text)
+                .w_full()
+                .truncate(),
+        )
+        .child(
+            text(about.clone())
+                .font(t.font(SMALL))
+                .color(t.text_secondary)
+                .w_full()
+                .truncate(),
+        );
+    let label = if can_change {
+        format!("Place: {name}, {about}. Change it")
+    } else {
+        format!("Place: {name}, {about}")
+    };
+    let mut block = link_row(t, "place", label, Some(pin), words)
+        .min_h(place_height(t.size))
+        .py(8.0);
+    if can_change {
+        block = block.on_press(move |s: &mut State, tx: &mut Tx| s.open_step("place", tx));
+    }
+    Some(el().key("place-row").w_full().px(SIDE).child(block))
 }
 
-/// The open step, or everything that is recorded. It takes all the room there is.
+/// Height of the block with the place.
+pub(crate) fn place_height(size: TextSize) -> f32 {
+    (size.line(NAME) + size.line(SMALL) + 17.0).max(58.0)
+}
+
+/// The open tag, or the list of them. It takes all the room there is.
 pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
     let t = &ui.theme;
     let draft = s.draft(&ticket.id);
@@ -114,34 +123,54 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         }
         Some(step) if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
         Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
-        None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
+        None if matches!(draft.sent, Some(Sent::Place(..))) => {
             ("sent", loading(t, &ui.kit, "Comparing with the map…"))
         }
+        None if to_check(ticket) => ("all", checking(s, t, ticket)),
         None => ("all", recorded(s, t, ticket)),
     };
     let content = content
         .key(format!("step-{}-{key}", ticket.id))
         .w_full()
         .px(if key == "all" { SIDE - EDGE } else { SIDE })
-        .py(16.0);
+        // The rows of the list have space inside.
+        .pt(if now.is_none() && to_check(ticket) && key == "all" {
+            SIDE - EDGE
+        } else {
+            SIDE
+        })
+        .pb(SIDE);
     let area = col()
         .key(format!("area-{}-{key}", ticket.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .transition(appear(if key == "sent" { 0.0 } else { SLIDE }))
+        // Back to the list, it comes from the other side.
+        .transition(appear(match key {
+            "sent" => 0.0,
+            "all" => -SLIDE,
+            _ => SLIDE,
+        }))
+        .scroll_margin(8.0)
         .scroll(ScrollSpec::default());
-    col().w_full().grow(1.0).min_h(0.0).px(SIDE).child(
-        col()
-            .key("card")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .radius(CARD_RADIUS)
-            .clip_rounded(CARD_RADIUS)
-            .fill(t.card)
-            .child(area.child(content)),
-    )
+    // Everything on the page has a key, or it would be new whenever something above it comes or goes.
+    col()
+        .key("below")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SIDE)
+        .child(
+            col()
+                .key("card")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(CARD_RADIUS)
+                .clip_rounded(CARD_RADIUS)
+                .fill(t.card)
+                .child(area.child(content)),
+        )
 }
 
 /// The new step slides in, and the old one is gone at once, so that they never overlap.
@@ -364,43 +393,44 @@ fn editor(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     content
 }
 
-/// The place as it will be: what the edit does to it, and what stays as it is.
-fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
-    // Nothing is sent of a skipped photo, and its place may be unknown.
-    let is_edit = ticket.place.is_some() && ticket.state != TicketState::Skipped;
-    let heading = match ticket.state {
-        TicketState::Ready if ticket.problem.is_some() => "Not sent yet".into(),
-        TicketState::Ready => "Sending to OpenStreetMap…".into(),
-        TicketState::Sent => "Sent to OpenStreetMap".into(),
-        TicketState::Skipped => "Skipped".into(),
-        _ => format!("{}, after this edit", title(ticket)),
-    };
-    let heading = text(heading)
-        .font(t.font(NAME))
-        .color(t.text)
-        .w_full()
-        .wrap();
-    let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
-    // As long as there is something to check, the page shows it above every step.
-    top = top.children(problem(t, ticket).filter(|_| !to_check(ticket)));
-    let mut list = summary::rows();
-    if is_edit {
-        let all = details(ticket);
-        let count = |fate| all.iter().filter(|detail| detail.fate == fate).count();
-        // The last one of its kind can go while only those are shown.
-        let only = s.only.filter(|only| count(*only) > 0);
-        let there = Fate::ALL.into_iter().filter(|fate| count(*fate) > 0);
-        let counts = there.map(|fate| number_of(t, fate, count(fate), only == Some(fate)));
-        top = top.child(row().w_full().flex_wrap().gap(6.0).children(counts));
-        let shown = all
-            .iter()
-            .filter(|d| only.is_none_or(|only| d.fate == only));
-        list = list.children(shown.map(|each| detail(t, ticket, each)));
-    } else {
-        let all = steps(ticket, &s.draft(&ticket.id));
-        let known = all.iter().filter(|step| step.progress != Progress::Later);
-        list = list.px(EDGE).children(known.map(|step| record(t, step)));
-    }
+/// Everything about the place, with a button for each change. Rows stay where they are, whatever the
+/// answers are.
+fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
+    // The answer about the type is on its way, which compares everything again.
+    let is_sent = s.draft(&ticket.id).sent.is_some();
+    let all = lines(ticket);
+    let rows = all.iter().map(|each| {
+        let Some(step) = &each.step else {
+            return summary::line(t, each, None).key(each.key());
+        };
+        let button = each.is_question().then(|| {
+            let (id, step_id) = (ticket.id.clone(), step.id.clone());
+            let what = &each.details[0].key;
+            let (is, words) = if step.is_accepted() {
+                (Tick::Accepted, format!("Take back: {what}"))
+            } else {
+                (Tick::Open, format!("Accept: {what}"))
+            };
+            let button = tick(t, &format!("tick-{}", step.id), &words, is);
+            if is_sent {
+                return disabled(button);
+            }
+            button.on_press(move |s: &mut State, tx: &mut Tx| s.tick(&id, &step_id, tx))
+        });
+        let line = summary::line(t, each, button).key(each.key());
+        if is_sent {
+            return line;
+        }
+        let step = step.id.clone();
+        line.press_scale(0.99)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&step, tx))
+    });
+    let list = summary::rows().children(rows);
+    col().gap(10.0).child(list).child(rest(s, t, ticket))
+}
+
+/// What else is on the sign.
+fn rest(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let Sorted { extras, unused, .. } = sort(ticket);
     let mut rest = col().w_full().px(EDGE).gap(4.0);
     if to_check(ticket) && !extras.is_empty() {
@@ -415,7 +445,49 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
         let words = format!("Not used: {}", unused.join("; "));
         rest = rest.child(line(t)).child(small(t, words).pt(8.0));
     }
-    col().gap(10.0).child(top).child(list).child(rest)
+    rest
+}
+
+/// The place as it is after the edit, once the mapper is done with it.
+fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
+    // Nothing is sent of a skipped photo, and its place may be unknown.
+    let is_edit = ticket.place.is_some() && ticket.state != TicketState::Skipped;
+    let heading = match ticket.state {
+        TicketState::Ready if ticket.problem.is_some() => "Not sent yet",
+        TicketState::Ready => "Sending to OpenStreetMap…",
+        TicketState::Sent => "Sent to OpenStreetMap",
+        _ => "Skipped",
+    };
+    let heading = text(heading)
+        .font(t.font(NAME))
+        .color(t.text)
+        .w_full()
+        .wrap();
+    let mut top = col().w_full().px(EDGE).gap(10.0).child(heading);
+    top = top.children(problem(t, ticket));
+    let mut list = summary::rows();
+    if is_edit {
+        let all = details(ticket);
+        let count = |fate| all.iter().filter(|detail| detail.fate == fate).count();
+        // The last one of its kind can go while only those are shown.
+        let only = s.only.filter(|only| count(*only) > 0);
+        let there = Fate::ALL.into_iter().filter(|fate| count(*fate) > 0);
+        let counts = there.map(|fate| number_of(t, fate, count(fate), only == Some(fate)));
+        top = top.child(row().w_full().flex_wrap().gap(6.0).children(counts));
+        let shown = all
+            .iter()
+            .filter(|d| only.is_none_or(|only| d.fate == only));
+        list = list.children(shown.map(|each| summary::detail(t, each)));
+    } else {
+        let all = steps(ticket, &s.draft(&ticket.id));
+        let known = all.iter().filter(|step| step.progress != Progress::Later);
+        list = list.px(EDGE).children(known.map(|step| record(t, step)));
+    }
+    col()
+        .gap(10.0)
+        .child(top)
+        .child(list)
+        .child(rest(s, t, ticket))
 }
 
 /// How many details have the same fate. A tap shows only those.
@@ -444,17 +516,6 @@ fn number_of(t: &Theme, fate: Fate, count: usize, chosen: bool) -> El {
         .child(text(words).font(t.font(SMALL)).color(t.text))
         .press_scale(0.97)
         .on_press(move |s: &mut State| s.only = (!chosen).then_some(fate))
-}
-
-/// A tap can reopen the step only while the photo is being checked.
-fn detail(t: &Theme, ticket: &Ticket, detail: &Detail) -> El {
-    let line = summary::detail(t, detail).key(format!("detail-{}", detail.key));
-    let Some(step) = detail.step.clone().filter(|_| to_check(ticket)) else {
-        return line;
-    };
-    let id = ticket.id.clone();
-    line.press_scale(0.99)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&id, &step, tx))
 }
 
 /// How a step was decided.
@@ -518,13 +579,16 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
         .gap(12.0)
         .items_center();
     let (id, keys, added) = (ticket.id.clone(), extra.keys.clone(), extra.added);
-    let (label, to) = if added {
-        ("Added", Decision::Rejected)
+    let (is, label, to) = if added {
+        (Tick::Accepted, "Take back", Decision::Rejected)
     } else {
-        ("Add", Decision::Accepted)
+        (Tick::Optional, "Add", Decision::Accepted)
     };
-    let add = option(t, format!("add-{n}"), label, added)
-        .on_press(move |s: &mut State| s.decide(&id, &keys, to, None));
+    let label = format!("{label}: {}", extra.title);
+    let add = tick(t, &format!("add-{n}"), &label, is)
+        .on_press(move |s: &mut State| s.decide(&id, &keys, to, None))
+        // In one column with those of the list.
+        .mr(2.0 - EDGE);
     let line = line.child(words).child(add);
     let Some(fact) = extra.fact else { return line };
     let is_shown = s.look == Look::Fact(fact);
@@ -616,7 +680,7 @@ fn publishing(s: &State) -> Confirmation<'static> {
 
 /// Instead of buttons. The card ends where the main one would, and the page has a gap below it already.
 fn no_buttons() -> El {
-    col().w_full().pb(BELOW - 8.0)
+    col().key("footer").w_full().pb(BELOW - 8.0)
 }
 
 /// The buttons of the open step. The main one is always in the same place, and the others are above
@@ -628,7 +692,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
     } else {
         BELOW
     };
-    let area = col().w_full().px(MARGIN).pb(below).gap(8.0);
+    let area = col().key("footer").w_full().px(MARGIN).pb(below).gap(8.0);
     let id = ticket.id.clone();
     if !to_check(ticket) {
         return finished(s, t, ticket).map_or_else(no_buttons, |main| area.child(main));
@@ -642,6 +706,13 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
         return area.child(last_row(main));
     }
     let Some(step) = now else {
+        let open = open_steps(ticket, &draft);
+        if open > 0 {
+            let why = format!("{open} left to answer");
+            let main = locked_send_button(t, "locked", "Publish", &why)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_open(&id, tx));
+            return area.child(last_row(main));
+        }
         let main = send_button(t, "done", "Publish")
             .on_press(move |s: &mut State, tx: &mut Tx| s.publish(&id, tx));
         return area.child(last_row(main));
@@ -713,12 +784,9 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
         Ask::Kind | Ask::Fact => {
             let (yes, accept) = decide("accept", Decision::Accepted);
             let (no, reject) = decide("reject", Decision::Rejected);
-            // A value that is too long has to be shortened first.
-            let has_values = step.changes.iter().all(|change| {
-                change.value.is_some() || change.action == pinhole_api::Action::Remove
-            });
             let mut main = button(t, &yes, "Accept");
-            main = if has_values {
+            // A value that is too long has to be shortened first.
+            main = if step.can_accept() {
                 main.on_press(accept)
             } else {
                 disabled(main)

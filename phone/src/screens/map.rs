@@ -1,6 +1,6 @@
 //! The place picker and its full-screen map.
 
-use pinhole_api::{Location, ObjectType, Place, Ticket, kinds};
+use pinhole_api::{Location, ObjectType, Place, Tags, Ticket, kinds};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
     PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
@@ -303,7 +303,7 @@ fn top(ui: &Ui, hint: String) -> El {
 }
 
 pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
-    let area = col().w_full().grow(1.0).min_h(0.0).px(16.0);
+    let area = col().key("below").w_full().grow(1.0).min_h(0.0).px(16.0);
     if !matches!(s.pages.top(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
         return area;
     }
@@ -618,7 +618,7 @@ fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El
         (_, true) => PIN,
         (_, false) => DOT,
     };
-    place_pin(kind_of(place), side, is_chosen)
+    place_pin(kind_of(&place.tags), side, is_chosen)
         .key(format!("dot-{}", place.object))
         .label(place_name(place))
         .absolute(x - side / 2.0, y - side / 2.0)
@@ -702,7 +702,7 @@ fn card(
             )
             .children(
                 [
-                    Some(place_details(place)),
+                    Some(place_details(place, "from the photo")),
                     place_hint(place).map(str::to_owned),
                 ]
                 .into_iter()
@@ -851,13 +851,13 @@ fn hint(t: &Theme, same: bool) -> El {
 }
 
 /// Which pin a place gets.
-fn kind_of(place: &Place) -> PlaceKind {
-    let tag = |key: &str| place.tags.get(key).map_or("", String::as_str);
+pub fn kind_of(tags: &Tags) -> PlaceKind {
+    let tag = |key: &str| tags.get(key).map_or("", String::as_str);
     let is_health = matches!(
         tag("amenity"),
         "clinic" | "dentist" | "doctors" | "hospital" | "pharmacy" | "veterinary"
     );
-    if is_health || place.tags.contains_key("healthcare") {
+    if is_health || tags.contains_key("healthcare") {
         return PlaceKind::Health;
     }
     match (tag("amenity"), tag("shop")) {
@@ -866,9 +866,7 @@ fn kind_of(place: &Place) -> PlaceKind {
         (_, "hairdresser" | "beauty" | "massage" | "cosmetics" | "tattoo") => PlaceKind::Beauty,
         (_, shop) if !shop.is_empty() => PlaceKind::Shop,
         ("bank" | "post_office", _) => PlaceKind::Office,
-        _ if place.tags.contains_key("office") || place.tags.contains_key("craft") => {
-            PlaceKind::Office
-        }
+        _ if tags.contains_key("office") || tags.contains_key("craft") => PlaceKind::Office,
         _ => PlaceKind::Other,
     }
 }

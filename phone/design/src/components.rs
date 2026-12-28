@@ -7,7 +7,7 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use crate::{
-    icons::{ERROR, NEXT, WARNING},
+    icons::{ERROR, NEXT, PLUS, TICK, WARNING},
     sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS},
     text_size::{Style, TextSize},
     theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
@@ -93,6 +93,72 @@ pub fn filled(t: &Theme, key: &str, words: &str, back: Color, front: Color) -> E
 #[must_use]
 pub fn disabled(button: El) -> El {
     button.opacity(0.45)
+}
+
+/// `send_button` as long as something has to be done first. The second line says what. It has the same
+/// height, so that nothing moves once the button can be used.
+#[must_use]
+pub fn locked_send_button(t: &Theme, key: &str, words: &str, why: &str) -> El {
+    let button = el()
+        .key(key.to_owned())
+        .label(format!("{words}: {why}"))
+        .w_full()
+        .h(t.size.high(BUTTON_HEIGHT, NAME))
+        .px(8.0)
+        .center()
+        .radius(ROW_RADIUS)
+        .fill(t.action.alpha(0.3))
+        .press_scale(0.98);
+    let line = |words: &str, style| text(words.to_owned()).font(t.font(style)).color(t.text);
+    // Two lines of large text need more room than the button has.
+    if t.size.is_large() {
+        return button.child(line(why, NAME).shrink().min_w(0.0).truncate());
+    }
+    button.child(
+        col()
+            .items_center()
+            .child(line(words, NAME))
+            .child(line(why, SMALL)),
+    )
+}
+
+/// Side of the round button that accepts something, and of what a finger can hit.
+const TICK_SIDE: f32 = 34.0;
+const TICK_ROOM: f32 = 48.0;
+
+/// What a [`tick`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tick {
+    /// It waits for an answer.
+    Open,
+    /// It can be added, but nothing waits for it.
+    Optional,
+    /// It is accepted. Another tap takes that back.
+    Accepted,
+}
+
+/// The round button at the end of a row, which accepts what the row says. `words` say what a tap does
+/// to those who cannot see it.
+#[must_use]
+pub fn tick(t: &Theme, key: &str, words: &str, is: Tick) -> El {
+    let (back, edge, front, sign) = match is {
+        Tick::Open => (t.card, t.text_secondary, t.text_secondary, &TICK),
+        Tick::Optional => (t.card, t.text_secondary, t.text_secondary, &PLUS),
+        Tick::Accepted => (t.text, t.text, t.bg, &TICK),
+    };
+    el().key(key.to_owned())
+        .label(words.to_owned())
+        .size(TICK_ROOM, TICK_ROOM)
+        .center()
+        .press_scale(0.9)
+        .child(
+            el().size(TICK_SIDE, TICK_SIDE)
+                .radius(TICK_SIDE / 2.0)
+                .center()
+                .fill(back)
+                .border(2.0, edge)
+                .child(icon(sign, 17.0).color(front)),
+        )
 }
 
 /// A less prominent action.
