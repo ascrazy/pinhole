@@ -1,5 +1,7 @@
 //! What whoever is signed in has changed on OpenStreetMap.
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -15,7 +17,12 @@ use super::{
     auth::{Viewer, not_signed_in},
     error::{Params, Problem},
 };
-use crate::{edits, osm::history::History, remote::RemoteError, store::users};
+use crate::{
+    edits,
+    osm::history::History,
+    remote::RemoteError,
+    store::{sending, users},
+};
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
@@ -53,6 +60,26 @@ async fn source<'a>(
     Ok((history, site, user.osm_id))
 }
 
+/// Adds which photos the edits came from.
+async fn add_sources(
+    context: &Shared,
+    viewer: &Viewer,
+    edits: &mut [json::Edit],
+) -> Result<(), Problem> {
+    let ours = edits.iter().filter(|edit| edit.by_pinhole);
+    let ours: Vec<_> = ours.map(|edit| edit.id).collect();
+    if ours.is_empty() {
+        return Ok(());
+    }
+    let mut tx = context.store.read().await?;
+    let sources = sending::sources(&mut tx, &viewer.id, &ours).await?;
+    let mut sources: HashMap<_, _> = sources.into_iter().collect();
+    for edit in edits {
+        edit.source = sources.remove(&edit.id);
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Older {
@@ -70,7 +97,9 @@ async fn list(
         .transpose()
         .map_err(|_| Problem::malformed("before is not a time"))?;
     let (history, site, user) = source(&context, &viewer).await?;
-    Ok(Json(edits::page(history, site, user, before).await?))
+    let mut page = edits::page(history, site, user, before).await?;
+    add_sources(&context, &viewer, &mut page.edits).await?;
+    Ok(Json(page))
 }
 
 async fn show(
@@ -82,5 +111,7 @@ async fn show(
     let id = id.parse().map_err(|_| missing())?;
     let (history, site, user) = source(&context, &viewer).await?;
     let detail = edits::detail(history, site, user, id).await?;
-    detail.map(Json).ok_or_else(missing)
+    let mut detail = detail.ok_or_else(missing)?;
+    add_sources(&context, &viewer, std::slice::from_mut(&mut detail.edit)).await?;
+    Ok(Json(detail))
 }

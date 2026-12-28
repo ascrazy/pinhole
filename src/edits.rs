@@ -120,6 +120,8 @@ fn edit(site: &str, mut changeset: Changeset) -> Edit {
         change_count: changeset.changes_count,
         bounds,
         url: format!("{}/changeset/{}", site.trim_end_matches('/'), changeset.id),
+        // OpenStreetMap does not know it.
+        source: None,
     }
 }
 

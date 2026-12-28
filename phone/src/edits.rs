@@ -6,7 +6,7 @@ use std::{
 };
 
 use chrono::NaiveDate;
-use pinhole_api::{Edit, EditDetail, Edits};
+use pinhole_api::{Edit, EditDetail, EditSource, Edits};
 use rune::Tx;
 use rune_kit::NavigationStack;
 
@@ -154,6 +154,8 @@ impl State {
     pub fn open_edit(&mut self, id: i64, tx: &mut Tx) {
         if *self.pages.top() == Page::Edits {
             self.notice = None;
+            // Swiping an edit away leaves its menu open.
+            self.menu = None;
             // It may have grown since, or OpenStreetMap may answer now.
             let count = self.log.edit(id).map(|edit| edit.change_count);
             self.log.details.retain(|known, detail| {
@@ -163,6 +165,33 @@ impl State {
             NavigationStack::push(&mut self.pages, Page::Edit(id), tx);
             self.ask_for_edits();
         }
+    }
+
+    /// Opens the photo that an edit came from.
+    pub fn open_source(&mut self, id: i64, tx: &mut Tx) {
+        if *self.pages.top() != Page::Edit(id) {
+            return;
+        }
+        let source = self.log.edit(id).and_then(|edit| edit.source.clone());
+        if let Some(EditSource { walk_id, ticket_id }) = source {
+            self.notice = None;
+            // The phone may not know this walk yet, and then the photo follows.
+            self.send(Command::Show(Some(walk_id.clone())));
+            self.show_photo(walk_id, ticket_id, tx);
+        }
+    }
+
+    /// Whether the open photo was reached from an edit, and not from its walk.
+    pub fn is_from_edit(&self) -> bool {
+        self.open_edit_id().is_some()
+    }
+
+    /// The edit that is on the screen, or below its photo.
+    fn open_edit_id(&self) -> Option<i64> {
+        self.pages.entries().iter().find_map(|page| match page {
+            Page::Edit(id) => Some(*id),
+            _ => None,
+        })
     }
 
     /// Asks again what an edit changed.
@@ -183,10 +212,9 @@ impl State {
 
     /// Tells the worker everything that is wanted now. It forgets the rest.
     fn ask_for_edits(&self) {
-        let open = match self.pages.top() {
-            Page::Edit(id) if !self.log.details.contains_key(id) => Some(Wish::Detail(*id)),
-            _ => None,
-        };
+        let open = self.open_edit_id();
+        let open = open.filter(|id| !self.log.details.contains_key(id));
+        let open = open.map(Wish::Detail);
         let wishes = open.into_iter().chain(self.log.paging.clone()).collect();
         self.send(Command::Edits(wishes));
     }
@@ -300,6 +328,7 @@ pub mod tests {
                 east: 21.0,
             }),
             url: format!("https://osm.example/changeset/{id}"),
+            source: None,
         }
     }
 

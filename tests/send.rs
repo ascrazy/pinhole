@@ -33,11 +33,11 @@ use pinhole::{
     remote::Retry,
     review::{self, Answer},
     send::{Courier, Outcome, SendError, send},
-    store::{Store, backup, database_path, places, readings, tickets, users},
+    store::{Store, backup, database_path, places, readings, sending, tickets, users},
     vault::Vault,
     vision,
 };
-use pinhole_api::{Decision, PlaceAnswer, TicketState, WalkDetail};
+use pinhole_api::{Decision, EditSource, PlaceAnswer, TicketState, WalkDetail};
 use roxmltree::Document;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -646,6 +646,19 @@ async fn every_place_is_sent_in_a_changeset_of_its_own() {
     }
     assert_eq!(service.send(&changed).await.unwrap(), Outcome::Nothing);
     assert_eq!(service.uploads(), 3);
+
+    // Each leads back to its photo, but only for its owner.
+    let mut tx = service.store.read().await.unwrap();
+    let ids = [1, 3, 99];
+    let mut sources = sending::sources(&mut tx, common::ME, &ids).await.unwrap();
+    sources.sort_by_key(|(id, _)| *id);
+    let source = |ticket_id: &String| EditSource {
+        walk_id: WALK.into(),
+        ticket_id: ticket_id.clone(),
+    };
+    assert_eq!(sources, [(1, source(&changed)), (3, source(&added))]);
+    let others = sending::sources(&mut tx, "someone else", &ids).await;
+    assert!(others.unwrap().is_empty());
 }
 
 #[tokio::test]
