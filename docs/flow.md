@@ -106,7 +106,9 @@ There is no list of finished places to send later, and no question about a comme
 
 **What is done is locked.** Until the place is on the map, nothing can be done with its photo. Otherwise, a change could overtake the upload, and the app would have to publish a second version. Once it is on the map, the photo has a link to the place on openstreetmap.org. Reverting an edit in the app may come later.
 
-The mapper only hears of sending if it did not work:
+Only what OpenStreetMap has is said to be on the map. Until then, also during the countdown, an empty "To do" counts it as "not sent yet". While the server sends the last places of a walk, the list of walks says "sending".
+
+Beyond that, the mapper only hears of sending if it did not work:
 
 - **Not sent yet:** a refused account, no connection, or trouble at OSM. The section says why, and the app keeps trying.
 - **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.

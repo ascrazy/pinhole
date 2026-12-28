@@ -3951,6 +3951,89 @@ mod tests {
     }
 
     #[test]
+    fn only_what_was_sent_is_said_to_be_on_the_map() {
+        let says = |rt: &Runtime<State>, words: &str| {
+            let nodes = rt.accessibility_tree().nodes;
+            let mut said = nodes
+                .iter()
+                .flat_map(|(_, node)| [node.label(), node.value()]);
+            assert!(said.any(|said| said == Some(words)), "{words}");
+        };
+        let news = |last: TicketState, problem: Option<&str>| {
+            let mut walk = checkable();
+            for ticket in &mut walk.tickets[..2] {
+                ticket.state = TicketState::Sent;
+            }
+            walk.tickets[2].state = last;
+            walk.tickets[2].problem = problem.map(str::to_owned);
+            server(walk)
+        };
+        let mut rt = runtime();
+        tell(&mut rt, news(TicketState::NeedsReview, None));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        open_last(&mut rt);
+        let waits = "2 places are on the map, 1 not sent yet.";
+
+        tap(&mut rt, "done");
+        pass(&mut rt, 1.0);
+        assert!(rt.find("walk-undo-t2").is_some());
+        says(&rt, waits);
+        let top = rt.presented("nothing").unwrap().0[1];
+
+        tap(&mut rt, "walk-undo-t2");
+        assert_eq!(take_back(&mut rt), 1);
+        pass(&mut rt, 1.0);
+        assert!(rt.find("done").is_some(), "it is to do again");
+
+        tap(&mut rt, "done");
+        pass(&mut rt, 7.0);
+        assert!(rt.state.held.is_empty());
+        says(&rt, waits);
+        tell(&mut rt, News::Offline(Some("No connection.".into())));
+        settle(&mut rt);
+        says(&rt, waits);
+        tell(&mut rt, News::Offline(None));
+
+        // The server has it, and then OpenStreetMap does not answer at first.
+        rt.update(|s, _| s.unsent.clear());
+        for problem in [None, Some("No answer.")] {
+            tell(&mut rt, news(TicketState::Ready, problem));
+            settle(&mut rt);
+            says(&rt, waits);
+        }
+        tell(&mut rt, news(TicketState::Sent, None));
+        settle(&mut rt);
+        says(&rt, "3 places are on the map.");
+        assert_eq!(rt.presented("nothing").unwrap().0[1], top, "nothing jumps");
+    }
+
+    #[test]
+    fn a_walk_is_sent_once_all_of_it_is() {
+        let mut rt = runtime();
+        let mut label = |ready, sending, status: &str| {
+            let mut walk = walk("a", 3);
+            (walk.ready_count, walk.sending_count) = (ready, sending);
+            walk.sent_count = 3 - ready;
+            let news = News::Server {
+                account: None,
+                walks: vec![walk],
+                details: vec![],
+                local: vec![],
+            };
+            tell(&mut rt, news);
+            settle(&mut rt);
+            let words = format!("Thursday evening, 24 Dec, 3 photos, {status}");
+            let nodes = rt.accessibility_tree().nodes;
+            let is_read = nodes.iter().any(|(_, n)| n.label() == Some(&*words));
+            assert!(is_read, "{words}");
+        };
+        label(2, 2, "sending");
+        label(2, 1, "1 not sent");
+        label(0, 0, "sent");
+    }
+
+    #[test]
     fn publishing_is_explained_until_it_is_confirmed_once() {
         let mut rt = open_checkable();
         rt.state.knows_publishing = false;
