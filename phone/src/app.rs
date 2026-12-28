@@ -35,7 +35,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, account, edits, locked, map, photo, walk, walks},
+    screens::{OFFLINE, account, edits, locked, map, photo, uploads, walk, walks},
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
@@ -51,6 +51,8 @@ pub enum Page {
     /// One of those edits, by its number.
     Edit(i64),
     Walk(String),
+    /// The photos of a walk that are on their way.
+    Uploads(String),
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -448,7 +450,7 @@ impl State {
         }
         self.track(tx);
         self.follow();
-        if matches!(self.pages.top(), Page::Walk(_)) {
+        if matches!(self.pages.top(), Page::Walk(_) | Page::Uploads(_)) {
             // Rows move to their new places instead of jumping there.
             tx.animated();
         }
@@ -480,16 +482,23 @@ impl State {
         self.watched = next;
     }
 
-    /// Opens a photo from the panel, if the server has it.
-    pub fn open_preview(&mut self, sha256: &str, tx: &mut Tx) {
-        let Page::Walk(walk_id) = self.pages.top() else {
-            return;
-        };
-        let has = |ticket: &&Ticket| ticket.photos.iter().any(|photo| photo.sha256 == sha256);
-        let ticket = self.tickets(walk_id).iter().find(has);
-        if let Some(id) = ticket.map(|ticket| ticket.id.clone()) {
-            self.open_photo(id, tx);
+    /// Opens the page with the photos of a walk that are on their way.
+    pub fn open_uploads(&mut self, walk_id: &str, tx: &mut Tx) {
+        // A second tap while the page slides in must not open it twice.
+        if matches!(self.pages.top(), Page::Walk(open) if open == walk_id) {
+            self.menu = None;
+            let page = Page::Uploads(walk_id.to_owned());
+            NavigationStack::push(&mut self.pages, page, tx);
         }
+    }
+
+    /// Whether photos of this walk are being uploaded now, and not only waiting for that. All walks
+    /// share one queue.
+    pub fn is_uploading(&self, walk_id: &str) -> bool {
+        let mut sending = self.local.iter().filter(|p| p.status == Status::Sending);
+        // Between two photos, none is on its way for a moment.
+        let is_next = sending.next().is_none_or(|photo| photo.walk_id == walk_id);
+        self.offline.is_none() && is_next && self.left_to_upload(walk_id) > 0
     }
 
     pub fn open_photo(&mut self, ticket_id: String, tx: &mut Tx) {
@@ -793,8 +802,14 @@ impl State {
         self.tidy_pages();
         self.shown.1.get_or_insert(now);
         let before = self.batches.len();
-        self.batches.retain(|_, batch| {
+        let pages = self.pages.entries();
+        self.batches.retain(|walk_id, batch| {
             if !batch.is_done {
+                return true;
+            }
+            // Their page shows them for as long as it is open.
+            if pages.contains(&Page::Uploads(walk_id.clone())) {
+                batch.shown_at = None;
                 return true;
             }
             let left = *batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
@@ -2005,6 +2020,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     edits::detail(s, &ui, *id),
                 ),
                 Page::Walk(id) => (format!("walk-page-{id}"), "Walk", walk::screen(s, &ui, id)),
+                Page::Uploads(id) => (
+                    format!("uploads-page-{id}"),
+                    "Uploads",
+                    uploads::screen(s, &ui, id),
+                ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
                     "Photo",
@@ -2758,6 +2778,123 @@ mod tests {
         assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
     }
 
+    /// Three photos of a walk with others in its list, of which the first one is being uploaded.
+    fn open_uploading() -> (Runtime<State>, WalkDetail) {
+        let mut rt = runtime();
+        let mut old = checkable();
+        let photos = old.tickets.iter_mut().flat_map(|ticket| &mut ticket.photos);
+        for photo in photos {
+            photo.sha256 = format!("old-{}", photo.sha256);
+        }
+        // Enough for some of them to be below the panel.
+        for n in 0..12 {
+            let mut more = old.tickets[0].clone();
+            more.id = format!("more{n}");
+            old.tickets.push(more);
+        }
+        let status = |n| match n {
+            0 => Status::Sending,
+            _ => Status::Waiting,
+        };
+        let news = News::Server {
+            account: None,
+            walks: vec![old.walk.clone()],
+            details: vec![old.clone()],
+            local: (0..3).map(|n| local("a", n, status(n))).collect(),
+        };
+        tell(&mut rt, news);
+        settle(&mut rt);
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        (rt, old)
+    }
+
+    #[test]
+    fn a_tap_anywhere_on_the_panel_shows_all_uploads() {
+        let uploads = Page::Uploads("a".into());
+        let (mut rt, _) = open_uploading();
+        let [left, top, width, height] = place_of(&rt, "uploads");
+        let is_below = |n| {
+            let [_, y, _, h] = place_of(&rt, &format!("ticket-more{n}"));
+            y < top + height && y + h > top
+        };
+        assert!((0..12).any(is_below), "a tap could reach a photo below");
+        for (x, y) in [
+            (left + 2.0, top + height / 2.0),
+            (left + width / 2.0, top + 4.0),
+            (left + width / 2.0, top + height - 4.0),
+            rt.find("uploads-bar").unwrap(),
+            rt.find("preview-a1").unwrap(),
+        ] {
+            // Twice, which must not open it twice.
+            for _ in 0..2 {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+            }
+            settle(&mut rt);
+            assert_eq!(*rt.state.pages.top(), uploads, "{x}, {y}");
+            assert_eq!(rt.state.pages.entries().len(), 3);
+            assert!(rt.find("large-a0").is_some());
+            tap(&mut rt, "uploads-back");
+            settle(&mut rt);
+            assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+        }
+    }
+
+    #[test]
+    fn the_page_with_uploads_stays_when_all_are_ready() {
+        let (mut rt, mut all) = open_uploading();
+        tap(&mut rt, "uploads");
+        settle(&mut rt);
+        let before = place_of(&rt, "large-a0");
+        let mut new = read(detail("a", 3)).tickets;
+        for (n, ticket) in new.iter_mut().enumerate() {
+            ticket.id = format!("new{n}");
+        }
+        all.tickets.extend(new);
+        tell(&mut rt, server(all));
+        settle(&mut rt);
+        pass(&mut rt, 6.0);
+        assert!(rt.state.batches["a"].is_done);
+        assert_eq!(place_of(&rt, "large-a0"), before, "nothing moves");
+
+        // Back on the walk, the good news is there for as long as always.
+        tap(&mut rt, "uploads-back");
+        pass(&mut rt, 1.0);
+        assert!(rt.find("uploads-done").is_some());
+        pass(&mut rt, 5.0);
+        assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
+    }
+
+    #[test]
+    fn the_list_of_walks_shows_which_one_is_being_uploaded() {
+        let mut rt = runtime();
+        let news = News::Server {
+            account: None,
+            walks: vec![walk("a", 3), walk("b", 3)],
+            details: vec![],
+            local: vec![
+                local("a", 7, Status::Sending),
+                local("a", 8, Status::Waiting),
+                local("b", 9, Status::Waiting),
+            ],
+        };
+        tell(&mut rt, news);
+        settle(&mut rt);
+        let says = |rt: &Runtime<State>, words: &str| {
+            let nodes = rt.accessibility_tree().nodes;
+            let mut labels = nodes.iter().filter_map(|(_, node)| node.label());
+            labels.any(|label| label.ends_with(words))
+        };
+        assert!(says(&rt, ", 2 uploading") && says(&rt, ", 1 to upload"));
+        assert!(rt.find("uploads").is_none());
+        // Nothing is on its way without a connection.
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        settle(&mut rt);
+        assert!(says(&rt, ", 2 to upload") && !says(&rt, "uploading"));
+    }
+
     #[test]
     fn more_photos_are_added_from_the_menu() {
         let mut rt = open_checkable();
@@ -2838,12 +2975,6 @@ mod tests {
         tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("ticket-t2").is_none(), "it is being read");
-        // What is known so far can be looked at.
-        tap(&mut rt, "preview-a2");
-        settle(&mut rt);
-        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t2"));
-        tap(&mut rt, "photo-back");
-        settle(&mut rt);
         tell(&mut rt, server(read(detail("a", 4))));
         settle(&mut rt);
         reach(&mut rt, "ticket-t2");

@@ -1,39 +1,24 @@
 //! One walk: what is to do, done and skipped, each a list of its own. While photos are on their way,
 //! a panel floats above them.
 
-use chrono::NaiveDate;
-use pinhole_api::{Account, Outcome, Ticket, TicketState};
+use pinhole_api::{Outcome, Ticket, TicketState};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, TextSize, Theme, empty, floating,
-    link_row, menu_item, page_title, raised, shortened, soft,
+    BODY, CHOSEN, MARGIN, NAME, SMALL, TOP_GAP, Theme, empty, link_row, menu_item, page_title,
+    shortened,
 };
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::Spinner;
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
-    back, countdown, dots, first_time, menu, message_room, messages, problem, rising, thumbnail,
+    back, countdown, dots, first_time, menu, message_room, messages, problem, thumbnail, uploads,
     waiting_page,
 };
 use crate::{
-    app::{Menu, State, Ui, pick, preview_key},
-    batch::{Stage, View},
+    app::{Menu, State, Ui, pick},
     cells::{Cell, cells},
-    edits::today,
-    labels::{clock, count, walk_details, walk_name},
+    labels::{count, walk_details, walk_name},
     review::{Group, Tab, groups, reason, title},
-    worker::{Status, is_at_limit},
+    worker::Status,
 };
-
-/// Room below the list, so that the panel hides nothing for good. This is for normal text.
-const PANEL: f32 = 150.0;
-/// The panel is higher while it explains the daily limit.
-const LIMIT: f32 = 72.0;
-/// Between the edge of the panel and its words.
-const INSIDE: f32 = 14.0;
-/// The longest that the panel says while photos are on their way.
-const LONGEST: &str = "Waiting for the server, 88 of 88 uploaded";
-const PREVIEW: f32 = 40.0;
-const ROUND: f32 = 10.0;
 
 pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let t = &ui.theme;
@@ -56,28 +41,16 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     let panel = batch.filter(|_| has_panel).map(|batch| {
         let view = batch.view(&stages, copying, s.progress);
         if batch.is_done {
-            good_news(&ui.theme, &view)
+            uploads::good_news(&ui.theme, id, &view)
         } else {
-            panel(s, ui, &view)
+            uploads::panel(s, ui, id, &view)
         }
     });
 
-    let width = panel_width(ui);
-    let grown = panel_line(ui) - TextSize::NORMAL.line(BODY);
-    let room = PANEL + grown.max(0.0);
-    let limited = s.account.as_ref().filter(|account| is_at_limit(account));
-    let mut list = col()
-        .w_full()
-        .px(16.0)
-        .gap(12.0)
-        .pb(match (&panel, limited) {
-            (Some(_), Some(account)) => {
-                let words = resting_words(account, today());
-                room + LIMIT + t.size.more(&words, BODY, width).min(resting_height(ui))
-            }
-            (Some(_), None) => room,
-            (None, _) => MARGIN,
-        } + message_room(ui));
+    let mut list = col().w_full().px(16.0).gap(12.0).pb(match &panel {
+        Some(_) => uploads::panel_room(s, ui),
+        None => MARGIN,
+    } + message_room(ui));
     let is_coming = detail.is_none() && listed.is_some();
     list = if is_coming {
         let later = "Its photos appear here once there is a connection.";
@@ -287,6 +260,8 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
     list
 }
 
+const ROUND: f32 = 10.0;
+
 fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     let t = &ui.theme;
     let name = title(ticket);
@@ -316,218 +291,6 @@ fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
 }
 
-/// Width of the words on the panel.
-fn panel_width(ui: &Ui) -> f32 {
-    ui.width - 2.0 * (MARGIN + INSIDE)
-}
-
-/// Height of what the panel says. With large text there is always room for a second line if that can
-/// be necessary, because the words change while photos are sent and read.
-fn panel_line(ui: &Ui) -> f32 {
-    let size = ui.theme.size;
-    let lines = if size.is_large() && size.width_of(LONGEST, BODY) > panel_width(ui) {
-        2.0
-    } else {
-        1.0
-    };
-    lines * size.line(BODY)
-}
-
-/// How far the photos on their way have come.
-fn panel(s: &State, ui: &Ui, view: &View) -> El {
-    let t = &ui.theme;
-    let (uploaded, finished) = view.progress();
-    let part = |share: f32, color: Color| {
-        el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share), Some(0.0))
-            .radius(3.0)
-            .fill(color)
-    };
-    let bar = el()
-        .key("uploads-bar")
-        .w_full()
-        .h(6.0)
-        .radius(3.0)
-        .clip_rounded(3.0)
-        .fill(t.control_track)
-        .child(part(uploaded, t.text_secondary.alpha(0.55)))
-        .child(part(finished, t.done));
-    let mut previews = row().px(14.0).gap(6.0);
-    for (cell, stage) in &view.photos {
-        previews = previews.child(preview(s, ui, cell, *stage, view.sending));
-    }
-    for n in 0..view.copying {
-        previews = previews.child(
-            el().key(format!("copying-{n}"))
-                .size(PREVIEW, PREVIEW)
-                .radius(8.0)
-                .fill(t.control_track),
-        );
-    }
-    let limit = resting(s, view).map(|account| resting_words(account, today()));
-    let words = match &limit {
-        Some(_) => format!("{} for now", waiting(view.queued())),
-        None => view.title(s.offline.is_some()),
-    };
-    let mut heading = row()
-        .w_full()
-        .px(INSIDE)
-        .justify_between()
-        .gap(8.0)
-        .child(shortened(
-            t,
-            text(words).font(t.font(BODY)).color(t.text).shrink(),
-        ));
-    if t.size.is_large() {
-        heading = heading.h(panel_line(ui));
-    }
-    let ready = view.finished - view.failed;
-    if ready > 0 {
-        heading = heading.child(
-            text(format!("{ready} ready"))
-                .font(t.font(BODY))
-                .color(t.text_secondary),
-        );
-    }
-    raised(
-        t,
-        col()
-            .key("uploads")
-            .w_full()
-            .py(13.0)
-            .gap(10.0)
-            .radius(CARD_RADIUS),
-    )
-    .transition(rising())
-    .child(heading)
-    .children(limit.map(|words| {
-        let words = soft(t, words);
-        let place = col().w_full().px(INSIDE).key("limit");
-        if !t.size.is_large() {
-            return place.child(words);
-        }
-        // On a small screen, the panel would cover the tabs.
-        place
-            .max_h(resting_height(ui))
-            .scroll(ScrollSpec::default())
-            .child(words)
-    }))
-    .child(col().w_full().px(14.0).child(bar))
-    .child(
-        el().key("uploads-photos")
-            .w_full()
-            .scroll_x()
-            .scroll_margin(60.0)
-            .child(previews),
-    )
-}
-
-/// Which limit is reached, and when reading goes on. A server from before `photos_again_at` does not
-/// say when.
-fn resting_words(account: &Account, today: NaiveDate) -> String {
-    let limit = if account.photos_read >= account.photos_limit {
-        let limit = account.photos_limit;
-        format!("You reached the limit of {limit} photos in 24 hours.")
-    } else {
-        "All mappers together reached the limit for 24 hours.".into()
-    };
-    let start = account.photos_again_at.as_deref().and_then(clock);
-    let start = start.map_or("by themselves".into(), |at| {
-        let day = if at.date() > today {
-            "tomorrow"
-        } else {
-            "today"
-        };
-        format!("from about {} {day}", at.format("%-H:%M"))
-    });
-    format!("{limit} The rest are read {start}, also with the app closed.")
-}
-
-/// The most that these words get when text is large. The rest can be scrolled to.
-fn resting_height(ui: &Ui) -> f32 {
-    (0.2 * ui.height).max(2.5 * ui.theme.size.line(BODY))
-}
-
-/// The daily limit, if the photos wait for nothing else.
-fn resting<'a>(s: &'a State, view: &View) -> Option<&'a Account> {
-    let account = s.account.as_ref().filter(|account| is_at_limit(account))?;
-    let is_all_there = view.uploaded == view.total && view.reading + view.finding == 0;
-    (is_all_there && view.queued() > 0).then_some(account)
-}
-
-fn waiting(photos: usize) -> String {
-    format!(
-        "{} wait{}",
-        count(photos, "photo"),
-        if photos == 1 { "s" } else { "" }
-    )
-}
-
-/// A small photo, dark until it is on the server, and with a tick once its result is known.
-fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
-    let t = &ui.theme;
-    let photo = thumbnail(s, t, "up", cell, 8.0).clip_rounded(8.0);
-    let cover = |top: f32, alpha: f32| {
-        el().pin_frac(Some(0.0), Some(top), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(alpha))
-    };
-    let badge = |color: Color, words: &str| {
-        el().pin(None, None, Some(2.0), Some(2.0))
-            .size(16.0, 16.0)
-            .radius(8.0)
-            .center()
-            .fill(color)
-            .child(
-                text(words.to_owned())
-                    .font(SMALL.fixed())
-                    .color(Color::WHITE),
-            )
-    };
-    let photo = match stage {
-        Stage::Waiting => photo.child(cover(0.0, 0.55)),
-        // The photo appears from the top while it is sent.
-        Stage::Sending => photo.child(cover(sending, 0.55)),
-        Stage::Queued => photo.child(cover(0.0, 0.25)),
-        Stage::Reading | Stage::FindingPlace => {
-            let spinner = Spinner::new().size(16.0).color(Color::WHITE).build(&ui.kit);
-            photo.child(cover(0.0, 0.25).center().child(spinner))
-        }
-        Stage::Done => photo.child(badge(t.done, "✓")),
-        Stage::Failed => photo.child(badge(t.danger, "!")),
-    };
-    let sha256 = cell.sha256.clone();
-    el().key(preview_key(&cell.sha256))
-        .size(PREVIEW, PREVIEW)
-        .child(photo)
-        .press_scale(0.95)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_preview(&sha256, tx))
-}
-
-/// Takes the panel's place for a moment.
-fn good_news(t: &Theme, view: &View) -> El {
-    let words = format!("✓ {}", view.result());
-    floating(
-        row()
-            .key("uploads-done")
-            .w_full()
-            .min_h(t.size.high(52.0, NAME))
-            .px(12.0)
-            .py(6.0)
-            .center()
-            .radius(CARD_RADIUS)
-            .fill(t.done),
-    )
-    .transition(rising())
-    .child(
-        text(words)
-            .font(t.font(NAME))
-            .color(Color::WHITE)
-            .align(Align::Center)
-            .shrink()
-            .min_w(0.0)
-            .wrap(),
-    )
-}
-
 fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
     if s.menu != Some(Menu::Walk) {
         return Vec::new();
@@ -540,45 +303,4 @@ fn more(s: &State, ui: &Ui, id: &str) -> Vec<El> {
         },
     );
     menu(ui, vec![add])
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_limit_says_whose_it_is_and_when_it_is_over() {
-        let mut account = Account {
-            osm_id: 42,
-            name: "anna".into(),
-            profile_url: None,
-            photos_read: 100,
-            photos_limit: 100,
-            photos_again_at: None,
-            can_send: true,
-        };
-        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        assert_eq!(
-            resting_words(&account, today),
-            "You reached the limit of 100 photos in 24 hours. The rest are read by themselves, \
-             also with the app closed."
-        );
-        let at = "2026-12-28T12:05:00.000Z";
-        account.photos_again_at = Some(at.into());
-        account.photos_read = 3;
-        // The clock depends on where this test runs.
-        let local = clock(at).unwrap();
-        let time = local.format("%-H:%M");
-        assert_eq!(
-            resting_words(&account, local.date()),
-            format!(
-                "All mappers together reached the limit for 24 hours. The rest are read from about \
-                 {time} today, also with the app closed."
-            )
-        );
-        let yesterday = local.date().pred_opt().unwrap();
-        let words = resting_words(&account, yesterday);
-        assert!(words.contains(&format!("{time} tomorrow")), "{words}");
-    }
 }

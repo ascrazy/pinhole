@@ -418,10 +418,25 @@ pub fn link_row(
 /// A small dark label.
 #[must_use]
 pub fn pill(t: &Theme, words: impl Into<String>) -> El {
-    el().px(9.0)
+    pill_with(t, None, words)
+}
+
+/// The same about something that goes on now.
+#[must_use]
+pub fn busy_pill(t: &Theme, kit: &Kit, words: impl Into<String>) -> El {
+    let spinner = Spinner::new().size(12.0).color(t.bg).build(kit);
+    pill_with(t, Some(spinner), words)
+}
+
+fn pill_with(t: &Theme, sign: Option<El>, words: impl Into<String>) -> El {
+    row()
+        .px(9.0)
         .py(3.0)
+        .gap(6.0)
+        .items_center()
         .radius(99.0)
         .fill(t.text)
+        .children(sign)
         .child(text(words.into()).font(t.font(SMALL)).color(t.bg))
 }
 
