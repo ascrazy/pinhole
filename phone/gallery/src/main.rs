@@ -3,10 +3,11 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
-    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, alert, back, button, confirmation,
+    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, button, confirmation,
     contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row, loading,
-    map_button, map_tool, menu, menu_button, menu_item, message, middle, option, page_title, pill,
-    place_pin, plain_button, portrait, quiet_button, raised, send_button, soft,
+    locked_send_button, map_button, map_tool, menu, menu_button, menu_item, message, middle,
+    option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised, send_button,
+    soft, tick,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -431,6 +432,26 @@ fn buttons(t: &Theme, width: f32) -> El {
             t,
             "send_button, only for sending",
             pressed(send_button(t, "send", "Publish")),
+        ),
+        example(
+            t,
+            "locked_send_button, as long as something is open",
+            pressed(locked_send_button(
+                t,
+                "locked",
+                "Publish",
+                "2 left to answer",
+            )),
+        ),
+        example(
+            t,
+            "tick, at the end of a row: open, optional, accepted",
+            row().gap(8.0).children(
+                [Tick::Open, Tick::Optional, Tick::Accepted]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, is)| pressed(tick(t, &format!("tick-{n}"), "Accept", is))),
+            ),
         ),
         example(t, "filled, with danger", pressed(danger)),
         example(t, "half, two next to each other, compact", halves),

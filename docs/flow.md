@@ -24,7 +24,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Sign in | The first page, until someone is signed in with OpenStreetMap |
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
-| Photo | Checks one photo, one fact at a time. "Publish" sends it and opens the next photo |
+| Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
 | Account | Behind the circle on the home screen: who is signed in, their edits, how many photos were read in 24 hours, signing out and deleting the account |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
@@ -70,22 +70,27 @@ From Android 14 on, uploads go on when the mapper switches to another app. That 
 
 ## Checking a photo
 
-Below the photo is a strip with one tab for each fact, and below that the open fact with all the room there is.
+A photo opens on one page: the photo, below it a block with the place, and below that everything the map says about the place, always in the same order. ([Why one page](https://github.com/ascrazy/pinhole/issues/34))
 
-- **Recorded by itself:** everything for which the sign and the map agree. If nothing differs, the photo needs one tap.
-- **One by one:** everything else. A fact is accepted, edited or rejected, its tab gets a tick and its value, and the next one opens. Nothing is accepted without a tap.
-- **Back:** tapping a tab opens it again.
-- **At the end:** the place as it will be, with everything the map says about it, always in the same order. What the edit changes, adds or removes has a colour, a mark and dark words, with the old value crossed out. What stays is grey, and says so if it matches the sign or if the mapper kept it. The counts at the top show only one of these when tapped. A tap on a detail opens its step again. Below are the extras on the sign, with a button to add them.
+- **The place:** a tap on its block opens the map below the photo, to correct a wrong match or to move a new place. As long as nobody knows which place it is, the map is there from the start instead of the block and the list, because nothing can be compared yet. After another answer, everything is compared again, so all changes are open again.
+- **What changes** has a colour, a mark and dark words, with the old value crossed out, and a round button with a tick at the right. A tap on the button accepts the change and fills the button, and another tap takes that back. Nothing is accepted without a tap, and there is no button to accept everything.
+- **A tap on the row** opens the tag with all the room there is, and the photo zooms to it. This is for everything that takes more than a yes: writing another value, keeping what the map says, or leaving it out. Then it goes back to the list, and so do Android's way back and the one at the top left.
+- **What stays** is grey, and says so if it matches the sign or if the mapper kept it. Check dates are set by themselves, so they have a colour but no button.
+- **Rows stay in their place,** whatever the answers are. If the mapper keeps the map's name, the questions that came with the other name turn grey.
+- **Why to look twice** is in the row itself, such as "The sign gives no days, so check them."
+- **The extras on the sign** are at the end, with a plus instead of a tick. Nothing waits for them.
 
-**Tags, not names:** what is a tag is shown as on OpenStreetMap, here, in the list of edits and on the map: `addr:street` and not "Street", `shop=car_repair` and not "car repair". Mappers know the tags, and see exactly what is sent. There is no setting for it. Only opening hours are in words, such as "Mon–Fri 7:00–18:00", because they are compared with the sign. Another type can be two lines, such as `shop` removed and `amenity` added. Questions that are about more than one tag have words, such as "Type" and "Old details", and so does what a sign says without a tag for it.
+"Publish" is there from the start, but light and locked until every change has an answer. It says how many are left, and a tap on it shows the next one. If nothing differs, the photo needs one tap.
 
-**Opening hours** look the same everywhere, without columns: each line has the days and right after them the times, such as "Mon–Fri 8:00–20:00". Days that are alike share a line. Where something changes, the old line is crossed out above the new one, which is bold. What stays is there once. While checking, a sentence above them says that the map has what is crossed out. A sign that says "closed" is shown that way, and days that neither the sign nor the map mentions are left out.
+**Tags, not names:** what is a tag is shown as on OpenStreetMap, here, in the list of edits and on the map: `addr:street` and not "Street", `shop=car_repair` and not "car repair". Mappers know the tags, and see exactly what is sent. There is no setting for it. Only opening hours are in words, such as "Mon–Fri 7:00–18:00", because they are compared with the sign. Another type can be two tags, such as `shop` removed and `amenity` added, which share a row and its button. Questions that are about more than one tag have words, such as "Type" and "Old details", and so does what a sign says without a tag for it.
 
-The main button stays in the same place through all steps. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place through all steps: ask in ChatGPT, skip the photo for now, or remove it for good. Removing asks first, unless the photo could not be read. A new step ignores taps for a quarter of a second, so that a double tap cannot accept something unseen. The photo zooms to the open fact.
+**Opening hours** look the same everywhere, without columns: each line has the days and right after them the times, such as "Mon–Fri 8:00–20:00". Days that are alike share a line. Where something changes, the old line is crossed out above the new one, which is bold. What stays is there once. Where a change is open, a sentence above them says that the map has what is crossed out. A sign that says "closed" is shown that way, and days that neither the sign nor the map mentions are left out.
 
-**Looking around on the photo:** a tap switches between the open fact and the whole photo. Two fingers zoom in anywhere, and one finger moves the photo. That view stays, also while writing, until a tap brings the open fact back or another step opens. Tapping twice does not zoom, because every tap would then have to wait for a second one.
+The main button always stays in the same place. It is blue only where it sends something to OSM. At the top right is a menu with everything else, in the same place too: ask in ChatGPT, skip the photo for now, or remove it for good. Removing asks first, unless the photo could not be read. What just appeared ignores taps for a quarter of a second, so that a double tap cannot accept something unseen, or take back what it accepted.
 
-**Ask in ChatGPT** is for when the mapper is not sure how to map something. It opens the ChatGPT app with the photo and a text: what the sign and the map say, what was decided so far, the open step, and what is being written. The text ends with "My question:". Without that app, Android asks where to share it. The text is also in the clipboard, in case an app takes only the photo. The photo is the copy without its metadata, but the text has the position. Nothing goes there without this tap.
+**Looking around on the photo:** a tap switches between the open tag, or all that was found, and the whole photo. Two fingers zoom in anywhere, and one finger moves the photo. That view stays, also while writing, until a tap brings that back or a tag opens. Tapping twice does not zoom, because every tap would then have to wait for a second one.
+
+**Ask in ChatGPT** is for when the mapper is not sure how to map something. It opens the ChatGPT app with the photo and a text: what the sign and the map say, what was decided so far, the open tag, and what is being written. The text ends with "My question:". Without that app, Android asks where to share it. The text is also in the clipboard, in case an app takes only the photo. The photo is the copy without its metadata, but the text has the position. Nothing goes there without this tap.
 
 ## Without a connection
 
@@ -127,12 +132,12 @@ The map below the photo has a smaller card without buttons: a tap on a pin choos
 
 **One map for old and new places.** "It's not on the map yet" puts a mark in the middle, and "Put it here" sets the new place. The other places stay visible and can still be tapped, which ends placing a new one. So the mapper can look around, start, and change their mind without leaving the map.
 
-The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more steps come up:
+The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more questions come up:
 
 - **Type**, if the sign shows another kind of business.
-- **Old details**: the phone number, website and so on that the map has and the sign does not show. They may belong to a business that has left. The mapper removes or keeps them together. Address, floor and wheelchair access are not among them.
+- **Old details**: the phone number, website and so on that the map has and the sign does not show. They may belong to a business that has left. The mapper removes or keeps each of them. Address, floor and wheelchair access are not among them.
 
-If the mapper keeps the map's name, both go away again. The old name is not stored as `old_name`.
+If the mapper keeps the map's name, neither is a question any more. The old name is not stored as `old_name`.
 
 A new place also gets a position and a type. Its position can be changed on the same map.
 

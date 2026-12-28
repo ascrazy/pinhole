@@ -2,12 +2,15 @@
 
 use pinhole_api::Deed;
 use pinhole_design::{
-    BODY, CHOSEN, HoursLook, SMALL, Theme, breaking, hours, hours_label,
-    icons::{MINUS, PENCIL, PLUS},
+    Alert, BODY, CHOSEN, HoursLook, SMALL, Theme, breaking, hours, hours_label,
+    icons::{ERROR, MINUS, PENCIL, PLUS, WARNING},
 };
 use rune::{Color, El, col, el, icon, row, text};
 
-use crate::details::Detail;
+use crate::{
+    details::{Detail, Fate, Line},
+    review,
+};
 
 /// How far the colour behind a detail goes beyond its words.
 pub(super) const EDGE: f32 = 8.0;
@@ -76,6 +79,87 @@ pub(super) fn detail(t: &Theme, detail: &Detail) -> El {
         .child(words(t, detail, Some(status)).grow(1.0).min_w(0.0))
 }
 
+/// What happens to a line as a whole. Another type can have another key, which removes one tag and adds
+/// another.
+fn deed_of(line: &Line) -> Option<Deed> {
+    let mut deeds = line.details.iter().filter_map(|detail| detail.fate.deed());
+    let first = deeds.next()?;
+    Some(if deeds.all(|deed| deed == first) {
+        first
+    } else {
+        Deed::Changed
+    })
+}
+
+/// The same while the mapper checks it. The `button` takes the place of the word about what happens,
+/// which the mark and the colour say as well.
+pub(super) fn line(t: &Theme, line: &Line, button: Option<El>) -> El {
+    let deed = deed_of(line);
+    let back = deed.map_or(Color::TRANSPARENT, |deed| appearance(t, deed).0);
+    let sign = deed.map_or_else(|| el().size(MARK, MARK), |deed| mark(t, deed, MARK));
+    let status = |detail: &Detail| match (detail.fate.deed(), detail.note) {
+        (_, Some(note)) => note,
+        (Some(deed), None) if button.is_none() => appearance(t, deed).2,
+        _ => "",
+    };
+    let all = line.details.iter().map(|detail| {
+        let word = text(status(detail)).font(t.font(SMALL));
+        words(t, detail, Some(word.color(t.text_secondary))).w_full()
+    });
+    let hints = line.step.as_ref().filter(|_| button.is_some());
+    let hints = hints.map(review::hints).unwrap_or_default();
+    let labels = line.details.iter().map(|detail| {
+        let deed = detail.fate.deed().map(|deed| appearance(t, deed).2);
+        let word = [deed, detail.note].into_iter().flatten();
+        label(detail, &word.collect::<Vec<_>>().join(", "))
+    });
+    let labels = labels.chain(hints.iter().map(|(_, words)| words.clone()));
+    let labels = labels.collect::<Vec<_>>().join(". ");
+    let hints = hints.into_iter().map(|(kind, words)| hint(t, kind, words));
+    row()
+        .label(labels)
+        .w_full()
+        .pl(EDGE)
+        .pr(if button.is_some() { 2.0 } else { EDGE })
+        .gap(if button.is_some() { 4.0 } else { 0.0 })
+        .items_center()
+        .radius(12.0)
+        .fill(back)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .py(if deed.is_some() { 8.0 } else { 6.0 })
+                .gap(10.0)
+                .items_start()
+                .child(sign)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(6.0)
+                        .children(all)
+                        .children(hints),
+                ),
+        )
+        .children(button)
+}
+
+/// Why to look twice, where there is no room for an alert.
+fn hint(t: &Theme, kind: Alert, words: String) -> El {
+    let (sign, color) = match kind {
+        Alert::Warning => (&WARNING, t.waiting),
+        Alert::Error => (&ERROR, t.danger),
+    };
+    let words = text(words).font(t.font(SMALL)).color(t.text);
+    row()
+        .w_full()
+        .gap(5.0)
+        .items_start()
+        .child(icon(sign, 15.0).color(color))
+        .child(words.grow(1.0).min_w(0.0).wrap())
+}
+
 /// For a whole object added or deleted, the heading carries the mark once.
 pub(super) fn group(t: &Theme, deed: Deed, all: &[Detail]) -> El {
     let (back, _, word) = appearance(t, deed);
@@ -115,7 +199,11 @@ fn words(t: &Theme, detail: &Detail, status: Option<El>) -> El {
         Some(_) => (CHOSEN, t.text),
         None => (BODY, t.text_secondary),
     };
+    let is_left_out = detail.fate == Fate::Stays && detail.note == Some("Left out");
     let new = detail.new.as_ref().map(|new| {
+        if is_left_out {
+            return gone(t, new);
+        }
         let words = text(new.clone()).font(t.font(font)).color(color);
         words.w_full().wrap_anywhere()
     });

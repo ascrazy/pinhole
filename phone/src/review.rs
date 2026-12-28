@@ -1,7 +1,7 @@
 //! What the screens say about a ticket: its result, and the steps in which the mapper checks it.
 
 use pinhole_api::{
-    Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
+    Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, kinds,
 };
 use pinhole_design::{Alert, Hours};
@@ -136,21 +136,23 @@ pub fn title(ticket: &Ticket) -> String {
 }
 
 pub fn place_name(place: &Place) -> String {
-    place
-        .tags
-        .get("name")
+    name_of(&place.tags)
+}
+
+pub fn name_of(tags: &Tags) -> String {
+    tags.get("name")
         .cloned()
         .unwrap_or_else(|| "No name".into())
 }
 
 /// What it is, its address if the map has one, and how far it is from the photo's location.
-pub fn place_details(place: &Place) -> String {
+pub fn place_details(place: &Place, from: &str) -> String {
     let street = place.tags.get("addr:street");
     let address = street.map(|street| match place.tags.get("addr:housenumber") {
         Some(number) => format!("{street} {number}"),
         None => street.clone(),
     });
-    let far = format!("{:.0} m from the photo", place.distance_m);
+    let far = format!("{:.0} m {from}", place.distance_m);
     [kinds::place_tag(&place.tags), address, Some(far)]
         .into_iter()
         .flatten()
@@ -212,18 +214,16 @@ fn expect(ticket: &Ticket) -> String {
     let steps = sort(ticket).steps;
     let changed = steps.iter().filter(|step| !step.changes.is_empty());
     let changed: Vec<_> = changed.collect();
-    if let Some((first, rest)) = changed.split_first() {
-        return rest.iter().fold(first.title.clone(), |line, step| {
+    if !changed.is_empty() {
+        let titles = changed.iter().enumerate().map(|(n, step)| match step.ask {
             // Keys stay as they are. Words in the middle of a sentence are no title.
-            let title = match step.ask {
-                Ask::Kind | Ask::Old => step.title.to_lowercase(),
-                _ => step.title.clone(),
-            };
-            format!("{line}, {title}")
+            Ask::Kind | Ask::Old if n > 0 => step.title.to_lowercase(),
+            _ => step.title.clone(),
         });
+        return join(titles);
     }
     let same = steps.iter().filter(|step| step.ask == Ask::Nothing);
-    let same: Vec<_> = same.map(|step| step.tab.clone()).collect();
+    let same: Vec<_> = same.map(|step| step.short.clone()).collect();
     match same.as_slice() {
         [] => "Still correct".into(),
         [one] => format!("{one} matches"),
@@ -282,13 +282,14 @@ pub enum Progress {
     Recorded(&'static str),
 }
 
-/// One fact, or one question about the place. The mapper gets them one by one.
+/// One question, or one fact for which the sign and the map agree. A question is about a single tag, unless
+/// several make sense only together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub id: String,
     pub title: String,
-    /// A title that is short enough for a tab.
-    pub tab: String,
+    /// The same for a line about several of them.
+    pub short: String,
     pub ask: Ask,
     pub progress: Progress,
     /// What is recorded, in one line.
@@ -307,7 +308,7 @@ impl Step {
         Self {
             id: id.into(),
             title: title.into(),
-            tab: title.into(),
+            short: title.into(),
             ask,
             progress,
             value: String::new(),
@@ -328,6 +329,18 @@ impl Step {
             .iter()
             .map(|change| change.key.clone())
             .collect()
+    }
+
+    /// Whether it can be accepted as it is. Otherwise, the mapper has to choose or write something first.
+    pub fn can_accept(&self) -> bool {
+        let has_value = |change: &Change| change.value.is_some() || change.action == Action::Remove;
+        !self.changes.is_empty() && self.changes.iter().all(has_value)
+    }
+
+    /// Whether the mapper accepted it.
+    pub fn is_accepted(&self) -> bool {
+        let accepted = |change: &Change| change.decision == Decision::Accepted;
+        self.is_recorded() && self.changes.iter().any(accepted)
     }
 
     /// Whether the map says something else, or nothing at all.
@@ -415,7 +428,7 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     let old = take(&|change| follows(change));
 
     let rows = facts::rows(&ticket.facts);
-    let mut contact = (Vec::new(), Vec::new());
+    let mut other_contact = Vec::new();
     let mut same_contact = Vec::new();
     let mut others = Vec::new();
     for (n, row) in rows.about.iter().enumerate() {
@@ -435,15 +448,19 @@ pub fn sort(ticket: &Ticket) -> Sorted {
                 added: extras.iter().all(|c| c.decision == Decision::Accepted),
                 keys: extras.into_iter().map(|change| change.key).collect(),
             });
-        } else if !changes.is_empty() && is_contact {
-            contact.0.push(row);
-            contact.1.extend(changes);
         } else if !changes.is_empty() {
-            let step = Step::new(step_id(row), row.label, Ask::Fact, Progress::Open);
+            // The map can have it as `contact:phone`.
+            let title = if is_contact {
+                other_contact.push(row);
+                changes[0].key.as_str()
+            } else {
+                row.label
+            };
+            let step = Step::new(&row.kind, title, Ask::Fact, Progress::Open);
             others.push(step.on_photo(&[row]).decided(changes));
         } else if place.is_none() && compared {
-            let id = step_id(row);
-            if !sorted.steps.iter().any(|step| step.id == id) {
+            let id = &row.kind;
+            if !sorted.steps.iter().any(|step| step.id == *id) {
                 let step = Step::new(id, row.label, Ask::Fact, Progress::Later);
                 sorted.steps.push(step.on_photo(&[row]));
             }
@@ -451,7 +468,7 @@ pub fn sort(ticket: &Ticket) -> Sorted {
             same_contact.push(row);
         } else if is_listed && compared {
             let same = Progress::Recorded("same");
-            let mut step = Step::new(step_id(row), row.label, Ask::Nothing, same).on_photo(&[row]);
+            let mut step = Step::new(&row.kind, row.label, Ask::Nothing, same).on_photo(&[row]);
             // Signs are often in capitals. The map's spelling is what stays.
             let mapped = place.and_then(|place| place.tags.get("name"));
             if let Some(name) = mapped.filter(|_| row.kind == "name") {
@@ -464,7 +481,11 @@ pub fn sort(ticket: &Ticket) -> Sorted {
         }
     }
     // A number that fits is no news next to one that does not.
-    same_contact.retain(|row| !contact.0.iter().any(|other: &&Row| other.kind == row.kind));
+    same_contact.retain(|row| {
+        !other_contact
+            .iter()
+            .any(|other: &&Row| other.kind == row.kind)
+    });
     if !same_contact.is_empty() {
         // The key that the map uses, such as `contact:phone`.
         let key = |row: &&Row| {
@@ -478,7 +499,7 @@ pub fn sort(ticket: &Ticket) -> Sorted {
             Ask::Nothing,
             Progress::Recorded("same"),
         );
-        step.tab = key(&same_contact[0]);
+        step.short = key(&same_contact[0]);
         sorted.steps.push(step.on_photo(&same_contact));
     }
     // Here, everything is recorded or has to wait. What is open comes after it.
@@ -498,14 +519,6 @@ pub fn sort(ticket: &Ticket) -> Sorted {
         others.insert(at, step);
     }
     sorted.steps.extend(others);
-    if !contact.1.is_empty() {
-        let title = join(contact.1.iter().map(|change| change.key.clone()));
-        let mut step = Step::new("contact", &title, Ask::Fact, Progress::Open);
-        step.tab.clone_from(&contact.1[0].key);
-        sorted
-            .steps
-            .push(step.on_photo(&contact.0).decided(contact.1));
-    }
     for change in left {
         if change.optional {
             sorted.extras.push(Extra {
@@ -520,9 +533,24 @@ pub fn sort(ticket: &Ticket) -> Sorted {
             sorted.steps.push(step.decided(vec![change]));
         }
     }
-    if !old.is_empty() {
-        let step = Step::new("old", "Old details", Ask::Old, Progress::Open);
-        sorted.steps.push(step.decided(old));
+    // When the hours were checked says nothing without them.
+    let is_date = |change: &Change| change.key == "check_date:opening_hours";
+    let has_hours = old.iter().any(|change| change.key == "opening_hours");
+    let (mut date, old): (Vec<_>, Vec<_>) = old
+        .into_iter()
+        .partition(|change| has_hours && is_date(change));
+    for change in old {
+        let step = Step::new(
+            &format!("old-{}", change.key),
+            "Old details",
+            Ask::Old,
+            Progress::Open,
+        );
+        let mut changes = vec![change];
+        if changes[0].key == "opening_hours" {
+            changes.append(&mut date);
+        }
+        sorted.steps.push(step.decided(changes));
     }
     for step in &mut sorted.steps {
         step.value = recorded(step);
@@ -531,13 +559,6 @@ pub fn sort(ticket: &Ticket) -> Sorted {
     let foreign = foreign.map(|row| format!("{}: {}", row.label, one_line(&row.value)));
     sorted.unused.extend(foreign);
     sorted
-}
-
-fn step_id(row: &Row) -> &str {
-    match row.kind.as_str() {
-        kind if CONTACT.contains(&kind) => "contact",
-        kind => kind,
-    }
 }
 
 /// "phone, website", without repeating a word.
@@ -762,6 +783,12 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
     steps
 }
 
+/// How many questions have no answer yet.
+pub fn open_steps(ticket: &Ticket, draft: &Draft) -> usize {
+    let all = steps(ticket, draft).into_iter();
+    all.filter(|step| step.progress == Progress::Open).count()
+}
+
 /// The kind of a ticket's problem. A server from before `problem_is_error` only says when the app gave
 /// up. Everything else then counts as a warning.
 pub fn problem_kind(ticket: &Ticket) -> Alert {
@@ -834,8 +861,7 @@ pub mod tests {
     use std::collections::BTreeMap;
 
     use pinhole_api::{
-        Action, Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion,
-        TicketPlace,
+        Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
     };
 
     use super::*;
@@ -1209,12 +1235,12 @@ pub mod tests {
                 ("place", Recorded("same")),
                 ("name", Recorded("same")),
                 ("hours", Open),
-                ("contact", Open),
+                ("phone", Open),
+                ("website", Open),
             ]
         );
         assert_eq!(all[1].value, "Thaim Massage", "as the map spells it");
-        assert_eq!(all[3].title, "phone, website");
-        assert_eq!(all[3].keys(), ["phone", "website"]);
+        assert_eq!(all[3].keys(), ["phone"], "each tag has its own answer");
         let sorted = sort(&ticket);
         assert_eq!(sorted.extras.len(), 1);
         assert_eq!(sorted.extras[0].keys, ["payment:visa", "payment:blik"]);
@@ -1253,7 +1279,7 @@ pub mod tests {
         ticket.facts.push(fact("q", "phone", "2"));
         ticket.changes = vec![of("q", change("phone", Some("+48 2"), Pending))];
         let all = steps(&ticket, &Draft::default());
-        assert_eq!(short(&all)[2..], [("contact", Open)]);
+        assert_eq!(short(&all)[2..], [("phone", Open)]);
     }
 
     #[test]
@@ -1279,18 +1305,33 @@ pub mod tests {
         let all = steps(&ticket, &Draft::default());
         assert_eq!(
             short(&all)[1..],
-            [("name", Open), ("type", Open), ("old", Open)]
+            [
+                ("name", Open),
+                ("type", Open),
+                ("old-contact:phone", Open),
+                ("old-website", Open),
+                ("old-check_date:opening_hours", Open)
+            ]
         );
         assert_eq!(all[2].keys(), ["shop", "amenity"]);
         assert_eq!(
             (all[2].value.as_str(), all[2].ask),
             ("amenity=cafe", Ask::Kind)
         );
+        assert_eq!((&*all[3].title, &*all[3].value), ("Old details", "old"));
+        assert_eq!(reason(&ticket), "name, type, old details");
+        // Without the old hours, it means nothing when they were checked.
+        let mut hours = ticket.clone();
+        hours
+            .changes
+            .push(by_answer(change("opening_hours", None, Pending)));
+        let all = steps(&hours, &Draft::default());
+        let step = all.iter().find(|step| step.id == "old-opening_hours");
         assert_eq!(
-            (all[3].title.as_str(), all[3].changes.len()),
-            ("Old details", 3)
+            step.unwrap().keys(),
+            ["opening_hours", "check_date:opening_hours"]
         );
-        assert_eq!(all[3].value, "old, old");
+        assert_eq!(all.len(), 6);
 
         // If the map's name is right, nothing else is in doubt.
         ticket.changes[0] = name(Rejected);
@@ -1307,7 +1348,7 @@ pub mod tests {
             fact("w", "website", "a.pl"),
             fact("x", "wifi", "yes"),
         ]);
-        let waiting = [("name", Later), ("contact", Later)];
+        let waiting = [("name", Later), ("phone", Later), ("website", Later)];
         let mut draft = Draft::default();
         let all = steps(&ticket, &draft);
         assert_eq!(all[0].progress, Open);

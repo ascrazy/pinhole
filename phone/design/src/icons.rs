@@ -51,6 +51,12 @@ pub static PLUS: Icon = Icon {
     body: r#"<path d="M8 3V13M3 8H13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>"#,
 };
 
+pub static TICK: Icon = Icon {
+    name: "tick",
+    view: 16.0,
+    body: r#"<path d="M3.2 8.6L6.6 12L13 4.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 pub static MINUS: Icon = Icon {
     name: "minus",
     view: 16.0,
@@ -107,7 +113,7 @@ pub static OTHER: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 17] = [
-    &LOGO, &BACK, &NEXT, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &MINUS, &WARNING, &ERROR, &SHOP,
-    &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
+pub static ALL: [&Icon; 18] = [
+    &LOGO, &BACK, &NEXT, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &TICK, &MINUS, &WARNING, &ERROR,
+    &SHOP, &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
 ];
