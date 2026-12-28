@@ -2131,8 +2131,8 @@ pub fn start() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use pinhole_api::{
-        Action, Area, Change, Cover, EditSource, Fact, Owner, ReadingState, Replaced, Suggestion,
-        TicketPlace,
+        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner,
+        ReadingState, Replaced, Suggestion, TicketPlace,
     };
     use rune::{Env, Runtime, TouchPhase};
 
@@ -4819,6 +4819,80 @@ mod tests {
         });
         settle(&mut rt);
         assert!(rt.find("next-photo").is_some());
+    }
+
+    #[test]
+    fn a_small_copy_is_explained_where_nothing_covers_it() {
+        for scale in [0.85, 1.0, 1.15, 1.3, 2.0] {
+            let mut rt = small_phone(scale);
+            tell(&mut rt, News::Offline(Some("no route".into())));
+            settle(&mut rt);
+            let (_, message) = ends(&rt, "photo-offline");
+            let heard = rt.accessibility_json().to_string();
+            // With large text, the line about the connection says it.
+            assert_eq!(heard.contains("so the photo is not sharp"), scale > 1.0);
+            assert_eq!(rt.find("small-copy").is_none(), scale > 1.0, "{scale}");
+            if scale <= 1.0 {
+                let (top, bottom) = ends(&rt, "small-copy");
+                assert!(message < top, "{scale}");
+                assert!(bottom - top < 30.0, "one line at {scale}");
+            }
+            tell(&mut rt, News::OnPhone(HashSet::from(["a0".to_owned()])));
+            settle(&mut rt);
+            let heard = rt.accessibility_json().to_string();
+            assert!(heard.contains(crate::screens::OFFLINE) && !heard.contains("not sharp"));
+        }
+    }
+
+    #[test]
+    fn what_can_be_tapped_is_read_aloud_with_all_its_words() {
+        let is_read = |rt: &Runtime<State>, words: &str| {
+            // Only this has the names that come from what is inside.
+            let heard = rt.accessibility_json().to_string();
+            assert!(heard.contains(&format!("\"name\":\"{words}\"")), "{words}");
+        };
+        let mut walk = checkable();
+        let ticket = &mut walk.tickets[0];
+        ticket.state = TicketState::Working;
+        ticket.facts[1].certain = false;
+        ticket.facts.push(Fact {
+            id: "hours".into(),
+            kind: "hours".into(),
+            text: None,
+            hours: Some(vec![HoursRule {
+                days: vec![Day::Mo, Day::Tu, Day::We],
+                closed: false,
+                intervals: vec![Interval {
+                    open: "09:00".into(),
+                    close: "18:00".into(),
+                }],
+            }]),
+            certain: true,
+            ..ticket.facts[1].clone()
+        });
+        let mut rt = runtime();
+        tell(&mut rt, server(walk));
+        rt.update(|s, tx| s.show_photo("a".into(), "t0".into(), tx));
+        settle(&mut rt);
+        // The number is the one on the photo.
+        for words in [
+            "1 name Shop 0",
+            "2 opening_hours Mon–Wed 9:00–18:00",
+            "3 phone not sure 22 1",
+        ] {
+            is_read(&rt, words);
+        }
+
+        let mut walk = checkable();
+        let place = walk.tickets[0].place.as_mut().unwrap();
+        (place.answer, place.object) = (PlaceAnswer::New, None);
+        place.location = Some(Location { lat: 1.0, lon: 2.0 });
+        place.tags.clear();
+        tell(&mut rt, server(walk));
+        rt.update(|s, tx| s.open_step("type", tx));
+        settle(&mut rt);
+        is_read(&rt, "shop=alcohol alcohol to take away");
+        is_read(&rt, "shop=bakery");
     }
 
     #[test]

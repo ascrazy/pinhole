@@ -12,7 +12,7 @@ use rune::{
     text,
 };
 
-use super::{back, check, countdown, messages, problem, waiting, waiting_page};
+use super::{OFFLINE, back, check, countdown, messages_or, problem, waiting, waiting_page};
 use crate::{
     app::{Look, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
@@ -38,6 +38,9 @@ const GAP: f32 = 8.0;
 const TOP: f32 = 52.0;
 /// Between the edge of the card and its words.
 const INSIDE: f32 = 16.0;
+/// Stays with large text instead of the line about the connection and the one on the photo, because
+/// the photo has no room for both.
+const OFFLINE_AND_SMALL: &str = "No connection, so the photo is not sharp";
 
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let page = el().w_full().h_full();
@@ -61,9 +64,11 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         page
     };
     let sending = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
+    let is_small = ui.theme.size.is_large() && ticket.is_some_and(|ticket| is_blurred(s, ticket));
+    let offline = if is_small { OFFLINE_AND_SMALL } else { OFFLINE };
     let notices = el()
         .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
-        .child(messages(s, ui, "photo", true));
+        .child(messages_or(s, ui, "photo", Some(offline)));
     page.child(content(s, ui, walk_id, ticket, 0, sending))
         .child(notices)
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
@@ -254,6 +259,11 @@ fn content(
         .child(check::footer(s, ui, ticket, now))
 }
 
+/// Whether only the small copy of the photo is there, and the large one does not come.
+fn is_blurred(s: &State, ticket: &Ticket) -> bool {
+    s.offline.is_some() && !s.is_sharp(ticket)
+}
+
 /// A mark on the photo.
 struct Pin {
     area: Area,
@@ -339,17 +349,24 @@ fn viewer(
                 .child(mark(&pin.words, pin.chosen)),
         );
     }
-    let is_blurred = s.offline.is_some() && !s.is_sharp(ticket);
-    let hint = is_blurred.then(|| {
+    let has_hint = is_blurred(s, ticket) && !ui.theme.size.is_large();
+    let hint = has_hint.then(|| {
         let words = text("Small copy. The sharp one needs a connection.");
         el().key("small-copy")
             .pin(Some(8.0), None, None, Some(8.0))
-            .max_w(size.0 - 16.0)
+            // Not more, because the words just fit in one line on the smallest phone.
+            .max_w(size.0 - 12.0)
             .px(10.0)
             .py(5.0)
             .radius(12.0)
             .fill(Color::BLACK.alpha(0.7))
-            .child(words.font(ui.theme.font(SMALL)).color(Color::WHITE).wrap())
+            .child(
+                words
+                    .font(ui.theme.font(SMALL))
+                    .color(Color::WHITE)
+                    .shrink()
+                    .wrap(),
+            )
     });
     frame
         .label("Photo")
@@ -493,13 +510,11 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
     if fact.area.is_none() {
         return card;
     }
-    card.label(fact.label)
-        .press_scale(0.99)
-        .on_press(move |s: &mut State| {
-            s.look_at(if s.look == Look::Fact(n) {
-                Look::Step
-            } else {
-                Look::Fact(n)
-            });
-        })
+    card.press_scale(0.99).on_press(move |s: &mut State| {
+        s.look_at(if s.look == Look::Fact(n) {
+            Look::Step
+        } else {
+            Look::Fact(n)
+        });
+    })
 }

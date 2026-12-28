@@ -43,7 +43,6 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
     }
     row()
         .key(key)
-        .label(words.to_owned())
         .w_full()
         .min_h(52.0)
         .px(13.0)
