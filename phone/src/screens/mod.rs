@@ -82,6 +82,11 @@ fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
+    messages_or(s, ui, page, with_offline.then_some(OFFLINE))
+}
+
+/// The same with other words about the connection.
+fn messages_or(s: &State, ui: &Ui, page: &str, offline: Option<&str>) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(MESSAGE_GAP).items_center();
     if let Some(notice) = &s.notice {
@@ -91,11 +96,11 @@ fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
-    if let Some(why) = s.offline.as_ref().filter(|_| with_offline) {
+    if let Some((why, words)) = s.offline.as_ref().zip(offline) {
         let words = if s.offline_details {
             format!("{OFFLINE}: {why}")
         } else {
-            OFFLINE.into()
+            words.to_owned()
         };
         list = list.child(
             message(t, &format!("{page}-offline"), words, Some(t.waiting))
