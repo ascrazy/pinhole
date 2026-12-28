@@ -162,7 +162,7 @@ pub enum News {
 
 /// Whether the server reads no more photos of this mapper for now.
 pub fn is_at_limit(account: &Account) -> bool {
-    account.photos_read >= account.photos_limit
+    account.photos_again_at.is_some() || account.photos_read >= account.photos_limit
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;

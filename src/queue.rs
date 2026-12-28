@@ -39,6 +39,9 @@ pub trait Work: Send + Sync + 'static {
 /// Why a job was not done.
 pub enum Failure {
     Remote(RemoteError),
+    /// Nothing went wrong, but the job has to wait: at least this long, and for as long as the work
+    /// does not let it start.
+    NotYet(Duration),
     /// Our own trouble. The job starts over after a while.
     Internal(anyhow::Error),
 }
@@ -146,6 +149,12 @@ impl<W: Work> Queue<W> {
     async fn fail(&self, job: &Job, failure: Failure) -> sqlx::Result<Duration> {
         let error = match failure {
             Failure::Remote(error) => error,
+            Failure::NotYet(wait) => {
+                let mut tx = self.store.write().await?;
+                jobs::put_back(&mut tx, &job.id, now() + millis(wait)).await?;
+                tx.commit().await?;
+                return Ok(Duration::ZERO);
+            }
             Failure::Internal(error) => {
                 RemoteError::new("internal", Retry::Later(None), format!("{error:#}"))
             }

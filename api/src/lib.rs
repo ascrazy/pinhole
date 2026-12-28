@@ -144,9 +144,12 @@ pub struct Account {
     pub osm_id: i64,
     pub name: String,
     pub profile_url: Option<String>,
-    /// How many photos were read in the last 24 hours, and how many can be.
+    /// How many photos were read in the last 24 hours, and how many can be. Deleted ones count, too.
     pub photos_read: u32,
     pub photos_limit: u32,
+    /// When the next photo can be read, if this limit or the one for everyone is reached.
+    #[serde(default)]
+    pub photos_again_at: Option<String>,
     /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
     pub can_send: bool,
 }

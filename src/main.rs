@@ -15,7 +15,7 @@ use pinhole::{
     review,
     send::{self, Courier},
     shrink,
-    store::{self, Store, backup, database_path, jobs, users},
+    store::{self, Store, backup, database_path, jobs, usage, users},
     vault::Vault,
     vision::Vision,
 };
@@ -29,6 +29,8 @@ use tokio::{
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
+/// How often to delete the record of old AI requests.
+const FORGET: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Parser)]
 #[command(
@@ -246,6 +248,7 @@ async fn start_work(
         tracing::warn!(interrupted, "a crash cut work off");
     }
     let mut tasks = JoinSet::new();
+    tasks.spawn(forget_uses(Arc::clone(store)));
     if let Some(site) = &config.osm_url {
         let courier = Courier {
             store: Arc::clone(store),
@@ -266,8 +269,7 @@ async fn start_work(
             let reader = Reader {
                 store: Arc::clone(store),
                 vision: Vision::new(gateway.clone(), &config.vision_model),
-                max_per_day: config.max_readings_per_day,
-                max_per_user: config.max_readings_per_user,
+                limits: config.readings(),
             };
             let finder = Finder {
                 store: Arc::clone(store),
@@ -280,6 +282,21 @@ async fn start_work(
         None => tracing::warn!("photos will not be worked on: the Cloudflare settings are missing"),
     }
     Ok(tasks)
+}
+
+/// Deletes the record of AI requests that no limit counts any more, also if there are no new ones.
+async fn forget_uses(store: Arc<Store>) {
+    let forget = async || {
+        let mut tx = store.write().await?;
+        usage::forget_old(&mut tx, app::now()).await?;
+        tx.commit().await
+    };
+    loop {
+        if let Err(error) = forget().await {
+            tracing::error!(%error, "cannot delete old AI requests");
+        }
+        tokio::time::sleep(FORGET).await;
+    }
 }
 
 fn queue<W: Work>(store: &Arc<Store>, wake: &Arc<Notify>, work: W) -> Queue<W> {

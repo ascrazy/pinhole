@@ -2202,6 +2202,7 @@ mod tests {
             profile_url: Some("https://osm.example/user/anna".into()),
             photos_read,
             photos_limit: 100,
+            photos_again_at: None,
             can_send,
         }
     }
@@ -2552,9 +2553,9 @@ mod tests {
     #[test]
     fn the_panel_explains_the_daily_limit() {
         let mut rt = runtime();
-        let server = |read, rt: &mut Runtime<State>| {
+        let server_says = |account, rt: &mut Runtime<State>| {
             let news = News::Server {
-                account: Some(account(read, true)),
+                account: Some(account),
                 walks: vec![walk("a", 3)],
                 details: vec![detail("a", 3)],
                 local: vec![],
@@ -2562,11 +2563,17 @@ mod tests {
             tell(rt, news);
             settle(rt);
         };
+        let server = |read, rt: &mut Runtime<State>| server_says(account(read, true), rt);
         server(99, &mut rt);
         tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
         server(100, &mut rt);
+        assert!(rt.find("limit").is_some());
+        // The limit for everyone, which the mapper's own number does not show.
+        let mut news = account(3, true);
+        news.photos_again_at = Some("2026-12-28T12:05:00.000Z".into());
+        server_says(news, &mut rt);
         assert!(rt.find("limit").is_some());
     }
 
