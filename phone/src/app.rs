@@ -4684,6 +4684,13 @@ mod tests {
         tell(&mut rt, News::Edits(detail, known));
         settle(&mut rt);
         assert!(rt.find("object-node/1").is_some() && rt.find("edit-loading").is_none());
+        let nodes = rt.accessibility_tree().nodes;
+        assert!(
+            nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("name, Changed: Tea, Tea & Co"))
+        );
+        assert!(rt.find("only-changed").is_none());
         assert_eq!(
             rt.presented("made-with").unwrap().0,
             header,

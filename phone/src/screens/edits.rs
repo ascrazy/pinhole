@@ -2,28 +2,29 @@
 
 use std::borrow::Cow;
 
-use osm_companion_api::{Deed, Edit, EditDetail, EditedObject, EditedTag, ObjectType, kinds};
+use osm_companion_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, HoursLook, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button,
-    empty, hours,
-    icons::{LOGO, MINUS, PENCIL, PLUS},
+    Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, button, empty,
+    icons::{LOGO, PENCIL},
     link_row, middle, page_title, plain_button, shortened, soft,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, check, message_room, messages, waiting, waiting_page};
+use super::{
+    back, message_room, messages,
+    summary::{self, EDGE, mark},
+    waiting, waiting_page,
+};
 use crate::{
     app::{APP_NAME, State, Ui},
+    details::published,
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
     labels::{clock, count},
-    review::compare_hours,
 };
 
 /// Side of the picture beside an edit.
 const SIGN: f32 = 36.0;
-/// Between the edge of an object and what it says.
-const INSIDE: f32 = 14.0;
 /// Side of the mark that says what happened to an object.
 const MARK: f32 = 24.0;
 /// About the height of a line of the list, with normal text.
@@ -198,7 +199,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
         .children(map(s, ui, edit, known))
         .child(about(t, edit))
         .children(match detail {
-            Some(Ok(detail)) => changes(ui, detail),
+            Some(Ok(detail)) => changes(t, detail),
             Some(Err(why)) => {
                 let again = button(t, "retry-edit", "Try again");
                 vec![
@@ -329,23 +330,8 @@ fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<E
     Some(map.children(marks).child(super::map::credit(ui.theme.size)))
 }
 
-/// What happened to an object, on the map and beside its name.
-pub fn mark(t: &Theme, deed: Deed, side: f32) -> El {
-    let (color, sign) = match deed {
-        Deed::Added => (t.done, &PLUS),
-        Deed::Changed => (t.action, &PENCIL),
-        Deed::Deleted => (t.danger, &MINUS),
-    };
-    el().size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .fill(color)
-        .child(icon(sign, side * 0.55).color(t.on_color))
-}
-
-fn changes(ui: &Ui, detail: &EditDetail) -> Vec<El> {
-    let t = &ui.theme;
-    let mut all: Vec<_> = detail.objects.iter().map(|each| object(ui, each)).collect();
+fn changes(t: &Theme, detail: &EditDetail) -> Vec<El> {
+    let mut all: Vec<_> = detail.objects.iter().map(|each| object(t, each)).collect();
     let mut rest = Vec::new();
     if detail.bare_points > 0 {
         let points = count(detail.bare_points as usize, "point");
@@ -406,12 +392,11 @@ fn object_name(object: &EditedObject) -> String {
     })
 }
 
-fn object(ui: &Ui, object: &EditedObject) -> El {
-    let t = &ui.theme;
+fn object(t: &Theme, object: &EditedObject) -> El {
     let word = match object.deed {
-        Deed::Added => "added",
-        Deed::Changed => "changed",
-        Deed::Deleted => "deleted",
+        Deed::Added => "Added",
+        Deed::Changed => "Changed",
+        Deed::Deleted => "Deleted",
     };
     let name = object_name(object);
     let kind = kinds::place_tag(&object.tags).filter(|kind| *kind != name);
@@ -437,94 +422,43 @@ fn object(ui: &Ui, object: &EditedObject) -> El {
                 })),
         )
         .child(text(word).font(t.font(SMALL)).color(t.text_secondary));
-    // For an object that is new or gone, the heading says those two already.
-    let is_said = |tag: &&EditedTag| {
-        object.deed != Deed::Changed
-            && (tag.key == "name"
-                || kinds::KEYS
-                    .iter()
-                    .find(|key| object.tags.contains_key(**key))
-                    == Some(&&*tag.key))
-    };
-    let mut facts = Vec::new();
+    let mut card = col()
+        .key(format!("object-{}", object.object))
+        .label(format!("{name}, {word}"))
+        .w_full()
+        .padding(EDGE)
+        .gap(8.0)
+        .radius(CARD_RADIUS)
+        .fill(t.card)
+        .child(heading.px(EDGE).py(5.0));
+    let caption = |words| soft(t, words).px(EDGE);
     if let Some(metres) = object.moved_m {
         let words = if metres < 1000.0 {
             format!("Moved by {metres:.0} m")
         } else {
             format!("Moved by {:.1} km", metres / 1000.0)
         };
-        facts.push(fact(t, &words, ""));
+        card = card.child(caption(words));
     }
     if object.reshaped {
-        let title = match object.object.kind {
-            ObjectType::Relation => "Members",
-            _ => "Shape",
+        let words = match object.object.kind {
+            ObjectType::Relation => "Members changed",
+            _ => "Shape changed",
         };
-        facts.push(fact(t, title, "changed"));
+        card = card.child(caption(words.into()));
     }
-    let told = object.changes.iter().filter(|tag| !is_said(tag));
-    facts.extend(told.map(|tag| change(ui, object.deed, tag)));
-    if facts.is_empty() && object.deed == Deed::Changed {
-        facts.push(soft(t, "Nothing that can be shown here."));
+    let details = published(object);
+    if details.is_empty() {
+        if object.deed == Deed::Changed && object.moved_m.is_none() && !object.reshaped {
+            card = card.child(caption("Nothing that can be shown here.".into()));
+        }
+        return card;
     }
-    let line = (!facts.is_empty()).then(|| el().w_full().h(1.0).fill(t.control_track));
-    col()
-        .key(format!("object-{}", object.object))
-        .label(format!("{name}, {word}"))
-        .w_full()
-        .padding(INSIDE)
-        .gap(12.0)
-        .radius(CARD_RADIUS)
-        .fill(t.card)
-        .child(heading)
-        .children(line)
-        .children(facts)
-}
-
-/// One thing about an object. Its value goes below.
-fn fact(t: &Theme, title: &str, word: &str) -> El {
-    col()
-        .w_full()
-        .gap(3.0)
-        .child(check::heading(t, title, word))
-}
-
-fn value(t: &Theme, words: &str) -> El {
-    let words = text(words.to_owned()).font(t.font(BODY)).color(t.text);
-    words.w_full().wrap_anywhere()
-}
-
-/// What is not on the map any more.
-pub fn gone(t: &Theme, words: &str) -> El {
-    let words = text(words.to_owned())
-        .font(t.font(BODY))
-        .color(t.text_secondary)
-        .strike(0, words.len(), None);
-    words.w_full().wrap_anywhere()
-}
-
-fn change(ui: &Ui, deed: Deed, tag: &EditedTag) -> El {
-    let t = &ui.theme;
-    // For an object that is new or gone, that goes for all of it.
-    let word = match (&tag.old, &tag.new) {
-        _ if deed != Deed::Changed => "",
-        (None, _) => "new",
-        (_, None) => "removed",
-        _ => "",
+    let list = match object.deed {
+        Deed::Changed => summary::rows().children(details.iter().map(|d| summary::detail(t, d))),
+        deed => summary::group(t, deed, &details),
     };
-    let fact = fact(t, &tag.key, word);
-    if tag.old_hours.is_some() || tag.new_hours.is_some() {
-        let old = tag.old.as_deref();
-        let new = tag.new.as_deref();
-        let all = compare_hours(
-            old.map(|old| (old, tag.old_hours.as_deref())),
-            new.map(|new| (new, tag.new_hours.as_deref())),
-        );
-        return fact.child(hours(t, HoursLook::Usual, &all));
-    }
-    let old = tag.old.as_ref().map(|old| gone(t, old));
-    let new = tag.new.as_ref().map(|new| value(t, new));
-    fact.children(old).children(new)
+    card.child(list)
 }
 
 #[cfg(test)]
