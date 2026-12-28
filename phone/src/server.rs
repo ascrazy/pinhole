@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Read},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -237,6 +237,30 @@ impl Server {
     pub fn large(&self, photo_id: &str) -> Result<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/large", self.address);
         bytes(self.agent.get(url).call())
+    }
+
+    /// The same, but None if `gives_up` becomes true before half of it has arrived. That frees the
+    /// connection for something else.
+    pub fn large_unless(&self, photo_id: &str, gives_up: &AtomicBool) -> Result<Option<Vec<u8>>> {
+        let url = format!("{}/photos/{photo_id}/large", self.address);
+        let answer = self.agent.get(url).call();
+        if !answer.as_ref().is_ok_and(|it| it.status().is_success()) {
+            return bytes(answer).map(Some);
+        }
+        let mut answer = answer.map_err(|error| Error::Unavailable(error.to_string()))?;
+        let length = answer.body().content_length().unwrap_or(0);
+        let (mut body, mut part) = (Vec::new(), [0; 16 * 1024]);
+        let mut reader = answer.body_mut().as_reader();
+        loop {
+            if gives_up.load(Ordering::Relaxed) && (body.len() as u64) * 2 < length {
+                return Ok(None);
+            }
+            let read = reader.read(&mut part);
+            match read.map_err(|error| Error::Unavailable(error.to_string()))? {
+                0 => return Ok(Some(body)),
+                n => body.extend_from_slice(&part[..n]),
+            }
+        }
     }
 
     /// Carries out what the mapper decided. Returns the ticket as it is then, if there still is one,

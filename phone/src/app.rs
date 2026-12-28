@@ -183,6 +183,8 @@ pub struct State {
     pub thumbnails: HashMap<String, Image>,
     /// The last few photos on the photo screen, by hash.
     pub large: Vec<(String, Image)>,
+    /// The hashes of the photos of which this phone has a large copy, on the screen or not.
+    on_phone: HashSet<String>,
     /// The files of large photos, by hash. Android may delete them at any time.
     files: HashMap<String, PathBuf>,
     pub look: Look,
@@ -276,6 +278,7 @@ impl State {
             images: None,
             thumbnails: HashMap::new(),
             large: Vec::new(),
+            on_phone: HashSet::new(),
             files: HashMap::new(),
             look: Look::default(),
             by_hand: None,
@@ -504,7 +507,7 @@ impl State {
             return;
         };
         // The following one is fetched already, because it is probably next.
-        let after = review::next(self.tickets(&walk_id), &self.order, Some(&ticket_id));
+        let after = self.after(&walk_id, &ticket_id);
         let photos: Vec<_> = [Some(ticket), after]
             .into_iter()
             .flatten()
@@ -684,12 +687,38 @@ impl State {
         self.follow(tx);
     }
 
+    /// The photo to check after this one. Without a connection, those come first that can be finished
+    /// now, and those that wait for the server do not come at all. The lists stay as they are, and this
+    /// is only asked when the mapper goes on, so nothing moves when a connection comes and goes.
+    pub fn after(&self, walk_id: &str, ticket_id: &str) -> Option<&Ticket> {
+        let next = |fits: &dyn Fn(&Ticket) -> bool| {
+            review::next(self.tickets(walk_id), &self.order, Some(ticket_id), fits)
+        };
+        if self.offline.is_none() {
+            return next(&|_| true);
+        }
+        let can_go_on = |ticket: &Ticket| !self.waits(&ticket.id);
+        let is_ready = |ticket: &Ticket| !review::needs_server(ticket) && self.is_sharp(ticket);
+        next(&|ticket| can_go_on(ticket) && is_ready(ticket)).or_else(|| next(&can_go_on))
+    }
+
+    /// Whether nothing can be done with a photo before there is a connection again.
+    pub fn waits(&self, ticket_id: &str) -> bool {
+        self.offline.is_some() && self.draft(ticket_id).sent.is_some()
+    }
+
+    /// Whether this phone has the photo in a size in which small letters can be read.
+    pub fn is_sharp(&self, ticket: &Ticket) -> bool {
+        let photo = ticket.photos.first();
+        photo.is_none_or(|photo| self.on_phone.contains(&photo.sha256))
+    }
+
     /// Opens the photo that is to be checked next, or goes back to the walk after the last one.
     pub fn next_photo(&mut self, tx: &mut Tx) {
         let Page::Photo { walk_id, ticket_id } = self.pages.top().clone() else {
             return;
         };
-        let next = review::next(self.tickets(&walk_id), &self.order, Some(&ticket_id));
+        let next = self.after(&walk_id, &ticket_id);
         match next.map(|ticket| ticket.id.clone()) {
             Some(ticket_id) => self.show_photo(walk_id, ticket_id, tx),
             None => self.back(tx),
@@ -1401,8 +1430,16 @@ impl State {
     /// Asks for every place nearby, once.
     pub fn look_around(&mut self, ticket_id: &str) {
         if !self.near.contains_key(ticket_id) {
-            self.send(Command::Places(ticket_id.to_owned()));
+            self.fetch_places(ticket_id);
         }
+    }
+
+    fn fetch_places(&self, ticket_id: &str) {
+        let ticket = self.any_ticket(ticket_id);
+        self.send(Command::Places {
+            ticket_id: ticket_id.to_owned(),
+            at: ticket.and_then(|ticket| ticket.location),
+        });
     }
 
     /// False if the button was not on the screen long enough to be meant.
@@ -1418,7 +1455,7 @@ impl State {
         self.aim(ticket_id, what);
         // What was sent a moment ago may be news here.
         if what == Point::Place {
-            self.send(Command::Places(ticket_id.to_owned()));
+            self.fetch_places(ticket_id);
         }
         let ticket_id = ticket_id.to_owned();
         NavigationStack::push(&mut self.pages, Page::Map { ticket_id, what }, tx);
@@ -1663,6 +1700,8 @@ impl State {
                     }
                 }
             }
+            News::OnPhone(photos) => self.on_phone = photos,
+            News::Fetched(detail) => self.put_detail(detail),
             News::Saved(ticket) => {
                 let ticket = *ticket;
                 let id = ticket.id.clone();
@@ -4413,6 +4452,105 @@ mod tests {
         assert_eq!(rt.state.stranded(), 0, "it is saved in a moment");
         tell(&mut rt, News::Offline(Some("no route".into())));
         assert_eq!(rt.state.stranded(), 1);
+    }
+
+    fn on(rt: &Runtime<State>) -> &str {
+        match rt.state.pages.top() {
+            Page::Photo { ticket_id, .. } => ticket_id,
+            _ => "",
+        }
+    }
+
+    /// Without a connection, on the photo whose place is to be chosen. The phone has large copies of
+    /// these photos.
+    fn open_offline(photos: &[&str]) -> Runtime<State> {
+        let mut rt = open_checkable();
+        let photos = photos.iter().map(|sha256| (*sha256).to_owned());
+        tell(&mut rt, News::OnPhone(photos.collect()));
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        reach(&mut rt, "ticket-t1");
+        rt
+    }
+
+    #[test]
+    fn a_photo_that_waits_for_a_connection_stops_nobody() {
+        let mut rt = open_offline(&["a0", "a1", "a2"]);
+        let button = place_of(&rt, "accept");
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        assert!(rt.find("saving").is_none());
+        assert_eq!(place_of(&rt, "next-photo"), button, "nothing moves");
+        // Not as long as there may be an answer in a moment.
+        tell(&mut rt, News::Offline(None));
+        settle(&mut rt);
+        assert!(rt.find("saving").is_some() && rt.find("next-photo").is_none());
+        assert_eq!(on(&rt), "t1");
+        tell(&mut rt, News::Offline(Some("no route".into())));
+        settle(&mut rt);
+        tap(&mut rt, "next-photo");
+        settle(&mut rt);
+        assert_eq!(on(&rt), "t0");
+        for key in ["accept", "accept", "accept", "done"] {
+            tap(&mut rt, key);
+            settle(&mut rt);
+        }
+        assert_eq!(on(&rt), "t2");
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        // The first one cannot go on, so it does not come again, but it can be opened.
+        assert_eq!(on(&rt), "");
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("Goes on once there is a connection"));
+        reach(&mut rt, "ticket-t1");
+        tap(&mut rt, "next-photo");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+    }
+
+    #[test]
+    fn what_can_be_finished_without_a_connection_comes_first() {
+        // From the last one of the list, with all others still to do.
+        let after = |photos: &[&str], offline: bool| {
+            let mut rt = open_offline(photos);
+            rt.update(|s, tx| s.show_photo("a".into(), "t2".into(), tx));
+            if !offline {
+                tell(&mut rt, News::Offline(None));
+            }
+            let after = rt.state.after("a", "t2").map(|ticket| ticket.id.clone());
+            // The connection comes and goes, and the mapper stays where they are.
+            for why in [None, Some("no route".to_owned()), None] {
+                tell(&mut rt, News::Offline(why));
+            }
+            settle(&mut rt);
+            assert_eq!(on(&rt), "t2");
+            after.unwrap()
+        };
+        assert_eq!(after(&["a0", "a1", "a2"], false), "t1", "as in the list");
+        assert_eq!(after(&["a0", "a1", "a2"], true), "t0");
+        assert_eq!(after(&["a1", "a2"], true), "t1", "none is ready");
+    }
+
+    #[test]
+    fn a_small_copy_says_so_only_without_a_connection() {
+        let mut rt = open_offline(&["a0"]);
+        assert!(rt.find("small-copy").is_some());
+        tell(&mut rt, News::Offline(None));
+        settle(&mut rt);
+        assert!(rt.find("small-copy").is_none(), "it comes in a moment");
+        let mut rt = open_offline(&["a1"]);
+        assert!(rt.find("small-copy").is_none());
+        // A photo that is being located waits too.
+        rt.update(|s, _| {
+            let location = Location { lat: 1.0, lon: 2.0 };
+            let locate = SetLocation {
+                expected_revision: 0,
+                location,
+            };
+            s.act("t1", Act::Locate(locate));
+            show(s.any_ticket_mut("t1").unwrap(), &Act::Locate(locate));
+        });
+        settle(&mut rt);
+        assert!(rt.find("next-photo").is_some());
     }
 
     #[test]

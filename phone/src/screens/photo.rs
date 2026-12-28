@@ -184,7 +184,10 @@ fn content(
             .scroll(ScrollSpec::default())
             .child(below(s, ui, ticket, &rows));
         let height = TALL * ui.width;
-        return page.child(photo(pins.collect(), None, height)).child(facts);
+        return page
+            .child(photo(pins.collect(), None, height))
+            .child(facts)
+            .children(check::wait_elsewhere(s, ui, ticket));
     }
     let now = s.current_step(ticket);
     let now = now.as_ref();
@@ -313,9 +316,22 @@ fn viewer(
                 .child(mark(&pin.words, pin.chosen)),
         );
     }
+    let is_blurred = s.offline.is_some() && !s.is_sharp(ticket);
+    let hint = is_blurred.then(|| {
+        let words = text("Small copy. The sharp one needs a connection.");
+        el().key("small-copy")
+            .pin(Some(8.0), None, None, Some(8.0))
+            .max_w(size.0 - 16.0)
+            .px(10.0)
+            .py(5.0)
+            .radius(12.0)
+            .fill(Color::BLACK.alpha(0.7))
+            .child(words.font(ui.theme.font(SMALL)).color(Color::WHITE).wrap())
+    });
     frame
         .label("Photo")
         .child(whole)
+        .children(hint)
         .click_slop(STILL)
         .on_press(State::tap_photo)
         .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {

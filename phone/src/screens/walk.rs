@@ -287,7 +287,12 @@ fn results(s: &State, ui: &Ui, groups: &[&Group]) -> El {
 
 fn line(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     let t = &ui.theme;
-    let (name, reason) = (title(ticket), reason(ticket));
+    let name = title(ticket);
+    let reason = if s.waits(&ticket.id) {
+        "Goes on once there is a connection".into()
+    } else {
+        reason(ticket)
+    };
     let label = format!("{name}, {reason}");
     let picture = ticket.photos.first().map(|photo| {
         let cell = Cell {

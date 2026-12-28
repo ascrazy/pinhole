@@ -5,7 +5,7 @@ use osm_companion_api::{Change, Decision, Deed, Ticket, TicketState};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME,
     SMALL, STEP, Theme, alert, breaking, button, disabled, field, half, hours, hours_label,
-    menu_item, option, plain_button, send_button, shortened,
+    loading, menu_item, option, plain_button, send_button, shortened, soft,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -14,10 +14,10 @@ use rune::{
 use super::{
     choose, dots,
     edits::{gone, mark},
-    menu, problem, waiting,
+    menu, problem,
 };
 use crate::{
-    app::{Ask as Confirm, Look, Me, Menu, Point, State, Ui, tab_key},
+    app::{Ask as Confirm, Look, Me, Menu, Page, Point, State, Ui, tab_key},
     details::{Detail, Fate, details},
     facts::{Value, as_they_are},
     review::{
@@ -106,6 +106,10 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
     let draft = s.draft(&ticket.id);
     let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
     let (key, content) = match now {
+        _ if s.waits(&ticket.id) => {
+            let words = "Your answer is saved. This photo goes on once there is a connection.";
+            ("sent", soft(t, words))
+        }
         Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
             ("where", choose::location(t))
         }
@@ -116,8 +120,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         Some(step) if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
         Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
         None if matches!(draft.sent, Some(crate::review::Sent::Place(..))) => {
-            let later = "It is compared with the map once there is a connection.";
-            ("sent", waiting(s, ui, "Comparing with the map…", later))
+            ("sent", loading(t, &ui.kit, "Comparing with the map…"))
         }
         None => ("all", recorded(s, t, ticket)),
     };
@@ -696,6 +699,9 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
         return finished(s, t, ticket).map_or_else(no_buttons, |main| area.child(main));
     }
     let draft = s.draft(&ticket.id);
+    if s.waits(&ticket.id) {
+        return area.child(go_on(s, t, &ticket.id));
+    }
     if draft.sent.is_some() {
         let main = disabled(button(t, "saving", "Saving…"));
         return area.child(last_row(main));
@@ -806,6 +812,28 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
             area.child(others.children(reject)).child(last_row(main))
         }
     }
+}
+
+/// Leaves a photo that waits for a connection.
+fn go_on(s: &State, t: &Theme, ticket_id: &str) -> El {
+    let is_last = match s.pages.top() {
+        Page::Photo { walk_id, .. } => s.after(walk_id, ticket_id).is_none(),
+        _ => true,
+    };
+    let words = if is_last {
+        "Back to the walk"
+    } else {
+        "Next photo"
+    };
+    let main = button(t, "next-photo", words);
+    last_row(main.on_press(|s: &mut State, tx: &mut Tx| s.next_photo(tx)))
+}
+
+/// The same below a photo without steps, whose place the server looks for.
+pub(crate) fn wait_elsewhere(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
+    let waits = s.offline.is_some() && s.is_saving(&ticket.id);
+    let area = col().w_full().px(MARGIN).pb(BELOW);
+    waits.then(|| area.child(go_on(s, &ui.theme, &ticket.id)))
 }
 
 /// What can still be done with a photo that the mapper has finished. What is done is on its way to

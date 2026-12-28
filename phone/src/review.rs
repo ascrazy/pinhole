@@ -85,13 +85,21 @@ pub fn order(tickets: &[Ticket]) -> Vec<String> {
     all.map(|ticket| ticket.id.clone()).collect()
 }
 
-/// The ticket to check after this one. The order stays as it was when the mapper started, although
+/// Whether something about a ticket cannot be decided before the server has worked on it.
+pub fn needs_server(ticket: &Ticket) -> bool {
+    // Without a guess, the server compares again with the kind that the mapper chooses.
+    let has_to_choose = |step: &Step| step.ask == Ask::Kind && step.changes.is_empty();
+    ticket.place.is_none() || sort(ticket).steps.iter().any(has_to_choose)
+}
+
+/// The ticket to check after this one, of those that `fit`. The order stays as it was when the mapper started, although
 /// tickets move to other groups on the way. After the last one, it continues with those that were
 /// passed over, and then with those that got their result in the meantime.
 pub fn next<'a>(
     tickets: &'a [Ticket],
     order: &[String],
     current: Option<&str>,
+    fits: impl Fn(&Ticket) -> bool,
 ) -> Option<&'a Ticket> {
     let at = current.and_then(|current| order.iter().position(|id| id == current));
     let (before, after) = order.split_at(at.map_or(0, |at| at + 1));
@@ -101,7 +109,7 @@ pub fn next<'a>(
     known
         .chain(new)
         .filter(|ticket| Some(ticket.id.as_str()) != current)
-        .find(|ticket| to_check(ticket))
+        .find(|ticket| to_check(ticket) && fits(ticket))
 }
 
 /// The business's name as it will be on the map if that is known, and as on the sign otherwise.
@@ -982,8 +990,12 @@ pub mod tests {
         );
         let order = order(&all);
         let after =
-            |all: &[Ticket], current| next(all, &order, current).map(|ticket| ticket.id.clone());
+            |all: &[Ticket], current| next(all, &order, current, |_| true).map(|t| t.id.clone());
         assert_eq!(after(&all, None).as_deref(), Some("choose"));
+        // What does not fit is passed over, and keeps its place.
+        let fits = |ticket: &Ticket| !needs_server(ticket);
+        assert_eq!(next(&all, &order, None, fits).unwrap().id, "changed-1");
+        assert_eq!(after(&all, Some("changed-1")).as_deref(), Some("changed-2"));
         // Its place in the order stays, although it belongs to another group now.
         all[3].state = TicketState::Ready;
         assert_eq!(after(&all, Some("choose")).as_deref(), Some("changed-1"));
@@ -1312,6 +1324,8 @@ pub mod tests {
 
         // Without a guess, the mapper chooses the type.
         let new = answered("t", PlaceAnswer::New, vec![]);
+        assert!(needs_server(&ticket) && needs_server(&new));
+        assert!(!needs_server(&answered("t", PlaceAnswer::Same, vec![])));
         let all = steps(&new, &Draft::default());
         assert_eq!(
             short(&all),

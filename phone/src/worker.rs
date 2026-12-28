@@ -15,12 +15,13 @@ use std::{
 };
 
 use osm_companion_api::{
-    Account, AddedPhoto, Edits, Place, SignedIn, Ticket, Walk, WalkDetail, Walks,
+    Account, AddedPhoto, Edits, Location, Place, Places, SignedIn, Ticket, Walk, WalkDetail, Walks,
 };
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    ahead::{self, Ahead, Found, Job},
     background::Transfer,
     cache,
     decisions::{Decided, Decisions},
@@ -61,8 +62,11 @@ pub enum Command {
     TakeBack(Decided),
     /// The mapper confirmed what publishing means, so this phone does not ask again.
     KnowsPublishing,
-    /// List all places around a ticket's photo.
-    Places(String),
+    /// List all places around a ticket's photo, which was taken here.
+    Places {
+        ticket_id: String,
+        at: Option<Location>,
+    },
     /// Fetch pieces of the map.
     Tiles(Vec<TileId>),
     /// All that the pages about the mapper's edits want now, most urgent first.
@@ -115,6 +119,10 @@ pub enum News {
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too, with the file that has it.
     Large(String, PathBuf, Vec<u8>),
+    /// The hashes of all photos of which this phone has a large copy.
+    OnPhone(HashSet<String>),
+    /// A walk that was fetched before anyone asked for it.
+    Fetched(WalkDetail),
     /// What the mapper decided before the app was closed and the server has not confirmed yet.
     Unsent(Vec<Decided>),
     /// The decision with this ID is not saved any more.
@@ -204,8 +212,19 @@ pub struct Worker {
     refused: HashSet<String>,
     /// Whose account was deleted a moment ago.
     deleted: Option<i64>,
-    /// Tickets whose surroundings to list.
-    places: VecDeque<String>,
+    /// Tickets whose surroundings to list, and where their photos were taken.
+    places: VecDeque<(String, Option<Location>)>,
+    /// The walks as the server listed them the last time.
+    walks: Vec<Walk>,
+    ahead: Ahead,
+    /// Large copies that the mapper waits for, although they are only being fetched ahead.
+    awaited: HashSet<String>,
+    /// The hashes of all large copies on this phone.
+    on_phone: HashSet<String>,
+    /// How many decisions the server has answered. What was asked before that may be out of date.
+    answers: u64,
+    /// The same when something was fetched ahead.
+    answers_then: u64,
     tiles: TileQueue,
     wishes: VecDeque<Wish>,
     /// Thumbnails to fetch from the server, as hash and photo ID.
@@ -318,6 +337,12 @@ impl Worker {
             refused: HashSet::new(),
             deleted: None,
             places: VecDeque::new(),
+            walks: Vec::new(),
+            ahead: Ahead::start(&home.address, token),
+            awaited: HashSet::new(),
+            on_phone: HashSet::new(),
+            answers: 0,
+            answers_then: 0,
             tiles: TileQueue::default(),
             wishes: VecDeque::new(),
             wanted: VecDeque::new(),
@@ -378,7 +403,9 @@ impl Worker {
         self.look_for_decisions();
         self.look_in_outbox(None);
         if let Some(Walks { walks, .. }) = self.recall("walks") {
+            self.walks.clone_from(&walks);
             self.show(None, walks, Vec::new());
+            self.plan_ahead();
         }
     }
 
@@ -569,6 +596,7 @@ impl Worker {
     fn work(&mut self, commands: &Receiver<Command>) {
         loop {
             self.look_after_uploads();
+            self.look_ahead();
             let command = match self.wait() {
                 Some(wait) => match commands.recv_timeout(wait) {
                     Ok(command) => Some(command),
@@ -622,7 +650,112 @@ impl Worker {
         // Only the map waits, so everything else goes on.
         let map = self.tiles.rests_until().filter(|_| !self.too_old);
         let map = map.map(|at| until(Some(at)));
-        work.into_iter().chain(upload).chain(map).min()
+        let ahead = if self.ahead.current.is_some() {
+            Some(TICK)
+        } else {
+            let rests = self.ahead.rests_until(Instant::now());
+            rests
+                .filter(|_| self.is_idle())
+                .map(|at| until(Some(at)) + TICK)
+        };
+        let all = work.into_iter().chain(upload).chain(map).chain(ahead);
+        all.min()
+    }
+
+    /// Whether nothing goes on that the mapper waits for, and more can be fetched.
+    fn is_idle(&self) -> bool {
+        let uploads = self.uploads.current.is_some() || !self.waiting.is_empty();
+        let can_ask = self.session.is_some() && !self.too_old && self.failing.is_none();
+        can_ask && self.visible && !uploads && !self.has_work()
+    }
+
+    /// Saves what was fetched ahead, and fetches the next thing if there is nothing else to do.
+    fn look_ahead(&mut self) {
+        if let Some((job, result)) = self.ahead.finished() {
+            self.fetched_ahead(&job, result);
+        }
+        let rests = self.ahead.rests_until(Instant::now()).is_some();
+        if self.ahead.current.is_some() || rests || !self.is_idle() {
+            return;
+        }
+        if self.ahead.plan.is_none() {
+            self.plan_ahead();
+        }
+        if let Some(job) = self.ahead.next(&self.cache) {
+            self.answers_then = self.answers;
+            self.ahead.fetch(job);
+        }
+    }
+
+    /// Works out what is missing, and deletes what is not needed any more.
+    fn plan_ahead(&mut self) {
+        let mut plan = ahead::plan(&self.walks, self.shown.as_deref(), |id| {
+            self.recall(&format!("walk-{id}"))
+        });
+        // The server has only just got these, or does not have them yet.
+        let new = self.local.iter().take(ahead::PHOTOS);
+        plan.keep
+            .extend(new.map(|photo| ahead::large_file(&photo.sha256)));
+        let on_phone = ahead::tidy(&self.cache, &plan.keep);
+        self.ahead.plan = Some(plan);
+        if self.on_phone != on_phone {
+            self.on_phone = on_phone;
+            (self.tell)(News::OnPhone(self.on_phone.clone()));
+        }
+    }
+
+    fn fetched_ahead(&mut self, job: &Job, result: Result<Found, Error>) {
+        let is_failure = result.as_ref().is_err_and(Error::is_general);
+        if let Job::Large { sha256, photo_id } = job
+            && !matches!(result, Ok(Found::Photo(_)))
+            && self.awaited.remove(sha256)
+        {
+            // Now it is as urgent as if nobody had tried.
+            self.enlarge.push_back((sha256.clone(), photo_id.clone()));
+        }
+        match (job, result) {
+            (_, Err(Error::SignedOut)) => return self.signed_out(),
+            (_, Err(Error::TooOld)) => return self.wait_for_update(),
+            (_, Err(_)) if is_failure => {
+                self.ahead.failed(job, Instant::now());
+                // Finds out whether there is a connection at all, and when it is back.
+                self.refresh = true;
+                return;
+            }
+            // It is gone, which the next list of walks will say.
+            (_, Err(_)) => {}
+            (_, Ok(Found::GivenUp)) => return self.ahead.again(job),
+            (_, Ok(Found::Walk(detail))) => {
+                self.ahead.worked(job);
+                if self.answers != self.answers_then {
+                    return self.ahead.again(job);
+                }
+                self.remember(&format!("walk-{}", detail.walk.id), &detail);
+                (self.tell)(News::Fetched(*detail));
+                self.ahead.plan = None;
+                return;
+            }
+            (_, Ok(Found::Places(places))) => {
+                cache::write_json(&self.cache.join(job.file()), &places)
+            }
+            (_, Ok(Found::Photo(bytes))) => {
+                cache::write(&self.cache.join(job.file()), &bytes);
+                if let Job::Large { sha256, .. } = job {
+                    self.has_large(sha256);
+                    if self.awaited.remove(sha256) {
+                        let path = self.large_path(sha256);
+                        (self.tell)(News::Large(sha256.clone(), path, bytes));
+                    }
+                }
+            }
+        }
+        self.ahead.worked(job);
+    }
+
+    fn has_large(&mut self, sha256: &str) {
+        if self.on_phone.insert(sha256.to_owned()) {
+            (self.tell)(News::OnPhone(self.on_phone.clone()));
+        }
     }
 
     /// Starts the next upload, and tells how the last one went.
@@ -726,7 +859,15 @@ impl Worker {
                 let path = self.large_path(&sha256);
                 match fs::read(&path) {
                     Ok(bytes) => (self.tell)(News::Large(sha256, path, bytes)),
-                    Err(_) => self.enlarge.push_back((sha256, photo_id)),
+                    Err(_) if self.ahead.is_fetching_large(&sha256) => {
+                        self.awaited.insert(sha256);
+                    }
+                    Err(_) => {
+                        if self.awaited.is_empty() {
+                            self.ahead.hurry();
+                        }
+                        self.enlarge.push_back((sha256, photo_id));
+                    }
                 }
             }
             Command::Act(decided) | Command::Release(decided) => {
@@ -737,7 +878,13 @@ impl Worker {
             }
             Command::Hold(_) | Command::KnowsPublishing => {}
             Command::TakeBack(decided) => self.acts.retain(|known| known.id != decided.id),
-            Command::Places(ticket_id) => self.places.push_back(ticket_id),
+            Command::Places { ticket_id, at } => {
+                // What is saved can be out of date, but not by much.
+                if let Some(known) = self.saved_places(&ticket_id, at) {
+                    (self.tell)(News::Places(ticket_id.clone(), known.places));
+                }
+                self.places.push_back((ticket_id, at));
+            }
             Command::Tiles(tiles) => self.tiles.want(tiles, Instant::now()),
             Command::Edits(wishes) => {
                 if wishes.contains(&Wish::Newest)
@@ -812,14 +959,15 @@ impl Worker {
     }
 
     fn step(&mut self) {
+        let start = Instant::now();
         let done = if let Some(code) = self.code.clone() {
             self.finish_sign_in(&code)
         } else if let Some(decided) = self.acts.front().cloned() {
             self.act(&decided)
         } else if let Some((sha256, photo_id)) = self.enlarge.front().cloned() {
             self.fetch_large(sha256, &photo_id)
-        } else if let Some(ticket_id) = self.places.front().cloned() {
-            self.fetch_places(ticket_id)
+        } else if let Some((ticket_id, at)) = self.places.front().cloned() {
+            self.fetch_places(ticket_id, at)
         } else if let Some(tile) = self.tiles.next(Instant::now()) {
             self.fetch_tile(tile)
         } else if let Some(wish) = self.wishes.front().cloned() {
@@ -840,7 +988,7 @@ impl Worker {
             Err(Error::SignedOut) => self.signed_out(),
             Err(Error::TooOld) => self.wait_for_update(),
             Err(error) => {
-                self.is_failing(&error);
+                self.is_failing(&error, start);
                 self.retry_at = Some(Instant::now() + self.pause);
                 self.pause = (self.pause * 2).min(LONGEST_PAUSE);
             }
@@ -854,9 +1002,10 @@ impl Worker {
         }
     }
 
-    /// Tells it only after a while, since most failures are over a moment later.
-    fn is_failing(&mut self, error: &Error) {
-        let since = *self.failing.get_or_insert_with(Instant::now);
+    /// Tells it only after a while, since most failures are over a moment later. Without a signal, a
+    /// request can take long to fail, so what counts is its `start`.
+    fn is_failing(&mut self, error: &Error, start: Instant) {
+        let since = *self.failing.get_or_insert(start);
         if since.elapsed() >= SOON {
             self.offline = true;
             (self.tell)(News::Offline(Some(error.to_string())));
@@ -902,6 +1051,8 @@ impl Worker {
         for detail in &details {
             self.remember(&format!("walk-{}", detail.walk.id), detail);
         }
+        self.walks.clone_from(&walks.walks);
+        self.ahead.plan = None;
         self.show(walks.account, walks.walks, details);
         Ok(())
     }
@@ -946,7 +1097,7 @@ impl Worker {
     }
 
     fn large_path(&self, sha256: &str) -> PathBuf {
-        self.cache.join(format!("large-{sha256}.jpg"))
+        self.cache.join(ahead::large_file(sha256))
     }
 
     fn fetch_thumbnail(&mut self, sha256: &str, photo_id: &str) -> Result<(), Error> {
@@ -973,6 +1124,7 @@ impl Worker {
         if !bytes.is_empty() {
             let path = self.large_path(&sha256);
             cache::write(&path, &bytes);
+            self.has_large(&sha256);
             (self.tell)(News::Large(sha256, path, bytes));
         }
         Ok(())
@@ -980,6 +1132,7 @@ impl Worker {
 
     /// Sends the first decision.
     fn act(&mut self, decided: &Decided) -> Result<(), Error> {
+        self.answers += 1;
         let builds_on = |id: &String| self.refused.contains(id);
         if decided.after.as_ref().is_some_and(builds_on) {
             // The mapper has heard of it already.
@@ -1063,13 +1216,27 @@ impl Worker {
         self.remember(&name, &detail);
     }
 
-    fn fetch_places(&mut self, ticket_id: String) -> Result<(), Error> {
+    /// Without knowing where the photo was taken, there is nothing around it.
+    fn saved_places(&self, ticket_id: &str, at: Option<Location>) -> Option<Places> {
+        let file = ahead::places_file(ticket_id, at?);
+        self.recall(file.trim_end_matches(".json"))
+    }
+
+    fn fetch_places(&mut self, ticket_id: String, at: Option<Location>) -> Result<(), Error> {
+        let known = self.saved_places(&ticket_id, at);
         let found = match self.server.places(&ticket_id) {
             Err(error) if error.is_general() => return Err(error),
-            found => found.unwrap_or_default(),
+            Err(_) => known.clone().unwrap_or_default(),
+            Ok(found) => found,
         };
         self.places.pop_front();
-        (self.tell)(News::Places(ticket_id, found.places));
+        if known.as_ref() != Some(&found) {
+            if let Some(at) = at {
+                let file = ahead::places_file(&ticket_id, at);
+                cache::write_json(&self.cache.join(file), &found);
+            }
+            (self.tell)(News::Places(ticket_id, found.places));
+        }
         Ok(())
     }
 
@@ -1136,7 +1303,7 @@ impl Worker {
                 if matches!(error, Error::TooOld) {
                     return self.wait_for_update();
                 }
-                self.is_failing(&error);
+                self.is_failing(&error, Instant::now());
                 self.home.transfer.failed();
                 self.upload_at = Some(Instant::now() + self.upload_pause);
                 self.upload_pause = (self.upload_pause * 2).min(LONGEST_PAUSE);
@@ -1165,8 +1332,6 @@ impl Worker {
     }
 
     fn remember<T: Serialize>(&self, name: &str, value: &T) {
-        if let Ok(bytes) = serde_json::to_vec(value) {
-            cache::write(&self.cache.join(format!("{name}.json")), &bytes);
-        }
+        cache::write_json(&self.cache.join(format!("{name}.json")), value);
     }
 }

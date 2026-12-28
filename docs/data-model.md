@@ -206,6 +206,17 @@ While photos wait, a [job](../phone/android/src/Uploads.kt) tells Android to let
 
 Both headers are optional, so older apps and older servers keep working, without the protection against lost answers.
 
+### Ready without a connection
+
+[ahead.rs](../phone/src/ahead.rs) fetches what is left to review, on a thread and a connection of its own. All of it is in the cache folder of whoever is signed in.
+
+- **What:** the photos of the walk on the screen and of the newest ones with something to check. Then for each photo, in the order in which they are reviewed: the small copy, the places around it, and the large copy. At most 60 photos, which is about three walks.
+- **When:** only while the app is on the screen and nothing else is going on: no upload, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
+- **Once:** a walk is fetched again only if its numbers in the list of walks have changed, and everything else only if it is not there. After a failure, it waits for 5 to 60 seconds, and leaves something out after three. When all is there, it asks for nothing, so the service on Fly.io can stop.
+- **Large copies made here:** the phone makes them from the photos that it uploads, as the server would. So they are only downloaded if the photos came from another phone, or if the upload was faster.
+- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Its originals, which were uploaded before, have 57 MB. The server needs about 0.3 seconds of a desktop computer's processor for each copy, one at a time.
+- **Cleaning up:** large copies of photos that are done go, except for the 20 newest, and so do places and walks that nobody needs. That leaves at most about 50 MB. Android can empty the folder at any time.
+
 Reviewing offline for longer will need more. These come with it, as new tables:
 
 - `sync_feed`: one row per walk and ticket, with an ever-increasing number and a "deleted" mark. The phone asks for everything after the last number it saw.

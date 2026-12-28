@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and everything that reviewing offline for longer needs. Decisions already wait on the phone, also after the app was closed.
+**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and everything that reviewing offline for longer needs. [Short stretches](#without-a-connection) already work.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
@@ -86,6 +86,15 @@ The main button stays in the same place through all steps. It is blue only where
 **Looking around on the photo:** a tap switches between the open fact and the whole photo. Two fingers zoom in anywhere, and one finger moves the photo. That view stays, also while writing, until a tap brings the open fact back or another step opens. Tapping twice does not zoom, because every tap would then have to wait for a second one.
 
 **Ask in ChatGPT** is for when the mapper is not sure how to map something. It opens the ChatGPT app with the photo and a text: what the sign and the map say, what was decided so far, the open step, and what is being written. The text ends with "My question:". Without that app, Android asks where to share it. The text is also in the clipboard, in case an app takes only the photo. The photo is the copy without its metadata, but the text has the position. Nothing goes there without this tap.
+
+## Without a connection
+
+In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: recent walks, their photos in a size in which small letters can be read, and the places around them. This also works for a walk that was never opened, and after a restart.
+
+- **The map** has its pins, but no background. OpenStreetMap does not allow apps to fetch that ahead.
+- **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. The list says it too.
+- **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
+- **A photo that is only there as a small copy** says so.
 
 ## Publishing
 
