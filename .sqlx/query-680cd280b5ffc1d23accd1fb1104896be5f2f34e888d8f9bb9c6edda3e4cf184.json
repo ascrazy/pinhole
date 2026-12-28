@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT count(*) AS \"count: u32\" FROM readings WHERE started_at >= ?1",
+  "query": "SELECT count(*) AS \"count: u32\" FROM ai_uses\n         WHERE osm_id = ?1 AND kind = ?2 AND at > ?3",
   "describe": {
     "columns": [
       {
@@ -11,11 +11,11 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 3
     },
     "nullable": [
       false
     ]
   },
-  "hash": "25463fb8e4a4e0f64f1adf55c3d7f916881d61099e18451c5f5c567ed288cd38"
+  "hash": "680cd280b5ffc1d23accd1fb1104896be5f2f34e888d8f9bb9c6edda3e4cf184"
 }

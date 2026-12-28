@@ -40,6 +40,14 @@ A picture is stored and read once, even if two users add it. Each of them has a 
 
 The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted. If OpenStreetMap refuses it, it is deleted, and that user's places wait until they sign in again.
 
+## Limits for the AI
+
+`ai_uses` has one row for each request to a paid model, written in the same transaction that checks the limits, right before the request starts. So requests at the same time cannot pass a limit together, and a repeated request counts again. A photo that two users have is read once, and counts for the one whose ticket had it read.
+
+A row has OpenStreetMap's number of the mapper, the kind of request and the time. It refers to nothing else, so deleting a photo, a ticket or an account does not change it, and the same mapper is recognised after signing in again. Only the last 24 hours count. Older rows are deleted at every start and once an hour.
+
+So far, the only kind is `read_photo`. Another kind needs no change of the schema, only its own limits.
+
 ## Ticket states
 
 | State | Shown as | Next |

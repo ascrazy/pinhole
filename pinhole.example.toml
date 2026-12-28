@@ -42,10 +42,12 @@ overpass_url = "https://overpass-api.de/api/interpreter"
 # the app.
 tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-# A safety net against endless requests. One reading costs about $0.001.
+# How many photos are read in 24 hours, for everyone together. The others wait, and are read by
+# themselves later. Each request to the AI counts, also a repeated one after a failure, and nothing is
+# given back when a photo or an account is deleted. One costs about $0.001.
 max_readings_per_day = 300
 
-# How many photos of one user are read in 24 hours. The others wait, and are read by themselves later.
+# The same for one OpenStreetMap account. Reaching it does not hold up the others.
 max_readings_per_user = 100
 
 # Where people sign in, and where checked places are sent. Without all three settings, nobody can sign

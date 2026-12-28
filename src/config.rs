@@ -9,6 +9,8 @@ use std::{
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::store::usage::Limits;
+
 pub const DEFAULT_FILE: &str = "pinhole.toml";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,9 +38,10 @@ pub struct Config {
     pub overpass_url: String,
     /// Draws the map, with `{z}`, `{x}` and `{y}` in place of the numbers.
     pub tiles_url: String,
-    /// Stops reading more photos after this many in 24 hours.
+    /// Reads at most this many photos in 24 hours, for everyone together. Each request to the AI
+    /// counts, also a repeated one, and also after the photo or the account is deleted.
     pub max_readings_per_day: u32,
-    /// Reads no more photos of one user than this in 24 hours. The others wait.
+    /// Like `max_readings_per_day`, for the photos of one OpenStreetMap account. The rest wait.
     pub max_readings_per_user: u32,
     /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
     pub osm_url: Option<String>,
@@ -85,6 +88,13 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn readings(&self) -> Limits {
+        Limits {
+            everyone: self.max_readings_per_day,
+            per_user: self.max_readings_per_user,
+        }
+    }
+
     /// Reads the given file. Without one, reads the default file if it exists.
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let file = path.unwrap_or(Path::new(DEFAULT_FILE));
