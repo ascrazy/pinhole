@@ -14,10 +14,16 @@ if [ -n "$(git status --porcelain -- phone ':!phone/gallery' api deploy/build-ap
     echo "Commit first: the version number counts commits." >&2
     exit 1
 fi
-version=$(deploy/app-version.sh)
+in_manifest() { sed -n "s/.*android:$1=\"\([^\"]*\)\".*/\1/p" phone/AndroidManifest.xml; }
 # Android compares only this number, which has no mark for a branch.
-code=${version%%-*}
-version=0.1.$version
+code=$(in_manifest versionCode)
+version=$(in_manifest versionName)
+# The commit of a release has its version in the file, see release-commit.sh. Others have a placeholder.
+if [ "$code" = 1 ]; then
+    version=$(deploy/app-version.sh)
+    code=${version%%-*}
+    version=0.1.$version
+fi
 folder=$PWD/phone/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
 apk=$folder/pinhole-$version-unsigned.apk
 if [ -f "$apk" ]; then

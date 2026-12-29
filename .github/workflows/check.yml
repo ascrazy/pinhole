@@ -176,6 +176,8 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      commit: ${{ steps.app.outputs.commit }}
     env:
       PINHOLE_SERVER: ${{ vars.PINHOLE_SERVER }}
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -189,7 +191,11 @@ jobs:
           persist-credentials: false
       - name: Version
         id: app
-        run: echo "version=$(deploy/app-version.sh)" >>"$GITHUB_OUTPUT"
+        run: |
+          version=$(deploy/app-version.sh)
+          commit=$(deploy/release-commit.sh)
+          git checkout --quiet --detach "$commit"
+          printf 'version=%s\ncommit=%s\n' "$version" "$commit" >>"$GITHUB_OUTPUT"
       # If only the backend changed, the app is there already, and the other steps are skipped.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: built
@@ -236,11 +242,17 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
       - name: Draft
+        env:
+          BUILT: ${{ needs.app.outputs.commit }}
         run: |
           version=$(jq -er .version dist/release.json)
           mv dist/release.json .
@@ -248,7 +260,18 @@ jobs:
               false) echo "This is published already."; exit ;;
               true) gh release delete "v$version" --yes ;; # left over from a run that failed
           esac
-          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Pinhole $version" \
-              --generate-notes "$(ls -d dist/*.apk)" dist/pinhole
+          # The tag leads to the commit that the app was built from. After a run that failed, it can be
+          # there already, and pushing the same commit again changes nothing.
+          commit=$(deploy/release-commit.sh)
+          if [ "$commit" != "$BUILT" ]; then
+              echo "The app was built from $BUILT, not from $commit." >&2
+              exit 1
+          fi
+          gh auth setup-git
+          git push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$commit:refs/tags/v$version"
+          # GitHub only finds the release before by itself if its tag is on main.
+          before=$(gh release view --json tagName --jq .tagName || true)
+          gh release create "v$version" --draft --verify-tag --title "Pinhole $version" \
+              --generate-notes ${before:+--notes-start-tag "$before"} "$(ls -d dist/*.apk)" dist/pinhole
           # The last file says that the draft is complete.
           gh release upload "v$version" release.json

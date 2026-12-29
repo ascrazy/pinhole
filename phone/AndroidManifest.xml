@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Never change the version. On main it is a placeholder, and deploy/release-commit.sh writes the real
+     one into the commit that a release's tag leads to. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="me.ascrazy.pinhole"
     android:versionCode="1"
