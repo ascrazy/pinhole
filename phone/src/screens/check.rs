@@ -4,9 +4,9 @@
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN,
-    NAME, PIN, PlaceKind, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button, disabled,
-    field, floating, half, hours, link_row, loading, locked_send_button, menu_item, place_pin,
-    plain_button, rising, send_button, shortened, small, soft, tick,
+    NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button,
+    disabled, field, floating, half, hours, link_row_on, loading, locked_send_button, menu_item,
+    place_pin, plain_button, rising, send_button, shortened, small, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -20,6 +20,7 @@ use crate::{
     app::{Ask as Confirm, Look, Me, Menu, Page, State, Ui},
     details::{Fate, details, lines},
     facts::{Value, as_they_are},
+    map::Tile,
     review::{
         Ask, Extra, Progress, Sent, Sorted, Step, compare_hours, hints, kind_of, name_of,
         new_place, open_steps, place_details, sort, steps, title, to_accept, to_check,
@@ -93,7 +94,8 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
     } else {
         format!("Place: {name}, {about}")
     };
-    let mut block = link_row(t, "place", label, Some(pin), words)
+    let map = quiet_map(s, t, ticket);
+    let mut block = link_row_on(t, "place", label, Some(map), Some(pin), words)
         .min_h(place_height(t.size))
         .py(8.0);
     if can_change {
@@ -102,9 +104,28 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
     Some(el().key("place-row").w_full().px(SIDE).child(block))
 }
 
+/// The map behind the place, which is below the pin. The card looks fine without it, until it is there
+/// or if there is no connection.
+fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
+    let tiles = s.shown_card_tiles(ticket);
+    let square = |(tile, image): (Tile, &rune::Image)| {
+        el().key(format!("quiet-{}-{}", tile.id.x, tile.id.y))
+            .absolute(tile.x, tile.y)
+            .size(tile.side, tile.side)
+            .pixels(image.pixels())
+            .pixels_tint(t.map_ink)
+            .transition(Transition::opacity())
+    };
+    el().key("place-back")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(ROW_RADIUS)
+        .on_layout(|s: &mut State, [_, _, w, h]| s.size_card((w, h)))
+        .children(tiles.into_iter().map(square))
+}
+
 /// Height of the block with the place.
 pub(crate) fn place_height(size: TextSize) -> f32 {
-    (size.line(NAME) + size.line(SMALL) + 17.0).max(58.0)
+    (size.line(NAME) + size.line(SMALL) + 17.0).max(64.0)
 }
 
 /// The open tag, or the list of them. It takes all the room there is.

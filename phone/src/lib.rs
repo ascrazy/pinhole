@@ -5,6 +5,7 @@ pub mod app;
 pub mod background;
 pub mod batch;
 pub mod cache;
+pub mod card_map;
 pub mod cells;
 pub mod decisions;
 pub mod details;

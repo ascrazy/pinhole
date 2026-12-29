@@ -29,7 +29,7 @@ use crate::{
     decisions::Decided,
     details::{Fate, Line, lines},
     edits::Log,
-    map::{Tile, TileId, View},
+    map::{Piece, Tile, TileId, View},
     outbox::new_id,
     question::{self, Now},
     review::{
@@ -237,6 +237,12 @@ pub struct State {
     /// The text size that the map has room for.
     map_text: TextSize,
     pub tiles: HashMap<TileId, Image>,
+    /// The same without their colours, for behind the place of a photo.
+    pub quiet_tiles: HashMap<TileId, Image>,
+    /// Size of the block with the place on the screen.
+    pub card_size: (f32, f32),
+    /// What the worker was asked for behind it, unless another map asked for something since.
+    pub card_asked: Vec<Piece>,
     pub walks: Vec<Walk>,
     /// Whether the app knows which walks there are.
     pub knows_walks: bool,
@@ -310,6 +316,9 @@ impl State {
             map_size: (0.0, 0.0),
             map_text: TextSize::NORMAL,
             tiles: HashMap::new(),
+            quiet_tiles: HashMap::new(),
+            card_size: (0.0, 0.0),
+            card_asked: Vec::new(),
             walks: Vec::new(),
             knows_walks: false,
             details: HashMap::new(),
@@ -697,6 +706,7 @@ impl State {
             self.by_hand = None;
             self.grabbed_photo = None;
         }
+        self.fetch_card_tiles();
     }
 
     /// False for a moment after a step or a question appeared, so that tapping twice cannot accept something
@@ -1700,7 +1710,9 @@ impl State {
             .into_iter()
             .map(|tile| tile.id)
             .filter(|id| !self.tiles.contains_key(id))
+            .map(Piece::colored)
             .collect();
+        self.card_asked.clear();
         self.send(Command::Tiles(missing));
     }
 
@@ -1827,6 +1839,12 @@ impl State {
             News::Tile(tile, bytes) => {
                 if let Some(images) = &self.images {
                     self.tiles.insert(tile, images.load(bytes));
+                }
+            }
+            News::QuietTile(tile, quiet) => {
+                if let Some(images) = &self.images {
+                    let image = images.rgba(quiet.width, quiet.height, quiet.pixels);
+                    self.quiet_tiles.insert(tile, image);
                 }
             }
             News::RememberedEdits(edits) => self.remember_edits(edits),
@@ -3473,6 +3491,60 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+    }
+
+    #[test]
+    fn the_map_behind_a_place_is_fetched_when_its_photo_opens() {
+        let asked = |rt: &Runtime<State>| -> Vec<Vec<Piece>> {
+            let tiles = |command| match command {
+                Command::Tiles(tiles) => Some(tiles),
+                _ => None,
+            };
+            commands(rt).into_iter().filter_map(tiles).collect()
+        };
+        let mut rt = open_checkable();
+        rt.update(|s, _| {
+            let ticket = s.any_ticket_mut("t0").unwrap();
+            ticket.place.as_mut().unwrap().location = ticket.location;
+        });
+        assert!(asked(&rt).is_empty(), "not ahead");
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        let first = asked(&rt);
+        assert_eq!(first.len(), 1, "once: {first:?}");
+        assert!(!first[0].is_empty() && first[0].iter().all(|tile| tile.is_quiet));
+
+        // Another map takes over, and what is still missing is asked for again after that.
+        tap(&mut rt, "place");
+        settle(&mut rt);
+        let map = asked(&rt).concat();
+        assert!(!map.is_empty() && map.iter().all(|tile| !tile.is_quiet));
+        tap(&mut rt, "step-back");
+        settle(&mut rt);
+        assert_eq!(asked(&rt), first);
+
+        // Nobody knows yet where a place is that was just chosen.
+        let is_known = |rt: &Runtime<State>| {
+            let ticket = rt.state.any_ticket("t0").unwrap();
+            !rt.state.shown_card_tiles(ticket).is_empty()
+        };
+        let images = ImageCache::new(std::sync::Arc::new(|| {}));
+        for tile in &first[0] {
+            let image = images.rgba(1, 1, vec![255; 4]);
+            rt.state.quiet_tiles.insert(tile.id, image);
+        }
+        assert!(is_known(&rt));
+        let other = AnswerPlace {
+            expected_revision: 1,
+            answer: PlaceAnswer::Same,
+            object: "node/2".parse().ok(),
+            location: None,
+            replaces: None,
+            kind: None,
+        };
+        rt.update(|s, tx| s.send_answer("t0", other, tx));
+        assert!(rt.state.draft("t0").sent.is_some());
+        assert!(!is_known(&rt));
     }
 
     #[test]

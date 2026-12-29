@@ -6,6 +6,8 @@ pub const BUTTON_HEIGHT: f32 = 52.0;
 pub const COMPACT_HEIGHT: f32 = 46.0;
 /// Corners of buttons, and of the rows of a list.
 pub const ROW_RADIUS: f32 = 14.0;
+/// Between the edges of a row that leads somewhere and what is in it.
+pub const ROW_SIDE: f32 = 14.0;
 /// Corners of cards, and of panels and bars that float.
 pub const CARD_RADIUS: f32 = 16.0;
 /// Upper corners of a drawer.
