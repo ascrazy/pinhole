@@ -22,14 +22,17 @@ pub async fn points_of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::R
     .await
 }
 
-/// The walk's surroundings, if they were read after `since`.
+/// The walk's surroundings, if they were read after `since`. Those from before the app asked for
+/// houses have none.
 pub async fn area(
     db: &mut SqliteConnection,
     walk_id: &str,
     since: i64,
 ) -> sqlx::Result<Option<Area>> {
     let row = sqlx::query!(
-        r#"SELECT points_json, radius_m AS "radius_m: u32", data_as_of, places_json FROM osm_areas
+        r#"SELECT points_json, radius_m AS "radius_m: u32", data_as_of, places_json,
+                houses_json
+         FROM osm_areas
          WHERE walk_id = ?1 AND fetched_at >= ?2 ORDER BY fetched_at DESC, id DESC LIMIT 1"#,
         walk_id,
         since
@@ -42,6 +45,7 @@ pub async fn area(
             radius: row.radius_m,
             as_of: row.data_as_of,
             places: from_json(&row.places_json)?,
+            houses: row.houses_json.as_deref().map(from_json).transpose()?,
         })
     })
     .transpose()
@@ -60,15 +64,16 @@ pub async fn set_area(
         .await?;
     sqlx::query!(
         "INSERT INTO osm_areas (id, walk_id, points_json, radius_m, data_as_of, places_json,
-             fetched_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             fetched_at, houses_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         id,
         walk_id,
         to_json(&area.points)?,
         area.radius,
         &area.as_of,
         to_json(&area.places)?,
-        now
+        now,
+        area.houses.as_ref().map(to_json).transpose()?
     )
     .execute(db)
     .await?;
@@ -82,10 +87,12 @@ pub async fn extend_area(
     area: &Area,
 ) -> sqlx::Result<()> {
     sqlx::query!(
-        "UPDATE osm_areas SET points_json = ?2, places_json = ?3 WHERE walk_id = ?1",
+        "UPDATE osm_areas SET points_json = ?2, places_json = ?3, houses_json = ?4
+         WHERE walk_id = ?1",
         walk_id,
         to_json(&area.points)?,
-        to_json(&area.places)?
+        to_json(&area.places)?,
+        area.houses.as_ref().map(to_json).transpose()?
     )
     .execute(db)
     .await?;

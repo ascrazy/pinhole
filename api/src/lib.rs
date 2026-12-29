@@ -3,6 +3,7 @@
 //! Times ending in `_at` are RFC 3339 in UTC. `captured_local` is the camera's own clock, as
 //! `2026-12-24T19:58:03`, without a time zone.
 
+pub mod address;
 mod edits;
 pub mod kinds;
 mod object;
@@ -309,6 +310,9 @@ pub struct Place {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Places {
     pub places: Vec<Place>,
+    /// None if the server does not know the houses there.
+    #[serde(default)]
+    pub addresses: Option<address::Addresses>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

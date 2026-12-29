@@ -200,10 +200,13 @@ impl Finder {
     /// around the new photos is read, because a walk often arrives one photo after the other.
     async fn area(&self, ticket: &Ticket, point: Point) -> Result<Area, Failure> {
         let since = now() - millis(FRESH);
+        // One from before the app asked for houses is read again.
+        let has_houses = |area: &Area| area.houses.is_some();
         let points = {
             let mut tx = self.store.read().await?;
             let mut points = stored::points_of_walk(&mut tx, &ticket.walk_id).await?;
-            if let Some(area) = stored::area(&mut tx, &ticket.walk_id, since).await? {
+            let known = stored::area(&mut tx, &ticket.walk_id, since).await?;
+            if let Some(area) = known.filter(has_houses) {
                 if area.covers(point, REACH) {
                     return Ok(area);
                 }
@@ -221,7 +224,8 @@ impl Finder {
         );
         let mut tx = self.store.write().await?;
         // Read again, because a place may have been sent in the meantime.
-        let area = match stored::area(&mut tx, &ticket.walk_id, since).await? {
+        let known = stored::area(&mut tx, &ticket.walk_id, since).await?;
+        let area = match known.filter(has_houses) {
             Some(mut known) => {
                 known.add(area);
                 stored::extend_area(&mut tx, &ticket.walk_id, &known).await?;

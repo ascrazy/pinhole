@@ -132,6 +132,8 @@ The app lists the few places that are likely. Every other one is chosen on the m
 
 The map below the photo has a smaller card without buttons: a tap on a pin chooses the place, and the main button accepts it. Two icons at the bottom left of the map start a new pin, and open the map on the whole screen. A tap on the card opens it as well, with everything about the place and the button to replace it.
 
+**The address:** while a new pin is moved, a bubble above it says which address it gets, or warns that it gets none, because it is outside a building or because the map has no address for that building. The cards of existing pins say the same. ([How it is found](data-model.md#the-address-of-a-pin))
+
 **One map for old and new places.** "It's not on the map yet" puts a mark in the middle, and "Put it here" sets the new place. The other places stay visible and can still be tapped, which ends placing a new one. So the mapper can look around, start, and change their mind without leaving the map.
 
 The app does not ask what happened to a place. A photo shows what is there now, and the mapper often does not know the history. Another name is a change like any other. With it, two more questions come up:

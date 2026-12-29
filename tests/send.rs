@@ -430,6 +430,7 @@ impl Service {
             radius: 300,
             as_of: None,
             places: elements,
+            houses: None,
         };
         places::set_area(&mut tx, &app::new_id(), WALK, &area, 1)
             .await

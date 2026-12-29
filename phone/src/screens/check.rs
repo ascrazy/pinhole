@@ -57,7 +57,10 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
             (title(ticket), new_place(replaced))
         }
         (_, Some(place)) => {
-            let about = near.map(|place| place_details(place, "away"));
+            let about = near.map(|place| {
+                let address = s.address_of(&ticket.id, place);
+                place_details(place, address.as_ref(), "away")
+            });
             let about = about.or_else(|| kinds::place_tag(&place.tags));
             (name_of(&place.tags), about.unwrap_or_default())
         }

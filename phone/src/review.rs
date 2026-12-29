@@ -2,7 +2,7 @@
 
 use pinhole_api::{
     Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
-    TicketState, kinds,
+    TicketState, address::PinAddress, kinds,
 };
 use pinhole_design::{Alert, Hours};
 
@@ -145,19 +145,25 @@ pub fn name_of(tags: &Tags) -> String {
         .unwrap_or_else(|| "No name".into())
 }
 
-/// What it is, its address if the map has one, and how far it is from the photo's location.
-pub fn place_details(place: &Place, from: &str) -> String {
-    let street = place.tags.get("addr:street");
-    let address = street.map(|street| match place.tags.get("addr:housenumber") {
-        Some(number) => format!("{street} {number}"),
-        None => street.clone(),
-    });
+/// What it is, its address if there is one, and how far it is from the photo's location.
+pub fn place_details(place: &Place, address: Option<&PinAddress>, from: &str) -> String {
+    let address = address.and_then(|found| address_words(found).ok());
     let far = format!("{:.0} m {from}", place.distance_m);
     [kinds::place_tag(&place.tags), address, Some(far)]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// An address in one line, or why there is none.
+pub fn address_words(found: &PinAddress) -> Result<String, &'static str> {
+    match found {
+        PinAddress::One(address) => Ok(address.clone()),
+        PinAddress::Nearest(address, all) => Ok(format!("{address}, nearest of {all}")),
+        PinAddress::NotOnBuilding => Err("No address on this building"),
+        PinAddress::Outside => Err("No address: outside a building"),
+    }
 }
 
 /// What speaks for or against a place, if the app knows.

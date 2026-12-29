@@ -7,7 +7,9 @@
 
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    f64::consts::PI,
+    fs,
     io::Cursor,
     sync::{Arc, Mutex},
     time::Duration,
@@ -15,7 +17,6 @@ use std::{
 
 use axum::{
     Form, Json, Router,
-    body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
@@ -31,6 +32,17 @@ use tokio::{net::TcpListener, time::sleep};
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/world");
 /// In the North Sea. make_photos.py has it as well.
 const PLACE: (f64, f64) = (52.5, 3.5);
+const METRES_PER_DEGREE: f64 = 111_320.0;
+/// The houses, as south, west, north and east in metres from there, with their numbers in Sea Lane.
+/// One of them has several, one has none, and Cafe Anchor is in no house at all.
+const HOUSES: [([f64; 4], &[&str]); 6] = [
+    ([-12.0, -9.0, 12.0, 13.0], &["4"]),
+    ([18.0, -9.0, 42.0, 13.0], &["6"]),
+    ([48.0, -9.0, 72.0, 13.0], &["9"]),
+    ([78.0, -9.0, 102.0, 13.0], &["10", "12", "14"]),
+    ([138.0, -9.0, 162.0, 13.0], &[]),
+    ([198.0, -9.0, 222.0, 13.0], &["20"]),
+];
 const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 #[derive(Clone, Deserialize)]
@@ -121,7 +133,7 @@ impl World {
         let mut nodes = BTreeMap::new();
         for (id, shop) in (1..).zip(&shops) {
             if let Some(tags) = &shop.map {
-                let lat = PLACE.0 + shop.north.unwrap_or(0.0) / 111_320.0;
+                let lat = PLACE.0 + shop.north.unwrap_or(0.0) / METRES_PER_DEGREE;
                 nodes.insert(
                     id,
                     json!({ "type": "node", "id": id, "version": 1, "lat": lat, "lon": PLACE.1,
@@ -238,19 +250,75 @@ async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Va
     )
 }
 
-/// Overpass finds everything, wherever it is asked to look.
-async fn search(State(world): State<Shared>) -> Json<Value> {
-    let nodes = world.nodes.lock().unwrap();
-    Json(json!({ "elements": nodes.values().collect::<Vec<_>>() }))
+fn metres_per_degree_east() -> f64 {
+    METRES_PER_DEGREE * PLACE.0.to_radians().cos()
 }
 
-/// A plain piece of the map: light, with a street along its middle.
-async fn tile(Path((_, x, y)): Path<(u8, u32, String)>) -> Response {
+/// The houses, and the numbers of those that have several, as Overpass shows them.
+fn houses() -> Vec<Value> {
+    let at = |north: f64, east: f64| {
+        json!({ "lat": PLACE.0 + north / METRES_PER_DEGREE,
+                "lon": PLACE.1 + east / metres_per_degree_east() })
+    };
+    let address = |number: &str| json!({ "addr:street": "Sea Lane", "addr:housenumber": number });
+    let mut all = Vec::new();
+    for (id, ([south, west, north, east], numbers)) in (1..).zip(HOUSES) {
+        let mut tags = match numbers {
+            [number] => address(number),
+            _ => json!({}),
+        };
+        tags["building"] = json!("yes");
+        let corners = [
+            at(south, west),
+            at(north, west),
+            at(north, east),
+            at(south, east),
+            at(south, west),
+        ];
+        all.push(json!({ "type": "way", "id": id, "tags": tags, "geometry": corners }));
+        if numbers.len() > 1 {
+            for (n, number) in (0..).zip(numbers) {
+                let share = (f64::from(n) + 0.5) / numbers.len() as f64;
+                let mut point = at(south + (north - south) * share, east - 1.0);
+                point["type"] = json!("node");
+                point["id"] = json!(1000 * id + n);
+                point["tags"] = address(number);
+                all.push(point);
+            }
+        }
+    }
+    all
+}
+
+/// Overpass finds everything, wherever it is asked to look.
+async fn search(State(world): State<Shared>, query: String) -> Json<Value> {
+    let nodes = world.nodes.lock().unwrap();
+    let asks_for_houses = query.contains("[building]");
+    let houses = asks_for_houses.then(houses).into_iter().flatten();
+    let all = nodes.values().cloned().chain(houses);
+    Json(json!({ "elements": all.collect::<Vec<_>>() }))
+}
+
+/// A plain piece of the map: the houses, and Sea Lane in front of them.
+async fn tile(Path((z, x, y)): Path<(u8, u32, String)>) -> Response {
     let y: u32 = y.trim_end_matches(".png").parse().unwrap_or(0);
-    let light = if (x + y).is_multiple_of(2) { 236 } else { 228 };
-    let image = RgbImage::from_fn(256, 256, |x, y| {
-        let street = (118..138).contains(&x) || (118..138).contains(&y);
-        Rgb(if street { [255; 3] } else { [light; 3] })
+    let world = f64::from(z).exp2() * 256.0;
+    let image = RgbImage::from_fn(256, 256, |right, down| {
+        let part = |tile: u32, pixel: u32| (f64::from(tile) * 256.0 + f64::from(pixel)) / world;
+        let lon = part(x, right) * 360.0 - 180.0;
+        let lat = (PI * (1.0 - 2.0 * part(y, down))).sinh().atan();
+        let north = (lat.to_degrees() - PLACE.0) * METRES_PER_DEGREE;
+        let east = (lon - PLACE.1) * metres_per_degree_east();
+        let is_in = |[south, west, top, right]: [f64; 4]| {
+            (south..top).contains(&north) && (west..right).contains(&east)
+        };
+        Rgb(if HOUSES.iter().any(|(house, _)| is_in(*house)) {
+            [217, 208, 201]
+        } else if (17.0..27.0).contains(&east) {
+            [255; 3]
+        } else {
+            [242, 239, 233]
+        })
     });
     let mut png = Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -437,10 +505,7 @@ async fn main() {
     let routes = Router::new()
         .route("/ai/v1/chat/completions", post(read))
         .route("/ai/run", post(decide))
-        .route(
-            "/overpass",
-            post(async |state, _: Bytes| search(state).await),
-        )
+        .route("/overpass", post(search))
         .route("/tiles/{z}/{x}/{y}", get(tile))
         .route("/oauth2/authorize", get(authorize))
         .route("/oauth2/allow", post(allow))

@@ -10,6 +10,7 @@ use axum::{
 };
 use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
+use tower_http::compression::CompressionLayer;
 use uuid::Uuid;
 
 use super::{
@@ -33,7 +34,11 @@ pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/tickets/{id}", delete(remove).get(show))
         .route("/tickets/{id}/retry", post(retry))
-        .route("/tickets/{id}/places", get(places_near))
+        .route(
+            "/tickets/{id}/places",
+            // The walls of houses are long lists of numbers, which get about five times smaller.
+            get(places_near).layer(CompressionLayer::new()),
+        )
         .route("/tickets/{id}/place", post(answer_place))
         .route("/tickets/{id}/location", put(set_location))
         .route("/tickets/{id}/decision", post(decide))
@@ -246,7 +251,7 @@ async fn places_near(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Places>, Problem> {
-    let found = review::places_near(&context.store, &id, finder::REACH).await?;
+    let found = review::around(&context.store, &id, finder::REACH).await?;
     let facts = {
         let mut tx = context.store.read().await?;
         readings::facts_of_ticket(&mut tx, &id).await?
@@ -264,8 +269,10 @@ async fn places_near(
         compare_hours(&mut place, &facts);
         place
     };
-    let places = found.into_iter().map(view).collect();
-    Ok(Json(json::Places { places }))
+    Ok(Json(json::Places {
+        places: found.places.into_iter().map(view).collect(),
+        addresses: found.addresses,
+    }))
 }
 
 /// The ID that the app gave a decision, if it did.

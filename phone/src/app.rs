@@ -11,8 +11,9 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AnswerPlace, Decide, Decision, Location, ObjectId, Photo, Place, PlaceAnswer,
-    SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
+    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place,
+    PlaceAnswer, SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
+    address::{Addresses, PinAddress, own_address},
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
@@ -237,6 +238,8 @@ pub struct State {
     pub filter: TextEdit,
     /// Everything around a ticket's photo.
     pub near: HashMap<String, Vec<Place>>,
+    /// The houses there, if the server knows them.
+    addresses: HashMap<String, Addresses>,
     pub map: View,
     /// The map when the finger touched it. None if this finger does not move the map.
     grabbed: Option<View>,
@@ -311,6 +314,7 @@ impl State {
             edits: Default::default(),
             filter: TextEdit::default(),
             near: HashMap::new(),
+            addresses: HashMap::new(),
             map: View::default(),
             grabbed: None,
             pinched: None,
@@ -1356,6 +1360,22 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// The address of a pin without one of its own. None if the app does not know the houses there.
+    pub fn address_at(&self, id: &str, at: Location) -> Option<PinAddress> {
+        self.addresses.get(id)?.at(at)
+    }
+
+    /// The address of a place: its own, or that of its building.
+    pub fn address_of(&self, id: &str, place: &Place) -> Option<PinAddress> {
+        if let Some(own) = own_address(&place.tags) {
+            return Some(PinAddress::One(own));
+        }
+        let found = self.address_at(id, place.location)?;
+        // The middle of an area can be outside of it, so that says nothing.
+        let is_point = place.object.kind == ObjectType::Node;
+        (is_point || found != PinAddress::Outside).then_some(found)
+    }
+
     fn begin_place(&mut self, id: &str) {
         let Some(ticket) = self.any_ticket(id) else {
             return;
@@ -1410,7 +1430,15 @@ impl State {
             let room = if matches!(self.pages.top(), Page::Photo { .. }) {
                 map::preview_room(self.map_size, self.map_text)
             } else {
-                map::room(place, &self.messages(), self.map_text, self.map_size)
+                let address = self.address_of(ticket_id, place);
+                let size = self.map_size;
+                map::room(
+                    place,
+                    address.as_ref(),
+                    &self.messages(),
+                    self.map_text,
+                    size,
+                )
             };
             self.map = self.map.with_room(self.map_size, place.location, room);
         }
@@ -1749,6 +1777,7 @@ impl State {
         self.leave_map(tx);
         self.draft = Draft::default();
         self.near.remove(ticket_id);
+        self.addresses.remove(ticket_id);
         self.act(ticket_id, Act::Locate(location));
         if let Some(ticket) = self.any_ticket_mut(ticket_id) {
             show(ticket, &Act::Locate(location));
@@ -1866,7 +1895,11 @@ impl State {
                         .map_places(&ticket_id)
                         .iter()
                         .any(|p| Some(p.object) == selected);
-                self.near.insert(ticket_id.clone(), places);
+                self.near.insert(ticket_id.clone(), places.places);
+                match places.addresses {
+                    Some(addresses) => self.addresses.insert(ticket_id.clone(), addresses),
+                    None => self.addresses.remove(&ticket_id),
+                };
                 if missing {
                     self.mark_place(&ticket_id, selected);
                 }
@@ -2162,8 +2195,9 @@ pub fn start() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use pinhole_api::{
-        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner,
+        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner, Places,
         ReadingState, Replaced, Suggestion, TicketPlace,
+        address::{Building, Houses, spot},
     };
     use rune::{
         Env, Runtime, TouchPhase,
@@ -3813,7 +3847,7 @@ mod tests {
         // A building cannot be deleted because its shop has gone.
         let mut places = rt.state.near["t1"].clone();
         places[1].object = "way/2".parse().unwrap();
-        tell(&mut rt, News::Places("t1".into(), places));
+        tell(&mut rt, News::Places("t1".into(), around(places)));
         rt.update(|s, tx| {
             s.open_map("t1", Point::Place, tx);
         });
@@ -3822,6 +3856,128 @@ mod tests {
         rt.update(|s, _| s.stop_placing());
         settle(&mut rt);
         assert!(rt.find("use-place").is_some() && rt.find("replace-place").is_none());
+    }
+
+    /// Without any house.
+    fn around(places: Vec<Place>) -> Places {
+        Places {
+            places,
+            addresses: None,
+        }
+    }
+
+    /// A square house around a spot, this many metres to each side.
+    fn house(at: Location, metres: f64, address: Option<&str>) -> Building {
+        let corner = |north: f64, east: f64| {
+            spot(Location {
+                lat: at.lat + north * metres / 111_320.0,
+                lon: at.lon + east * metres / 111_320.0,
+            })
+        };
+        Building {
+            walls: vec![vec![
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+                corner(-1.0, -1.0),
+            ]],
+            address: address.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_pin_says_which_address_it_gets() {
+        let mut rt = open_map();
+        let mut places = rt.state.near["t1"].clone();
+        for place in &mut places {
+            place.tags.retain(|key, _| !key.starts_with("addr:"));
+        }
+        let photo = places[0].location;
+        tap(&mut rt, "start-placing");
+        settle(&mut rt);
+        assert!(rt.find("pin-address").is_none(), "nothing is known yet");
+        let addresses = Addresses {
+            around: photo,
+            radius_m: 300.0,
+            houses: Houses {
+                buildings: vec![house(photo, 8.0, Some("Long Street 1"))],
+                points: vec![],
+            },
+        };
+        let known = Places {
+            places: places.clone(),
+            addresses: Some(addresses),
+        };
+        tell(&mut rt, News::Places("t1".into(), known));
+        rt.update(|s, _| s.map.centre = photo);
+        settle(&mut rt);
+        let shown =
+            |rt: &Runtime<State>, words: &str| rt.accessibility_json().to_string().contains(words);
+        assert!(shown(&rt, "Long Street 1"));
+        let (bubble, pin) = (ends(&rt, "pin-address"), ends(&rt, "pin"));
+        assert!(bubble.1 < pin.0, "{bubble:?} {pin:?}");
+        rt.update(|s, _| s.map = s.map.dragged(0.0, 200.0));
+        settle(&mut rt);
+        assert!(shown(&rt, "No address") && !shown(&rt, "Long Street 1"));
+        assert_eq!(ends(&rt, "pin"), pin);
+        // Too far away to know.
+        rt.update(|s, _| s.map.centre.lat += 1.0);
+        settle(&mut rt);
+        assert!(rt.find("pin-address").is_none());
+
+        // The first place is in the house, and the other one is not.
+        rt.update(|s, _| s.stop_placing());
+        for (place, words) in places
+            .iter()
+            .zip(["Long Street 1", "No address: outside a building"])
+        {
+            rt.update(|s, _| s.mark_place("t1", Some(place.object)));
+            settle(&mut rt);
+            assert!(shown(&rt, words), "{words}");
+        }
+        // Its own address counts more, and the middle of an area says nothing.
+        let mut place = places[0].clone();
+        place.tags.insert("addr:street".into(), "Own Street".into());
+        let own = rt.state.address_of("t1", &place);
+        assert_eq!(own, Some(PinAddress::One("Own Street".into())));
+        let mut area = places[1].clone();
+        area.object.kind = ObjectType::Way;
+        assert_eq!(rt.state.address_of("t1", &area), None);
+    }
+
+    #[test]
+    fn the_address_of_a_pin_fits_on_a_small_map() {
+        for scale in [1.0, 2.0] {
+            let mut rt = small_phone(scale);
+            rt.update(|s, tx| {
+                s.back(tx);
+            });
+            settle(&mut rt);
+            reach(&mut rt, "ticket-t1");
+            let places = rt.state.map_places("t1").to_vec();
+            let addresses = Addresses {
+                around: places[0].location,
+                radius_m: 300.0,
+                houses: Houses::default(),
+            };
+            let known = Places {
+                places: places.clone(),
+                addresses: Some(addresses),
+            };
+            tell(&mut rt, News::Places("t1".into(), known));
+            let map = ends(&rt, "place-map");
+            rt.update(|s, tx| {
+                s.start_placing("t1", tx);
+                s.map.centre = places[0].location;
+            });
+            settle(&mut rt);
+            let (bubble, pin) = (ends(&rt, "pin-address"), ends(&rt, "pin"));
+            assert!(map.0 <= bubble.0, "{bubble:?} in {map:?} at {scale}");
+            // The tip of the pin stays visible.
+            assert!(bubble.1 < pin.1 - 8.0, "{bubble:?} {pin:?} at {scale}");
+            assert_eq!(ends(&rt, "place-map"), map);
+        }
     }
 
     /// The map with two places: one at the photo, and one 20 metres east of it.
@@ -3836,7 +3992,7 @@ mod tests {
                 lon: 2.0 + n as f64 * 20.0 / 111_320.0,
             };
         }
-        tell(&mut rt, News::Places("t1".into(), places));
+        tell(&mut rt, News::Places("t1".into(), around(places)));
         tap(&mut rt, "new-pin");
         settle(&mut rt);
         tap(&mut rt, "cancel-pin");

@@ -15,8 +15,8 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AddedPhoto, Edits, Location, Place, Places, ReadingState, SignedIn, Ticket,
-    TicketState, Walk, WalkDetail, Walks,
+    Account, AddedPhoto, Edits, Location, Places, ReadingState, SignedIn, Ticket, TicketState,
+    Walk, WalkDetail, Walks,
 };
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
@@ -134,8 +134,8 @@ pub enum News {
     Removed(String),
     /// The server refused a decision about this ticket. The next answer has its real state.
     NotSaved(String),
-    /// All places around a ticket's photo.
-    Places(String, Vec<Place>),
+    /// All places and houses around a ticket's photo.
+    Places(String, Places),
     Tile(TileId, Vec<u8>),
     /// The newest edits as they were the last time.
     RememberedEdits(Edits),
@@ -879,7 +879,7 @@ impl Worker {
             Command::Places { ticket_id, at } => {
                 // What is saved can be out of date, but not by much.
                 if let Some(known) = self.saved_places(&ticket_id, at) {
-                    (self.tell)(News::Places(ticket_id.clone(), known.places));
+                    (self.tell)(News::Places(ticket_id.clone(), known));
                 }
                 self.places.push_back((ticket_id, at));
             }
@@ -1236,7 +1236,7 @@ impl Worker {
                 let file = ahead::places_file(&ticket_id, at);
                 cache::write_json(&self.cache.join(file), &found);
             }
-            (self.tell)(News::Places(ticket_id, found.places));
+            (self.tell)(News::Places(ticket_id, found));
         }
         Ok(())
     }
