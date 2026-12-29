@@ -24,28 +24,30 @@ private const val CHANNEL = "uploads"
 /** Android drops notifications that change more often than a few times a second. */
 private const val PAUSE = 500L
 
-/** What src/background.rs says about the uploads. */
-private class Progress(packed: Long) {
+/** What src/background.rs says about the work. */
+internal class Progress(packed: Long) {
     val left = (packed and 0xffff).toInt()
     val done = (packed shr 16 and 0xffff).toInt()
     val percent = (packed shr 32 and 0xff).toInt()
     val isStuck = packed shr 40 and 1 == 1L
+    val reading = (packed shr 41 and 0xffff).toInt()
+    val isDone = left == 0 && reading == 0
 }
 
 /**
- * Keeps a job running while there are photos to upload, so that Android lets the app go on when
- * another one is on the screen. Rust does the uploading. Android only allows such a job from version
- * 14 on; before that, uploads go on when the app is opened again.
+ * Keeps a job running while there are photos to upload or to read, so that Android lets the app go on
+ * when another one is on the screen. Rust does the work. Android only allows such a job from version
+ * 14 on; before that, the work goes on when the app is opened again.
  *
  * Everything but the waiting happens on the main thread.
  */
-internal object Uploads {
+internal object Work {
     private val main = Handler(Looper.getMainLooper())
     private var isWatching = false
     private var progress = Progress(0)
 
     /** Where the job is running. */
-    private var job: UploadJob? = null
+    private var job: WorkJob? = null
 
     /** Whether Android has the job, and starts it when there is a network. */
     private var isPlanned = false
@@ -57,12 +59,16 @@ internal object Uploads {
     /** Forgets earlier failures. */
     private external fun hope()
 
+    /** This Android has no such jobs, so the app says that it has to stay open. */
+    private external fun onlyInFront()
+
     /** Rust has to be loaded. */
     fun watch(context: Context) {
-        if (Build.VERSION.SDK_INT < 34 || isWatching) return
+        if (Build.VERSION.SDK_INT < 34) return onlyInFront()
+        if (isWatching) return
         isWatching = true
         val app = context.applicationContext
-        thread(name = "uploads", isDaemon = true) {
+        thread(name = "work", isDaemon = true) {
             var seen = 0L
             while (true) {
                 seen = next(seen)
@@ -88,13 +94,13 @@ internal object Uploads {
         progress = news
         val running = job ?: return plan(context)
         when {
-            news.left == 0 -> end(running, again = false)
+            news.isDone -> end(running, again = false)
             news.isStuck -> end(running, again = true)
             else -> running.show(news)
         }
     }
 
-    private fun end(running: UploadJob, again: Boolean) {
+    private fun end(running: WorkJob, again: Boolean) {
         job = null
         running.end(again)
     }
@@ -102,8 +108,8 @@ internal object Uploads {
     /** Android only takes such a job while the app is on the screen. */
     private fun plan(context: Context) {
         if (Build.VERSION.SDK_INT < 34 || !isVisible || isPlanned || job != null) return
-        if (progress.left == 0 || progress.isStuck) return
-        val info = JobInfo.Builder(JOB, ComponentName(context, UploadJob::class.java))
+        if (progress.isDone || progress.isStuck) return
+        val info = JobInfo.Builder(JOB, ComponentName(context, WorkJob::class.java))
             .setUserInitiated(true)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .build()
@@ -112,9 +118,9 @@ internal object Uploads {
     }
 
     /** False if there is nothing to do, or if Android has closed the app in the meantime. */
-    fun starts(started: UploadJob): Boolean {
+    fun starts(started: WorkJob): Boolean {
         isPlanned = false
-        if (!isWatching || progress.left == 0) return false
+        if (!isWatching || progress.isDone) return false
         job = started
         hope()
         started.show(progress)
@@ -124,24 +130,21 @@ internal object Uploads {
     /** Android stops the job, for example without a network. True to get it back later. */
     fun stops(): Boolean {
         job = null
-        isPlanned = progress.left > 0
+        isPlanned = !progress.isDone
         return isPlanned
     }
-
-    private fun UploadJob.show(progress: Progress) =
-        show(progress.done, progress.done + progress.left, progress.percent)
 }
 
 @TargetApi(34)
-class UploadJob : JobService() {
+class WorkJob : JobService() {
     private var parameters: JobParameters? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
         this.parameters = parameters
-        return Uploads.starts(this)
+        return Work.starts(this)
     }
 
-    override fun onStopJob(parameters: JobParameters): Boolean = Uploads.stops()
+    override fun onStopJob(parameters: JobParameters): Boolean = Work.stops()
 
     fun end(again: Boolean) = jobFinished(parameters, again)
 
@@ -149,8 +152,9 @@ class UploadJob : JobService() {
      * Android wants a notification for every such job. The app does not ask to show any, so on most
      * phones it is only in Android's list of active apps.
      */
-    fun show(done: Int, total: Int, percent: Int) {
-        val name = "Uploads"
+    internal fun show(progress: Progress) {
+        val name = "Uploading and reading photos"
+        val total = progress.done + progress.left
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW),
         )
@@ -159,8 +163,14 @@ class UploadJob : JobService() {
             .addCategory(Intent.CATEGORY_LAUNCHER)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(resource("icon_one_colour", "drawable"))
-            .setContentTitle("Uploading photo ${done + 1} of $total")
-            .setProgress(total * 100, done * 100 + percent, false)
+            .setContentTitle(
+                when {
+                    progress.left > 0 -> "Uploading photo ${progress.done + 1} of $total"
+                    progress.reading == 1 -> "Reading 1 photo"
+                    else -> "Reading ${progress.reading} photos"
+                },
+            )
+            .setProgress(total * 100, progress.done * 100 + progress.percent, progress.left == 0)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setOnlyAlertOnce(true)
             .setOngoing(true)

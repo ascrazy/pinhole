@@ -3,14 +3,10 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Du
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use pinhole::{
-    accounts,
-    activity::{self, Works},
-    api, app, budget,
+    accounts, activity, api, app, budget,
     config::Config,
-    finder::Finder,
     gateway::Gateway,
-    queue::{self, Queue, Work},
-    reader::Reader,
+    queue::millis,
     review,
     send::{self, Courier},
     shrink,
@@ -18,12 +14,7 @@ use pinhole::{
     vault::Vault,
 };
 use sqlx::SqliteConnection;
-use tokio::{
-    net::TcpListener,
-    signal::unix::SignalKind,
-    sync::{Notify, watch},
-    task::JoinSet,
-};
+use tokio::{net::TcpListener, signal::unix::SignalKind, sync::watch, task::JoinSet};
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
@@ -183,13 +174,12 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
         tracing::info!(refreshed, "suggestions of older rules were made again");
     }
     let gateway = Gateway::from_env()?;
-    let context = api::Context::with_gateway(Arc::clone(&store), config, gateway.clone())?;
+    let context = api::Context::with_gateway(Arc::clone(&store), config, gateway)?;
     let context = Arc::new(context);
-    let works = Works {
-        reads: gateway.as_ref().map(|_| config.budget()).transpose()?,
-        sends: config.osm_url.is_some(),
-    };
-    let mut work = start_work(&store, &context, config, gateway).await?;
+    if !context.relay.is_on() {
+        tracing::warn!("photos cannot be read: the Cloudflare settings are missing");
+    }
+    let mut work = start_work(&store, &context, config).await?;
     if !config.public && config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");
     }
@@ -225,11 +215,12 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
                 .into_future(),
         );
     }
+    let sends = config.osm_url.is_some();
     let unused = async {
         match config.stop_when_unused_for_minutes {
             Some(minutes) => {
                 let after = Duration::from_secs(60 * u64::from(minutes));
-                activity::unused(&context.activity, &store, &works, after).await;
+                activity::unused(&context.activity, &store, sends, after).await;
             }
             None => std::future::pending().await,
         }
@@ -266,7 +257,6 @@ async fn start_work(
     store: &Arc<Store>,
     context: &api::Context,
     config: &Config,
-    gateway: Option<Gateway>,
 ) -> anyhow::Result<JoinSet<()>> {
     let mut tx = store.write().await?;
     let interrupted = jobs::recover(&mut tx, app::now()).await?;
@@ -291,26 +281,6 @@ async fn start_work(
     if !config.keep_originals {
         tasks.spawn(shrink::run(Arc::clone(store)));
     }
-    match gateway {
-        Some(gateway) => {
-            let reader = Reader {
-                store: Arc::clone(store),
-                gateway: gateway.clone(),
-                model: config.vision_model.clone(),
-                budget: config.budget()?,
-            };
-            let finder = Finder {
-                store: Arc::clone(store),
-                surroundings: context.surroundings.clone(),
-                gateway,
-                model: config.decision_model.clone(),
-                budget: config.budget()?,
-            };
-            tasks.spawn(queue(store, &context.wake, reader).run());
-            tasks.spawn(queue(store, &context.wake, finder).run());
-        }
-        None => tracing::warn!("photos will not be worked on: the Cloudflare settings are missing"),
-    }
     Ok(tasks)
 }
 
@@ -319,7 +289,7 @@ async fn start_work(
 async fn charge_lost(store: Arc<Store>) {
     let charge = async || {
         let mut tx = store.write().await?;
-        budgets::charge_lost(&mut tx, app::now() - queue::millis(LOST)).await?;
+        budgets::charge_lost(&mut tx, app::now() - millis(LOST)).await?;
         tx.commit().await
     };
     loop {
@@ -327,16 +297,6 @@ async fn charge_lost(store: Arc<Store>) {
             tracing::error!(%error, "cannot charge lost AI requests");
         }
         tokio::time::sleep(LOST).await;
-    }
-}
-
-fn queue<W: Work>(store: &Arc<Store>, wake: &Arc<Notify>, work: W) -> Queue<W> {
-    Queue {
-        store: Arc::clone(store),
-        work,
-        wake: Arc::clone(wake),
-        pauses: queue::pauses(),
-        rest: queue::REST,
     }
 }
 

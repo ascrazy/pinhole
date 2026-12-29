@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     app,
+    gateway::AI_LIMIT,
     places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
@@ -120,6 +121,7 @@ pub(crate) async fn of_walk(
     let sent = sending::objects_of_walk(tx, walk_id).await?;
     let sent: HashMap<_, _> = sent.into_iter().collect();
     let is_connected = users::owner_can_send(tx, walk_id).await?;
+    let waits_for_money = jobs::waits_for_money(tx, walk_id, app::now()).await?;
     for change in changes.values_mut().flatten() {
         if change.key == "opening_hours" {
             change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
@@ -143,7 +145,12 @@ pub(crate) async fn of_walk(
             (_, Some(code)) => Some(why_not_sent(code)),
             (json::TicketState::Working, None) => progress
                 .as_ref()
-                .and_then(|progress| progress.error_code.as_deref())
+                .and_then(|progress| {
+                    let waits =
+                        waits_for_money && progress.reading() == json::ReadingState::Waiting;
+                    let own = progress.error_code.as_deref();
+                    own.or(waits.then_some(AI_LIMIT))
+                })
                 .map(|code| (explain(code), stuck)),
             _ => None,
         };
@@ -194,7 +201,7 @@ fn explain(code: &str) -> &'static str {
     match code {
         "unavailable" => "The AI service did not answer.",
         "limit" => "The AI service has reached a limit.",
-        "ai_limit" => "The AI service has reached its spending limit. This goes on later.",
+        "ai_limit" => "The AI service has reached its spending limit. This goes on later, while the app is open.",
         "not_allowed" => "The AI service refused access, or the budget is used up.",
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",

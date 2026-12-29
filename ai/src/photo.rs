@@ -363,6 +363,18 @@ pub fn for_model(original: &[u8]) -> Result<ModelImage, ImageError> {
     })
 }
 
+/// The same for a JPEG that [`for_model`] has made elsewhere.
+pub fn as_sent(jpeg: Vec<u8>) -> Result<ModelImage, ImageError> {
+    let photo = open(&jpeg, MODEL_EDGE)?;
+    let (width, height) = photo.upright();
+    Ok(ModelImage {
+        sha256: hash(&jpeg),
+        width,
+        height,
+        jpeg,
+    })
+}
+
 /// As both sides name photos.
 pub fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -397,6 +409,11 @@ mod tests {
         ] {
             assert_eq!(width > height, small.width > small.height);
         }
+        let again = as_sent(sent.jpeg.clone()).unwrap();
+        assert_eq!(
+            (again.sha256, again.width, again.height),
+            (sent.sha256, sent.width, sent.height)
+        );
         for copy in [small.jpeg, sent.jpeg, large(SIGN).unwrap()] {
             assert!(!copy.windows(4).any(|part| part == b"Exif"));
         }

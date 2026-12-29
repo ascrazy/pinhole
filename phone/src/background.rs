@@ -1,9 +1,12 @@
-//! What Android has to know to let uploads go on while another app is on the screen. Without a job
-//! that says so, it soon stops an app that nobody sees. `Uploads.kt` starts and ends that job, and
-//! asks here how far the uploads are.
+//! What Android has to know to let uploads and reading go on while another app is on the screen. Without a job
+//! that says so, it soon stops an app that nobody sees. `Work.kt` starts and ends that job, and
+//! asks here how far they are.
 
 use std::{
-    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -11,7 +14,7 @@ use std::{
 /// sleep until then.
 const PATIENCE: Duration = Duration::from_secs(2 * 60);
 
-/// The uploads of this app. Android asks from outside, so there is only one.
+/// The work of this app. Android asks from outside, so there is only one.
 pub static OURS: LazyLock<Arc<Transfer>> = LazyLock::new(Arc::default);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,15 +27,18 @@ pub struct Progress {
     pub percent: u8,
     /// Whether nothing has worked for a while.
     pub stuck: bool,
+    /// Photos on the server that are not ready yet.
+    pub reading: u16,
 }
 
 impl Progress {
-    /// As one number, because that is simple to pass to Kotlin. `Uploads.kt` takes it apart.
+    /// As one number, because that is simple to pass to Kotlin. `Work.kt` takes it apart.
     pub fn packed(self) -> i64 {
         i64::from(self.left)
             | i64::from(self.done) << 16
             | i64::from(self.percent) << 32
             | i64::from(self.stuck) << 40
+            | i64::from(self.reading) << 41
     }
 }
 
@@ -60,6 +66,8 @@ impl Inner {
 #[derive(Default)]
 pub struct Transfer {
     inner: Mutex<Inner>,
+    /// Whether Android stops this app soon after it leaves the screen, as before version 14.
+    only_in_front: AtomicBool,
     changed: Condvar,
 }
 
@@ -94,6 +102,24 @@ impl Transfer {
         });
     }
 
+    /// A photo is on the server, and has to be read next. Between the two, there is always something left
+    /// to do. Otherwise, Android would stop the app.
+    pub fn arrived(&self) {
+        self.change(|inner| inner.now.reading = inner.now.reading.saturating_add(1));
+    }
+
+    /// How many photos have to be read, or need their place. If that is not complete, there are more.
+    pub fn reads(&self, left: usize, is_complete: bool) {
+        self.change(|inner| {
+            let left = u16::try_from(left).unwrap_or(u16::MAX);
+            inner.now.reading = if is_complete {
+                left
+            } else {
+                inner.now.reading.max(left)
+            };
+        });
+    }
+
     /// How many photos wait, with the one on its way, and how much of that one is sent, from 0 to 1.
     pub fn is_at(&self, waiting: usize, sent: f32) {
         self.change(|inner| {
@@ -117,9 +143,13 @@ impl Transfer {
         });
     }
 
-    /// Nobody uploads any more.
+    /// Nobody works any more.
     pub fn end(&self) {
         self.change(|inner| *inner = Inner::default());
+    }
+
+    pub fn only_in_front(&self) -> bool {
+        self.only_in_front.load(Ordering::Relaxed)
     }
 
     pub fn now(&self) -> Progress {
@@ -136,16 +166,16 @@ impl Transfer {
     }
 }
 
-/// What `Uploads.kt` calls. Only numbers go in and out, so nothing here can go wrong in memory.
+/// What `Work.kt` calls. Only numbers go in and out, so nothing here can go wrong in memory.
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)] // The names have to be visible to Android.
 mod kotlin {
-    use std::ffi::c_void;
+    use std::{ffi::c_void, sync::atomic::Ordering};
 
     use super::OURS;
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_me_ascrazy_pinhole_Uploads_next(
+    extern "system" fn Java_me_ascrazy_pinhole_Work_next(
         _env: *mut c_void,
         _this: *mut c_void,
         seen: i64,
@@ -153,9 +183,18 @@ mod kotlin {
         OURS.next(seen)
     }
 
+    /// This Android has no such jobs.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_me_ascrazy_pinhole_Work_onlyInFront(
+        _env: *mut c_void,
+        _this: *mut c_void,
+    ) {
+        OURS.only_in_front.store(true, Ordering::Relaxed);
+    }
+
     /// Android has started the job, so there is reason to hope again.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_me_ascrazy_pinhole_Uploads_hope(_env: *mut c_void, _this: *mut c_void) {
+    extern "system" fn Java_me_ascrazy_pinhole_Work_hope(_env: *mut c_void, _this: *mut c_void) {
         OURS.worked();
     }
 }
@@ -189,6 +228,22 @@ mod tests {
         assert_eq!(now(&transfer), (4, 1, 0));
         transfer.is_at(0, 0.0);
         assert_eq!(now(&transfer), (0, 0, 0));
+    }
+
+    #[test]
+    fn reading_follows_uploads_without_a_gap() {
+        let transfer = Transfer::default();
+        transfer.is_at(1, 1.0);
+        transfer.arrived();
+        transfer.is_at(0, 0.0);
+        assert_eq!((transfer.now().left, transfer.now().reading), (0, 1));
+        // An answer from before the photo arrived says that there is nothing to read.
+        transfer.reads(0, false);
+        assert_eq!(transfer.now().reading, 1);
+        transfer.reads(2, true);
+        assert_eq!(transfer.now().packed(), 2 << 41);
+        transfer.reads(0, true);
+        assert_eq!(transfer.now().packed(), 0);
     }
 
     #[test]

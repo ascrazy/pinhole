@@ -1,6 +1,7 @@
 //! Photos on their way: a panel that floats above their walk, and a page with all of them, which a
 //! tap on the panel opens.
 
+use pinhole_api::TicketState;
 use pinhole_design::{
     BODY, CARD_RADIUS, MARGIN, NAME, Style, TOP_GAP, TextSize, Theme, empty, floating, icons::NEXT,
     page_title, raised, shortened, soft,
@@ -19,7 +20,7 @@ use crate::{
 
 /// Room below the walk's list, so that the panel hides nothing for good. This is for normal text.
 const PANEL: f32 = 150.0;
-/// The panel is higher while it explains that the budget is used up.
+/// The panel is higher while it explains why photos wait.
 const LIMIT: f32 = 72.0;
 /// Between the edge of the panel and its words.
 const INSIDE: f32 = 14.0;
@@ -30,6 +31,8 @@ const SIGN_GAP: f32 = 6.0;
 const LONGEST: &str = "Waiting for the server, 88 of 88 uploaded";
 const USED_UP: &str = "Your AI budget is used up. These photos stay here, and are read once whoever \
                        runs this server gives you more.";
+/// For Android before version 14, which stops an app soon after it leaves the screen.
+const KEEP_OPEN: &str = "Keep the app open until they are read.";
 /// A photo on the panel.
 const PREVIEW: Look = Look {
     radius: 8.0,
@@ -103,7 +106,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                     .pb(6.0)
                     .gap(10.0)
                     .child(heading(s, ui, &view, ui.width - 2.0 * MARGIN))
-                    .children(limit(s, &view).map(|words| soft(t, words)))
+                    .children(reason(s, id, &view).map(|words| soft(t, words)))
                     .child(bar(t, &view)),
             )
             .child(
@@ -165,14 +168,20 @@ fn spoken(stage: Stage) -> &'static str {
 }
 
 /// What the end of the walk's list needs so that the panel covers nothing for good.
-pub fn panel_room(s: &State, ui: &Ui) -> f32 {
+pub fn panel_room(s: &State, ui: &Ui, id: &str) -> f32 {
     let size = ui.theme.size;
     let grown = line_height(ui, panel_width(ui)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
-    if !s.account.as_ref().is_some_and(is_used_up) {
+    let words = if s.account.as_ref().is_some_and(is_used_up) {
+        USED_UP
+    } else if let Some(problem) = trouble(s, id) {
+        problem
+    } else if s.only_in_front {
+        KEEP_OPEN
+    } else {
         return room;
-    }
-    let more = size.more(USED_UP, BODY, ui.width - 2.0 * (MARGIN + INSIDE));
+    };
+    let more = size.more(words, BODY, ui.width - 2.0 * (MARGIN + INSIDE));
     room + LIMIT + more.min(resting_height(ui))
 }
 
@@ -231,7 +240,7 @@ pub fn panel(s: &State, ui: &Ui, id: &str, view: &View) -> El {
                 .child(heading)
                 .child(icon(&NEXT, SIGN).color(t.text_secondary).opacity(0.6)),
         )
-        .children(limit(s, view).map(|words| {
+        .children(reason(s, id, view).map(|words| {
             let words = soft(t, words);
             let place = col().w_full().px(INSIDE).key("limit");
             if !t.size.is_large() {
@@ -312,9 +321,30 @@ fn bar(t: &Theme, view: &View) -> El {
         .child(part(finished, t.done))
 }
 
-/// Why the photos are not read, if that is because the budget is used up.
-fn limit(s: &State, view: &View) -> Option<&'static str> {
-    rests(s, view).then_some(USED_UP)
+/// Why the photos are not read, or what they need for it.
+fn reason<'a>(s: &'a State, id: &str, view: &View) -> Option<&'a str> {
+    if rests(s, view) {
+        return Some(USED_UP);
+    }
+    let is_waiting = is_all_there(view) && view.queued() > 0;
+    let keep_open = s.only_in_front && view.finished < view.total;
+    trouble(s, id)
+        .filter(|_| is_waiting)
+        .or(keep_open.then_some(KEEP_OPEN))
+}
+
+/// What went wrong with a photo that will be tried again.
+fn trouble<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    let mut tickets = s.details.get(id)?.tickets.iter();
+    tickets.find_map(|ticket| {
+        let problem = ticket.problem.as_deref()?;
+        (ticket.state == TicketState::Working && !ticket.stuck).then_some(problem)
+    })
+}
+
+/// Whether nothing is uploaded or read right now.
+fn is_all_there(view: &View) -> bool {
+    view.uploaded == view.total && view.reading + view.finding == 0
 }
 
 /// The most that these words get when text is large. The rest can be scrolled to.
@@ -324,8 +354,7 @@ fn resting_height(ui: &Ui) -> f32 {
 
 /// Whether the photos wait for nothing but more budget.
 fn rests(s: &State, view: &View) -> bool {
-    let is_all_there = view.uploaded == view.total && view.reading + view.finding == 0;
-    s.account.as_ref().is_some_and(is_used_up) && is_all_there && view.queued() > 0
+    s.account.as_ref().is_some_and(is_used_up) && is_all_there(view) && view.queued() > 0
 }
 
 fn waiting(photos: usize) -> String {

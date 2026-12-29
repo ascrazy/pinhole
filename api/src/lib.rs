@@ -28,7 +28,8 @@ pub use work::{
 /// sharing a number.
 ///
 /// 1. People sign in.
-pub const GENERATION: u32 = 1;
+/// 2. The app reads the photos. Before, the backend did.
+pub const GENERATION: u32 = 2;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";

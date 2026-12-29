@@ -161,6 +161,8 @@ pub struct State {
     pub ask: Option<Ask>,
     /// Whether someone on this phone has confirmed what publishing means.
     knows_publishing: bool,
+    /// Whether Android stops the app soon after it leaves the screen.
+    pub only_in_front: bool,
     /// Whether the server needs a newer app. Then this is shown instead of the pages.
     pub is_too_old: bool,
     pub pages: NavigationStackState<Page>,
@@ -317,6 +319,7 @@ impl State {
             local: Vec::new(),
             picked: HashMap::new(),
             offline: None,
+            only_in_front: false,
             offline_details: false,
             notice: None,
             left_out: LeftOut::default(),
@@ -1732,6 +1735,7 @@ impl State {
     }
 
     pub fn apply(&mut self, news: News) {
+        self.only_in_front |= background::OURS.only_in_front();
         match news {
             News::Server {
                 account,
@@ -2657,6 +2661,37 @@ mod tests {
         old.photos_left = None;
         server_says(old, &mut rt);
         assert!(rt.find("limit").is_none());
+    }
+
+    #[test]
+    fn the_panel_says_why_photos_wait() {
+        let mut rt = runtime();
+        let server_says = |problem: Option<&str>, reading, rt: &mut Runtime<State>| {
+            let mut detail = detail("a", 2);
+            for ticket in &mut detail.tickets {
+                ticket.problem = problem.map(str::to_owned);
+                ticket.reading = reading;
+            }
+            let news = News::Server {
+                account: Some(account(5, true)),
+                walks: vec![walk("a", 2)],
+                details: vec![detail],
+                local: vec![],
+            };
+            tell(rt, news);
+            settle(rt);
+        };
+        let cap = Some("The AI service has reached its spending limit.");
+        server_says(cap, ReadingState::Waiting, &mut rt);
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        assert!(rt.find("limit").is_some());
+        // It is tried again, so the old reason does not count now.
+        server_says(cap, ReadingState::Reading, &mut rt);
+        assert!(rt.find("limit").is_none());
+        rt.state.only_in_front = true;
+        server_says(None, ReadingState::Reading, &mut rt);
+        assert!(rt.find("limit").is_some());
     }
 
     #[test]

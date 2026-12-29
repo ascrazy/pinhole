@@ -28,6 +28,8 @@ base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = "0.6"
+flate2 = "1"
+pinhole-ai = { path = "../ai" }
 pinhole-api = { path = "../api" }
 pinhole-design = { path = "design" }
 rune = { workspace = true, features = ["default"] }
