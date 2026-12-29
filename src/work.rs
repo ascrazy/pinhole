@@ -12,11 +12,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    app::{Error, Result, new_id},
+    app::{Error, Result, millis, new_id},
     budget::Budget,
     gateway::AI_LIMIT,
     places::{Element, matcher},
-    queue::millis,
     review,
     store::{
         Store, Tx, answers, budgets,

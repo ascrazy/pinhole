@@ -18,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use common::{BEARER, ME, PLACE, WALK};
+use common::{BEARER, ME, WALK};
 use http_body_util::BodyExt;
 use pinhole::{
     accounts::{self, Accounts},
@@ -26,7 +26,7 @@ use pinhole::{
     app,
     config::Config,
     osm::login::challenge,
-    store::{Store, jobs, users},
+    store::{Store, users},
     vault::Vault,
 };
 use pinhole_api::{AddedPhoto, Problem, SignedIn, WalkDetail, Walks};
@@ -560,30 +560,6 @@ async fn the_walks_from_before_get_their_owner() {
         .await
         .json();
     assert_eq!(detail.tickets.len(), 1);
-}
-
-#[tokio::test]
-async fn users_take_turns() {
-    let (_dir, store) = common::store().await;
-    common::sign_in(&store, "anna", 42, "Anna", "hers").await;
-    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
-    app::put_walk(&store, "anna", HERS, None, 1).await.unwrap();
-    for n in 0..3 {
-        common::add(&store, n, 1).await;
-    }
-    let photo = common::photo(9, Some(PLACE));
-    let hers = app::add_photo(&store, HERS, &photo, 50).await.unwrap();
-    let mut tx = store.write().await.unwrap();
-    let mut order = Vec::new();
-    for time in 100..104 {
-        let kind = jobs::JobKind::ReadPhotos;
-        let job = jobs::claim(&mut tx, kind, &[], time)
-            .await
-            .unwrap()
-            .unwrap();
-        order.push(job.ticket_id == hers.ticket_id);
-    }
-    assert_eq!(order, [false, true, false, false]);
 }
 
 #[tokio::test]

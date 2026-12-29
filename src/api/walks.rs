@@ -116,7 +116,6 @@ async fn add_photo(
     let added = app::add_photo(&context.store, &walk_id, &photo, app::now()).await?;
     // Storing it also takes memory, for copies of it in the database.
     drop((photo, held, room));
-    context.wake.notify_waiters();
     let status = if added.duplicate {
         StatusCode::OK
     } else {

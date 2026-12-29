@@ -11,8 +11,14 @@ use std::{
 };
 
 use axum::{
-    Json, Router, body::Body, extract::ConnectInfo, extract::DefaultBodyLimit, http::Request,
-    http::StatusCode, response::IntoResponse, routing::post,
+    Json, Router,
+    body::Body,
+    extract::ConnectInfo,
+    extract::DefaultBodyLimit,
+    http::Request,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::post,
 };
 use common::{PLACE, WALK};
 use http_body_util::BodyExt;
@@ -22,13 +28,17 @@ use pinhole::{
     budget::Use,
     config::Config,
     gateway::Gateway,
-    store::{Store, budgets},
+    store::{
+        Store,
+        budgets::{self, Reserved},
+        users,
+    },
     work,
 };
 use pinhole_ai::{cloudflare, photo};
 use pinhole_api::{
-    AskForWork, Failed, FoundPlace, NewReading, PlaceAnswer, Task, Ticket, TicketState, ToFind,
-    WalkDetail, Work,
+    Account, AskForWork, Failed, FoundPlace, NewReading, PlaceAnswer, Task, Ticket, TicketState,
+    ToFind, WalkDetail, Work,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -84,7 +94,10 @@ impl Service {
         let routes = Router::new()
             .route(
                 "/v1/chat/completions",
-                post(async move || {
+                post(async move |headers: HeaderMap| {
+                    // Neither the question nor the answer belongs in the gateway's log.
+                    assert_eq!(headers["cf-aig-collect-log-payload"], "false");
+                    assert_eq!(headers["authorization"], "Bearer secret");
                     let slowness = {
                         let mut ai = about_photos.lock().unwrap();
                         ai.asked.push("photo");
@@ -245,6 +258,13 @@ impl Service {
         serde_json::from_value::<WalkDetail>(walk).unwrap().tickets
     }
 
+    async fn account(&self, who: &str) -> Account {
+        let (_, account) = self
+            .send(self.request("GET", "/account", who, Vec::new()))
+            .await;
+        serde_json::from_value(account).unwrap()
+    }
+
     async fn number(&self, sql: &'static str) -> i64 {
         let mut tx = self.store.read().await.unwrap();
         sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
@@ -377,16 +397,11 @@ async fn an_answer_that_nobody_waited_for_is_kept_and_paid_once() {
 }
 
 #[tokio::test]
-async fn an_answer_survives_a_restart_and_the_phone_that_asked() {
+async fn an_answer_survives_the_phone_that_asked() {
     let service = Service::new(10).await;
     service.add(1).await;
     let task = service.only_task().await;
     assert_eq!(service.ask(&task).await.0, 200);
-    let mut tx = service.store.write().await.unwrap();
-    pinhole::store::jobs::recover(&mut tx, app::now())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
     // The other phone has to wait until the first one is surely gone.
     let work = service.work(OTHER, &[]).await;
     assert!(work.tasks.is_empty() && work.left == 1);
@@ -693,4 +708,105 @@ async fn deleting_a_photo_ends_its_task() {
     assert_eq!((answer.0, service.spent().await), (200, PHOTO));
     assert_eq!(service.fail(&task, "gone", None, true).await, 404);
     assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 0);
+}
+
+#[tokio::test]
+async fn a_reservation_becomes_the_real_cost() {
+    let service = Service::new(2).await;
+    service.add(1).await;
+    let job = service.only_task().await.id;
+    let budget = service.context.relay.budget;
+    let price = budget.to_reserve(Use::ReadPhoto);
+    let mut tx = service.store.write().await.unwrap();
+    let mut reserve = async |kind, at| {
+        budgets::reserve(&mut tx, &job, &budget, kind, at)
+            .await
+            .unwrap()
+    };
+    let Reserved::Yes(first) = reserve(Use::ReadPhoto, 10).await else {
+        panic!("there is enough");
+    };
+    assert!(matches!(
+        reserve(Use::ReadPhoto, 20).await,
+        Reserved::Yes(_)
+    ));
+    // The requests before may turn out to be cheaper.
+    assert_eq!(reserve(Use::ReadPhoto, 30).await, Reserved::Later);
+    assert_eq!(reserve(Use::FindPlace, 30).await, Reserved::Later);
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!((balance.spent, balance.photos_left(&budget)), (100, 0));
+
+    // Nobody waits for the second one any more.
+    budgets::charge_lost(&mut tx, 20).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100);
+    budgets::charge_lost(&mut tx, 21).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100 + price);
+    // It is charged only once, also if it ends after all.
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    budgets::charge_lost(&mut tx, 100).await.unwrap();
+    let after = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(after, balance);
+    let used_up = budgets::reserve(&mut tx, &job, &budget, Use::ReadPhoto, 40).await;
+    assert_eq!(used_up.unwrap(), Reserved::UsedUp);
+}
+
+#[tokio::test]
+async fn the_account_says_for_how_many_photos_the_budget_is_enough() {
+    let service = Service::new(10).await;
+    let account = service.account(common::BEARER).await;
+    let photos = |account: &Account| {
+        (
+            account.photos_read,
+            account.photos_limit,
+            account.photos_left,
+        )
+    };
+    assert_eq!(photos(&account), (0, 10, Some(10)));
+    let change = async |spent: i64, extra: i64| {
+        let mut tx = service.store.write().await.unwrap();
+        sqlx::query("REPLACE INTO ai_budgets (osm_id, spent, extra) VALUES (7, ?1, ?2)")
+            .bind(spent)
+            .bind(extra)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        photos(&service.account(common::BEARER).await)
+    };
+    assert_eq!(change(3_000, 0).await, (3, 10, Some(7)));
+    // Older apps then say that there are no more, too.
+    assert_eq!(change(12_400, 0).await, (10, 10, Some(0)));
+    // A few last requests can cost a little more than expected.
+    assert_eq!(change(13_000, 0).await, (10, 10, Some(0)));
+    assert_eq!(change(13_000, 1_000_000).await, (10, 821, Some(811)));
+}
+
+#[tokio::test]
+async fn deleting_gives_nothing_back() {
+    let service = Service::new(2).await;
+    service.add(1).await;
+    service.read(&service.only_task().await).await;
+    let before = service.account(common::BEARER).await.photos_left;
+    let ticket = service.tickets().await.remove(0);
+    app::delete_ticket(&service.store, &ticket.id, ticket.revision)
+        .await
+        .unwrap();
+    // Only the search for its place does not have to be paid any more.
+    assert_eq!(service.spent().await, PHOTO);
+    app::delete_account(&service.store, common::ME)
+        .await
+        .unwrap();
+    // The same mapper with a new account.
+    let mut tx = service.store.write().await.unwrap();
+    users::put(&mut tx, "again", 7, "Mapper", 1).await.unwrap();
+    tx.commit().await.unwrap();
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    service
+        .sql("UPDATE sessions SET user_id = 'again' WHERE user_id = 'anna'")
+        .await;
+    assert_eq!(service.account(ANNA).await.photos_left, before);
+    assert_eq!(service.spent().await, PHOTO);
 }

@@ -51,8 +51,6 @@ use error::Problem;
 pub struct Context {
     pub store: Arc<Store>,
     pub accounts: Arc<Accounts>,
-    /// Tells the reader about new jobs.
-    pub wake: Arc<Notify>,
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
     tiles: Arc<Tiles>,
@@ -118,7 +116,6 @@ impl Context {
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             tiles: Arc::new(tiles),
-            wake: Arc::default(),
             send: Arc::default(),
             upload_room: upload::room(),
             relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,

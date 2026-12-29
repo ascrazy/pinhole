@@ -1,65 +1,10 @@
 //! What the vision model read in each photo.
 
-use pinhole_ai::read::{PROMPT_VERSION, SCHEMA_VERSION};
 use pinhole_api::{Area, Fact, HoursRule, NewFact, NewReading, Owner};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json, to_json};
-use crate::{images::ModelImage, reader::Reply};
-
-pub async fn start(
-    db: &mut SqliteConnection,
-    id: &str,
-    photo_id: &str,
-    model: &str,
-    sent: &ModelImage,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
-             sent_sha256, sent_width, sent_height, started_at)
-         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        id,
-        photo_id,
-        model,
-        PROMPT_VERSION,
-        SCHEMA_VERSION,
-        &sent.sha256,
-        sent.width,
-        sent.height,
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Keeps the answer, also an unusable one, since it was paid for.
-pub async fn finish(
-    db: &mut SqliteConnection,
-    id: &str,
-    reply: Option<&Reply>,
-    error_code: Option<&str>,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "UPDATE readings SET status = iif(?2 IS NULL, 'succeeded', 'failed'), error_code = ?2,
-             raw_response_json = ?3, provider_request_id = ?4, input_tokens = ?5,
-             output_tokens = ?6, finished_at = ?7
-         WHERE id = ?1",
-        id,
-        error_code,
-        reply.map(|reply| reply.raw.to_string()),
-        reply.and_then(|reply| reply.raw["id"].as_str()),
-        reply.and_then(|reply| reply.tokens.input),
-        reply.and_then(|reply| reply.tokens.output),
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
 
 /// A photo that was read on a phone.
 pub async fn add(
