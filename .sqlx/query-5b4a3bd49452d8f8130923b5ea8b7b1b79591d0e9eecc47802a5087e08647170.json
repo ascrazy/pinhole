@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT answer_json FROM ai_answers WHERE job_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "answer_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_answers",
+            "name": "answer_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5b4a3bd49452d8f8130923b5ea8b7b1b79591d0e9eecc47802a5087e08647170"
+}

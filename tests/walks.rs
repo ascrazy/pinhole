@@ -847,7 +847,7 @@ async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
     };
     // A second business on the first photo.
     run(format!(
-        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1)",
+        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1, NULL)",
         other.ticket_id, added.photo_id
     ))
     .await;

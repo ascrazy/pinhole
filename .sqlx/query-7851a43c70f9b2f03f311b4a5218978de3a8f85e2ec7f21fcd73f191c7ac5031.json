@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ai_answers WHERE job_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7851a43c70f9b2f03f311b4a5218978de3a8f85e2ec7f21fcd73f191c7ac5031"
+}

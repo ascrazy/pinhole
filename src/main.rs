@@ -9,7 +9,6 @@ use pinhole::{
     config::Config,
     finder::Finder,
     gateway::Gateway,
-    places::overpass::Overpass,
     queue::{self, Queue, Work},
     reader::Reader,
     review,
@@ -183,8 +182,9 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     if refreshed > 0 {
         tracing::info!(refreshed, "suggestions of older rules were made again");
     }
-    let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
     let gateway = Gateway::from_env()?;
+    let context = api::Context::with_gateway(Arc::clone(&store), config, gateway.clone())?;
+    let context = Arc::new(context);
     let works = Works {
         reads: gateway.as_ref().map(|_| config.budget()).transpose()?,
         sends: config.osm_url.is_some(),
@@ -241,6 +241,8 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     stop.send_replace(true);
     if tokio::time::timeout(SHUTDOWN, async {
         while servers.join_next().await.is_some() {}
+        // Answers that are paid for are kept, also if their phones are gone.
+        context.relay.finish().await;
     })
     .await
     .is_err()
@@ -299,7 +301,7 @@ async fn start_work(
             };
             let finder = Finder {
                 store: Arc::clone(store),
-                overpass: Overpass::new(&config.overpass_url)?,
+                surroundings: context.surroundings.clone(),
                 gateway,
                 model: config.decision_model.clone(),
                 budget: config.budget()?,

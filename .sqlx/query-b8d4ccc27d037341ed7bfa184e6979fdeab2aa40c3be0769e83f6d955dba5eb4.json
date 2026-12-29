@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO ai_answers (job_id, answer_json, input_tokens, output_tokens, asked_at)\n         SELECT id, ?2, ?3, ?4, ?5 FROM jobs WHERE id = ?1\n         ON CONFLICT (job_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "b8d4ccc27d037341ed7bfa184e6979fdeab2aa40c3be0769e83f6d955dba5eb4"
+}

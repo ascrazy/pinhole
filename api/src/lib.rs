@@ -9,6 +9,7 @@ pub mod kinds;
 mod object;
 mod taken;
 mod text;
+mod work;
 
 use std::collections::BTreeMap;
 
@@ -17,6 +18,10 @@ pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use taken::Taken;
 pub use text::UnknownValue;
+pub use work::{
+    AskForWork, Failed, FoundPlace, Match, Models, Nearby, NewFact, NewReading, Task, ToFind,
+    ToRead, Work,
+};
 
 /// The backend asks apps with a smaller number to update. Raise it together with a change that older
 /// apps cannot deal with, and add a line here. Two branches that both do so then conflict, instead of
@@ -313,14 +318,6 @@ pub struct Place {
     pub hours: Option<Vec<HoursRule>>,
 }
 
-/// A business near a photo, as far as a model needs it to recognise one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Nearby {
-    pub object: ObjectId,
-    pub tags: Tags,
-    pub distance_m: f64,
-}
-
 /// `GET /tickets/{id}/places`, closest first.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Places {
@@ -495,20 +492,6 @@ pub struct Fact {
     /// True for dated notices such as holiday hours.
     pub temporary: bool,
     /// Where it is on the photo, if known.
-    pub area: Option<Area>,
-}
-
-/// What a model read, before it is stored as a [`Fact`]. The fields mean the same.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewFact {
-    pub kind: String,
-    pub text: Option<String>,
-    pub hours: Option<Vec<HoursRule>>,
-    pub days_guessed: bool,
-    pub quote: Option<String>,
-    pub owner: Owner,
-    pub certain: bool,
-    pub temporary: bool,
     pub area: Option<Area>,
 }
 

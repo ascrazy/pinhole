@@ -35,6 +35,7 @@ pub(crate) fn routes() -> Router<Shared> {
         .route("/photos/{id}/thumbnail", get(thumbnail))
         .route("/photos/{id}/large", get(large))
         .route("/photos/{id}/original", get(original))
+        .route("/photos/{id}/for-reading", get(for_reading))
 }
 
 fn view(walk: walks::Walk) -> Result<json::Walk, Problem> {
@@ -158,6 +159,20 @@ async fn large(State(context): State<Shared>, OwnPhoto(id): OwnPhoto) -> Result<
         copy => copy?,
     };
     Ok(serve(MimeType::Jpeg, bytes))
+}
+
+/// As the model gets it, for a phone that does not have the photo any more.
+async fn for_reading(
+    State(context): State<Shared>,
+    OwnPhoto(id): OwnPhoto,
+) -> Result<Response, Problem> {
+    let turn = Turn::wait().await;
+    let (_, bytes) = load(&context, &id, Size::Original).await?;
+    let (copy, _) = turn
+        .run(move || images::for_model(&bytes))
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(serve(MimeType::Jpeg, copy?.jpeg))
 }
 
 async fn image(

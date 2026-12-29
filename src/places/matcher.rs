@@ -1,7 +1,6 @@
 //! Decides what follows from what a model says about a place.
 
-use pinhole_ai::find::Match;
-use pinhole_api::{Fact, Owner, PlaceAnswer, Tags};
+use pinhole_api::{Fact, Match, Owner, PlaceAnswer, Tags};
 
 use crate::rules::text::{self, Likeness};
 
@@ -111,6 +110,7 @@ mod tests {
 
     fn found(chance: f64, renamed: bool) -> Match {
         Match {
+            model: "m".into(),
             places: vec![("node/1".parse().unwrap(), chance)],
             none_chance: 1.0 - chance,
             renamed,

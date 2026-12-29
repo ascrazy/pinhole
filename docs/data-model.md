@@ -30,7 +30,7 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 
 `users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
 
-A picture is stored and read once, even if two users add it. Each of them has a ticket with it, and it is deleted with the last one.
+A picture is stored once, even if two users add it. Each of them has a ticket with it and [a reading of their own](reading.md#what-the-server-checks), and it is deleted with the last one.
 
 | Table | Contents |
 | --- | --- |
@@ -48,6 +48,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | --- | --- |
 | `ai_budgets` | What someone has spent, and what they got on top of `ai_budget_per_user`. Without a row, that is nothing |
 | `ai_reservations` | One row for each request that runs right now, with its estimate |
+| `ai_answers` | Answers that were paid for, until there is a result. One for each task |
 
 **Reserve, then charge.** One write transaction checks the budget and sets the estimate aside, right before the request. So requests at the same time cannot use the same money. Afterwards, the real cost replaces the estimate. It can be a little higher, so a budget can be overspent by a fraction of a cent. Reading a photo needs enough for finding its place as well, and leaves enough for the photos that were read before and still wait for theirs.
 
@@ -63,7 +64,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Jobs then wait and ask again every five minutes, as often as it takes, and no attempt is counted.
 
-Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read once, and charged to the one whose ticket had it read.
+Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read for each of them, and each pays for theirs.
 
 ## Ticket states
 
@@ -78,7 +79,7 @@ Both tables use OpenStreetMap's number of the mapper and refer to nothing else. 
 
 *Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working` with a failed job (`no_location`), and can only be removed. `location_source` is `user` where the mapper set it when that was possible.
 
-Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
+Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket. [How they are done](reading.md).
 
 ## Schema
 

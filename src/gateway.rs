@@ -56,7 +56,7 @@ impl Gateway {
         })
     }
 
-    pub async fn post(&self, path: &str, body: &Value) -> Result<Value, RemoteError> {
+    pub async fn post(&self, path: &str, question: Vec<u8>) -> Result<Value, RemoteError> {
         let request = self
             .client
             .post(format!("{}/{path}", self.url))
@@ -65,7 +65,8 @@ impl Gateway {
             // Neither the question nor the answer belongs in the gateway's log.
             .header("cf-aig-collect-log-payload", "false")
             .header("cf-aig-skip-cache", "true")
-            .json(body);
+            .header("content-type", "application/json")
+            .body(question);
         remote::json(request).await.map_err(out_of_money)
     }
 }

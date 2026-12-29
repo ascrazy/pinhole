@@ -3,17 +3,19 @@
 use std::collections::BTreeMap;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use pinhole_api::{Fact, Nearby, NewFact, kinds::KINDS};
+use pinhole_api::{Fact, Match, Nearby, NewFact, kinds::KINDS};
 use serde_json::{Map, Value, json};
 
 use crate::{
     Unusable,
-    find::{self, KIND, Match, NO_PLACE, PLACE, RELATION, RELATIONS},
+    find::{self, KIND, NO_PLACE, PLACE, RELATION, RELATIONS},
     read::{self, PROMPT, QUESTION},
 };
 
 /// The longest answer about a photo. It includes what the model thinks before.
 pub const MAX_OUTPUT_TOKENS: u32 = 8000;
+/// The longest request that the backend passes on. Photos are made small enough for it.
+pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 const NONE: &str = "none";
 const OTHER: &str = "other";
 
@@ -25,7 +27,7 @@ pub enum Use {
 }
 
 /// Claude models take Anthropic's format, and all others OpenAI's.
-fn is_claude(model: &str) -> bool {
+pub fn is_claude(model: &str) -> bool {
     model.starts_with("anthropic/")
 }
 
@@ -181,7 +183,7 @@ fn unwrapped(mut answer: &Value) -> &Value {
 }
 
 /// What the answer says about the places, which must be those of the question.
-pub fn place_found(answer: &Value, places: &[Nearby]) -> Result<Match, Unusable> {
+pub fn place_found(model: &str, answer: &Value, places: &[Nearby]) -> Result<Match, Unusable> {
     let answers = &unwrapped(answer)["answers"];
     let chances: BTreeMap<String, f64> = if places.is_empty() {
         BTreeMap::from([(NONE.to_owned(), 1.0)])
@@ -198,6 +200,7 @@ pub fn place_found(answer: &Value, places: &[Nearby]) -> Result<Match, Unusable>
     found.sort_by(|a, b| b.1.total_cmp(&a.1));
     let kind = answers["kind"]["choice"].as_str().unwrap_or(OTHER);
     Ok(Match {
+        model: model.to_owned(),
         places: found,
         none_chance: chances.get(NONE).copied().unwrap_or(0.0).clamp(0.0, 1.0),
         renamed: answers["relation"]["choice"] == "renamed",
