@@ -174,6 +174,42 @@ pub fn facts(answer: &str) -> Result<Vec<NewFact>, serde_json::Error> {
     Ok(all)
 }
 
+/// More than any sign has.
+const MOST_FACTS: usize = 100;
+const LONGEST_TEXT: usize = 4000;
+
+/// Whether facts that someone else read look like those of [`facts`]. If not, says why.
+pub fn check(facts: &[NewFact]) -> Result<(), &'static str> {
+    if facts.len() > MOST_FACTS {
+        return Err("too many facts");
+    }
+    for fact in facts {
+        let kind = fact.kind.as_str();
+        if !KINDS.contains(&kind) && !["name", "category", "hours", "notice"].contains(&kind) {
+            return Err("an unknown kind of fact");
+        }
+        let texts = [&fact.text, &fact.quote];
+        if texts.into_iter().flatten().any(|t| t.len() > LONGEST_TEXT) {
+            return Err("a text is too long");
+        }
+        if let Some(rules) = &fact.hours
+            && (kind != "hours" || usable(rules.clone()).as_ref() != Some(rules))
+        {
+            return Err("impossible opening hours");
+        }
+        let is_part = |area: &Area| {
+            let inside = |start: f64, length: f64| {
+                start >= 0.0 && length > 0.0 && start + length <= 1.0 + 1e-6
+            };
+            inside(area.x, area.w) && inside(area.y, area.h)
+        };
+        if !fact.area.as_ref().is_none_or(is_part) {
+            return Err("an area outside of the photo");
+        }
+    }
+    Ok(())
+}
+
 fn filled(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
@@ -364,6 +400,44 @@ mod tests {
         assert_eq!(all[2].area.unwrap().h, 1.0, "sides stay inside the photo");
         assert_eq!(all[3].area, None, "an empty box is no place");
         assert!(all[4].temporary && !all[0].temporary);
+    }
+
+    #[test]
+    fn what_the_phone_reports_is_checked() {
+        let hours = with_hours(json!([
+            { "days": ["Tu", "Mo"], "closed": false, "intervals": [{ "open": "9:00", "close": "17:00" }] },
+        ]));
+        assert_eq!(check(std::slice::from_ref(&hours)), Ok(()));
+        let wrong = |change: fn(&mut NewFact)| {
+            let mut fact = hours.clone();
+            change(&mut fact);
+            check(&[fact]).is_err()
+        };
+        assert!(wrong(|fact| fact.kind = "tags".into()));
+        assert!(
+            wrong(|fact| fact.kind = "name".into()),
+            "a name has no hours"
+        );
+        assert!(wrong(|fact| fact.quote = Some("a".repeat(5000))));
+        assert!(wrong(|fact| fact.hours = Some(Vec::new())));
+        assert!(wrong(|fact| {
+            for rule in fact.hours.iter_mut().flatten() {
+                rule.intervals[0].open = "9".into();
+            }
+        }));
+        assert!(wrong(|fact| fact.area = Some(Area {
+            x: 0.9,
+            y: 0.0,
+            w: 0.5,
+            h: 0.5
+        })));
+        assert!(wrong(|fact| fact.area = Some(Area {
+            x: f64::NAN,
+            y: 0.0,
+            w: 0.5,
+            h: 0.5
+        })));
+        assert!(check(&vec![hours.clone(); 101]).is_err());
     }
 
     #[test]

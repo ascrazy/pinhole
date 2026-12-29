@@ -1,6 +1,6 @@
 //! Errors as `application/problem+json`, each with a stable `code`.
 
-use std::fmt::Display;
+use std::{fmt::Display, time::Duration};
 
 use axum::{
     Json,
@@ -22,6 +22,8 @@ pub(crate) struct Problem {
     code: &'static str,
     detail: String,
     current_revision: Option<i64>,
+    /// How long to wait before another try, if that is known.
+    wait: Option<Duration>,
 }
 
 impl Problem {
@@ -31,7 +33,12 @@ impl Problem {
             code,
             detail: detail.into(),
             current_revision: None,
+            wait: None,
         }
+    }
+
+    pub(crate) fn after(self, wait: Option<Duration>) -> Self {
+        Self { wait, ..self }
     }
 
     pub(crate) fn not_found(detail: &str) -> Self {
@@ -70,6 +77,10 @@ impl IntoResponse for Problem {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/problem+json"),
         );
+        if let Some(wait) = self.wait {
+            let wait = super::work::retry_after(wait);
+            response.headers_mut().insert(header::RETRY_AFTER, wait);
+        }
         response
     }
 }
@@ -79,6 +90,7 @@ impl From<app::Error> for Problem {
         let detail = error.to_string();
         match error {
             app::Error::NoWalk | app::Error::NoTicket => Self::not_found(&detail),
+            app::Error::NoTask => Self::new(StatusCode::NOT_FOUND, "no_task", detail),
             app::Error::RevisionConflict { current, .. } => Self {
                 current_revision: Some(current),
                 ..Self::new(StatusCode::CONFLICT, "revision_conflict", detail)

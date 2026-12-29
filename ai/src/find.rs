@@ -2,7 +2,7 @@
 //!
 //! The model gets the text on the sign and public map data, but neither the photo nor its position.
 
-use pinhole_api::{Fact, HoursRule, ObjectId, Owner, Tags, kinds::business};
+use pinhole_api::{Fact, HoursRule, Owner, Tags, kinds::business};
 use serde_json::{Map, Value};
 
 pub(crate) const PLACE: &str = "Which place in OpenStreetMap is the business on the sign?
@@ -27,16 +27,6 @@ pub(crate) const RELATIONS: [(&str, &str); 3] = [
 ];
 pub(crate) const KIND: &str = "What kind of business does the sign show? Choose the OpenStreetMap tag that \
                     fits best. Use the name, the category and everything else on the sign.";
-/// What the model thinks of the places.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Match {
-    /// Every place with its chance, likeliest first.
-    pub places: Vec<(ObjectId, f64)>,
-    pub none_chance: f64,
-    pub renamed: bool,
-    pub kind: Option<String>,
-}
-
 /// The sign's facts that help to recognise a business. Empty if there are none.
 pub fn sign(facts: &[Fact]) -> Map<String, Value> {
     let mut sign = Map::new();

@@ -9,6 +9,7 @@ mod site;
 mod tickets;
 mod upload;
 mod walks;
+mod work;
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -34,11 +35,15 @@ use crate::{
     activity::Activity,
     budget::Budget,
     config::Config,
+    gateway::Gateway,
     osm::{self, history::History},
+    places::overpass::Overpass,
+    relay::Relay,
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
     },
+    surroundings::Surroundings,
     tiles::Tiles,
 };
 use error::Problem;
@@ -54,7 +59,11 @@ pub struct Context {
     /// Free memory for photos that are being uploaded, in bytes.
     upload_room: Arc<Semaphore>,
     /// The requests of people who are signed in.
-    pub activity: Activity,
+    pub activity: Arc<Activity>,
+    /// Asks the AI for phones.
+    pub relay: Relay,
+    /// What is around the photos of a walk.
+    pub surroundings: Surroundings,
     access: Access,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
@@ -94,16 +103,30 @@ fn lower(names: &[String]) -> Vec<String> {
 }
 
 impl Context {
+    /// Without an AI service.
     pub fn new(store: Arc<Store>, config: &Config) -> anyhow::Result<Self> {
+        Self::with_gateway(store, config, None)
+    }
+
+    pub fn with_gateway(
+        store: Arc<Store>,
+        config: &Config,
+        gateway: Option<Gateway>,
+    ) -> anyhow::Result<Self> {
+        let activity = Arc::<Activity>::default();
         let tiles = Tiles::new(&config.tiles_url, store.dir().join("tiles"))?;
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
-            store,
             tiles: Arc::new(tiles),
             wake: Arc::default(),
             send: Arc::default(),
             upload_room: upload::room(),
-            activity: Activity::default(),
+            relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,
+            surroundings: Surroundings::new(
+                Arc::clone(&store),
+                Overpass::new(&config.overpass_url)?,
+            ),
+            activity,
             access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
@@ -111,6 +134,7 @@ impl Context {
             history: config.osm_url.as_deref().map(History::new).transpose()?,
             osm_url: config.osm_url.clone(),
             budget: config.budget()?,
+            store,
         })
     }
 }
@@ -148,6 +172,7 @@ pub fn router(context: Shared) -> Router {
         let api = walks::routes()
             .merge(tickets::routes())
             .merge(map::routes())
+            .merge(work::routes())
             .merge(edits::routes())
             .merge(auth::routes())
             .layer(session.clone());

@@ -21,7 +21,8 @@ use pinhole::{
     places::overpass::Overpass,
     queue::Queue,
     review,
-    store::{Store, jobs, tickets},
+    store::{Store, jobs, readings, tickets},
+    surroundings::Surroundings,
 };
 use pinhole_ai::read;
 use pinhole_api::{
@@ -101,7 +102,10 @@ impl Service {
             store: Arc::clone(&store),
             work: Finder {
                 store: Arc::clone(&store),
-                overpass: Overpass::new(&format!("{url}/map")).unwrap(),
+                surroundings: Surroundings::new(
+                    Arc::clone(&store),
+                    Overpass::new(&format!("{url}/map")).unwrap(),
+                ),
                 gateway,
                 model: "typesafe/jev-1.14.0".into(),
                 budget: Config::default().budget().unwrap(),
@@ -147,10 +151,13 @@ impl Service {
         .unwrap();
         for (i, fact) in facts.iter().enumerate() {
             let id = format!("{reading}-{i}");
-            pinhole::store::readings::add_fact(&mut tx, &id, &reading, fact)
+            readings::add_fact(&mut tx, &id, &reading, fact)
                 .await
                 .unwrap();
         }
+        readings::use_for(&mut tx, &reading, &added.ticket_id, &added.photo_id)
+            .await
+            .unwrap();
         // As the reader does when it is done.
         let job = jobs::claim(&mut tx, jobs::JobKind::ReadPhotos, &[], 1)
             .await

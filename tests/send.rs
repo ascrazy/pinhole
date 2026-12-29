@@ -410,6 +410,9 @@ impl Service {
                 .await
                 .unwrap();
         }
+        readings::use_for(&mut tx, &reading, &id, &added.photo_id)
+            .await
+            .unwrap();
         tickets::set_state(&mut tx, &id, TicketState::NeedsChoice, 1)
             .await
             .unwrap();

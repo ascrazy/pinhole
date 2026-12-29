@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET leased_until = ?2 WHERE id = ?1 AND status = 'running'\n           AND phone IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "85f644b0c690f6eff668451ca3bba07ca0db30b9394bda4f42319af668e22f75"
+}

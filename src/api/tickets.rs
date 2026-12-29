@@ -20,7 +20,7 @@ use super::{
     error::{Body, Params, Problem},
 };
 use crate::{
-    app, finder,
+    app,
     places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
@@ -29,6 +29,7 @@ use crate::{
         tickets::{self, Ticket},
         users,
     },
+    surroundings::REACH,
 };
 
 pub(crate) fn routes() -> Router<Shared> {
@@ -252,7 +253,7 @@ async fn places_near(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Places>, Problem> {
-    let found = review::around(&context.store, &id, finder::REACH).await?;
+    let found = review::around(&context.store, &id, REACH).await?;
     let facts = {
         let mut tx = context.store.read().await?;
         readings::facts_of_ticket(&mut tx, &id).await?

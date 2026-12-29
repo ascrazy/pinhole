@@ -19,6 +19,8 @@ pub enum Error {
     NoWalk,
     #[error("no such ticket")]
     NoTicket,
+    #[error("this task is over")]
+    NoTask,
     #[error("expected revision {expected}, found {current}")]
     RevisionConflict { expected: i64, current: i64 },
     #[error("this place is on its way to OpenStreetMap or there already")]

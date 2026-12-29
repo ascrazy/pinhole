@@ -2,7 +2,7 @@
 //! request. A host such as Fly.io starts it again then, and costs almost nothing in between.
 
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -40,6 +40,18 @@ impl Activity {
         Running(self)
     }
 
+    /// The same for work that goes on after the request.
+    pub fn keep_awake(self: Arc<Self>) -> impl Send + Sync + 'static {
+        self.lock().running += 1;
+        Awake(self)
+    }
+
+    fn end(&self) {
+        let mut requests = self.lock();
+        requests.running -= 1;
+        requests.last = Instant::now();
+    }
+
     /// How long ago the last request ended, or zero while one runs.
     fn quiet_for(&self) -> Duration {
         let requests = self.lock();
@@ -58,9 +70,15 @@ pub struct Running<'a>(&'a Activity);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let mut requests = self.0.lock();
-        requests.running -= 1;
-        requests.last = Instant::now();
+        self.0.end();
+    }
+}
+
+struct Awake(Arc<Activity>);
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.0.end();
     }
 }
 

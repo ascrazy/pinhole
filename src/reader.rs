@@ -3,30 +3,25 @@
 use std::{sync::Arc, time::Duration};
 
 use pinhole_ai::cloudflare::{self, Tokens};
-use pinhole_api::{NewFact, TicketState};
-use serde_json::{Value, json};
+use pinhole_api::NewFact;
+use serde_json::Value;
 
 use crate::{
     app::{new_id, now},
     budget::{Budget, Use},
     gateway::Gateway,
     images::{self, ImageError, Turn},
-    queue::{Failure, Work, millis},
+    queue::{Failure, Work},
     remote::{RemoteError, Retry},
     store::{
         Store, Tx,
-        budgets::{self, Answer},
-        jobs::{self, Job, JobKind},
+        budgets::{self, Reserved},
+        jobs::{Job, JobKind},
         photos::{self, Size},
-        readings,
-        tickets::{self, Actor},
+        readings, tickets,
     },
+    work,
 };
-
-/// How long to wait while the same photo is read for someone else.
-const ELSEWHERE: Duration = Duration::from_secs(5);
-/// No request takes this long.
-const LONGEST: Duration = Duration::from_secs(3 * 60);
 
 pub struct Reader {
     pub store: Arc<Store>,
@@ -73,7 +68,7 @@ impl Work for Reader {
             let detail = "the photo has no location";
             return Err(RemoteError::new("no_location", Retry::Never, detail).into());
         }
-        for photo_id in unread {
+        for (photo_id, _) in unread {
             self.read_photo(job, &photo_id).await?;
         }
         Ok(self.finish(job).await?)
@@ -109,20 +104,13 @@ impl Reader {
 
         let reading_id = new_id();
         let (mut tx, time) = (self.store.write().await?, now());
-        // Deleted in the meantime, but someone else may still have the photo.
+        // Deleted in the meantime.
         if tickets::get(&mut tx, &job.ticket_id).await?.is_none() {
             return Ok(());
         }
-        let known = readings::known(&mut tx, photo_id, time - millis(LONGEST)).await?;
-        if known.read {
-            return Ok(());
-        }
-        if known.running {
-            return Err(Failure::NotYet(ELSEWHERE));
-        }
         let kind = Use::ReadPhoto;
-        let answer = budgets::reserve(&mut tx, &job.ticket_id, &self.budget, kind, time).await?;
-        let Answer::Reserved(reserved) = answer else {
+        let answer = budgets::reserve(&mut tx, &job.id, &self.budget, kind, time).await?;
+        let Reserved::Yes(reserved) = answer else {
             return Err(Failure::NotYet(Duration::ZERO));
         };
         readings::start(&mut tx, &reading_id, photo_id, &self.model, &sent, time).await?;
@@ -131,7 +119,7 @@ impl Reader {
         let started = std::time::Instant::now();
         let question = cloudflare::read_photo(&self.model, &sent.jpeg);
         let path = cloudflare::path(kind, &self.model);
-        let answer = self.gateway.post(path, &question).await;
+        let answer = self.gateway.post(path, question.to_string().into()).await;
         let ms = started.elapsed().as_millis();
         let reply = answer.map(|raw| Reply::new(&self.model, raw));
         let cost = match &reply {
@@ -149,6 +137,9 @@ impl Reader {
         for fact in facts.into_iter().flatten() {
             readings::add_fact(&mut tx, &new_id(), &reading_id, fact).await?;
         }
+        if code.is_none() {
+            readings::use_for(&mut tx, &reading_id, &job.ticket_id, photo_id).await?;
+        }
         tx.commit().await?;
         // No names, numbers or places in the log.
         tracing::info!(
@@ -165,17 +156,8 @@ impl Reader {
     }
 
     async fn finish(&self, job: &Job) -> sqlx::Result<()> {
-        let (mut tx, time) = (self.store.write().await?, now());
-        if !jobs::succeed(&mut tx, &job.id, time).await? {
-            return tx.commit().await;
-        }
-        if let Some(ticket) = tickets::get(&mut tx, &job.ticket_id).await? {
-            let kind = JobKind::FindPlace;
-            jobs::enqueue(&mut tx, &new_id(), &ticket.id, kind, &json!({}), time).await?;
-            tickets::set_state(&mut tx, &ticket.id, TicketState::Working, time).await?;
-            let event = "photos_read";
-            tickets::add_event(&mut tx, &ticket.id, Actor::Worker, event, &json!({}), time).await?;
-        }
+        let mut tx = self.store.write().await?;
+        work::photos_read(&mut tx, &job.id, &job.ticket_id, now()).await?;
         tx.commit().await
     }
 }

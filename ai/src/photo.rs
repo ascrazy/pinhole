@@ -32,6 +32,8 @@ const MAX_PNG_EXTRAS: u64 = 16 * 1024 * 1024;
 const LARGE_EDGE: u32 = 2000;
 /// Larger images did not improve the readings in experiments/vision.
 const MODEL_EDGE: u32 = 3000;
+/// Usual ones have less than half of it. As text in a request, it becomes a third longer.
+const MAX_MODEL_BYTES: usize = 5_500_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
@@ -318,7 +320,7 @@ pub fn thumbnail(bytes: &[u8]) -> Result<Thumbnail, ImageError> {
     let photo = open(bytes, THUMBNAIL_EDGE)?;
     let (format, (width, height)) = (photo.format, photo.upright());
     Ok(Thumbnail {
-        jpeg: jpeg(&photo.picture()?, 80)?,
+        jpeg: jpeg_of(&photo.picture()?, 80)?,
         format,
         width,
         height,
@@ -326,7 +328,7 @@ pub fn thumbnail(bytes: &[u8]) -> Result<Thumbnail, ImageError> {
 }
 
 /// A new JPEG, so it carries none of the original's metadata.
-fn jpeg(picture: &RgbImage, quality: u8) -> Result<Vec<u8>, ImageError> {
+fn jpeg_of(picture: &RgbImage, quality: u8) -> Result<Vec<u8>, ImageError> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, quality).encode_image(picture)?;
     Ok(jpeg)
@@ -334,7 +336,7 @@ fn jpeg(picture: &RgbImage, quality: u8) -> Result<Vec<u8>, ImageError> {
 
 /// A copy for looking at closely on the phone.
 pub fn large(original: &[u8]) -> Result<Vec<u8>, ImageError> {
-    jpeg(&open(original, LARGE_EDGE)?.picture()?, 85)
+    jpeg_of(&open(original, LARGE_EDGE)?.picture()?, 85)
 }
 
 /// The image that is sent to the vision model: upright, and without location or other metadata.
@@ -347,7 +349,12 @@ pub struct ModelImage {
 
 pub fn for_model(original: &[u8]) -> Result<ModelImage, ImageError> {
     let picture = open(original, MODEL_EDGE)?.picture()?;
-    let jpeg = jpeg(&picture, 90)?;
+    let mut quality = 90;
+    let mut jpeg = jpeg_of(&picture, quality)?;
+    while jpeg.len() > MAX_MODEL_BYTES && quality > 40 {
+        quality -= 10;
+        jpeg = jpeg_of(&picture, quality)?;
+    }
     Ok(ModelImage {
         sha256: hash(&jpeg),
         jpeg,
@@ -411,7 +418,7 @@ mod tests {
         let picture = RgbImage::from_fn(width, height, |x, _| {
             image::Rgb([if x < width / 2 { 0 } else { 255 }; 3])
         });
-        let file = jpeg(&picture, 90).unwrap();
+        let file = jpeg_of(&picture, 90).unwrap();
         for edge in [THUMBNAIL_EDGE, LARGE_EDGE, MODEL_EDGE] {
             let photo = open(&file, edge).unwrap();
             let Decoder::Jpeg { decoder, .. } = &photo.decoder else {

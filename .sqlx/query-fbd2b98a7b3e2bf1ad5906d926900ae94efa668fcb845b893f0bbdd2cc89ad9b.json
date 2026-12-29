@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.id, p.sha256 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id\n         WHERE tp.ticket_id = ?1 AND tp.reading_id IS NULL ORDER BY tp.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "sha256",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "sha256"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fbd2b98a7b3e2bf1ad5906d926900ae94efa668fcb845b893f0bbdd2cc89ad9b"
+}

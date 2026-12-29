@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT tp.ticket_id, f.id, r.photo_id, f.kind, f.value_json, f.quote,\n                      f.owner AS \"owner: Text<Owner>\", f.certainty = 'clear' AS \"certain: bool\",\n                      f.temporary AS \"temporary: bool\", f.x, f.y, f.w, f.h\n               FROM tickets t\n               JOIN ticket_photos tp ON tp.ticket_id = t.id\n               JOIN readings r ON r.id = (SELECT id FROM readings\n                                          WHERE photo_id = tp.photo_id AND status = 'succeeded'\n                                          ORDER BY started_at DESC, id DESC LIMIT 1)\n               JOIN facts f ON f.reading_id = r.id\n               WHERE t.id = ?1 ORDER BY tp.ticket_id, tp.position, f.id",
+  "query": "SELECT tp.ticket_id, f.id, r.photo_id, f.kind, f.value_json, f.quote,\n                      f.owner AS \"owner: Text<Owner>\", f.certainty = 'clear' AS \"certain: bool\",\n                      f.temporary AS \"temporary: bool\", f.x, f.y, f.w, f.h\n               FROM tickets t\n               JOIN ticket_photos tp ON tp.ticket_id = t.id\n               JOIN readings r ON r.id = tp.reading_id\n               JOIN facts f ON f.reading_id = r.id\n               WHERE t.id = ?1 ORDER BY tp.ticket_id, tp.position, f.id",
   "describe": {
     "columns": [
       {
@@ -161,5 +161,5 @@
       true
     ]
   },
-  "hash": "59b429c7105657464353a5c3fedb55b2771c81a6c74081e03187fb8d403a301a"
+  "hash": "1eac5b39a1c213a780ddc97a8ffc954794dea452a4a5a927218a56d4628c8d3c"
 }

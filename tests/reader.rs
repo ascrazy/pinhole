@@ -32,7 +32,7 @@ use pinhole::{
     reader::Reader,
     store::{
         Store,
-        budgets::{self, Answer},
+        budgets::{self, Reserved},
         jobs,
         photos::NewPhoto,
         users,
@@ -701,28 +701,28 @@ async fn deleting_gives_nothing_back() {
     assert_eq!(service.requests(), 2);
 }
 
+/// Results that come from a phone are only for its mapper, so everyone has their own.
 #[tokio::test]
-async fn a_photo_that_two_mappers_have_is_charged_once() {
+async fn a_photo_that_two_mappers_have_is_read_for_each() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
     common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
     app::put_walk(&service.store, "anna", HERS, None, 1)
         .await
         .unwrap();
-    // Both wait at the same time, so two loops take them at once.
     service.add_plain(WALK, 0..1).await;
     service.add_plain(HERS, 0..1).await;
     service.start();
-    let done = "SELECT status, count(*) FROM jobs WHERE kind = 'read_photos' GROUP BY 1";
-    for _ in 0..3000 {
-        if service.rows(done).await == [("succeeded".into(), 2)] {
-            break;
-        }
-        sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(service.rows(done).await, [("succeeded".into(), 2)]);
-    assert_eq!(service.requests(), 1);
-    let spent = "SELECT 'all', sum(spent) FROM ai_budgets";
-    assert_eq!(service.rows(spent).await, [("all".into(), COST)]);
+    service.settles(SPENT, &[("42", COST), ("7", COST)]).await;
+    let photos = "SELECT 'photos', count(*) FROM photos";
+    assert_eq!(service.rows(photos).await, [("photos".into(), 1)]);
+    // Only mine goes away with my ticket.
+    let ticket = service.until(ReadingState::Done).await;
+    app::delete_ticket(&service.store, &ticket.id, ticket.revision)
+        .await
+        .unwrap();
+    assert_eq!(service.rows(READINGS).await, [("succeeded".into(), 1)]);
+    let linked = "SELECT ticket_id, 1 FROM ticket_photos WHERE reading_id IS NOT NULL";
+    assert_eq!(service.rows(linked).await.len(), 1);
 }
 
 #[tokio::test]
@@ -748,24 +748,25 @@ async fn jobs_at_once_cannot_use_the_same_money() {
 #[tokio::test]
 async fn a_reservation_becomes_the_real_cost() {
     let service = Service::new([(200, json!({}))]).await;
-    let ticket = service.add_plain(WALK, 0..1).await.remove(0).ticket_id;
+    service.add_plain(WALK, 0..1).await;
+    let job = service.rows("SELECT id, 1 FROM jobs").await.remove(0).0;
     let (budget, price) = (budget(2), budget(1).per_user);
     let mut tx = service.store.write().await.unwrap();
     let mut reserve = async |kind, at| {
-        budgets::reserve(&mut tx, &ticket, &budget, kind, at)
+        budgets::reserve(&mut tx, &job, &budget, kind, at)
             .await
             .unwrap()
     };
-    let Answer::Reserved(first) = reserve(Use::ReadPhoto, 10).await else {
+    let Reserved::Yes(first) = reserve(Use::ReadPhoto, 10).await else {
         panic!("there is enough");
     };
     assert!(matches!(
         reserve(Use::ReadPhoto, 20).await,
-        Answer::Reserved(_)
+        Reserved::Yes(_)
     ));
     // The requests before may turn out to be cheaper.
-    assert_eq!(reserve(Use::ReadPhoto, 30).await, Answer::Later);
-    assert_eq!(reserve(Use::FindPlace, 30).await, Answer::Later);
+    assert_eq!(reserve(Use::ReadPhoto, 30).await, Reserved::Later);
+    assert_eq!(reserve(Use::FindPlace, 30).await, Reserved::Later);
     budgets::settle(&mut tx, first, 100).await.unwrap();
     let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
     assert_eq!((balance.spent, balance.photos_left(&budget)), (100, 0));
@@ -782,8 +783,8 @@ async fn a_reservation_becomes_the_real_cost() {
     budgets::charge_lost(&mut tx, 100).await.unwrap();
     let after = budgets::balance(&mut tx, 7, &budget).await.unwrap();
     assert_eq!(after, balance);
-    let used_up = budgets::reserve(&mut tx, &ticket, &budget, Use::ReadPhoto, 40).await;
-    assert_eq!(used_up.unwrap(), Answer::UsedUp);
+    let used_up = budgets::reserve(&mut tx, &job, &budget, Use::ReadPhoto, 40).await;
+    assert_eq!(used_up.unwrap(), Reserved::UsedUp);
 }
 
 #[tokio::test]
