@@ -1,29 +1,30 @@
 """Reads the same photos with several models through Cloudflare AI Gateway and scores them.
 
-    mise exec -- python3 experiments/vision/compare.py haiku luna [--only 3605,3606] [--max-dollars 0.3] [--run 2]
+    mise exec -- python3 experiments/vision/compare.py ember luna:original:low [--only 3605,3606] [--max-dollars 0.3] [--run 2]
     mise exec -- python3 experiments/vision/compare.py --report
 
-Photos, correct answers and results stay outside the repository, in ~/pinhole-m0.
+Uses the prompt, schema and image size of src/vision. Photos, correct answers and results stay outside
+the repository, in ~/pinhole-m0.
 """
-import argparse, base64, concurrent.futures, json, os, pathlib, re, threading, time, urllib.error, urllib.request
+import argparse, concurrent.futures, io, json, pathlib, re, sys
 
 HERE = pathlib.Path(__file__).parent
-DATA = pathlib.Path.home() / "pinhole-m0"
-OUT = DATA / "results" / "compare-v2"  # then run-1, run-2, ...
-FEE = 1.05  # Cloudflare's fee on credits
-# name: (model, API format, dollars per million input and output tokens)
-MODELS = {
-    "haiku": ("anthropic/claude-haiku-5.5", "messages", 0.10, 0.50),
-    "luna": ("openai/gpt-6-luna", "chat", 0.10, 0.50),
-    "ember": ("meta/muse-ember-1.1", "chat", 0.07, 0.35),
-    "flash-lite": ("google/gemini-3.5-flash-lite", "chat", 0.30, 2.50),
-    "flash": ("google/gemini-3.8-flash", "chat", 0.75, 3.75),
-    "terra": ("openai/gpt-6.1-terra", "chat", 1.00, 5.00),
-    "sonnet": ("anthropic/claude-sonnet-5.6", "messages", 2.00, 10.00),
+sys.path.insert(0, str(HERE.parent))
+from gateway import DATA, Wallet, ask, average, variant  # noqa: E402
+
+PROMPT = HERE.parent.parent / "src" / "vision" / "prompt-v3.md"
+OUT = DATA / "results" / "compare-v3"  # then run-1, run-2, ...
+# Additions to the prompt, to try them: luna:original:low:digits
+EXTRAS = {
+    "digits": """
+- Read phone numbers and web addresses one character at a time. A complete Polish phone number has nine digits after the country code. If you cannot make out every character, leave the fact out.
+""",
 }
 
 
 def obj(**props):
+    # Sorted, because the backend's JSON library does that, and models answer in this order.
+    props = dict(sorted(props.items()))
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
@@ -46,7 +47,7 @@ SCHEMA = obj(
     name=maybe(obj(value=TEXT, quote=TEXT, certainty=SURE, box=BOX)),
     category=maybe(TEXT),
     hours=maybe(obj(
-        quote=TEXT, certainty=SURE, box=BOX, not_representable=maybe(TEXT),
+        quote=TEXT, certainty=SURE, box=BOX, not_representable=maybe(TEXT), days_guessed=FLAG,
         rules=many(obj(days=many(one_of("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su", "TradingSu", "PH")),
                        closed=FLAG, intervals=many(obj(open=TEXT, close=TEXT)))))),
     facts=many(obj(
@@ -57,52 +58,29 @@ SCHEMA = obj(
 )
 
 
-def ask(model, style, jpeg):
-    system, question = (HERE / "prompt-v2.md").read_text(), "Read this photo."
-    image = base64.b64encode(jpeg).decode()
-    if style == "messages":
-        path = "messages"
-        body = {"model": model, "max_tokens": 8000, "system": system,
-                "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
-                "messages": [{"role": "user", "content": [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
-                    {"type": "text", "text": question}]}]}
-    else:
-        path = "chat/completions"
-        body = {"model": model, "max_completion_tokens": 8000, "reasoning_effort": "medium",
-                "response_format": {"type": "json_schema",
-                                    "json_schema": {"name": "facts", "strict": True, "schema": SCHEMA}},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}", "detail": "high"}},
-                    {"type": "text", "text": question}]}]}
-    account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    request = urllib.request.Request(
-        f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/{path}", json.dumps(body).encode(),
-        {"Authorization": "Bearer " + os.environ["CLOUDFLARE_AI_GATEWAY_TOKEN"], "Content-Type": "application/json",
-         "User-Agent": "pinhole/0.1", "cf-aig-gateway-id": os.environ["CLOUDFLARE_GATEWAY_ID"],
-         "cf-aig-collect-log-payload": "false", "cf-aig-skip-cache": "true"})
-    started = time.monotonic()
-    try:
-        with urllib.request.urlopen(request, timeout=180) as response:
-            reply = json.load(response)
-    except urllib.error.HTTPError as error:
-        return {"error": f"HTTP {error.code}: {error.read().decode(errors='replace')[:600]}"}
-    except (OSError, ValueError) as error:
-        return {"error": f"{type(error).__name__}: {error}"}
-    seconds, usage = time.monotonic() - started, reply.get("usage") or {}
-    if style == "messages":
-        text = "".join(part.get("text", "") for part in reply["content"])
-        tokens = usage["input_tokens"], usage["output_tokens"]
-    else:
-        text = reply["choices"][0]["message"].get("content") or ""
-        tokens = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
-        # Gemini counts its reasoning outside completion_tokens; the total has everything.
-        tokens = tokens[0], max(tokens[1], usage.get("total_tokens", 0) - tokens[0])
-    result = {"seconds": round(seconds, 1), "input": tokens[0], "output": tokens[1], "usage": usage}
-    try:
-        result["read"] = json.loads(text)
-    except ValueError:
-        result["error"], result["text"] = "not JSON", text[:2000]
+def photo(name):
+    """The original as the backend prepares it: upright, at most 3000 pixels, without metadata."""
+    small = DATA / "photos-3000" / f"{name}.jpg"
+    if not small.exists():
+        from PIL import Image, ImageOps
+        original = Image.open(DATA / "originals" / f"{int(name) - 3605:02d}.jpg")
+        picture = ImageOps.exif_transpose(original).convert("RGB")
+        picture.thumbnail((3000, 3000), Image.Resampling.BICUBIC)
+        jpeg = io.BytesIO()
+        picture.save(jpeg, "JPEG", quality=90)
+        small.parent.mkdir(exist_ok=True)
+        small.write_bytes(jpeg.getvalue())
+    return small.read_bytes()
+
+
+def read(key, name):
+    model, detail, effort = variant(key)
+    system = PROMPT.read_text()
+    for extra in key.split(":")[3:]:
+        system = system.replace("\n\nText in the photo", EXTRAS[extra].rstrip() + "\n\nText in the photo")
+    result = ask(model, system, "Read this photo.", SCHEMA, effort, photo(name), detail)
+    if "answer" in result:
+        result["read"] = result.pop("answer")
     return result
 
 
@@ -173,23 +151,21 @@ def score(read, truth):
 def report():
     truth = json.loads((DATA / "truth.json").read_text())
     columns = ["name", "hours", "wrong and sure", "right but unsure", "phone", "website", "wrong contact", "wrong contact and sure", "name box", "hours box"]
-    print("| Model | Read | " + " | ".join(columns) + " | Median s | $ per photo |\n|" + " --- |" * (len(columns) + 4))
+    print("| Model | Read | " + " | ".join(columns) + " | Median s | $ per photo | Credits |\n|" + " --- |" * (len(columns) + 5))
     mistakes = []
-    for key, (_, _, price_in, price_out) in MODELS.items():
+    for key in sorted({f.parent.name for f in OUT.glob("run-*/*/*.json")}):
         files = sorted(OUT.glob(f"run-*/{key}/*.json"))
         results = {(f.stem, f.parts[-3]): json.loads(f.read_text()) for f in files}
         good = {k: r for k, r in results.items() if "read" in r}
-        if not results:
-            continue
         scores = {k: score(r["read"], truth[k[0]]) for k, r in good.items()}
         cells = []
         for column in columns:
             values = [s[column] for s in scores.values() if s[column] is not None]
             cells.append(f"{sum(values)}/{len(values)}")
-        cost = [(r["input"] * price_in + r["output"] * price_out) * FEE / 1e6 for r in good.values()]
+        dollars, credits = average(key.split(":")[0], good.values())
         seconds = sorted(r["seconds"] for r in good.values())
         print(f"| {key} | {len(good)}/{len(results)} | " + " | ".join(cells)
-              + f" | {seconds[len(seconds) // 2] if seconds else '-'} | {sum(cost) / max(len(cost), 1):.4f} |")
+              + f" | {seconds[len(seconds) // 2] if seconds else '-'} | {dollars} | {credits} |")
         for k, s in scores.items():
             bad = [c for c in columns if c != "right but unsure" and s[c] is c.startswith("wrong")]
             if bad:
@@ -201,7 +177,7 @@ def report():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("models", nargs="*", choices=[*MODELS, []])
+    parser.add_argument("models", nargs="*", help="such as ember or luna:original:low")
     parser.add_argument("--only", default="")
     parser.add_argument("--max-dollars", type=float, default=0.30)
     parser.add_argument("--run", type=int, default=1)
@@ -209,30 +185,25 @@ def main():
     options = parser.parse_args()
     if options.report:
         return report()
-    photos = [p for p in sorted((DATA / "photos").glob("*.jpg")) if not options.only or p.stem in options.only.split(",")]
-    spent, lock = 0.0, threading.Lock()
+    names = [n for n in sorted(json.loads((DATA / "truth.json").read_text())) if not options.only or n in options.only.split(",")]
+    wallet = Wallet(options.max_dollars, 0.001)
 
-    def one(key, photo):
-        nonlocal spent
-        model, style, price_in, price_out = MODELS[key]
-        target = OUT / f"run-{options.run}" / key / f"{photo.stem}.json"
+    def one(key, name):
+        target = OUT / f"run-{options.run}" / key / f"{name}.json"
         if target.exists() and "read" in json.loads(target.read_text()):
-            return f"{key} {photo.stem}: already done"
-        with lock:
-            if spent >= options.max_dollars:
-                return f"{key} {photo.stem}: skipped, limit reached"
-        result = ask(model, style, photo.read_bytes())
-        dollars = (result.get("input", 0) * price_in + result.get("output", 0) * price_out) * FEE / 1e6
-        with lock:
-            spent += dollars
+            return f"{key} {name}: already done"
+        if not wallet.take():
+            return f"{key} {name}: skipped, limit reached"
+        result = read(key, name)
+        wallet.settle(result["dollars"], f"read {key} {name}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(result, ensure_ascii=False, indent=1))
-        return f"{key} {photo.stem}: {result.get('error', 'ok')[:300]} {result.get('seconds', '')}s in={result.get('input')} out={result.get('output')} ${dollars:.4f}"
+        return f"{key} {name}: {result.get('error', 'ok')[:300]} {result['seconds']}s in={result['input']} out={result['output']} ${result['dollars']:.4f}"
 
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for line in pool.map(lambda job: one(*job), [(m, p) for m in options.models for p in photos]):
+        for line in pool.map(lambda job: one(*job), [(m, n) for m in options.models for n in names]):
             print(line, flush=True)
-    print(f"spent about ${spent:.3f}")
+    print(f"spent about ${wallet.spent:.3f}")
 
 
 if __name__ == "__main__":
