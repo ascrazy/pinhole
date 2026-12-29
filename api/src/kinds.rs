@@ -12,7 +12,7 @@ pub const KEYS: [&str; 7] = [
 ];
 
 /// Things on the street that have the same keys as businesses.
-const STREET: [&str; 53] = [
+const STREET: [&str; 52] = [
     "artwork",
     "atm",
     "bbq",
@@ -39,7 +39,6 @@ const STREET: [&str; 53] = [
     "motorcycle_parking",
     "outdoor_seating",
     "park",
-    "parcel_locker",
     "parking",
     "parking_entrance",
     "parking_space",
@@ -191,6 +190,10 @@ pub const KINDS: &[(&str, &str)] = &[
     ("amenity=language_school", ""),
     ("amenity=library", ""),
     ("amenity=music_school", ""),
+    (
+        "amenity=parcel_locker",
+        "machine to pick up and send parcels, without staff",
+    ),
     ("amenity=pharmacy", ""),
     ("amenity=post_office", ""),
     ("amenity=pub", ""),
