@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod activity;
 pub mod api;
 pub mod app;
+pub mod budget;
 pub mod config;
 pub mod edits;
 pub mod finder;

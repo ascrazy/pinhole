@@ -272,53 +272,23 @@ async fn deleting_a_ticket_removes_everything_about_it() {
 }
 
 #[tokio::test]
-async fn readings_of_the_last_day_count_after_the_update() {
+async fn who_has_an_account_already_can_go_on_after_the_update() {
     let (_dir, store) = common::store().await;
     common::sign_in(&store, "anna", 42, "Anna", "hers").await;
     let mut tx = store.write().await.unwrap();
-    let now = pinhole::app::now();
-    let photo = |n: i64| {
-        format!(
-            "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, imported_at)
-             VALUES ('p{n}', printf('%064d', {n}), 'image/jpeg', 1, 1, 1, 1)"
-        )
-    };
-    let reading = |id: &str, photo: i64, hours: i64| {
-        format!(
-            "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
-                 sent_sha256, sent_width, sent_height, started_at)
-             VALUES ('{id}', 'p{photo}', 'succeeded', 'm', 1, 1, 'x', 1, 1, {})",
-            now - hours * 60 * 60 * 1000
-        )
-    };
     for sql in [
-        "DROP TABLE ai_uses",
-        "INSERT INTO walks (id, created_at, user_id) VALUES ('w', 1, 'me'), ('hers', 1, 'anna')",
-        &photo(1),
-        &photo(2),
-        &ticket("t1", "working", HERE, NONE),
-        &ticket("t2", "working", HERE, NONE),
-        &ticket("t3", "working", HERE, NONE),
-        // She has the first photo as well, but added it later.
-        "UPDATE tickets SET walk_id = 'hers', created_at = 2 WHERE id IN ('t2', 't3')",
-        "INSERT INTO ticket_photos VALUES ('t1', 'p1', 0), ('t2', 'p1', 0), ('t3', 'p2', 0)",
-        &reading("r1", 1, 1),
-        &reading("r2", 2, 2),
-        &reading("old", 2, 25),
-        include_str!("../migrations/20261228132154_record_ai_use.sql"),
+        "DROP TABLE ai_reservations",
+        "DROP TABLE ai_budgets",
+        "CREATE TABLE ai_uses (id INTEGER PRIMARY KEY)",
+        include_str!("../migrations/20261229082444_give_everyone_an_ai_budget.sql"),
     ] {
         // Unlike a prepared statement, this can be several.
-        sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-            .execute(&mut *tx)
-            .await
-            .unwrap();
+        sqlx::raw_sql(sql).execute(&mut *tx).await.unwrap();
     }
-    let uses: Vec<(i64, String, i64)> =
-        sqlx::query_as("SELECT osm_id, kind, at FROM ai_uses ORDER BY osm_id")
+    let budgets: Vec<(i64, i64, i64)> =
+        sqlx::query_as("SELECT osm_id, extra, spent FROM ai_budgets ORDER BY osm_id")
             .fetch_all(&mut *tx)
             .await
             .unwrap();
-    let hours = |n: i64| now - n * 60 * 60 * 1000;
-    let kind = || "read_photo".to_owned();
-    assert_eq!(uses, [(7, kind(), hours(1)), (42, kind(), hours(2))]);
+    assert_eq!(budgets, [(7, 1_000_000, 0), (42, 1_000_000, 0)]);
 }

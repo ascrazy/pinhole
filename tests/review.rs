@@ -103,9 +103,11 @@ impl Service {
                 store: Arc::clone(&store),
                 overpass: Overpass::new(&format!("{url}/map")).unwrap(),
                 matcher: Matcher::new(gateway, "typesafe/jev-1.14.0"),
+                budget: Config::default().budget().unwrap(),
             },
             wake: Arc::clone(&wake),
             pauses: vec![Duration::from_millis(20); 3],
+            rest: Duration::from_millis(20),
         };
         tasks.spawn(queue.run());
         Self {
@@ -745,4 +747,60 @@ async fn the_ids_of_decisions_belong_to_a_ticket() {
         .await
         .unwrap();
     assert_eq!(left, [second]);
+}
+
+/// Millionths of a dollar that the mapper has spent.
+async fn spent(service: &Service) -> i64 {
+    let mut tx = service.store.read().await.unwrap();
+    let running: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_reservations")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(running, 0);
+    sqlx::query_scalar("SELECT spent FROM ai_budgets WHERE osm_id = 7")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn without_a_budget_the_mapper_still_chooses_and_publishes() {
+    let shop = json!({ "shop": "massage", "name": "Tao" });
+    let places = [place(1, 0.001, shop)];
+    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
+    let id = service.add(1, &sign("Tao", "10:00")).await;
+    let found = service.found(&id).await;
+    assert!(found.place.is_some() && !found.suggestion.unwrap().no_budget);
+    let asked = || service.world.questions.lock().unwrap().len();
+    assert_eq!((asked(), spent(&service).await), (1, 397));
+
+    // Moving the photo asks again.
+    let there = |north: f64| json!({ "location": { "lat": PLACE.0 + north, "lon": PLACE.1 } });
+    service.act(&id, "location", there(0.0011)).await;
+    service.found(&id).await;
+    assert_eq!((asked(), spent(&service).await), (2, 794));
+
+    // Not enough for another search.
+    let mut tx = service.store.write().await.unwrap();
+    sqlx::query("UPDATE ai_budgets SET spent = 12200")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    service.act(&id, "location", there(0.0012)).await;
+    let ticket = service.found(&id).await;
+    assert_eq!((asked(), spent(&service).await), (2, 12_200));
+    assert_eq!(ticket.state, TicketState::NeedsChoice);
+    let suggestion = ticket.suggestion.unwrap();
+    assert!(suggestion.no_budget && suggestion.answer.is_none());
+    assert_eq!(suggestion.places[0].object.to_string(), "node/1");
+    let body = json!({ "answer": "same", "object": suggestion.places[0].object });
+    let ticket = service.act(&id, "place", body).await;
+    assert_eq!(ticket.state, TicketState::NeedsReview);
+    for change in &ticket.changes {
+        let body = json!({ "key": change.key, "decision": "accepted" });
+        service.act(&id, "decision", body).await;
+    }
+    let done = service.act(&id, "done", json!({})).await;
+    assert_eq!(done.state, TicketState::Ready);
 }

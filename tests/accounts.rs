@@ -277,7 +277,8 @@ async fn an_invited_mapper_signs_in() {
     let account = service.walks(&format!("Bearer {}", session.token)).await;
     let account = account.account.unwrap();
     assert!(account.can_send);
-    assert_eq!((account.photos_read, account.photos_limit), (0, 100));
+    assert_eq!((account.photos_read, account.photos_limit), (0, 10));
+    assert_eq!(account.photos_left, Some(10));
     let profile = format!("{}/user/Anna%20B", service.site);
     assert_eq!(account.profile_url, Some(profile));
 

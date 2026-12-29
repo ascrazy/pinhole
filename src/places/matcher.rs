@@ -57,7 +57,14 @@ pub struct Match {
     pub none_chance: f64,
     pub renamed: bool,
     pub kind: Option<String>,
+}
+
+/// A complete answer. What it says about the places may still be unusable.
+#[derive(Debug)]
+pub struct Reply {
     pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub found: Result<Match, RemoteError>,
 }
 
 /// What follows from a match.
@@ -186,38 +193,44 @@ impl Matcher {
         &self,
         sign: &Map<String, Value>,
         places: &[(Element, f64)],
-    ) -> Result<Match, RemoteError> {
+    ) -> Result<Reply, RemoteError> {
         let mut raw = self.gateway.post("run", &self.body(sign, places)).await?;
         // The answer comes wrapped once or twice.
         while raw["result"].is_object() {
             raw = raw["result"].take();
         }
-        let answers = &raw["answers"];
-        let chances: BTreeMap<String, f64> = if places.is_empty() {
-            BTreeMap::from([(NONE.to_owned(), 1.0)])
-        } else {
-            serde_json::from_value(answers["place"]["probabilities"].clone())
-                .map_err(|error| RemoteError::bad_answer(format!("no chances: {error}")))?
-        };
-        let mut found = Vec::new();
-        for (n, (place, _)) in places.iter().enumerate() {
-            let chance = chances.get(&id(n + 1)).copied().unwrap_or(0.0);
-            found.push((place.object, chance.clamp(0.0, 1.0)));
-        }
-        // Stable, so equal chances stay sorted by distance.
-        found.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let kind = answers["kind"]["choice"].as_str().unwrap_or(OTHER);
-        Ok(Match {
-            places: found,
-            none_chance: chances.get(NONE).copied().unwrap_or(0.0).clamp(0.0, 1.0),
-            renamed: answers["relation"]["choice"] == "renamed",
-            kind: KINDS
-                .iter()
-                .any(|(known, _)| *known == kind)
-                .then(|| kind.to_owned()),
+        Ok(Reply {
             input_tokens: raw["usage"]["input_tokens"].as_i64(),
+            output_tokens: raw["usage"]["output_tokens"].as_i64(),
+            found: found(&raw["answers"], places),
         })
     }
+}
+
+fn found(answers: &Value, places: &[(Element, f64)]) -> Result<Match, RemoteError> {
+    let chances: BTreeMap<String, f64> = if places.is_empty() {
+        BTreeMap::from([(NONE.to_owned(), 1.0)])
+    } else {
+        serde_json::from_value(answers["place"]["probabilities"].clone())
+            .map_err(|error| RemoteError::bad_answer(format!("no chances: {error}")))?
+    };
+    let mut found = Vec::new();
+    for (n, (place, _)) in places.iter().enumerate() {
+        let chance = chances.get(&id(n + 1)).copied().unwrap_or(0.0);
+        found.push((place.object, chance.clamp(0.0, 1.0)));
+    }
+    // Stable, so equal chances stay sorted by distance.
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let kind = answers["kind"]["choice"].as_str().unwrap_or(OTHER);
+    Ok(Match {
+        places: found,
+        none_chance: chances.get(NONE).copied().unwrap_or(0.0).clamp(0.0, 1.0),
+        renamed: answers["relation"]["choice"] == "renamed",
+        kind: KINDS
+            .iter()
+            .any(|(known, _)| *known == kind)
+            .then(|| kind.to_owned()),
+    })
 }
 
 /// Whether the place's own details support a match, whatever the model says. None if there is
@@ -320,7 +333,6 @@ mod tests {
             none_chance: 1.0 - chance,
             renamed,
             kind: None,
-            input_tokens: None,
         }
     }
 

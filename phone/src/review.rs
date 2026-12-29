@@ -246,6 +246,9 @@ fn why_choose(ticket: &Ticket) -> String {
     let Some(best) = suggestion.places.first() else {
         return "Nothing on the map nearby".into();
     };
+    if suggestion.no_budget {
+        return "No AI budget left to suggest a place".into();
+    }
     let likely = |place: &&Place| place.chance.is_some_and(|chance| chance >= 0.05);
     match suggestion.answer {
         Some(PlaceAnswer::New) => "Not on the map nearby".into(),
@@ -1055,6 +1058,7 @@ pub mod tests {
         let suggest = |answer, places| Ticket {
             suggestion: Some(Suggestion {
                 answer,
+                no_budget: false,
                 kind: None,
                 places,
             }),
@@ -1075,6 +1079,9 @@ pub mod tests {
         ] {
             assert_eq!(reason(&suggest(answer, places)), line);
         }
+        let mut without_ai = suggest(None, vec![place(1, "Tea", 0.6)]);
+        without_ai.suggestion.as_mut().unwrap().no_budget = true;
+        assert_eq!(reason(&without_ai), "No AI budget left to suggest a place");
         let changes = vec![
             change("opening_hours", Some("24/7"), Pending),
             change("phone", Some("1"), Pending),
@@ -1415,6 +1422,7 @@ pub mod tests {
                 .map(|(id, chance)| place(id, "A", *chance));
             ticket.suggestion = Some(Suggestion {
                 answer: Some(answer),
+                no_budget: false,
                 kind: None,
                 places: places.collect(),
             });

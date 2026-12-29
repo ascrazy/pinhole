@@ -1,6 +1,7 @@
 //! SQLite storage: opening, migrations and transactions. It does not decide workflow.
 
 pub mod backup;
+pub mod budgets;
 pub mod commands;
 pub mod edits;
 pub mod jobs;
@@ -9,7 +10,6 @@ pub mod places;
 pub mod readings;
 pub mod sending;
 pub mod tickets;
-pub mod usage;
 pub mod users;
 pub mod walks;
 
@@ -263,5 +263,4 @@ sql_text!(
     jobs::JobKind,
     tickets::Actor,
     photos::MimeType,
-    usage::Use,
 );

@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     app, finder,
-    places::{Element, Point},
+    places::{Element, Point, matcher},
     review,
     rules::hours::{self, Comparison},
     store::{
@@ -122,6 +122,8 @@ pub(crate) async fn of_walk(
     }
     for (ticket_id, suggestion) in &mut suggestions {
         let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);
+        // Otherwise, the AI is asked whenever a sign says something.
+        suggestion.no_budget = suggestion.answer.is_none() && !matcher::sign(facts).is_empty();
         for place in &mut suggestion.places {
             compare_hours(place, facts);
         }
@@ -186,6 +188,7 @@ fn explain(code: &str) -> &'static str {
     match code {
         "unavailable" => "The AI service did not answer.",
         "limit" => "The AI service has reached a limit.",
+        "ai_limit" => "The AI service has reached its spending limit. This goes on later.",
         "not_allowed" => "The AI service refused access, or the budget is used up.",
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",

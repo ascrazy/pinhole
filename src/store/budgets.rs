@@ -1,0 +1,179 @@
+//! What people can spend on paid AI requests. Amounts are in millionths of a dollar.
+//!
+//! An estimate is set aside before each request, and corrected to the real cost afterwards. All of it
+//! is kept by OpenStreetMap's number of whoever caused it, and apart from everything else. So deleting
+//! a photo, a ticket or an account gives nothing back.
+
+use sqlx::SqliteConnection;
+
+use super::{
+    jobs::{self, JobKind},
+    users,
+};
+use crate::budget::{Budget, Use};
+
+/// What came of asking for a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// It can start. Once it is over, pass this number to [`settle`].
+    Reserved(i64),
+    /// Not now, but perhaps once the other requests of the same mapper are over.
+    Later,
+    UsedUp,
+}
+
+/// Someone's budget at this moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Balance {
+    /// Everything they ever got.
+    pub total: i64,
+    pub spent: i64,
+    /// For requests that run right now.
+    reserved: i64,
+    /// How many photos were read and still need their place.
+    searches: i64,
+}
+
+impl Balance {
+    /// What a new request can use. Reading leaves enough to find the places of the photos before it.
+    fn free(&self, budget: &Budget, kind: Use) -> i64 {
+        let left = self.total - self.spent - self.reserved;
+        match kind {
+            Use::ReadPhoto => left - self.searches * budget.estimate(Use::FindPlace),
+            Use::FindPlace => left,
+        }
+    }
+
+    /// About how many more photos can be read, with their places. None can start at zero.
+    pub fn photos_left(&self, budget: &Budget) -> u32 {
+        budget.photos(self.free(budget, Use::ReadPhoto))
+    }
+}
+
+pub async fn balance(
+    db: &mut SqliteConnection,
+    osm_id: i64,
+    budget: &Budget,
+) -> sqlx::Result<Balance> {
+    let row = sqlx::query!(
+        r#"SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS "extra!: i64",
+                  coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS "spent!: i64",
+                  coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)
+                      AS "reserved!: i64",
+                  (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+                   JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
+                   WHERE u.osm_id = ?1 AND j.kind = 'find_place'
+                     AND j.status IN ('queued', 'running')) AS "searches!: i64""#,
+        osm_id
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(Balance {
+        total: budget.per_user + row.extra,
+        spent: row.spent,
+        reserved: row.reserved,
+        searches: row.searches,
+    })
+}
+
+/// Sets the estimate for a request aside, for the owner of a ticket. Call it in a write, right before
+/// the request, so that requests at the same time cannot use the same money.
+pub async fn reserve(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+    budget: &Budget,
+    kind: Use,
+    now: i64,
+) -> sqlx::Result<Answer> {
+    let Some(osm_id) = users::osm_id_of_ticket(db, ticket_id).await? else {
+        return Ok(Answer::UsedUp);
+    };
+    let balance = balance(db, osm_id, budget).await?;
+    let (free, amount) = (balance.free(budget, kind), budget.to_reserve(kind));
+    if free < amount {
+        return Ok(if free + balance.reserved < amount {
+            Answer::UsedUp
+        } else {
+            Answer::Later
+        });
+    }
+    sqlx::query!(
+        "INSERT INTO ai_budgets (osm_id) VALUES (?1) ON CONFLICT DO NOTHING",
+        osm_id
+    )
+    .execute(&mut *db)
+    .await?;
+    let id = sqlx::query_scalar!(
+        r#"INSERT INTO ai_reservations (osm_id, amount, at) VALUES (?1, ?2, ?3)
+           RETURNING id AS "id!""#,
+        osm_id,
+        amount,
+        now
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(Answer::Reserved(id))
+}
+
+/// Replaces a reservation with the real cost.
+pub async fn settle(db: &mut SqliteConnection, id: i64, cost: i64) -> sqlx::Result<()> {
+    let osm_id = sqlx::query_scalar!(
+        "DELETE FROM ai_reservations WHERE id = ?1 RETURNING osm_id",
+        id
+    )
+    .fetch_optional(&mut *db)
+    .await?;
+    // Otherwise, it was charged as lost already.
+    if let Some(osm_id) = osm_id {
+        sqlx::query!(
+            "UPDATE ai_budgets SET spent = spent + ?2 WHERE osm_id = ?1",
+            osm_id,
+            cost
+        )
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Charges reservations from before this time in full. Nobody waits for their answers any more, but
+/// they may have cost money.
+pub async fn charge_lost(db: &mut SqliteConnection, before: i64) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE ai_budgets SET spent = spent + lost.amount
+         FROM (SELECT osm_id, sum(amount) AS amount FROM ai_reservations WHERE at < ?1
+               GROUP BY osm_id) AS lost
+         WHERE lost.osm_id = ai_budgets.osm_id",
+        before
+    )
+    .execute(&mut *db)
+    .await?;
+    sqlx::query!("DELETE FROM ai_reservations WHERE at < ?1", before)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Adds to what someone can spend.
+pub async fn give(db: &mut SqliteConnection, osm_id: i64, amount: i64) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO ai_budgets (osm_id, extra) VALUES (?1, ?2)
+         ON CONFLICT (osm_id) DO UPDATE SET extra = extra + excluded.extra",
+        osm_id,
+        amount
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Users with photos that wait, and whose budget is not enough to read another one.
+pub async fn used_up(db: &mut SqliteConnection, budget: &Budget) -> sqlx::Result<Vec<String>> {
+    let mut used_up = Vec::new();
+    for (user_id, osm_id) in jobs::users_waiting(db, JobKind::ReadPhotos).await? {
+        if balance(db, osm_id, budget).await?.photos_left(budget) == 0 {
+            used_up.push(user_id);
+        }
+    }
+    Ok(used_up)
+}

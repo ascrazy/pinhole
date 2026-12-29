@@ -2328,14 +2328,14 @@ mod tests {
         assert!(rt.find("welcome").is_some());
     }
 
-    fn account(photos_read: u32, can_send: bool) -> Account {
+    fn account(photos_left: u32, can_send: bool) -> Account {
         Account {
             osm_id: 42,
             name: "anna".into(),
             profile_url: Some("https://osm.example/user/anna".into()),
-            photos_read,
+            photos_read: 100 - photos_left,
             photos_limit: 100,
-            photos_again_at: None,
+            photos_left: Some(photos_left),
             can_send,
         }
     }
@@ -2609,7 +2609,7 @@ mod tests {
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
-        assert!(rt.find("photos-read").is_some() && rt.find("refused").is_none());
+        assert!(rt.find("budget").is_some() && rt.find("refused").is_none());
         tap(&mut rt, "sign-out");
         settle(&mut rt);
         assert!(!commands(&rt).iter().any(is_out));
@@ -2684,7 +2684,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_explains_the_daily_limit() {
+    fn the_panel_explains_that_the_budget_is_used_up() {
         let mut rt = runtime();
         let server_says = |account, rt: &mut Runtime<State>| {
             let news = News::Server {
@@ -2696,18 +2696,17 @@ mod tests {
             tell(rt, news);
             settle(rt);
         };
-        let server = |read, rt: &mut Runtime<State>| server_says(account(read, true), rt);
-        server(99, &mut rt);
+        server_says(account(1, true), &mut rt);
         tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
-        server(100, &mut rt);
+        server_says(account(0, true), &mut rt);
         assert!(rt.find("limit").is_some());
-        // The limit for everyone, which the mapper's own number does not show.
-        let mut news = account(3, true);
-        news.photos_again_at = Some("2026-12-28T12:05:00.000Z".into());
-        server_says(news, &mut rt);
-        assert!(rt.find("limit").is_some());
+        // A server from before there were budgets.
+        let mut old = account(0, true);
+        old.photos_left = None;
+        server_says(old, &mut rt);
+        assert!(rt.find("limit").is_none());
     }
 
     #[test]
@@ -3230,6 +3229,7 @@ mod tests {
         detail.tickets[1].state = TicketState::NeedsChoice;
         detail.tickets[1].place = None;
         detail.tickets[1].suggestion = Some(Suggestion {
+            no_budget: false,
             answer: Some(PlaceAnswer::Same),
             kind: Some("shop=massage".into()),
             places: vec![place(1), place(2)],

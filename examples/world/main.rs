@@ -200,7 +200,7 @@ async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Valu
         .to_string()
     };
     Json(
-        json!({ "id": "example", "usage": { "prompt_tokens": 1, "completion_tokens": 1 },
+        json!({ "id": "example", "usage": { "prompt_tokens": 5058, "completion_tokens": 1248 },
                 "choices": [{ "finish_reason": "stop", "message": { "content": answer } }] }),
     )
 }
@@ -230,7 +230,7 @@ async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Va
     };
     let kind = shop.map_or("shop=bakery", |(shop, _)| &shop.kind);
     Json(
-        json!({ "result": { "usage": { "input_tokens": 1 }, "answers": {
+        json!({ "result": { "usage": { "input_tokens": 9000 }, "answers": {
         "place": { "probabilities": chances },
         "relation": { "choice": relation },
         "kind": { "choice": kind },

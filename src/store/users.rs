@@ -40,14 +40,30 @@ pub async fn uninvite(db: &mut SqliteConnection, name: &str) -> sqlx::Result<boo
     Ok(removed.rows_affected() == 1)
 }
 
-/// Everyone who is invited, and whether they have signed in.
-pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, bool)>> {
-    sqlx::query!(
-        r#"SELECT name, osm_id IS NOT NULL AS "signed_in: bool" FROM invites ORDER BY name"#
+/// Everyone who is invited, and OpenStreetMap's number for them if they have signed in.
+pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Option<i64>)>> {
+    sqlx::query!("SELECT name, osm_id FROM invites ORDER BY name")
+        .map(|row| (row.name, row.osm_id))
+        .fetch_all(db)
+        .await
+}
+
+/// OpenStreetMap's number for someone who has signed in. Their present name counts before the one they
+/// were invited by, which may be somebody else's now.
+pub async fn osm_id_of(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Option<i64>> {
+    let known = sqlx::query_scalar!(
+        "SELECT osm_id FROM users WHERE name = ?1 COLLATE NOCASE ORDER BY signed_in_at DESC LIMIT 1",
+        name
     )
-    .map(|row| (row.name, row.signed_in))
-    .fetch_all(db)
-    .await
+    .fetch_optional(&mut *db)
+    .await?;
+    if known.is_some() {
+        return Ok(known);
+    }
+    let invited = sqlx::query_scalar!("SELECT osm_id FROM invites WHERE name = ?1", name)
+        .fetch_optional(db)
+        .await?;
+    Ok(invited.flatten())
 }
 
 /// Whether this account may come in. The first sign-in ties an invitation to the account, because

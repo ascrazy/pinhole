@@ -1,0 +1,42 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS \"extra!: i64\",\n                  coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS \"spent!: i64\",\n                  coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)\n                      AS \"reserved!: i64\",\n                  (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n                   JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id\n                   WHERE u.osm_id = ?1 AND j.kind = 'find_place'\n                     AND j.status IN ('queued', 'running')) AS \"searches!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "extra!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "spent!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "reserved!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "searches!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b1251995097febaf0e619fc0781ea8f896ff38bed5227cf41360af359ed36675"
+}

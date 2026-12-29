@@ -32,12 +32,12 @@ use tokio::sync::{Notify, Semaphore};
 use crate::{
     accounts::Accounts,
     activity::Activity,
+    budget::Budget,
     config::Config,
     osm::{self, history::History},
     store::{
         Store, backup,
         jobs::{self, QueueStatus},
-        usage::Limits,
     },
     tiles::Tiles,
 };
@@ -62,7 +62,7 @@ pub struct Context {
     osm_url: Option<String>,
     /// Of the same site.
     history: Option<History>,
-    readings: Limits,
+    budget: Budget,
 }
 
 /// Who may use the service.
@@ -110,7 +110,7 @@ impl Context {
             moved: config.moved,
             history: config.osm_url.as_deref().map(History::new).transpose()?,
             osm_url: config.osm_url.clone(),
-            readings: config.readings(),
+            budget: config.budget()?,
         })
     }
 }

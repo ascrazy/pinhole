@@ -18,12 +18,16 @@ pub struct RemoteError {
     pub detail: String,
     /// What the service answered, or None if there was no complete answer.
     pub status: Option<u16>,
+    /// Whether the request surely cost nothing, because it never arrived or was refused.
+    pub is_free: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retry {
     /// Try again later, or after at least this time.
     Later(Option<Duration>),
+    /// Like `Later`, but as often as it takes: nothing is wrong with the request.
+    Wait(Option<Duration>),
     /// The answer was unusable, which another try may fix.
     Once,
     Never,
@@ -36,6 +40,7 @@ impl RemoteError {
             retry,
             detail: detail.to_string(),
             status: None,
+            is_free: false,
         }
     }
 
@@ -59,6 +64,8 @@ impl RemoteError {
         };
         Self {
             status: Some(status.as_u16()),
+            // After a timeout in between, the work may have been done.
+            is_free: !matches!(status.as_u16(), 408 | 504 | 524),
             ..Self::new(code, retry, detail)
         }
     }
@@ -116,7 +123,10 @@ pub async fn bytes(request: RequestBuilder) -> Result<Vec<u8>, RemoteError> {
 }
 
 pub async fn answer(request: RequestBuilder) -> Result<Answer, RemoteError> {
-    let failed = |error: reqwest::Error| RemoteError::unavailable(error.without_url());
+    let failed = |error: reqwest::Error| RemoteError {
+        is_free: error.is_connect(),
+        ..RemoteError::unavailable(error.without_url())
+    };
     let response = request.send().await.map_err(failed)?;
     let status = response.status();
     let wait = response

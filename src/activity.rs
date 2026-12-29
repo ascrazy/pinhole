@@ -8,7 +8,11 @@ use std::{
 
 use tokio::time::sleep;
 
-use crate::store::{Store, jobs, sending};
+use crate::{
+    app::now,
+    budget::Budget,
+    store::{Store, budgets, jobs, sending},
+};
 
 /// The requests of clients that may use the service.
 #[derive(Debug)]
@@ -63,17 +67,19 @@ impl Drop for Running<'_> {
 /// The background work that this service can do. Work that it cannot do must not keep it awake.
 #[derive(Debug, Clone)]
 pub struct Works {
-    pub reads: bool,
+    /// With what everyone can spend on it.
+    pub reads: Option<Budget>,
     pub sends: bool,
 }
 
 impl Works {
-    /// Whether something is left to do, also if it has to wait for another attempt.
+    /// Whether something is left to do, also if it has to wait for another attempt. Photos that only
+    /// money can help do not count, because that may take forever.
     async fn left(&self, store: &Store) -> sqlx::Result<bool> {
         let mut tx = store.read().await?;
-        if self.reads {
-            let jobs = jobs::status(&mut tx).await?;
-            if jobs.queued + jobs.running > 0 {
+        if let Some(budget) = &self.reads {
+            let used_up = budgets::used_up(&mut tx, budget).await?;
+            if jobs::is_busy(&mut tx, &used_up, now()).await? {
                 return Ok(true);
             }
         }

@@ -22,12 +22,7 @@ pub trait Work: Send + Sync + 'static {
     const KIND: JobKind;
     const AT_ONCE: usize;
 
-    /// Whether another job may start now, for example within a daily limit.
-    fn may_start(&self, _: &mut Tx) -> impl Future<Output = sqlx::Result<bool>> + Send {
-        async { Ok(true) }
-    }
-
-    /// Users whose jobs have to wait, for example for their own daily limit.
+    /// Users whose jobs have to wait, for example because their budget is used up.
     fn resting(&self, _: &mut Tx) -> impl Future<Output = sqlx::Result<Vec<String>>> + Send {
         async { Ok(Vec::new()) }
     }
@@ -71,6 +66,8 @@ pub struct Queue<W> {
     pub wake: Arc<Notify>,
     /// How long to wait after each failure. After the last one, the job fails.
     pub pauses: Vec<Duration>,
+    /// How long to wait after a refusal that is no failure. See [`Retry::Wait`].
+    pub rest: Duration,
 }
 
 pub fn pauses() -> Vec<Duration> {
@@ -78,6 +75,8 @@ pub fn pauses() -> Vec<Duration> {
         .map(Duration::from_secs)
         .to_vec()
 }
+
+pub const REST: Duration = Duration::from_secs(5 * 60);
 
 pub fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
@@ -120,10 +119,6 @@ impl<W: Work> Queue<W> {
     async fn next(&self) -> sqlx::Result<Option<Duration>> {
         let mut tx = self.store.write().await?;
         let time = now();
-        if !self.work.may_start(&mut tx).await? {
-            tracing::warn!(kind = W::KIND.as_str(), "a daily limit is reached");
-            return Ok(Some(NAP * 10));
-        }
         let resting = self.work.resting(&mut tx).await?;
         let Some(job) = jobs::claim(&mut tx, W::KIND, &resting, time).await? else {
             let due = jobs::next_due(&mut tx, W::KIND, &resting).await?;
@@ -139,7 +134,7 @@ impl<W: Work> Queue<W> {
             Err(failure) => {
                 // While a service is down, the other jobs would only fail as well.
                 let pause = self.fail(&job, failure).await?;
-                sleep(pause.min(NAP)).await;
+                sleep(pause).await;
             }
         }
         Ok(None)
@@ -159,6 +154,9 @@ impl<W: Work> Queue<W> {
                 RemoteError::new("internal", Retry::Later(None), format!("{error:#}"))
             }
         };
+        if let Retry::Wait(at_least) = error.retry {
+            return self.rest(job, &error, at_least).await;
+        }
         let attempt = usize::try_from(job.attempts).unwrap_or(1).max(1);
         let pause = self.pauses.get(attempt - 1).copied();
         let down = matches!(error.retry, Retry::Later(_));
@@ -166,7 +164,9 @@ impl<W: Work> Queue<W> {
             Retry::Never => None,
             Retry::Once if attempt > 1 => None,
             Retry::Once => pause,
-            Retry::Later(at_least) => pause.map(|pause| pause.max(at_least.unwrap_or_default())),
+            Retry::Later(at_least) | Retry::Wait(at_least) => {
+                pause.map(|pause| pause.max(at_least.unwrap_or_default()))
+            }
         };
         tracing::warn!(
             kind = W::KIND.as_str(),
@@ -181,6 +181,30 @@ impl<W: Work> Queue<W> {
         let due = next.map(|pause| time + millis(pause));
         jobs::retry_or_fail(&mut tx, &job.id, due, error.code, &error.detail, time).await?;
         tx.commit().await?;
-        Ok(next.filter(|_| down).unwrap_or_default())
+        Ok(next.filter(|_| down).unwrap_or_default().min(NAP))
+    }
+
+    /// Puts a job back that the service did not want now, without counting an attempt.
+    async fn rest(
+        &self,
+        job: &Job,
+        error: &RemoteError,
+        at_least: Option<Duration>,
+    ) -> sqlx::Result<Duration> {
+        let pause = self.rest.max(at_least.unwrap_or_default());
+        tracing::warn!(
+            kind = W::KIND.as_str(),
+            ticket = job.ticket_id,
+            code = error.code,
+            retry_in = ?pause,
+            detail = error.detail,
+            "a job has to wait"
+        );
+        let mut tx = self.store.write().await?;
+        let due = now() + millis(pause);
+        jobs::rest(&mut tx, &job.id, due, error.code, &error.detail).await?;
+        tx.commit().await?;
+        // Every other job would be refused as well.
+        Ok(pause)
     }
 }

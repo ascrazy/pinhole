@@ -9,7 +9,7 @@ use std::{
 use anyhow::Context;
 use serde::Deserialize;
 
-use crate::store::usage::Limits;
+use crate::budget::Budget;
 
 pub const DEFAULT_FILE: &str = "pinhole.toml";
 
@@ -38,11 +38,9 @@ pub struct Config {
     pub overpass_url: String,
     /// Draws the map, with `{z}`, `{x}` and `{y}` in place of the numbers.
     pub tiles_url: String,
-    /// Reads at most this many photos in 24 hours, for everyone together. Each request to the AI
-    /// counts, also a repeated one, and also after the photo or the account is deleted.
-    pub max_readings_per_day: u32,
-    /// Like `max_readings_per_day`, for the photos of one OpenStreetMap account. The rest wait.
-    pub max_readings_per_user: u32,
+    /// What each OpenStreetMap account can spend on the AI, in dollars. It does not renew, and nothing
+    /// is given back after a photo or the account is deleted. `pinhole give` adds to it.
+    pub ai_budget_per_user: f64,
     /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
     pub osm_url: Option<String>,
     /// The application registered on that site, with which people sign in.
@@ -81,18 +79,18 @@ impl Default for Config {
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),
             tiles_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
-            max_readings_per_day: 300,
-            max_readings_per_user: 100,
+            ai_budget_per_user: 0.0125,
         }
     }
 }
 
 impl Config {
-    pub fn readings(&self) -> Limits {
-        Limits {
-            everyone: self.max_readings_per_day,
-            per_user: self.max_readings_per_user,
-        }
+    pub fn budget(&self) -> anyhow::Result<Budget> {
+        Budget::new(
+            self.ai_budget_per_user,
+            &self.vision_model,
+            &self.decision_model,
+        )
     }
 
     /// Reads the given file. Without one, reads the default file if it exists.
@@ -128,10 +126,9 @@ mod tests {
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);
         assert_eq!(example.tiles_url, defaults.tiles_url);
-        assert_eq!(example.max_readings_per_day, defaults.max_readings_per_day);
         assert_eq!(
-            example.max_readings_per_user,
-            defaults.max_readings_per_user
+            example.budget().unwrap().per_user,
+            defaults.budget().unwrap().per_user
         );
         assert!(
             defaults

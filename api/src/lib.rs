@@ -144,12 +144,14 @@ pub struct Account {
     pub osm_id: i64,
     pub name: String,
     pub profile_url: Option<String>,
-    /// How many photos were read in the last 24 hours, and how many can be. Deleted ones count, too.
+    /// About how many photos the mapper's AI budget was enough for so far, and how many in all. Older
+    /// apps take them for photos in 24 hours, and explain that there are no more once both are equal.
     pub photos_read: u32,
     pub photos_limit: u32,
-    /// When the next photo can be read, if this limit or the one for everyone is reached.
+    /// About how many more the rest is enough for. At zero, new photos wait until there is more. None
+    /// from a server before there were budgets.
     #[serde(default)]
-    pub photos_again_at: Option<String>,
+    pub photos_left: Option<u32>,
     /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
     pub can_send: bool,
 }
@@ -311,8 +313,11 @@ pub struct Places {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Suggestion {
-    /// None if the sign says too little.
+    /// None if the sign says too little, or if the AI was not asked.
     pub answer: Option<PlaceAnswer>,
+    /// The AI was not asked, because the mapper's budget is used up.
+    #[serde(default)]
+    pub no_budget: bool,
     /// What kind of business the sign shows, such as `shop=massage`.
     pub kind: Option<String>,
     /// The likeliest places, best first.

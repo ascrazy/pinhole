@@ -226,6 +226,7 @@ mod tests {
     fn it_lists_places_that_fit_until_one_is_chosen() {
         let mut ticket = sample::ticket("t", TicketState::NeedsChoice);
         ticket.suggestion = Some(Suggestion {
+            no_budget: false,
             answer: None,
             kind: None,
             places: (1..9).map(|id| sample::place(id, "Tea", 0.1)).collect(),

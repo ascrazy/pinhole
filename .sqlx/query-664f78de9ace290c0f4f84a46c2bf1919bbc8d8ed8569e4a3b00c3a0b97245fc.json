@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT min(j.run_after) FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n         JOIN walks w ON w.id = t.walk_id WHERE j.kind = ?1 AND j.status = 'queued'\n           AND w.user_id IS NOT NULL AND w.user_id NOT IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "min(j.run_after)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "664f78de9ace290c0f4f84a46c2bf1919bbc8d8ed8569e4a3b00c3a0b97245fc"
+}

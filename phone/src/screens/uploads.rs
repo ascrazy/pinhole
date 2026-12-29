@@ -1,8 +1,6 @@
 //! Photos on their way: a panel that floats above their walk, and a page with all of them, which a
 //! tap on the panel opens.
 
-use chrono::NaiveDate;
-use pinhole_api::Account;
 use pinhole_design::{
     BODY, CARD_RADIUS, MARGIN, NAME, Style, TOP_GAP, TextSize, Theme, empty, floating, icons::NEXT,
     page_title, raised, shortened, soft,
@@ -15,14 +13,13 @@ use crate::{
     app::{State, Ui, preview_key},
     batch::{Stage, View},
     cells::{Cell, cells},
-    edits::today,
-    labels::{clock, count, walk_name},
-    worker::is_at_limit,
+    labels::{count, walk_name},
+    worker::is_used_up,
 };
 
 /// Room below the walk's list, so that the panel hides nothing for good. This is for normal text.
 const PANEL: f32 = 150.0;
-/// The panel is higher while it explains the daily limit.
+/// The panel is higher while it explains that the budget is used up.
 const LIMIT: f32 = 72.0;
 /// Between the edge of the panel and its words.
 const INSIDE: f32 = 14.0;
@@ -31,6 +28,8 @@ const SIGN: f32 = 16.0;
 const SIGN_GAP: f32 = 6.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "Waiting for the server, 88 of 88 uploaded";
+const USED_UP: &str = "Your AI budget is used up. These photos stay here, and are read once whoever \
+                       runs this server gives you more.";
 /// A photo on the panel.
 const PREVIEW: Look = Look {
     radius: 8.0,
@@ -170,12 +169,11 @@ pub fn panel_room(s: &State, ui: &Ui) -> f32 {
     let size = ui.theme.size;
     let grown = line_height(ui, panel_width(ui)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
-    let limited = s.account.as_ref().filter(|account| is_at_limit(account));
-    limited.map_or(room, |account| {
-        let words = resting_words(account, today());
-        let more = size.more(&words, BODY, ui.width - 2.0 * (MARGIN + INSIDE));
-        room + LIMIT + more.min(resting_height(ui))
-    })
+    if !s.account.as_ref().is_some_and(is_used_up) {
+        return room;
+    }
+    let more = size.more(USED_UP, BODY, ui.width - 2.0 * (MARGIN + INSIDE));
+    room + LIMIT + more.min(resting_height(ui))
 }
 
 /// Width of the line on the panel that says what happens.
@@ -265,8 +263,8 @@ fn opens_page(panel: El, id: &str) -> El {
 fn words(s: &State, view: &View) -> String {
     if view.finished == view.total {
         view.result()
-    } else if resting(s, view).is_some() {
-        format!("{} for now", waiting(view.queued()))
+    } else if rests(s, view) {
+        waiting(view.queued())
     } else {
         view.title(s.offline.is_some())
     }
@@ -314,30 +312,9 @@ fn bar(t: &Theme, view: &View) -> El {
         .child(part(finished, t.done))
 }
 
-/// Why the photos are not read now, if that is because of the daily limit.
-fn limit(s: &State, view: &View) -> Option<String> {
-    resting(s, view).map(|account| resting_words(account, today()))
-}
-
-/// Which limit is reached, and when reading goes on. A server from before `photos_again_at` does not
-/// say when.
-fn resting_words(account: &Account, today: NaiveDate) -> String {
-    let limit = if account.photos_read >= account.photos_limit {
-        let limit = account.photos_limit;
-        format!("You reached the limit of {limit} photos in 24 hours.")
-    } else {
-        "All mappers together reached the limit for 24 hours.".into()
-    };
-    let start = account.photos_again_at.as_deref().and_then(clock);
-    let start = start.map_or("by themselves".into(), |at| {
-        let day = if at.date() > today {
-            "tomorrow"
-        } else {
-            "today"
-        };
-        format!("from about {} {day}", at.format("%-H:%M"))
-    });
-    format!("{limit} The rest are read {start}, also with the app closed.")
+/// Why the photos are not read, if that is because the budget is used up.
+fn limit(s: &State, view: &View) -> Option<&'static str> {
+    rests(s, view).then_some(USED_UP)
 }
 
 /// The most that these words get when text is large. The rest can be scrolled to.
@@ -345,11 +322,10 @@ fn resting_height(ui: &Ui) -> f32 {
     (0.2 * ui.height).max(2.5 * ui.theme.size.line(BODY))
 }
 
-/// The daily limit, if the photos wait for nothing else.
-fn resting<'a>(s: &'a State, view: &View) -> Option<&'a Account> {
-    let account = s.account.as_ref().filter(|account| is_at_limit(account))?;
+/// Whether the photos wait for nothing but more budget.
+fn rests(s: &State, view: &View) -> bool {
     let is_all_there = view.uploaded == view.total && view.reading + view.finding == 0;
-    (is_all_there && view.queued() > 0).then_some(account)
+    s.account.as_ref().is_some_and(is_used_up) && is_all_there && view.queued() > 0
 }
 
 fn waiting(photos: usize) -> String {
@@ -434,45 +410,4 @@ pub fn good_news(t: &Theme, id: &str, view: &View) -> El {
             .min_w(0.0)
             .wrap(),
     )
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_limit_says_whose_it_is_and_when_it_is_over() {
-        let mut account = Account {
-            osm_id: 42,
-            name: "anna".into(),
-            profile_url: None,
-            photos_read: 100,
-            photos_limit: 100,
-            photos_again_at: None,
-            can_send: true,
-        };
-        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        assert_eq!(
-            resting_words(&account, today),
-            "You reached the limit of 100 photos in 24 hours. The rest are read by themselves, \
-             also with the app closed."
-        );
-        let at = "2026-12-28T12:05:00.000Z";
-        account.photos_again_at = Some(at.into());
-        account.photos_read = 3;
-        // The clock depends on where this test runs.
-        let local = clock(at).unwrap();
-        let time = local.format("%-H:%M");
-        assert_eq!(
-            resting_words(&account, local.date()),
-            format!(
-                "All mappers together reached the limit for 24 hours. The rest are read from about \
-                 {time} today, also with the app closed."
-            )
-        );
-        let yesterday = local.date().pred_opt().unwrap();
-        let words = resting_words(&account, yesterday);
-        assert!(words.contains(&format!("{time} tomorrow")), "{words}");
-    }
 }

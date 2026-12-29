@@ -15,7 +15,8 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AddedPhoto, Edits, Location, Place, Places, SignedIn, Ticket, Walk, WalkDetail, Walks,
+    Account, AddedPhoto, Edits, Location, Place, Places, ReadingState, SignedIn, Ticket,
+    TicketState, Walk, WalkDetail, Walks,
 };
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
@@ -160,9 +161,9 @@ pub enum News {
     SignedOut(Option<Trouble>),
 }
 
-/// Whether the server reads no more photos of this mapper for now.
-pub fn is_at_limit(account: &Account) -> bool {
-    account.photos_again_at.is_some() || account.photos_read >= account.photos_limit
+/// Whether the mapper's AI budget is not enough for another photo.
+pub fn is_used_up(account: &Account) -> bool {
+    account.photos_left == Some(0)
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -1031,15 +1032,18 @@ impl Worker {
         }
         self.refresh = false;
         let any = |has: fn(&Walk) -> bool| walks.walks.iter().any(has);
-        // The server waits until tomorrow, so there is no hurry.
-        let at_limit = walks.account.as_ref().is_some_and(is_at_limit);
-        let pause = if any(|walk| walk.sending_count > 0)
-            || !at_limit && any(|walk| walk.unread_count > 0)
-        {
-            Some(WHILE_BUSY)
-        } else {
-            any(|walk| walk.ready_count + walk.unread_count > 0).then_some(WHILE_STUCK)
+        // Photos that wait for more budget are in no hurry. The last ones that it was enough for are.
+        let moves = |ticket: &Ticket| {
+            ticket.state == TicketState::Working && ticket.reading != ReadingState::Waiting
         };
+        let rests = walks.account.as_ref().is_some_and(is_used_up)
+            && !details.iter().flat_map(|detail| &detail.tickets).any(moves);
+        let pause =
+            if any(|walk| walk.sending_count > 0) || !rests && any(|walk| walk.unread_count > 0) {
+                Some(WHILE_BUSY)
+            } else {
+                any(|walk| walk.ready_count + walk.unread_count > 0).then_some(WHILE_STUCK)
+            };
         self.ask_again = pause
             .filter(|_| self.visible)
             .map(|pause| Instant::now() + pause);

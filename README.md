@@ -181,7 +181,18 @@ An invitation is tied to the account at the first sign-in, so a changed name doe
 
 **Updating from a version without accounts:** if the data folder has an `osm-token`, the service asks OpenStreetMap whose it is, invites that mapper and gives them all existing walks. The file is then deleted. A backup is made before the schema changes. Publish the new phone app as well: the old one cannot sign in.
 
-Each user gets `max_readings_per_user` photos read in 24 hours, and all together `max_readings_per_day`. The rest wait and are read later. Each request to the AI counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays with the times of those requests. They are deleted once they are 24 hours old: within an hour, or at the next start if the service is stopped by then. The invitation stays as well, until `pinhole uninvite`.
+#### What the AI may cost
+
+Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Places can still be chosen from the list, added and published, only without a suggestion from the AI. Give someone more while the service runs, and it goes on with their photos within a minute:
+
+```sh
+pinhole give "Some Mapper" 0.50   # dollars, on top of what is left: about 400 photos
+pinhole invites                   # also says about how many photos each budget is still enough for
+```
+
+Every request that costs something counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays, with what it spent and got. The invitation stays as well, until `pinhole uninvite`. [How it is counted](docs/data-model.md#budgets-for-the-ai).
+
+**The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. The service asks again every five minutes. If nothing else is left to do, it may stop until the next request, where `stop_when_unused_for_minutes` is set.
 
 OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
 
