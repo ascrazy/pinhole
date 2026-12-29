@@ -310,4 +310,4 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## License
 
-The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `tests/data` and `experiments/m0/fixtures`, stays under the Open Database License.
+The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `tests/data` and `experiments/m0/fixtures`, stays under the Open Database License. The types of places in `phone/src/presets.tsv` come from the [iD editor's presets](https://github.com/openstreetmap/id-tagging-schema), under the ISC license in that file. `scripts/update-presets.py` fetches newer ones.

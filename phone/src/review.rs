@@ -847,21 +847,6 @@ fn explain(issue: &str) -> Option<(Alert, &'static str)> {
     })
 }
 
-/// Kinds whose tag or meaning contains the words, best first.
-pub fn find_kinds(words: &str) -> Vec<(&'static str, &'static str)> {
-    let words = words.trim().to_lowercase();
-    let mut found: Vec<_> = kinds::KINDS
-        .iter()
-        .map(|(kind, meaning)| (*kind, kinds::kind_label(kind), *meaning))
-        .filter(|(kind, label, meaning)| {
-            label.contains(&words) || meaning.contains(&words) || kind.contains(&words)
-        })
-        .collect();
-    found.sort_by_key(|(_, label, _)| (!label.starts_with(&words), label.clone()));
-    let found = found.into_iter();
-    found.map(|(kind, _, meaning)| (kind, meaning)).collect()
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub mod tests {
@@ -1519,15 +1504,5 @@ pub mod tests {
             in_short(&compare_hours(strange, strange)),
             [("", same, same)]
         );
-    }
-
-    #[test]
-    fn kinds_are_found_by_what_they_mean() {
-        let first = |words| find_kinds(words)[0].0;
-        assert_eq!(first("cafe"), "amenity=cafe");
-        assert_eq!(first("bubble tea"), "amenity=cafe");
-        assert_eq!(first("nail"), "shop=beauty beauty=nails");
-        assert!(find_kinds("zzz").is_empty());
-        assert_eq!(find_kinds("").len(), kinds::KINDS.len());
     }
 }
