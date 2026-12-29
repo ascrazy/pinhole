@@ -1,14 +1,14 @@
 //! The parts that screens are made of. What a tap does is up to the screen.
 
 use rune::{
-    Align, Autocapitalize, Color, El, EnterKeyHint, TextEdit, Tx, col, el, icon, row, text,
+    Align, Autocapitalize, Color, El, EnterKeyHint, Icon, TextEdit, Tx, col, el, icon, row, text,
     text_input,
 };
 use rune_kit::{Kit, Spinner};
 
 use crate::{
     icons::{ERROR, NEXT, PLUS, TICK, WARNING},
-    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS, ROW_SIDE},
+    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE},
     text_size::{Style, TextSize},
     theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
 };
@@ -39,22 +39,33 @@ pub fn back(t: &Theme, key: &str, to: &str) -> El {
         .child(words.truncate())
 }
 
-/// The title of a page, with details below it if there are any.
+/// The title of a page.
 #[must_use]
-pub fn page_title(t: &Theme, words: impl Into<String>, details: Option<String>) -> El {
+pub fn page_title(t: &Theme, words: impl Into<String>) -> El {
     let title = text(words.into()).font(t.font(HEADING)).color(t.text);
-    col()
-        .w_full()
-        .px(MARGIN)
-        .gap(2.0)
-        .child(title.w_full().wrap())
-        .children(details.map(|details| soft(t, details)))
+    col().w_full().px(MARGIN).child(title.w_full().wrap())
 }
 
 /// The main action.
 #[must_use]
 pub fn button(t: &Theme, key: &str, words: &str) -> El {
     filled(t, key, words, t.text, t.bg)
+}
+
+/// The main action of a page that is a list, floating above it in a corner. `words` are for screen
+/// readers.
+#[must_use]
+pub fn icon_button(t: &Theme, key: &str, sign: &'static Icon, words: &str) -> El {
+    floating(
+        el().key(key.to_owned())
+            .label(words.to_owned())
+            .size(ICON_BUTTON, ICON_BUTTON)
+            .radius(ICON_BUTTON / 2.0)
+            .center()
+            .fill(t.text)
+            .press_scale(0.94)
+            .child(icon(sign, 24.0).color(t.bg)),
+    )
 }
 
 /// Sends something to OpenStreetMap. No other button has this colour.
@@ -447,31 +458,6 @@ pub fn link_row_on(
         .children(picture)
         .child(words.grow(1.0).min_w(0.0))
         .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
-}
-
-/// A small dark label.
-#[must_use]
-pub fn pill(t: &Theme, words: impl Into<String>) -> El {
-    pill_with(t, None, words)
-}
-
-/// The same about something that goes on now.
-#[must_use]
-pub fn busy_pill(t: &Theme, kit: &Kit, words: impl Into<String>) -> El {
-    let spinner = Spinner::new().size(12.0).color(t.bg).build(kit);
-    pill_with(t, Some(spinner), words)
-}
-
-fn pill_with(t: &Theme, sign: Option<El>, words: impl Into<String>) -> El {
-    row()
-        .px(9.0)
-        .py(3.0)
-        .gap(6.0)
-        .items_center()
-        .radius(99.0)
-        .fill(t.text)
-        .children(sign)
-        .child(text(words.into()).font(t.font(SMALL)).color(t.bg))
 }
 
 /// The first letter of the name, as a picture of the mapper.

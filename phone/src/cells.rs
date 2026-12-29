@@ -1,10 +1,10 @@
-//! The photos of a walk as the grid shows them: those on the server and those still on the way.
+//! Photos in the order they were taken: those on the server and those still on the way.
 //!
 //! A photo keeps its place while it is uploaded, because its hash and time stay the same.
 
 use std::collections::BTreeMap;
 
-use pinhole_api::{Cover, Photo};
+use pinhole_api::Photo;
 
 use crate::worker::{LocalPhoto, Status};
 
@@ -15,33 +15,9 @@ pub struct Cell {
     pub status: Status,
 }
 
-/// What a photo on the server is called and when it was taken.
-pub trait OnServer {
-    fn sha256(&self) -> &str;
-    fn captured_local(&self) -> Option<&String>;
-}
-
-impl OnServer for Photo {
-    fn sha256(&self) -> &str {
-        &self.sha256
-    }
-    fn captured_local(&self) -> Option<&String> {
-        self.captured_local.as_ref()
-    }
-}
-
-impl OnServer for Cover {
-    fn sha256(&self) -> &str {
-        &self.sha256
-    }
-    fn captured_local(&self) -> Option<&String> {
-        self.captured_local.as_ref()
-    }
-}
-
 /// In the order the photos were taken, as the server sorts them too.
-pub fn cells<'a, P: OnServer + 'a>(
-    server: impl IntoIterator<Item = &'a P>,
+pub fn cells<'a>(
+    server: impl IntoIterator<Item = &'a Photo>,
     local: impl IntoIterator<Item = &'a LocalPhoto>,
 ) -> Vec<Cell> {
     let mut all = BTreeMap::new();
@@ -58,7 +34,11 @@ pub fn cells<'a, P: OnServer + 'a>(
     }
     // The server has the last word.
     for photo in server {
-        put(photo.sha256(), photo.captured_local(), Status::Uploaded);
+        put(
+            &photo.sha256,
+            photo.captured_local.as_ref(),
+            Status::Uploaded,
+        );
     }
     all.into_values().collect()
 }
@@ -76,11 +56,14 @@ mod tests {
         }
     }
 
-    fn cover(sha256: &str, time: Option<&str>) -> Cover {
-        Cover {
+    fn on_server(sha256: &str, time: Option<&str>) -> Photo {
+        Photo {
             id: format!("id-{sha256}"),
             sha256: sha256.into(),
+            width: 3,
+            height: 4,
             captured_local: time.map(str::to_owned),
+            captured_offset: None,
         }
     }
 
@@ -93,13 +76,13 @@ mod tests {
             local("a", late, Status::Waiting),
             local("b", early, Status::Sending),
         ];
-        let nothing: [Cover; 0] = [];
+        let nothing: [Photo; 0] = [];
         let expected = ["b", "a", "c"];
         assert_eq!(order(cells(&nothing, &phone)), expected);
         phone[2].status = Status::Uploaded;
         assert_eq!(order(cells(&nothing, &phone)), expected);
         // The server knows one of them, before and after the phone has forgotten it.
-        let server = [cover("b", early)];
+        let server = [on_server("b", early)];
         assert_eq!(order(cells(&server, &phone)), expected);
         phone.pop();
         let merged = cells(&server, &phone);

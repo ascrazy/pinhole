@@ -13,18 +13,18 @@ mod text_size;
 mod theme;
 
 pub use components::{
-    Alert, Tick, alert, alert_height, back, breaking, busy_pill, button, centered, disabled, empty,
-    field, filled, floating, half, link_row, link_row_on, loading, locked_send_button, menu_item,
-    message, message_height, middle, option, page_title, pill, plain_button, portrait,
+    Alert, Tick, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
+    filled, floating, half, icon_button, link_row, link_row_on, loading, locked_send_button,
+    menu_item, message, message_height, middle, option, page_title, plain_button, portrait,
     quiet_button, raised, send_button, shortened, small, soft, tick, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
 pub use hours::{Hours, HoursLook, hours, hours_label, hours_lines};
-pub use menu::{menu, menu_button};
+pub use menu::{menu, menu_button, menu_choice, title_menu};
 pub use places::{CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, map_button, map_tool, place_pin};
 pub use sizes::{
-    BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, MARGIN, ROW_RADIUS, ROW_SIDE,
-    TOP_GAP,
+    BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, ICON_BUTTON, MARGIN, ROW_RADIUS,
+    ROW_SIDE, TOP_GAP,
 };
 pub use text_size::{Style, TextSize};
 pub use theme::{

@@ -545,7 +545,15 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
     phone.until("full walk", walk_with(3));
     // Another phone, or this one after a new install, knows the same photos by the same hash.
     let other = Phone::start(address, &folder.path().join("other"));
+    let get = |phone: &Phone, walk: &WalkDetail| {
+        let photos = walk.tickets.iter().flat_map(|ticket| &ticket.photos);
+        let photos = photos.map(|photo| (photo.sha256.clone(), Some(photo.id.clone())));
+        let photos = photos.collect();
+        let wish = Command::Thumbnails { osm_id: 1, photos };
+        phone.commands.send(wish).unwrap();
+    };
     other.commands.send(Command::Show(Some(walk_id))).unwrap();
+    get(&other, &phone_with_walk(&other));
     assert_eq!(thumbnails(&other), made);
 
     // A large copy comes from the server, and the next time from the phone.
@@ -611,12 +619,20 @@ fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
     );
     drop(phone);
 
-    // Without a connection, it still has the small photos.
+    // Without a connection, it still has the walk and the small photos.
     let nowhere = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
     let phone = Phone::start(nowhere, &storage);
+    let news = phone.until("walk", walk_with(2));
+    let Some(News::Server { details, .. }) = news.last() else {
+        unreachable!()
+    };
+    let photo = &details[0].tickets[0].photos[0];
+    let photos = vec![(photo.sha256.clone(), Some(photo.id.clone()))];
+    let wish = Command::Thumbnails { osm_id: 1, photos };
+    phone.commands.send(wish).unwrap();
     phone.until("thumbnail", |news| matches!(news, News::Thumbnail(..)));
 }
 
@@ -1389,6 +1405,8 @@ impl Checking {
 fn a_walk_that_was_never_opened_can_be_reviewed_without_a_connection() {
     let (checking, phone) = Checking::new();
     checking.stop(phone);
+    // While photos are being read, the phone follows their walk.
+    checking.sql("UPDATE jobs SET status = 'succeeded'");
     let phone = checking.other();
     phone.until("all photos", has_large(3));
     // Later answers of the server are no reason to fetch anything again.

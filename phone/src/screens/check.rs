@@ -713,7 +713,7 @@ fn other_row() -> El {
 /// Opens the menu of the photo. It is there as long as something in the menu can be done.
 pub(crate) fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
     let is_open = to_check(ticket) || ticket.state == TicketState::Skipped;
-    is_open.then(|| dots(t, Menu::Photo))
+    is_open.then(|| dots(t, "photo-menu", Menu::Photo))
 }
 
 /// The menu of the photo, below its button.
@@ -906,11 +906,11 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
 /// Leaves a photo that waits for a connection.
 fn go_on(s: &State, t: &Theme, ticket_id: &str) -> El {
     let is_last = match s.pages.top() {
-        Page::Photo { walk_id, .. } => s.after(walk_id, ticket_id).is_none(),
+        Page::Photo { .. } => s.after(ticket_id).is_none(),
         _ => true,
     };
     let words = if is_last {
-        "Back to the walk"
+        "Back to the inbox"
     } else {
         "Next photo"
     };

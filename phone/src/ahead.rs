@@ -18,10 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pinhole_api::{Location, Places, TicketState, Walk, WalkDetail};
+use pinhole_api::{Location, Places, Ticket, TicketState, Walk, WalkDetail};
 
 use crate::{
-    review::{order, to_check},
+    review::{sort_by_day, to_check},
     server::{Error, Server},
 };
 
@@ -65,8 +65,13 @@ pub enum Found {
     GivenUp,
 }
 
+/// Without the ending of the file.
+pub fn walk_name(id: &str) -> String {
+    format!("walk-{id}")
+}
+
 pub fn walk_file(id: &str) -> String {
-    format!("walk-{id}.json")
+    format!("{}.json", walk_name(id))
 }
 
 pub fn thumbnail_file(sha256: &str) -> String {
@@ -106,65 +111,62 @@ pub struct Plan {
     pub keep: HashSet<String>,
 }
 
-/// Plans for the walk on the screen, and then for the newest ones. `known` is what the phone has of a
-/// walk. The photos of each are in the order in which they will be reviewed.
+/// Plans for all walks, and then for the photos to check, in the order in which they are reviewed. Those of
+/// the walk on the screen come first. `known` says for which state of a walk the phone has its photos, and
+/// `recall` gets them.
 pub fn plan(
     walks: &[Walk],
+    known: &HashMap<String, Walk>,
     shown: Option<&str>,
-    known: impl Fn(&str) -> Option<WalkDetail>,
+    recall: impl Fn(&str) -> Option<WalkDetail>,
 ) -> Plan {
     let mut plan = Plan::default();
     plan.keep
         .extend(walks.iter().map(|walk| walk_file(&walk.id)));
-    let open = |walk: &Walk| (walk.to_check_count + walk.unread_count) as usize;
-    let mut all: Vec<_> = walks.iter().filter(|walk| open(walk) > 0).collect();
-    all.sort_by_key(|walk| Some(walk.id.as_str()) != shown);
-    let mut coming = 0;
-    all.retain(|walk| {
-        let has_room = coming < PHOTOS;
-        coming += open(walk);
-        has_room
-    });
+    let is_shown = |walk: &Walk| Some(walk.id.as_str()) == shown;
+    let is_open = |walk: &&Walk| walk.to_check_count + walk.unread_count > 0;
+    // The home screen lists all of them. The one on the screen is fetched together with the list.
+    let (open, others): (Vec<_>, Vec<_>) = walks.iter().partition(is_open);
+    let changed = open.iter().chain(&others);
+    let changed = changed.filter(|walk| !is_shown(walk) && known.get(&walk.id) != Some(**walk));
+    plan.jobs
+        .extend(changed.map(|walk| Job::Walk(Box::new((*walk).clone()))));
+
+    let (first, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|walk| is_shown(walk));
     let mut left = PHOTOS;
-    let mut photos = VecDeque::new();
-    for walk in all {
-        let is_shown = Some(walk.id.as_str()) == shown;
-        let detail = known(&walk.id);
-        // The one on the screen is fetched together with the list.
-        if !is_shown && detail.as_ref().is_none_or(|detail| detail.walk != *walk) {
-            plan.jobs.push_back(Job::Walk(Box::new(walk.clone())));
-        }
-        let Some(detail) = detail else { continue };
-        let find = |id: &String| detail.tickets.iter().find(|ticket| ticket.id == *id);
-        let order = order(&detail.tickets);
-        let to_check = order.iter().filter_map(find).filter(|t| to_check(t));
+    for walks in [first, rest] {
+        let details: Vec<_> = walks.iter().filter_map(|walk| recall(&walk.id)).collect();
+        let mut tickets: Vec<_> = details.iter().flat_map(|detail| &detail.tickets).collect();
+        sort_by_day(&mut tickets);
         // What is still being read will have to be checked soon.
-        let coming = detail.tickets.iter();
-        let coming = coming.filter(|ticket| ticket.state == TicketState::Working);
-        for ticket in to_check.chain(coming).take(left) {
+        let is_coming = |ticket: &Ticket| ticket.state == TicketState::Working;
+        let ready = tickets.iter().filter(|ticket| to_check(ticket));
+        let coming = tickets.iter().filter(|ticket| is_coming(ticket));
+        for ticket in ready.chain(coming).take(left) {
             left -= 1;
-            let is_coming = ticket.state == TicketState::Working;
-            let mut jobs = Vec::new();
-            for photo in ticket.photos.iter().take(1) {
-                let (sha256, photo_id) = (photo.sha256.clone(), photo.id.clone());
-                jobs.push(Job::Thumbnail { sha256, photo_id });
-            }
-            if let Some(at) = ticket.location {
-                let ticket_id = ticket.id.clone();
-                jobs.push(Job::Places { ticket_id, at });
-            }
-            for photo in ticket.photos.iter().take(1) {
-                let (sha256, photo_id) = (photo.sha256.clone(), photo.id.clone());
-                jobs.push(Job::Large { sha256, photo_id });
-            }
+            let jobs = jobs_of(ticket);
             plan.keep.extend(jobs.iter().map(Job::file));
-            if !is_coming {
-                photos.extend(jobs);
+            if !is_coming(ticket) {
+                plan.jobs.extend(jobs);
             }
         }
     }
-    plan.jobs.append(&mut photos);
     plan
+}
+
+/// All that is needed to check a photo.
+fn jobs_of(ticket: &Ticket) -> Vec<Job> {
+    let photo = ticket.photos.first();
+    let photo = photo.map(|photo| (photo.sha256.clone(), photo.id.clone()));
+    let small = photo
+        .clone()
+        .map(|(sha256, photo_id)| Job::Thumbnail { sha256, photo_id });
+    let places = ticket.location.map(|at| Job::Places {
+        ticket_id: ticket.id.clone(),
+        at,
+    });
+    let large = photo.map(|(sha256, photo_id)| Job::Large { sha256, photo_id });
+    [small, places, large].into_iter().flatten().collect()
 }
 
 /// Deletes what is not needed any more, and returns the hashes of all large copies that are left.
@@ -395,8 +397,9 @@ mod tests {
 
     #[test]
     fn photos_come_in_the_order_in_which_they_are_reviewed() {
+        let known = HashMap::new();
         let walks = [walk("new", 1), walk("done", 0), walk("open", 2)];
-        let known = |id: &str| {
+        let recall = |id: &str| {
             let tickets = match id {
                 "new" => vec![ticket("n", TicketState::NeedsChoice)],
                 "open" => vec![
@@ -412,41 +415,59 @@ mod tests {
                 tickets: tickets.into_iter().map(with_photo).collect(),
             })
         };
-        let all = plan(&walks, Some("open"), known);
-        assert_eq!(large(&all), ["choose", "correct", "n"]);
+        let all = plan(&walks, &known, Some("open"), recall);
+        assert_eq!(
+            large(&all),
+            ["choose", "correct", "n"],
+            "the open walk first"
+        );
         // Everything about a photo comes before the next one.
-        let files: Vec<_> = all.jobs.iter().take(4).map(Job::file).collect();
+        let is_walk = |job: &&Job| matches!(job, Job::Walk(_));
+        let files = all.jobs.iter().skip_while(is_walk).take(4);
+        let files: Vec<_> = files.map(Job::file).collect();
         assert_eq!(files[0], "thumbnail-choose.jpg");
         assert!(files[1].starts_with("places-choose-52_21"));
         assert_eq!(files[2..], ["large-choose.jpg", "thumbnail-correct.jpg"]);
-        assert_eq!(large(&plan(&walks, None, known))[0], "n");
+        // Without an open walk, all of them are sorted together. These were taken at the same time.
+        assert_eq!(
+            large(&plan(&walks, &known, None, recall)),
+            ["choose", "correct", "n"]
+        );
         // What the phone made of a photo that is still being read stays.
         let has = |name: &str| all.keep.contains(name);
         assert!(has("large-read.jpg") && has("walk-done.json") && !has("large-sent.jpg"));
     }
 
     #[test]
-    fn only_walks_that_changed_are_fetched_and_not_too_many() {
-        let walks: Vec<_> = (0..9).map(|n| walk(&format!("w{n}"), 25)).collect();
-        let nothing = plan(&walks, Some("w1"), |_| None);
-        let ids = nothing.jobs.iter().map(|job| match job {
-            Job::Walk(walk) => walk.id.as_str(),
-            _ => panic!("{job:?}"),
-        });
-        // The open one comes with the list.
-        assert_eq!(ids.collect::<Vec<_>>(), ["w0", "w2"]);
+    fn all_walks_that_changed_are_fetched_but_not_too_many_photos() {
+        let mut walks: Vec<_> = (0..9).map(|n| walk(&format!("w{n}"), 25)).collect();
+        walks.insert(0, walk("done", 0));
+        let ids = |plan: &Plan| -> Vec<String> {
+            let ids = plan.jobs.iter().filter_map(|job| match job {
+                Job::Walk(walk) => Some(walk.id.clone()),
+                _ => None,
+            });
+            ids.collect()
+        };
+        let nothing = plan(&walks, &HashMap::new(), Some("w1"), |_| None);
+        // The open one comes with the list, and those with something to check come first.
+        let expected = ["w0", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "done"];
+        assert_eq!(ids(&nothing), expected);
 
-        let known = |id: &str| {
+        let known = walks.iter().map(|walk| (walk.id.clone(), walk.clone()));
+        let mut known: HashMap<_, _> = known.collect();
+        known.insert("w2".into(), walk("w2", 24));
+        let recall = |id: &str| {
             let tickets = (0..25).map(|n| ticket(&format!("{id}-{n}"), TicketState::NeedsChoice));
             Some(WalkDetail {
-                walk: walk(id, if id == "w2" { 24 } else { 25 }),
+                walk: walk(id, 25),
                 tickets: tickets.map(with_photo).collect(),
             })
         };
-        let all = plan(&walks, None, known);
+        let all = plan(&walks, &known, None, recall);
         assert_eq!(large(&all).len(), PHOTOS);
+        assert_eq!(ids(&all), ["w2"]);
         assert_eq!(all.jobs[0], Job::Walk(Box::new(walk("w2", 25))));
-        assert!(!matches!(all.jobs[1], Job::Walk(_)));
     }
 
     #[test]

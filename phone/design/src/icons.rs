@@ -21,6 +21,12 @@ pub static NEXT: Icon = Icon {
     body: r#"<path d="M6 3L11 8L6 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+pub static DOWN: Icon = Icon {
+    name: "down",
+    view: 16.0,
+    body: r#"<path d="M3 6L8 11L13 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 pub static DOTS: Icon = Icon {
     name: "dots",
     view: 16.0,
@@ -113,7 +119,7 @@ pub static OTHER: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 18] = [
-    &LOGO, &BACK, &NEXT, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &TICK, &MINUS, &WARNING, &ERROR,
-    &SHOP, &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
+pub static ALL: [&Icon; 19] = [
+    &LOGO, &BACK, &NEXT, &DOWN, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &TICK, &MINUS, &WARNING,
+    &ERROR, &SHOP, &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
 ];

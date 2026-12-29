@@ -11,6 +11,7 @@ pub mod decisions;
 pub mod details;
 pub mod edits;
 pub mod facts;
+pub mod home;
 pub mod labels;
 pub mod map;
 pub mod outbox;

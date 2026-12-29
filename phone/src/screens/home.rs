@@ -1,0 +1,399 @@
+//! Home: the photos of all walks by day, in three lists. It opens with the inbox. The title is the
+//! button that leads to the others.
+
+use std::rc::Rc;
+
+use pinhole_api::{Ticket, TicketState};
+use pinhole_design::{
+    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Theme, centered, empty, icon_button,
+    icons::{DOWN, LOGO, PLUS},
+    menu_choice, middle, soft, title_menu,
+};
+use rune::{Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use rune_kit::{Kit, Spinner};
+
+use super::{
+    account::{opener, refused},
+    countdown, message_room_in, messages_about_photos,
+    uploads::{self, Look, with_stage},
+    waiting_page,
+};
+use crate::{
+    app::{APP_NAME, Menu, State, Ui, pick},
+    batch::Stage,
+    edits::today,
+    home::{Line, Shot},
+    labels::count,
+    review::Tab,
+};
+
+/// Between what floats.
+const GAP: f32 = 8.0;
+/// Between photos.
+const BETWEEN: f32 = 4.0;
+/// The least width of a photo. A phone has three beside each other, and a tablet more.
+const LEAST: f32 = 110.0;
+const LEAST_COLUMNS: usize = 3;
+/// How the state of a photo is drawn on it.
+const LOOK: Look = Look {
+    radius: 8.0,
+    mark: 20.0,
+    from_edge: 6.0,
+    disc: 36.0,
+};
+/// How many lines above and below a line get their photos together with it, so that they are there
+/// before they are on the screen.
+const ABOVE: usize = 4;
+const BELOW: usize = 10;
+
+pub fn screen(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    let has_batch = s.has_batch();
+    let panel = has_batch.then(|| {
+        let stages = s.stages();
+        let view = s.batch.view(&stages, s.copying(), s.progress);
+        if s.batch.is_done {
+            uploads::good_news(t, &view)
+        } else {
+            uploads::panel(s, ui, &view, bars_width(ui))
+        }
+    });
+    // The panel says it itself while photos wait.
+    let says_offline = has_batch && s.waiting_photos() > 0;
+    let page = col()
+        .w_full()
+        .h_full()
+        .gap(4.0)
+        .child(
+            col().w_full().pt(16.0).px(MARGIN).child(
+                row()
+                    .w_full()
+                    .h(t.size.high(44.0, HEADING))
+                    .gap(8.0)
+                    .items_center()
+                    .justify_between()
+                    .child(heading(s, t))
+                    .children(opener(s, t)),
+            ),
+        )
+        .children(refused(s, t).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
+        .child(content(s, ui));
+    let bars = col()
+        .pin(
+            Some(MARGIN),
+            None,
+            Some(MARGIN + ICON_BUTTON + GAP),
+            Some(MARGIN),
+        )
+        .gap(GAP)
+        .child(messages_about_photos(s, ui, "home", !says_offline))
+        .children(countdown(s, ui, "home"))
+        .children(panel);
+    let add = el().pin(None, None, Some(MARGIN), Some(MARGIN)).child(
+        icon_button(t, "add", &PLUS, "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx)),
+    );
+    el().w_full()
+        .h_full()
+        .child(page)
+        .child(bars)
+        .child(add)
+        .children(lists(s, ui))
+}
+
+/// Width of what floats beside the button.
+fn bars_width(ui: &Ui) -> f32 {
+    ui.width - 2.0 * MARGIN - ICON_BUTTON - GAP
+}
+
+/// The end of every list, so that nothing that floats covers a photo for good.
+fn room(s: &State, ui: &Ui) -> f32 {
+    let panel = if s.has_batch() {
+        uploads::panel_room(s, ui, bars_width(ui))
+    } else {
+        0.0
+    };
+    let bars = MARGIN + panel + message_room_in(ui, bars_width(ui));
+    bars.max(MARGIN + ICON_BUTTON + GAP)
+}
+
+/// The name of the open list, which leads to the others.
+fn heading(s: &State, t: &Theme) -> El {
+    let number = s.number_in(s.tab);
+    // Nobody should miss it, whichever list is open.
+    let has_unsent = s.has_unsent();
+    let unsent = if has_unsent { ", not all sent" } else { "" };
+    row()
+        .key("lists")
+        .label(format!(
+            "{}, {number}{unsent}. Show another list",
+            s.tab.title()
+        ))
+        .h_full()
+        .shrink()
+        .gap(7.0)
+        .items_center()
+        .press_scale(0.97)
+        .child(
+            text(s.tab.title())
+                .font(t.font(HEADING))
+                .color(t.text)
+                .shrink()
+                .truncate(),
+        )
+        .children((number > 0).then(|| {
+            text(number.to_string())
+                .font(t.font(BODY))
+                .color(t.text_secondary)
+                .pt(6.0)
+        }))
+        .child(
+            el().pt(4.0)
+                .child(icon(&DOWN, 16.0).color(t.text_secondary)),
+        )
+        .children(has_unsent.then(|| dot(t)))
+        .on_press(|s: &mut State| s.menu = Some(Menu::Lists))
+}
+
+fn dot(t: &Theme) -> El {
+    el().size(8.0, 8.0).radius(4.0).fill(t.waiting)
+}
+
+fn lists(s: &State, ui: &Ui) -> Vec<El> {
+    if s.menu != Some(Menu::Lists) {
+        return Vec::new();
+    }
+    let t = &ui.theme;
+    let choices = Tab::ALL.into_iter().enumerate().map(|(n, tab)| {
+        let dot = (tab == Tab::Done && s.has_unsent()).then_some(t.waiting);
+        let key = format!("list-{n}");
+        menu_choice(t, &key, tab.title(), s.number_in(tab), tab == s.tab, dot).on_press(
+            move |s: &mut State| {
+                s.menu = None;
+                s.tab = tab;
+            },
+        )
+    });
+    let top = ui.top + 16.0 + t.size.high(44.0, HEADING) + 6.0;
+    let close = |s: &mut State, _: &mut Tx| s.menu = None;
+    title_menu(t, ui.width, top, "Lists", close, choices.collect())
+}
+
+fn content(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    let inside = ui.width - 2.0 * MARGIN;
+    let columns = ((inside + BETWEEN) / (LEAST + BETWEEN)) as usize;
+    let columns = columns.max(LEAST_COLUMNS);
+    let lines = s.lines(s.tab, columns, today());
+    if lines.is_empty() {
+        return nothing(s, ui);
+    }
+    let side = (inside - BETWEEN * (columns - 1) as f32) / columns as f32;
+    grid(t, &ui.kit, s.tab, lines, columns, side, room(s, ui))
+}
+
+/// Only the lines around the screen are built, however many photos there are.
+fn grid(
+    t: &Theme,
+    kit: &Kit,
+    tab: Tab,
+    lines: Vec<Line>,
+    columns: usize,
+    side: f32,
+    room: f32,
+) -> El {
+    let (t, kit) = (*t, kit.clone());
+    let lines = Rc::new(lines);
+    let (keys, heights) = (Rc::clone(&lines), Rc::clone(&lines));
+    let day_height = t.size.line(NAME) + 22.0;
+    let count = lines.len();
+    let line = move |s: &State, n: usize| match &lines[n] {
+        Line::Day { name, photos, .. } => day(&t, name, *photos),
+        Line::Shots { shots, .. } => {
+            let all = Rc::clone(&lines);
+            let mut line = row()
+                .w_full()
+                .pb(BETWEEN)
+                .gap(BETWEEN)
+                .equal_columns(columns);
+            for shot in shots {
+                line = line.child(square(s, &t, &kit, shot));
+            }
+            line.on_visible(move |s: &mut State, is_visible, _| {
+                if is_visible {
+                    s.want_thumbnails(around(&all, n));
+                }
+            })
+        }
+        Line::More if s.offline.is_some() => row().w_full().py(16.0).child(soft(
+            &t,
+            "The other photos appear here once there is a connection.",
+        )),
+        Line::More => {
+            let spinner = Spinner::new().size(20.0).color(t.text_secondary);
+            row().w_full().h(64.0).center().child(spinner.build(&kit))
+        }
+    };
+    col()
+        // Each list keeps its own place.
+        .key(format!("photos-{}", tab.title()))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .key("lines")
+                .w_full()
+                .px(MARGIN)
+                .pb(room)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    side + BETWEEN,
+                    move |_: &State, n| keys[n].key().to_owned().into(),
+                    line,
+                )
+                .virtual_row_estimates(move |_: &State, n| match &heights[n] {
+                    Line::Day { .. } => day_height,
+                    Line::Shots { .. } => side + BETWEEN,
+                    Line::More => 64.0,
+                }),
+        )
+}
+
+/// The photos of a line and of those around it.
+fn around(lines: &[Line], n: usize) -> Vec<(String, Option<String>)> {
+    let near = lines
+        .iter()
+        .skip(n.saturating_sub(ABOVE))
+        .take(ABOVE + 1 + BELOW);
+    let shots = near.filter_map(|line| match line {
+        Line::Shots { shots, .. } => Some(shots),
+        _ => None,
+    });
+    let photo = |shot: &Shot| (shot.sha256.clone(), shot.photo_id.clone());
+    shots.flatten().map(photo).collect()
+}
+
+fn day(t: &Theme, name: &str, photos: usize) -> El {
+    row()
+        .label(format!("{name}, {}", count(photos, "photo")))
+        .w_full()
+        .pt(14.0)
+        .pb(8.0)
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .child(
+            text(name.to_owned())
+                .font(t.font(NAME))
+                .color(t.text)
+                .shrink()
+                .wrap(),
+        )
+        .child(
+            text(photos.to_string())
+                .font(t.font(SMALL))
+                .color(t.text_secondary),
+        )
+}
+
+/// A photo is dark until its result is known. Then a tap opens it.
+fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
+    let key = match &shot.ticket_id {
+        Some(id) => format!("ticket-{id}"),
+        None => format!("photo-{}", shot.sha256),
+    };
+    let photo = el()
+        .key(key)
+        .label(s.words_of(shot))
+        .w_full()
+        .aspect_ratio(1.0)
+        .radius(LOOK.radius)
+        .fill(t.control_track);
+    let photo = match s.thumbnails.get(&shot.sha256) {
+        Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fill),
+        None => photo,
+    };
+    let photo = match shot.stage {
+        // It has to wait again, now for the server.
+        Stage::Done if shot.waits => with_stage(t, kit, photo, Stage::Waiting, 0.0, &LOOK),
+        // The mapper sees by the list that it is ready.
+        Stage::Done => photo,
+        stage => with_stage(t, kit, photo, stage, s.progress, &LOOK),
+    };
+    let photo = photo.children(shot.is_unsent.then(|| {
+        el().pin(None, None, Some(LOOK.from_edge), Some(LOOK.from_edge))
+            .size(14.0, 14.0)
+            .radius(7.0)
+            .border(2.0, Color::WHITE)
+            .fill(t.waiting)
+    }));
+    let Some(id) = shot.ticket_id.clone() else {
+        return photo;
+    };
+    photo
+        .press_scale(0.97)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+}
+
+/// What an empty list says.
+fn nothing(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    if s.misses_walks() {
+        let later = "Your photos appear here once there is a connection.";
+        return waiting_page(s, ui, "Loading photos…", later).key("loading");
+    }
+    let has_photos = s.all_tickets().next().is_some() || s.waiting_photos() > 0;
+    // Not before it is certain, or it would flash up at every start.
+    if !has_photos && !s.knows_walks && s.offline.is_none() {
+        return el().w_full().grow(1.0);
+    }
+    if !has_photos && s.tab == Tab::Inbox {
+        return welcome(t);
+    }
+    let (title, words) = match s.tab {
+        Tab::Inbox if s.waiting_photos() > 0 => {
+            (None, "Your photos appear here in a moment.".into())
+        }
+        Tab::Inbox => (Some("All checked"), checked(s)),
+        Tab::Done => (
+            None,
+            "What you finish goes to OpenStreetMap, and then appears here.".into(),
+        ),
+        Tab::Skipped => (None, "Nothing skipped.".into()),
+    };
+    empty(t, title, words).key("nothing")
+}
+
+/// What became of all photos, once none is left to check.
+fn checked(s: &State) -> String {
+    let has = |wanted| {
+        let is_wanted = |ticket: &&Ticket| ticket.state == wanted;
+        s.all_tickets().filter(is_wanted).count()
+    };
+    // "Publish" can still be taken back or fail, so only what has arrived is on the map.
+    let (sent, unsent) = (has(TicketState::Sent), has(TicketState::Ready));
+    let are = |n| if n == 1 { "is" } else { "are" };
+    match (sent, unsent) {
+        (0, 0) => "You skipped everything.".into(),
+        (0, n) => format!("{} {} not sent yet.", count(n, "place"), are(n)),
+        (n, 0) => format!("{} {} on the map.", count(n, "place"), are(n)),
+        (n, unsent) => {
+            let places = count(n, "place");
+            format!("{places} {} on the map, {unsent} not sent yet.", are(n))
+        }
+    }
+}
+
+/// The start page before the first photo.
+fn welcome(t: &Theme) -> El {
+    let words = "Photograph shop doors on a walk. Then add the photos here, and turn them into \
+                 pins on OpenStreetMap.";
+    middle(t)
+        .key("welcome")
+        .gap(14.0)
+        .child(icon(&LOGO, 104.0))
+        .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
+        .child(centered(t, words, BODY))
+}

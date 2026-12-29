@@ -3,11 +3,11 @@
 use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
-    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, busy_pill, button,
-    confirmation, contrast, disabled, drawer, empty, field, filled, half, hours, icons, link_row,
-    loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_item, message,
-    middle, option, page_title, pill, place_pin, plain_button, portrait, quiet_button, raised,
-    send_button, small, soft, tick,
+    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, button, confirmation,
+    contrast, disabled, drawer, empty, field, filled, half, hours, icon_button, icons, link_row,
+    loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_choice, menu_item,
+    message, middle, option, page_title, place_pin, plain_button, portrait, quiet_button, raised,
+    send_button, small, soft, tick, title_menu,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -76,7 +76,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(sizes(t, width))
         .child(buttons(t, width))
         .child(inputs(s, t, width))
-        .child(parts(t, kit, width))
+        .child(parts(t, width))
         .child(times(t, width))
         .child(menus(t, width))
         .child(drawers(t, width))
@@ -421,6 +421,11 @@ fn buttons(t: &Theme, width: f32) -> El {
         example(t, "button", pressed(button(t, "main", "Accept"))),
         example(
             t,
+            "icon_button, floating in a corner",
+            row().child(pressed(icon_button(t, "add", &icons::PLUS, "Add photos"))),
+        ),
+        example(
+            t,
             "disabled button, not possible now",
             disabled(button(t, "off", "Tap a place on the map")),
         ),
@@ -519,32 +524,8 @@ fn inputs(s: &State, t: &Theme, width: f32) -> El {
     section(t, "Fields and choices").child(grid(width, 300.0, cells))
 }
 
-fn parts(t: &Theme, kit: &Kit, width: f32) -> El {
+fn parts(t: &Theme, width: f32) -> El {
     let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
-    let walk = card()
-        .padding(14.0)
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(text("Friday morning").font(t.font(NAME)).color(t.text))
-                .child(pill(t, "3 to check")),
-        )
-        .child(soft(t, "12 photos"));
-    let busy = card()
-        .padding(14.0)
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(text("Friday evening").font(t.font(NAME)).color(t.text))
-                .child(busy_pill(t, kit, "7 uploading")),
-        )
-        .child(soft(t, "8 photos"));
     let link = |key, label, picture, words| {
         link_row(t, key, label, picture, words).on_press(|_: &mut State| {})
     };
@@ -591,8 +572,6 @@ fn parts(t: &Theme, kit: &Kit, width: f32) -> El {
         example(t, "small, on a card", on_card(small(t, words))),
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
-        example(t, "pill and soft, on a card", walk),
-        example(t, "busy_pill, on a card", busy),
         example(t, "link_row, with a picture and without", links),
         example(t, "portrait", people),
     ];
@@ -692,7 +671,33 @@ fn menus(t: &Theme, width: f32) -> El {
         .h(180.0)
         .radius(CARD_RADIUS)
         .border(1.0, t.control_track);
-    let cells = vec![example(t, words, page)];
+    let lists = [
+        ("Inbox", 12, None),
+        ("Done", 30, Some(t.waiting)),
+        ("Skipped", 2, None),
+    ];
+    let choices = lists.map(|(name, number, dot)| {
+        menu_choice(t, name, name, number, name == "Inbox", dot).on_press(|_: &mut State| {})
+    });
+    let title = text("Inbox").font(t.font(HEADING)).color(t.text);
+    let mut open = vec![el().px(MARGIN).pt(8.0).child(title)];
+    let top = 14.0 + t.size.line(HEADING);
+    open.extend(title_menu(
+        t,
+        PHONE.min(width),
+        top,
+        "Lists",
+        stay,
+        choices.into(),
+    ));
+    let below_title = screen(t, "title-menu", open)
+        .h(top + 3.0 * t.size.high(48.0, BODY) + 28.0)
+        .radius(CARD_RADIUS)
+        .border(1.0, t.control_track);
+    let cells = vec![
+        example(t, words, page),
+        example(t, "title_menu below a title, with menu_choice", below_title),
+    ];
     section(t, "Menu").child(grid(width, 300.0, cells))
 }
 
@@ -771,19 +776,11 @@ fn tops(t: &Theme, width: f32) -> El {
             .border(1.0, t.control_track)
             .child(row().w_full().child(back))
     };
-    let details = Some("20 Dec, 12 photos".into());
-    let cells = vec![
-        example(
-            t,
-            "back and page_title, TOP_GAP between them",
-            page("back-1", "Account").child(page_title(t, "Your edits", None)),
-        ),
-        example(
-            t,
-            "page_title, with details",
-            page("back-2", "Walks").child(page_title(t, "Friday morning", details)),
-        ),
-    ];
+    let cells = vec![example(
+        t,
+        "back and page_title, TOP_GAP between them",
+        page("back-1", "Account").child(page_title(t, "Your edits")),
+    )];
     section(t, "Top of a page").child(grid(width, 300.0, cells))
 }
 
