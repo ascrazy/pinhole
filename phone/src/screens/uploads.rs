@@ -8,7 +8,7 @@ use pinhole_design::{
 use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, countdown, first_time, message_room, messages, rising, thumbnail};
+use super::{back, countdown, first_time, message_room, messages_about_photos, rising, thumbnail};
 use crate::{
     app::{State, Ui, preview_key},
     batch::{Stage, View},
@@ -130,7 +130,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
             .gap(8.0)
-            .child(messages(s, ui, "uploads", !says_offline))
+            .child(messages_about_photos(s, ui, "uploads", !says_offline))
             .children(countdown(s, ui, "uploads")),
     )
 }

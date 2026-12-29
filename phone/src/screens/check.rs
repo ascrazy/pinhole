@@ -17,7 +17,7 @@ use super::{
     summary::{self, EDGE, MARK, mark},
 };
 use crate::{
-    app::{Ask as Confirm, Look, Me, Menu, Page, Point, State, Ui},
+    app::{Ask as Confirm, Look, Me, Menu, Page, State, Ui},
     details::{Fate, details, lines},
     facts::{Value, as_they_are},
     review::{
@@ -116,9 +116,6 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         _ if s.waits(&ticket.id) => {
             let words = "Your choice is saved. This photo goes on once there is a connection.";
             ("sent", soft(t, words))
-        }
-        Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
-            ("where", choose::location(t))
         }
         Some(step) if step.ask == Ask::Place => return super::map::picker(s, ui, &ticket.id),
         Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
@@ -782,14 +779,6 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
         })
     };
     match step.ask {
-        Ask::Place if ticket.location.is_none() => {
-            let main = button(t, "locate", "Set it on the map").on_press(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.open_map(&id, Point::Photo, tx);
-                },
-            );
-            area.child(last_row(main))
-        }
         Ask::Place => {
             let main = if draft.placing.is_some() || super::map::selection_visible(s, &id) {
                 let words = if draft.placing.is_some() {

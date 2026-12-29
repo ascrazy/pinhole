@@ -1,6 +1,6 @@
 //! Commands: each does its work in one transaction.
 
-use pinhole_api::TicketState;
+use pinhole_api::{NO_LOCATION, TicketState};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -31,6 +31,8 @@ pub enum Error {
     Undecided,
     #[error("the place is not near this walk; choose from the list")]
     UnknownPlace,
+    #[error("{NO_LOCATION}")]
+    NoLocation,
     #[error("{0}")]
     InvalidValue(&'static str),
     #[error("a place is on its way to the map; try again in a moment")]
@@ -85,7 +87,8 @@ pub struct Added {
 }
 
 /// Adds a photo to a walk as a new ticket, or finds the ticket of the same user that already has it.
-/// If someone else added the same picture before, it is stored and read only once.
+/// If someone else added the same picture before, it is stored and read only once. Without a location,
+/// nobody could find its place, so it is refused before anything is spent on reading it.
 pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64) -> Result<Added> {
     // Writes run one at a time, so two identical uploads cannot both find nothing here.
     let mut tx = store.write().await?;
@@ -95,6 +98,7 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
         if *purged {
             photos::restore_images(&mut tx, id, photo).await?;
         }
+        // Also without a location: the mapper may have said it when that was possible.
         if let Some(ticket) = tickets::latest_with_photo(&mut tx, &user_id, id).await? {
             tx.commit().await?;
             return Ok(Added {
@@ -105,6 +109,9 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
             });
         }
     }
+    let Some(location) = photo.exif_location else {
+        return Err(Error::NoLocation);
+    };
     let photo_id = match known {
         Some((id, _)) => id,
         None => {
@@ -114,15 +121,7 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
         }
     };
     let ticket_id = new_id();
-    tickets::insert(
-        &mut tx,
-        &ticket_id,
-        walk_id,
-        &photo_id,
-        photo.exif_location,
-        now,
-    )
-    .await?;
+    tickets::insert(&mut tx, &ticket_id, walk_id, &photo_id, location, now).await?;
     jobs::enqueue(
         &mut tx,
         &new_id(),

@@ -21,6 +21,8 @@ use axum::{
     middleware::{Next, from_fn},
     response::{IntoResponse, Response},
 };
+use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
+use image::{ImageEncoder, codecs::png::PngEncoder};
 use pinhole::{
     api::{self, Context},
     config::Config,
@@ -34,21 +36,54 @@ use pinhole_phone::{
     background::Transfer,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
-    outbox::new_id,
+    outbox::{Outbox, new_id},
     server::{Act, Error, Server},
     session::{self, Trouble},
-    worker::{Command, Home, News, Status, Worker},
+    worker::{Command, Home, LeftOut, News, Status, Worker},
 };
 use rune::{FileHandle, credentials::Credentials};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-fn png(shade: u8) -> Vec<u8> {
-    let mut bytes = Cursor::new(Vec::new());
+/// A plain picture with this latitude, as parts of 1, and none if that is None.
+fn picture(shade: u8, lat: Option<[(u32, u32); 3]>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = PngEncoder::new(&mut bytes);
+    if let Some(lat) = lat {
+        let field = |tag, value| Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value,
+        };
+        let degrees = lat.map(|(num, denom)| Rational { num, denom }).to_vec();
+        let letter = |letter: &[u8]| Value::Ascii(vec![letter.to_vec()]);
+        let fields = [
+            field(Tag::GPSLatitudeRef, letter(b"N")),
+            field(Tag::GPSLatitude, Value::Rational(degrees.clone())),
+            field(Tag::GPSLongitudeRef, letter(b"E")),
+            field(Tag::GPSLongitude, Value::Rational(degrees)),
+        ];
+        let mut writer = Writer::new();
+        for field in &fields {
+            writer.push_field(field);
+        }
+        let mut exif = Cursor::new(Vec::new());
+        writer.write(&mut exif, false).unwrap();
+        encoder.set_exif_metadata(exif.into_inner()).unwrap();
+    }
     image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
-        .write_to(&mut bytes, image::ImageFormat::Png)
+        .write_with_encoder(encoder)
         .unwrap();
-    bytes.into_inner()
+    bytes
+}
+
+fn png(shade: u8) -> Vec<u8> {
+    picture(shade, Some([(52, 1), (30, 1), (0, 1)]))
+}
+
+/// As Android passes on a photo whose location it hides.
+fn blank(shade: u8) -> Vec<u8> {
+    picture(shade, Some([(0, 0); 3]))
 }
 
 fn photos(shades: impl IntoIterator<Item = u8>) -> Vec<FileHandle> {
@@ -351,8 +386,11 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
 
     // Picking one of them again is harmless, and a broken photo does not block the others.
     let mut again = photos([1]);
-    again.push(FileHandle::from_bytes("broken.jpg", b"broken".to_vec()));
-    let huge = vec![0; MAX_PHOTO_BYTES + 1];
+    let mut broken = png(7);
+    broken.truncate(broken.len() - 30);
+    again.push(FileHandle::from_bytes("broken.png", broken));
+    let mut huge = png(8);
+    huge.resize(MAX_PHOTO_BYTES + 1, 0);
     again.push(FileHandle::from_bytes("huge.jpg", huge));
     again.extend(photos([9]));
     phone
@@ -402,6 +440,74 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         );
     }
     phone.until("three photos", walk_with(3));
+}
+
+fn left_out(news: &[News]) -> Vec<LeftOut> {
+    let all = news.iter().filter_map(|news| match news {
+        News::LeftOut(left_out) => Some(*left_out),
+        _ => None,
+    });
+    all.collect()
+}
+
+#[test]
+fn photos_without_a_location_stay_on_the_phone_and_stop_no_others() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let network = Arc::new(Network::default());
+    let server = folder.path().join("server");
+    let _server = serve_all_over(listener, &server, Arc::clone(&network));
+    let storage = folder.path().join("phone");
+    // An older version of the app had this one to upload.
+    let walk_id = new_id();
+    let outbox = Outbox::new(storage.join("files/user-1/outbox"));
+    outbox.add(&walk_id, &picture(1, None)).unwrap();
+    let phone = Phone::start(address, &storage);
+    let news = phone.until("an old one", |news| matches!(news, News::LeftOut(_)));
+    assert_eq!(
+        left_out(&news),
+        [LeftOut {
+            photos: 1,
+            blank: 0
+        }]
+    );
+    phone.until(
+        "nothing local",
+        |news| matches!(news, News::Local { photos, .. } if photos.is_empty()),
+    );
+
+    let mut some = photos(2..4);
+    some.insert(1, FileHandle::from_bytes("blank.png", blank(4)));
+    some.push(FileHandle::from_bytes("plain.png", picture(5, None)));
+    let add = |photos| Command::Add {
+        walk_id: walk_id.clone(),
+        photos,
+    };
+    phone.commands.send(add(some)).unwrap();
+    phone
+        .commands
+        .send(Command::Show(Some(walk_id.clone())))
+        .unwrap();
+    let news = phone.until("the other two", walk_with(2));
+    assert_eq!(
+        left_out(&news),
+        [LeftOut {
+            photos: 2,
+            blank: 1
+        }]
+    );
+    assert!(!news.iter().any(|news| matches!(news, News::Notice(_))));
+
+    // The app does not wait for photos of which none is left.
+    let none = vec![FileHandle::from_bytes("blank.png", blank(6))];
+    phone.commands.send(add(none)).unwrap();
+    phone.until(
+        "an empty answer",
+        |news| matches!(news, News::Local { added_to: Some(_), photos } if photos.is_empty()),
+    );
+    phone.stop();
+    assert!(outbox.waiting().unwrap().is_empty());
 }
 
 #[test]

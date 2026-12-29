@@ -10,7 +10,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use super::{
     COVERS,
     account::{opener, refused},
-    countdown, first_time, message_room, messages, thumbnail,
+    countdown, first_time, message_room, messages_about_photos, thumbnail,
 };
 use crate::{
     app::{APP_NAME, State, Ui, pick},
@@ -80,7 +80,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(above_button))
             .gap(GAP)
-            .child(messages(s, ui, "walks", true))
+            .child(messages_about_photos(s, ui, "walks", true))
             .children(countdown(s, ui, "walks")),
     )
 }

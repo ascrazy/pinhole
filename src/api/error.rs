@@ -83,6 +83,9 @@ impl From<app::Error> for Problem {
                 current_revision: Some(current),
                 ..Self::new(StatusCode::CONFLICT, "revision_conflict", detail)
             },
+            app::Error::NoLocation => {
+                Self::new(StatusCode::UNPROCESSABLE_ENTITY, "no_location", detail)
+            }
             app::Error::InvalidValue(_) => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_value", detail)
             }

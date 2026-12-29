@@ -15,7 +15,7 @@ use rune::{
 
 use super::{MESSAGE_GAP, messages};
 use crate::{
-    app::{Point, State, Ui},
+    app::{State, Ui},
     facts,
     map::{Tile, View},
     review::{address_words, place_details, place_hint, place_name},
@@ -205,42 +205,33 @@ fn can_replace(place: &Place) -> bool {
     place.object.kind == ObjectType::Node
 }
 
-pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
+pub fn screen(s: &State, ui: &Ui, ticket_id: &str) -> El {
     let t = &ui.theme;
     let draft = s.draft(ticket_id);
     let ticket = s.any_ticket(ticket_id);
     let sign = ticket.and_then(|ticket| facts::name(&ticket.facts));
-    let hint = match (what, sign) {
-        (Point::Photo, _) => "Where did you stand?".into(),
-        (Point::Place, Some(name)) if draft.placing.is_some() => {
-            format!("Where is the door of {name}?")
-        }
-        (Point::Place, None) if draft.placing.is_some() => "Where is its door?".into(),
-        (Point::Place, Some(name)) => format!("Which place is {name}?"),
-        (Point::Place, None) => "Which place is it?".into(),
+    let hint = match sign {
+        Some(name) if draft.placing.is_some() => format!("Where is the door of {name}?"),
+        None if draft.placing.is_some() => "Where is its door?".into(),
+        Some(name) => format!("Which place is {name}?"),
+        None => "Which place is it?".into(),
     };
     let id = ticket_id.to_owned();
-    let buttons = match what {
-        Point::Photo => Some(
-            row().child(
-                map_button(t, "use-position", "I was here")
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.use_position(&id, tx)),
-            ),
-        ),
-        Point::Place if draft.placing.is_some() => {
-            let cancel = raised(t, plain_button(t, "stop-placing", "Cancel").px(22.0));
-            let put = map_button(t, "put-here", "Put it here")
-                .grow(1.0)
-                .flex_basis(0.0);
-            Some(
-                row()
-                    .child(cancel.on_press(|s: &mut State| s.stop_placing()))
-                    .child(put.on_press(move |s: &mut State, tx: &mut Tx| s.put_here(&id, tx))),
-            )
-        }
+    let buttons = if draft.placing.is_some() {
+        let cancel = raised(t, plain_button(t, "stop-placing", "Cancel").px(22.0));
+        let put = map_button(t, "put-here", "Put it here")
+            .grow(1.0)
+            .flex_basis(0.0);
+        Some(
+            row()
+                .child(cancel.on_press(|s: &mut State| s.stop_placing()))
+                .child(put.on_press(move |s: &mut State, tx: &mut Tx| s.put_here(&id, tx))),
+        )
+    } else if draft.object.is_some() {
         // The card has buttons of its own.
-        Point::Place if draft.object.is_some() => None,
-        Point::Place => Some(
+        None
+    } else {
+        Some(
             row().justify_center().child(
                 raised(
                     t,
@@ -250,11 +241,11 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str, what: Point) -> El {
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_placing(&id, tx)),
             ),
-        ),
+        )
     };
     el().w_full()
         .h_full()
-        .child(map(s, ui, ticket_id, what, false))
+        .child(map(s, ui, ticket_id, false))
         // The clock and the battery stay readable.
         .child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), None)
@@ -322,7 +313,7 @@ pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
     if !matches!(s.pages.top(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
         return area;
     }
-    area.child(map(s, ui, id, Point::Place, true))
+    area.child(map(s, ui, id, true))
 }
 
 /// How many lines the small card has below the name, on a map with this height.
@@ -380,7 +371,7 @@ fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
 }
 
 /// The map itself, as large as there is room.
-fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
+fn map(s: &State, ui: &Ui, ticket_id: &str, inline: bool) -> El {
     let size = s.map_size;
     let id = ticket_id.to_owned();
     let layout_id = id.clone();
@@ -403,7 +394,7 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         .clip_rounded(if inline { CARD_RADIUS } else { 0.0 })
         .fill(paper())
         .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
-            s.touch_map(&id, what, drag, tx);
+            s.touch_map(&id, drag, tx);
         })
         .on_magnify(|s: &mut State, pinch: MagnifyEvent, _: &mut Tx| {
             let is_over = pinch.phase == GesturePhase::Ended;
@@ -415,15 +406,14 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
         map = map.child(photo_point(&ui.theme, at));
     }
-    let has_mark = what == Point::Photo || s.draft(ticket_id).placing.is_some();
-    map = map.children(places(s, text_size, ticket, ticket_id, what, has_mark));
+    let has_mark = s.draft(ticket_id).placing.is_some();
+    map = map.children(places(s, text_size, ticket, ticket_id, has_mark));
     if has_mark {
         map = map.child(mark(&ui.theme, size));
         const DOOR: &str = "Move the pin to the door";
         let width = size.0 - 40.0;
         // While the mapper moves the pin, only the words of its address change, and nothing else.
-        let is_new = what == Point::Place;
-        let address = s.address_at(ticket_id, s.map.centre).filter(|_| is_new);
+        let address = s.address_at(ticket_id, s.map.centre);
         let least = match &address {
             Some(_) => 2.0 * (46.0 + bubble_height(text_size) + ABOVE_MARK + MARK),
             None => 190.0,
@@ -511,10 +501,8 @@ fn places(
     size: TextSize,
     ticket: Option<&Ticket>,
     ticket_id: &str,
-    what: Point,
     has_mark: bool,
 ) -> Vec<El> {
-    let picks = what == Point::Place;
     let suggested = ticket.and_then(|ticket| ticket.suggestion.as_ref());
     let is_likely = |place: &Place| {
         let mut all = suggested.into_iter().flat_map(|all| &all.places);
@@ -531,15 +519,14 @@ fn places(
     let mut shown: Vec<_> = near
         .filter_map(|place| {
             let at = visible(s, place.location, 40.0)?;
-            let is_chosen = picks && chosen == Some(place.object);
-            Some((place, at, is_chosen, picks && is_likely(place)))
+            let is_chosen = chosen == Some(place.object);
+            Some((place, at, is_chosen, is_likely(place)))
         })
         .collect();
     // The closest ones come first already.
     shown.sort_by_key(|(_, _, is_chosen, is_likely)| (!is_chosen, !is_likely));
 
-    // When it is about the photo, the places only help to find the way.
-    let has_icons = picks && s.map.zoom >= ICONS;
+    let has_icons = s.map.zoom >= ICONS;
     let half = if has_icons { PIN / 2.0 } else { DOT / 2.0 };
     // What a name must not cover, as left, top, right and bottom.
     let mut taken: Vec<[f32; 4]> = shown
@@ -549,7 +536,7 @@ fn places(
     if has_mark {
         let (x, y) = (s.map_size.0 / 2.0, s.map_size.1 / 2.0);
         taken.push([x - 17.0, y - MARK, x + 17.0, y]);
-        if picks && s.address_at(ticket_id, s.map.centre).is_some() {
+        if s.address_at(ticket_id, s.map.centre).is_some() {
             // As wide as most addresses, so that names don't come and go with each house.
             let (side, bottom) = (BUBBLE / 2.0, y - MARK - ABOVE_MARK);
             taken.push([x - side, bottom - bubble_height(size), x + side, bottom]);

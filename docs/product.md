@@ -4,7 +4,7 @@ Take photos of business signs while walking the neighborhood. Later, work throug
 
 ## One ticket per observation
 
-1. Import a photo. Create a persistent ticket using its GPS coordinates and capture time. If GPS is missing, ask for a location. Keep original metadata when the mapper corrects the search point.
+1. Import a photo. Create a persistent ticket using its GPS coordinates and capture time. A photo without GPS is left out.
 2. Find nearby businesses deterministically through [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API). Start at 50 m, allow expanding the radius, and order by proximity. Include nodes, ways and relations tagged as shops, amenities, offices, crafts, healthcare, tourism or leisure. The camera position may be across the street.
 3. Show the photo, candidate names, categories and distances. The mapper chooses a business or marks it unmatched. Never assume the closest object is correct. A different business replacing the mapped one needs separate review.
 4. Fetch current tags for the selected object. Use a vision model for OCR and interpretation. Prioritize opening hours, phone and website. Preserve supporting text and flag ambiguity, especially temporary notices. Never infer removal from missing evidence.

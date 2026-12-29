@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-use pinhole_api::{AddedPhoto, MAX_PHOTO_BYTES, PHOTO_TOO_LARGE};
+use pinhole_api::{AddedPhoto, MAX_PHOTO_BYTES, PHOTO_TOO_LARGE, Taken};
 
 use crate::{
     outbox::Waiting,
@@ -92,6 +92,11 @@ fn send(
     // Sending all of it would take long, only for the server to say the same.
     if bytes.len() > MAX_PHOTO_BYTES {
         return Err(Error::BadPhoto(PHOTO_TOO_LARGE.into()));
+    }
+    // New ones never get here. An older version of the app may have left some.
+    let taken = Taken::of_photo(&bytes);
+    if taken.location().is_none() {
+        return Err(Error::NoLocation(taken == Taken::Blank));
     }
     if !created.contains(&photo.walk_id) {
         server.create_walk(&photo.walk_id)?;

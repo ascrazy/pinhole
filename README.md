@@ -108,7 +108,7 @@ scripts/dev down                  # stops everything and deletes the data
 
 Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
 
-`shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds. `THEME=dark scripts/dev shot walks.png` shows the dark theme.
+`shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot walks.png` shows the dark theme.
 
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot walk.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 

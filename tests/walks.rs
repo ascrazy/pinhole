@@ -22,6 +22,7 @@ use pinhole::{
 };
 use pinhole_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
 use tokio::{
@@ -79,11 +80,8 @@ fn from(request: &mut Request<Body>, address: &str) {
 
 /// A plain picture, different for each `shade`.
 fn png(shade: u8) -> Vec<u8> {
-    let mut bytes = Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .unwrap();
-    bytes.into_inner()
+    let picture = image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]));
+    common::png(&picture.into())
 }
 
 impl Api {
@@ -233,6 +231,44 @@ async fn repeating_a_request_after_a_lost_answer_changes_nothing() {
         (WALK, true)
     );
     assert!(api.walk(LATER).await.tickets.is_empty());
+}
+
+/// Installed apps from before that rule still send them. They drop a photo that is refused with 422, and
+/// say why. Everything else, they would send again and again.
+#[tokio::test]
+async fn a_photo_without_a_location_is_refused() {
+    let api = Api::new().await;
+    api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
+    let mut plain = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 6)
+        .write_to(&mut plain, image::ImageFormat::Png)
+        .unwrap();
+    let plain = plain.into_inner();
+    let reply = api.add(WALK, plain.clone()).await;
+    assert_eq!(reply.problem(), (422, "no_location".into()));
+    assert!(reply.json::<Problem>().detail.contains("camera app"));
+    // Nothing waits to be read, and nothing is kept.
+    let count = async |table: &str| -> i64 {
+        let mut tx = api.context.store.read().await.unwrap();
+        sqlx::query_scalar(AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    };
+    for table in ["photos", "tickets", "jobs"] {
+        assert_eq!(count(table).await, 0, "{table}");
+    }
+
+    // One that the mapper placed on the map when that was possible is still known.
+    let mut known = common::photo(1, Some(common::PLACE));
+    known.sha256 = Sha256::digest(&plain)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    app::add_photo(&api.context.store, WALK, &known, 1)
+        .await
+        .unwrap();
+    assert!(api.add(WALK, plain).await.json::<AddedPhoto>().duplicate);
 }
 
 #[tokio::test]
@@ -439,11 +475,7 @@ async fn bytes_are_counted_whatever_the_length_says() {
 
 /// A PNG that says it has this size, with 16 bits for each of red, green, blue and transparency.
 fn deep_png(width: u32, height: u32) -> Vec<u8> {
-    let mut png = Cursor::new(Vec::new());
-    image::DynamicImage::new_rgba16(600, 400)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    let mut png = png.into_inner();
+    let mut png = common::png(&image::DynamicImage::new_rgba16(600, 400));
     png[16..20].copy_from_slice(&width.to_be_bytes());
     png[20..24].copy_from_slice(&height.to_be_bytes());
     let crc = png[12..29].iter().fold(u32::MAX, |crc, byte| {
@@ -481,7 +513,7 @@ async fn photos_that_need_too_much_memory_are_refused() {
 #[tokio::test]
 async fn a_stored_photo_that_is_too_large_now_can_still_be_seen() {
     let api = Api::new().await;
-    let mut photo = common::photo(1, None);
+    let mut photo = common::photo(1, Some(common::PLACE));
     photo.original = deep_png(8000, 6000);
     app::put_walk(&api.context.store, common::ME, WALK, None, 1)
         .await

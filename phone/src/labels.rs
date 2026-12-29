@@ -2,6 +2,8 @@
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 
+use crate::worker::LeftOut;
+
 fn taken(local: Option<&str>) -> Option<NaiveDateTime> {
     local?.parse().ok()
 }
@@ -53,6 +55,24 @@ pub fn day_name(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// How many photos have no location, and what helps. The app only sees that it is missing, or that there
+/// are zeros instead, so it cannot be sure why.
+pub fn left_out(LeftOut { photos, blank }: LeftOut) -> String {
+    let (have, were) = if photos == 1 {
+        ("has", "it was")
+    } else {
+        ("have", "they were")
+    };
+    let help = if blank > 0 {
+        "Android hides it unless you include it in the photo picker. If the picker doesn't offer \
+         that, update Android."
+    } else {
+        "Check that your camera app saves it."
+    };
+    let photos = count(photos, "photo");
+    format!("{photos} {have} no location, so {were} left out. {help}")
+}
+
 /// "1 photo", "2 photos".
 pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
@@ -88,6 +108,18 @@ mod tests {
             day_name(date(2026, 1, 1), date(2026, 3, 1)),
             "Thursday, 1 January"
         );
+    }
+
+    #[test]
+    fn what_helps_depends_on_what_is_there_instead_of_a_location() {
+        let words = |photos, blank| left_out(LeftOut { photos, blank });
+        assert_eq!(
+            words(1, 0),
+            "1 photo has no location, so it was left out. Check that your camera app saves it."
+        );
+        let hidden = words(3, 2);
+        assert!(hidden.starts_with("3 photos have no location, so they were left out. Android"));
+        assert!(hidden.contains("photo picker"), "{hidden}");
     }
 
     #[test]

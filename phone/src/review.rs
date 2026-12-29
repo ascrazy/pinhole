@@ -243,9 +243,6 @@ fn accepted_news(change: &Change) -> bool {
 
 /// Why the app does not decide by itself.
 fn why_choose(ticket: &Ticket) -> String {
-    if ticket.location.is_none() {
-        return "The photo has no location".into();
-    }
     let Some(suggestion) = &ticket.suggestion else {
         return "Which place is this?".into();
     };

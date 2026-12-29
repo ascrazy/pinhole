@@ -28,9 +28,13 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Account | Behind the circle on the home screen: who is signed in, their edits, for about how many photos their AI budget is still enough, signing out and deleting the account |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
-| Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |
+| Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
-A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. A photo without a location asks the mapper to place it on the map. Photos added before are skipped. "Add photos" uses Android's photo picker and asks it to keep the location, which works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)).
+A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
+
+**A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither uploaded nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added. The server refuses such photos as well, for older apps.
+
+"Add photos" uses Android's photo picker, which needs no permission, and asks it to keep the location. That works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)). The picker lets the mapper decide about it, and [needs](https://developer.android.com/training/data-storage/shared/photo-picker/standard) Android 17 QPR1, or Android 13 with recent system updates. Otherwise, Android writes zeros instead of the location, in every photo. A camera without a signal can do that too, so the message only says how Android's picker works, and not that it was the reason.
 
 ## Signing in
 

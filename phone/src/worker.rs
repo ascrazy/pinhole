@@ -15,8 +15,8 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AddedPhoto, Edits, Location, Places, ReadingState, SignedIn, Ticket, TicketState,
-    Walk, WalkDetail, Walks,
+    Account, AddedPhoto, Edits, Location, Places, ReadingState, SignedIn, Taken, Ticket,
+    TicketState, Walk, WalkDetail, Walks,
 };
 use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
@@ -99,6 +99,28 @@ pub struct LocalPhoto {
     pub status: Status,
 }
 
+/// Photos that nobody could find on the map, because they do not say where they were taken.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub photos: usize,
+    /// Those that have only zeros instead, which is how Android hides it.
+    pub blank: usize,
+}
+
+impl LeftOut {
+    pub fn add(&mut self, more: Self) {
+        self.photos += more.photos;
+        self.blank += more.blank;
+    }
+
+    fn one(is_blank: bool) -> Self {
+        Self {
+            photos: 1,
+            blank: usize::from(is_blank),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum News {
     /// What the server has, and what it does not have yet, at the same moment.
@@ -116,6 +138,8 @@ pub enum News {
         /// The walk whose picked photos are now all in the list.
         added_to: Option<String>,
     },
+    /// These are not uploaded, and not kept either.
+    LeftOut(LeftOut),
     /// By the photo's hash.
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too, with the file that has it.
@@ -828,12 +852,19 @@ impl Worker {
             Command::SignOut => return self.sign_out(),
             Command::DeleteAccount => return self.delete_account(),
             Command::Add { walk_id, photos } => {
-                let mut failed = 0;
+                let (mut failed, mut left_out) = (0, LeftOut::default());
                 for photo in &photos {
-                    let saved = photo
-                        .read_bytes()
-                        .and_then(|bytes| self.outbox.add(&walk_id, &bytes));
+                    let saved = photo.read_bytes().and_then(|bytes| {
+                        match Taken::of_photo(&bytes) {
+                            Taken::At(_) => self.outbox.add(&walk_id, &bytes)?,
+                            taken => left_out.add(LeftOut::one(taken == Taken::Blank)),
+                        }
+                        Ok(())
+                    });
                     failed += usize::from(saved.is_err());
+                }
+                if left_out.photos > 0 {
+                    (self.tell)(News::LeftOut(left_out));
                 }
                 if failed > 0 {
                     self.notice(format!(
@@ -1293,8 +1324,12 @@ impl Worker {
                         .push_back((photo.sha256.clone(), added.photo_id));
                 }
             }
-            Err(Error::BadPhoto(why)) => {
-                self.notice(format!("A photo was not accepted: {why}"));
+            Err(error @ (Error::BadPhoto(_) | Error::NoLocation(_))) => {
+                if let Error::NoLocation(is_blank) = error {
+                    (self.tell)(News::LeftOut(LeftOut::one(is_blank)));
+                } else {
+                    self.notice(format!("A photo was not accepted: {error}"));
+                }
                 self.local.retain(|known| known.sha256 != photo.sha256);
                 self.tell_local(None);
             }

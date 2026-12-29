@@ -14,6 +14,7 @@ use image::{
     codecs::{jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
+use pinhole_api::Taken;
 use sha2::{Digest, Sha256};
 use tokio::{
     sync::{Semaphore, SemaphorePermit},
@@ -422,7 +423,9 @@ fn metadata(bytes: &[u8]) -> Metadata {
         .map(|time| time.to_utc())
         .or_else(|| gps_time(&exif));
     Metadata {
-        location: location(&exif),
+        location: Taken::of(&exif)
+            .location()
+            .map(|location| (location.lat, location.lon)),
         accuracy_m: numbers(&exif, Tag::GPSHPositioningError)
             .and_then(|values| values.first().copied())
             .filter(|meters| meters.is_finite()),
@@ -447,20 +450,6 @@ fn numbers(exif: &Exif, tag: Tag) -> Option<Vec<f64>> {
         Value::Rational(values) => Some(values.iter().map(Rational::to_f64).collect()),
         _ => None,
     }
-}
-
-fn location(exif: &Exif) -> Option<(f64, f64)> {
-    let degrees = |tag, reference, negative: &str| {
-        let [degrees, minutes, seconds] = numbers(exif, tag)?.try_into().ok()?;
-        let value: f64 = degrees + minutes / 60.0 + seconds / 3600.0;
-        let negative = text(exif, reference)?.eq_ignore_ascii_case(negative);
-        Some(if negative { -value } else { value })
-    };
-    let lat = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef, "S")?;
-    let lon = degrees(Tag::GPSLongitude, Tag::GPSLongitudeRef, "W")?;
-    // Android hides a location by writing zeros.
-    let usable = lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat, lon) != (0.0, 0.0);
-    usable.then_some((lat, lon))
 }
 
 fn gps_time(exif: &Exif) -> Option<DateTime<Utc>> {
