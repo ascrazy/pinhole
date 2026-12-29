@@ -2,12 +2,14 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pinhole_api::TicketState;
-use serde_json::json;
+use pinhole_ai::cloudflare::{self, Tokens};
+use pinhole_api::{NewFact, TicketState};
+use serde_json::{Value, json};
 
 use crate::{
     app::{new_id, now},
     budget::{Budget, Use},
+    gateway::Gateway,
     images::{self, ImageError, Turn},
     queue::{Failure, Work, millis},
     remote::{RemoteError, Retry},
@@ -19,7 +21,6 @@ use crate::{
         readings,
         tickets::{self, Actor},
     },
-    vision::Vision,
 };
 
 /// How long to wait while the same photo is read for someone else.
@@ -29,8 +30,27 @@ const LONGEST: Duration = Duration::from_secs(3 * 60);
 
 pub struct Reader {
     pub store: Arc<Store>,
-    pub vision: Vision,
+    pub gateway: Gateway,
+    pub model: String,
     pub budget: Budget,
+}
+
+/// A complete answer. The facts in it may still be unusable.
+#[derive(Debug)]
+pub struct Reply {
+    pub raw: Value,
+    pub tokens: Tokens,
+    pub facts: Result<Vec<NewFact>, RemoteError>,
+}
+
+impl Reply {
+    fn new(model: &str, raw: Value) -> Self {
+        Self {
+            tokens: cloudflare::tokens(Use::ReadPhoto, model, &raw),
+            facts: cloudflare::photo_read(model, &raw).map_err(|why| RemoteError::unusable(&why)),
+            raw,
+        }
+    }
 }
 
 impl Work for Reader {
@@ -105,17 +125,17 @@ impl Reader {
         let Answer::Reserved(reserved) = answer else {
             return Err(Failure::NotYet(Duration::ZERO));
         };
-        let model = self.vision.model();
-        readings::start(&mut tx, &reading_id, photo_id, model, &sent, time).await?;
+        readings::start(&mut tx, &reading_id, photo_id, &self.model, &sent, time).await?;
         tx.commit().await?;
 
         let started = std::time::Instant::now();
-        let reply = self.vision.read(&sent.jpeg).await;
+        let question = cloudflare::read_photo(&self.model, &sent.jpeg);
+        let path = cloudflare::path(kind, &self.model);
+        let answer = self.gateway.post(path, &question).await;
         let ms = started.elapsed().as_millis();
+        let reply = answer.map(|raw| Reply::new(&self.model, raw));
         let cost = match &reply {
-            Ok(reply) => self
-                .budget
-                .cost(kind, reply.input_tokens, reply.output_tokens),
+            Ok(reply) => self.budget.cost(kind, reply.tokens),
             Err(error) => self.budget.cost_of_failure(kind, error),
         };
         let mut tx = self.store.write().await?;
@@ -134,8 +154,8 @@ impl Reader {
         tracing::info!(
             ticket = job.ticket_id,
             ms,
-            input = reply.and_then(|reply| reply.input_tokens),
-            output = reply.and_then(|reply| reply.output_tokens),
+            input = reply.and_then(|reply| reply.tokens.input),
+            output = reply.and_then(|reply| reply.tokens.output),
             cost,
             facts = facts.map(Vec::len).unwrap_or_default(),
             error = code,

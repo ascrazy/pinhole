@@ -1,14 +1,12 @@
 //! What the vision model read in each photo.
 
-use pinhole_api::{Area, Fact, HoursRule, Owner};
+use pinhole_ai::read::{PROMPT_VERSION, SCHEMA_VERSION};
+use pinhole_api::{Area, Fact, HoursRule, NewFact, Owner};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json, to_json};
-use crate::{
-    images::ModelImage,
-    vision::{NewFact, PROMPT_VERSION, Reply, SCHEMA_VERSION},
-};
+use crate::{images::ModelImage, reader::Reply};
 
 pub async fn start(
     db: &mut SqliteConnection,
@@ -53,9 +51,9 @@ pub async fn finish(
         id,
         error_code,
         reply.map(|reply| reply.raw.to_string()),
-        reply.and_then(|reply| reply.request_id.as_deref()),
-        reply.and_then(|reply| reply.input_tokens),
-        reply.and_then(|reply| reply.output_tokens),
+        reply.and_then(|reply| reply.raw["id"].as_str()),
+        reply.and_then(|reply| reply.tokens.input),
+        reply.and_then(|reply| reply.tokens.output),
         now
     )
     .execute(db)

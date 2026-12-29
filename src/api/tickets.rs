@@ -8,6 +8,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     routing::{delete, get, post},
 };
+use pinhole_ai::find;
 use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::{
     app, finder,
-    places::{Element, Point, matcher},
+    places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
     store::{
@@ -127,7 +128,7 @@ pub(crate) async fn of_walk(
     for (ticket_id, suggestion) in &mut suggestions {
         let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);
         // Otherwise, the AI is asked whenever a sign says something.
-        suggestion.no_budget = suggestion.answer.is_none() && !matcher::sign(facts).is_empty();
+        suggestion.no_budget = suggestion.answer.is_none() && !find::sign(facts).is_empty();
         for place in &mut suggestion.places {
             compare_hours(place, facts);
         }

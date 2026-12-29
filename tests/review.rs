@@ -18,12 +18,12 @@ use pinhole::{
     config::Config,
     finder::Finder,
     gateway::Gateway,
-    places::{matcher::Matcher, overpass::Overpass},
+    places::overpass::Overpass,
     queue::Queue,
     review,
     store::{Store, jobs, tickets},
-    vision,
 };
+use pinhole_ai::read;
 use pinhole_api::{
     COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, Places, REVISION_HEADER, Ticket,
     TicketState, address::PinAddress,
@@ -102,7 +102,8 @@ impl Service {
             work: Finder {
                 store: Arc::clone(&store),
                 overpass: Overpass::new(&format!("{url}/map")).unwrap(),
-                matcher: Matcher::new(gateway, "typesafe/jev-1.14.0"),
+                gateway,
+                model: "typesafe/jev-1.14.0".into(),
                 budget: Config::default().budget().unwrap(),
             },
             wake: Arc::clone(&wake),
@@ -131,7 +132,7 @@ impl Service {
             .unwrap();
         let photo = common::photo(n, Some((PLACE.0 + north, PLACE.1)));
         let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
-        let facts = vision::facts(&sign.to_string()).unwrap();
+        let facts = read::facts(&sign.to_string()).unwrap();
         let mut tx = self.store.write().await.unwrap();
         let reading = format!("r{n}");
         sqlx::query(

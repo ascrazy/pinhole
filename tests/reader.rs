@@ -37,7 +37,6 @@ use pinhole::{
         photos::NewPhoto,
         users,
     },
-    vision::Vision,
 };
 use pinhole_api::{Account, Day, Owner, ReadingState, Ticket, WalkDetail};
 use serde_json::{Value, json};
@@ -153,7 +152,8 @@ impl Service {
             store: Arc::clone(&self.store),
             work: Reader {
                 store: Arc::clone(&self.store),
-                vision: Vision::new(gateway, model),
+                gateway,
+                model: model.into(),
                 budget: self.budget,
             },
             wake: Arc::clone(&self.wake),

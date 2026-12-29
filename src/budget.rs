@@ -3,6 +3,9 @@
 
 use anyhow::{Context, ensure};
 
+use pinhole_ai::cloudflare::Tokens;
+pub use pinhole_ai::cloudflare::Use;
+
 use crate::remote::RemoteError;
 
 /// Cloudflare adds this to every purchase of credits.
@@ -18,13 +21,6 @@ const PRICES: [(&str, f64, f64); 3] = [
 /// and for places it comes from experiments/match.
 const PHOTO: (i64, i64) = (5_100, 1_250);
 const PLACE: (i64, i64) = (9_000, 0);
-
-/// What a request is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Use {
-    ReadPhoto,
-    FindPlace,
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Price {
@@ -101,7 +97,7 @@ impl Budget {
     }
 
     /// What an answered request cost. Without numbers of tokens, that is the estimate.
-    pub fn cost(&self, kind: Use, input: Option<i64>, output: Option<i64>) -> i64 {
+    pub fn cost(&self, kind: Use, Tokens { input, output }: Tokens) -> i64 {
         let price = match kind {
             Use::ReadPhoto => self.reading,
             Use::FindPlace => self.finding,
@@ -142,13 +138,13 @@ mod tests {
     #[test]
     fn the_cost_comes_from_the_tokens() {
         let budget = Config::default().budget().unwrap();
-        let read = |input, output| budget.cost(Use::ReadPhoto, input, output);
+        let read = |input, output| budget.cost(Use::ReadPhoto, Tokens { input, output });
         // (5000 × 0.07 + 1200 × 0.35) × 1.05
         assert_eq!(read(Some(5_000), Some(1_200)), 809);
         assert_eq!(read(Some(5_000), None), budget.estimate(Use::ReadPhoto));
         assert_eq!(read(None, None), budget.estimate(Use::ReadPhoto));
-        assert_eq!(budget.cost(Use::FindPlace, Some(9_000), None), 397);
-        assert_eq!(budget.cost(Use::FindPlace, Some(1), Some(20)), 1);
+        let find = |input, output| budget.cost(Use::FindPlace, Tokens { input, output });
+        assert_eq!((find(Some(9_000), None), find(Some(1), Some(20))), (397, 1));
         let lost = RemoteError::new("unavailable", Retry::Later(None), "timed out");
         assert_eq!(budget.cost_of_failure(Use::FindPlace, &lost), 397);
     }

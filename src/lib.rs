@@ -28,4 +28,3 @@ pub mod shrink;
 pub mod store;
 pub mod tiles;
 pub mod vault;
-pub mod vision;

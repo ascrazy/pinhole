@@ -19,7 +19,7 @@ use crate::{
 };
 
 const EDGE: u32 = 512;
-/// The same as on the server, see src/images.rs.
+/// The same as on the server, see ai/src/photo.rs.
 const LARGE_EDGE: u32 = 2000;
 /// A decoded phone photo takes about 50 MB, so only a few at once.
 const THREADS: usize = 3;

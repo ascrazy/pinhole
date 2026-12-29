@@ -8,6 +8,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | --- | --- |
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
+| `ai/` | What the AI is asked, and what its answers mean, for both as well |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
