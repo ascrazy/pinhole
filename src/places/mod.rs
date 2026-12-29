@@ -67,10 +67,12 @@ mod tests {
             element(3, 52.0, &[("amenity", "bench")]),
             element(4, 52.0, &[("amenity", "atm"), ("office", "insurance")]),
             element(5, 52.01, &[("shop", "books")]),
+            // It has a sign with a name, and often opening hours.
+            element(6, 52.0015, &[("amenity", "parcel_locker")]),
         ];
         let found = near(&all, (52.0, 21.0), 250.0);
         let ids: Vec<_> = found.iter().map(|(e, _)| e.object.id).collect();
-        assert_eq!(ids, [4, 2, 1]);
+        assert_eq!(ids, [4, 2, 6, 1]);
         assert!((found[1].1 - 111.2).abs() < 0.1);
         assert_eq!(business(&all[3].tags), Some(("office", "insurance")));
     }
