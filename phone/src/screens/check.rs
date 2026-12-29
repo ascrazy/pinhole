@@ -1,6 +1,8 @@
 //! Checking a photo on one page: the place, everything the map says about it, and a button for each
 //! change. A tap on a change opens it with all the room there is. The main button never moves.
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN,
@@ -35,6 +37,8 @@ pub(crate) const BELOW: f32 = MARGIN;
 /// The same above the keyboard. That is no edge of the screen, and what is being written needs the
 /// room.
 pub(crate) const ABOVE_KEYBOARD: f32 = 8.0;
+/// How much of the map behind the place fades out, at its sides and at its top and bottom.
+const FADE: (f32, f32) = (40.0, 20.0);
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
 
@@ -109,14 +113,26 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
 fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let tiles = s.shown_card_tiles(ticket);
     let has_map = !tiles.is_empty();
-    // Where houses fill the map, it is almost as grey as the page.
-    let edge = has_map.then(|| {
-        el().key("place-edge")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(ROW_RADIUS)
-            .border(1.0, t.control_track)
-            .transition(Transition::opacity())
-    });
+    // The map ends in the card's own colour. Where houses fill it, it is almost as grey as the page, and
+    // the card would have no edge.
+    let (w, h) = s.card_size;
+    let fades = [(FRAC_PI_2, FADE.0 / w), (PI, FADE.1 / h)];
+    let fades = fades.into_iter().filter(|_| has_map);
+    let fade = |(angle, part): (f32, f32)| {
+        // Slower towards both ends, so that no line shows where it begins.
+        let steps = [
+            (0.0, 1.0),
+            (0.25, 0.84),
+            (0.5, 0.5),
+            (0.75, 0.16),
+            (1.0, 0.0),
+        ];
+        let one = steps.map(|(at, alpha)| (at * part, t.card.alpha(alpha)));
+        let other = steps.map(|(at, alpha)| (1.0 - at * part, t.card.alpha(alpha)));
+        let stops: Vec<_> = one.into_iter().chain(other.into_iter().rev()).collect();
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .linear_gradient(angle, stops)
+    };
     // Short, so that it fits below the arrow. The whole name is on the map that a tap opens.
     let credit = has_map.then(|| {
         text("© OSM")
@@ -139,7 +155,7 @@ fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
         .clip_rounded(ROW_RADIUS)
         .on_layout(|s: &mut State, [_, _, w, h]| s.size_card((w, h)))
         .children(tiles.into_iter().map(square))
-        .children(edge)
+        .children(fades.map(fade))
         .children(credit)
 }
 
