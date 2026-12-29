@@ -3533,7 +3533,9 @@ mod tests {
             let image = images.rgba(1, 1, vec![255; 4]);
             rt.state.quiet_tiles.insert(tile.id, image);
         }
-        assert!(is_known(&rt));
+        assert!(rt.find("place-credit").is_none(), "nothing to credit yet");
+        settle(&mut rt);
+        assert!(is_known(&rt) && rt.find("place-credit").is_some());
         let other = AnswerPlace {
             expected_revision: 1,
             answer: PlaceAnswer::Same,

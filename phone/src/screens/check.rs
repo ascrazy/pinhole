@@ -4,9 +4,9 @@
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN,
-    NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button,
-    disabled, field, floating, half, hours, link_row_on, loading, locked_send_button, menu_item,
-    place_pin, plain_button, rising, send_button, shortened, small, soft, tick,
+    NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking,
+    button, disabled, field, floating, half, hours, link_row_on, loading, locked_send_button,
+    menu_item, place_pin, plain_button, rising, send_button, shortened, small, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -108,6 +108,15 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
 /// or if there is no connection.
 fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let tiles = s.shown_card_tiles(ticket);
+    // Short, so that it fits below the arrow. The whole name is on the map that a tap opens.
+    let credit = (!tiles.is_empty()).then(|| {
+        text("© OSM")
+            .key("place-credit")
+            .font(t.size.on_map(Style::new(9.0, 500.0)))
+            .color(t.text_secondary)
+            .pin(None, None, Some(9.0), Some(4.0))
+            .transition(Transition::opacity())
+    });
     let square = |(tile, image): (Tile, &rune::Image)| {
         el().key(format!("quiet-{}-{}", tile.id.x, tile.id.y))
             .absolute(tile.x, tile.y)
@@ -121,6 +130,7 @@ fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
         .clip_rounded(ROW_RADIUS)
         .on_layout(|s: &mut State, [_, _, w, h]| s.size_card((w, h)))
         .children(tiles.into_iter().map(square))
+        .children(credit)
 }
 
 /// Height of the block with the place.
