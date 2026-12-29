@@ -1,35 +1,36 @@
 //! What the vision model read in each photo.
 
-use pinhole_api::{Area, Fact, HoursRule, Owner};
+use pinhole_api::{Area, Fact, HoursRule, NewFact, NewReading, Owner};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json, to_json};
-use crate::{
-    images::ModelImage,
-    vision::{NewFact, PROMPT_VERSION, Reply, SCHEMA_VERSION},
-};
 
-pub async fn start(
+/// A photo that was read on a phone.
+pub async fn add(
     db: &mut SqliteConnection,
     id: &str,
-    photo_id: &str,
-    model: &str,
-    sent: &ModelImage,
+    job_id: &str,
+    reading: &NewReading,
     now: i64,
 ) -> sqlx::Result<()> {
+    // If our provider was asked, it has kept the whole answer.
     sqlx::query!(
         "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
-             sent_sha256, sent_width, sent_height, started_at)
-         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             sent_sha256, sent_width, sent_height, raw_response_json, input_tokens, output_tokens,
+             started_at, finished_at)
+         SELECT ?1, ?2, 'succeeded', ?3, ?4, ?5, ?6, ?7, ?8, a.answer_json, a.input_tokens,
+                a.output_tokens, coalesce(a.asked_at, ?10), ?10
+         FROM (SELECT 1) LEFT JOIN ai_answers a ON a.job_id = ?9",
         id,
-        photo_id,
-        model,
-        PROMPT_VERSION,
-        SCHEMA_VERSION,
-        &sent.sha256,
-        sent.width,
-        sent.height,
+        &reading.photo_id,
+        &reading.model,
+        reading.prompt_version,
+        reading.schema_version,
+        &reading.sent_sha256,
+        reading.sent_width,
+        reading.sent_height,
+        job_id,
         now
     )
     .execute(db)
@@ -37,53 +38,22 @@ pub async fn start(
     Ok(())
 }
 
-/// Keeps the answer, also an unusable one, since it was paid for.
-pub async fn finish(
+/// From now on, this is what a photo shows for a ticket. Other tickets with the photo have their own.
+pub async fn use_for(
     db: &mut SqliteConnection,
     id: &str,
-    reply: Option<&Reply>,
-    error_code: Option<&str>,
-    now: i64,
+    ticket_id: &str,
+    photo_id: &str,
 ) -> sqlx::Result<()> {
     sqlx::query!(
-        "UPDATE readings SET status = iif(?2 IS NULL, 'succeeded', 'failed'), error_code = ?2,
-             raw_response_json = ?3, provider_request_id = ?4, input_tokens = ?5,
-             output_tokens = ?6, finished_at = ?7
-         WHERE id = ?1",
+        "UPDATE ticket_photos SET reading_id = ?1 WHERE ticket_id = ?2 AND photo_id = ?3",
         id,
-        error_code,
-        reply.map(|reply| reply.raw.to_string()),
-        reply.and_then(|reply| reply.request_id.as_deref()),
-        reply.and_then(|reply| reply.input_tokens),
-        reply.and_then(|reply| reply.output_tokens),
-        now
+        ticket_id,
+        photo_id
     )
     .execute(db)
     .await?;
     Ok(())
-}
-
-/// Whether a photo needs no reading now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Known {
-    /// There is a usable answer.
-    pub read: bool,
-    /// Another request is on its way, and started after `since`.
-    pub running: bool,
-}
-
-pub async fn known(db: &mut SqliteConnection, photo_id: &str, since: i64) -> sqlx::Result<Known> {
-    sqlx::query_as!(
-        Known,
-        r#"SELECT EXISTS (SELECT 1 FROM readings
-                          WHERE photo_id = ?1 AND status = 'succeeded') AS "read: bool",
-                  EXISTS (SELECT 1 FROM readings WHERE photo_id = ?1 AND status = 'running'
-                            AND started_at > ?2) AS "running: bool""#,
-        photo_id,
-        since
-    )
-    .fetch_one(db)
-    .await
 }
 
 /// The part of a fact that differs by kind.
@@ -147,8 +117,8 @@ struct Row {
     h: Option<f64>,
 }
 
-/// The facts of all tickets for which this column has this value, from the latest successful reading
-/// of each photo.
+/// The facts of all tickets for which this column has this value, from the readings that
+/// belong to them.
 macro_rules! facts_where {
     ($column:literal, $value:expr) => {
         sqlx::query_as!(
@@ -158,9 +128,7 @@ macro_rules! facts_where {
                       f.temporary AS "temporary: bool", f.x, f.y, f.w, f.h
                FROM tickets t
                JOIN ticket_photos tp ON tp.ticket_id = t.id
-               JOIN readings r ON r.id = (SELECT id FROM readings
-                                          WHERE photo_id = tp.photo_id AND status = 'succeeded'
-                                          ORDER BY started_at DESC, id DESC LIMIT 1)
+               JOIN readings r ON r.id = tp.reading_id
                JOIN facts f ON f.reading_id = r.id
                WHERE "#
                 + $column

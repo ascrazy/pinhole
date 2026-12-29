@@ -6,7 +6,6 @@ mod common;
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{Json, Router, body::Body, extract::ConnectInfo, http::Request, routing::post};
@@ -16,21 +15,19 @@ use pinhole::{
     api::{self, Context},
     app,
     config::Config,
-    finder::Finder,
     gateway::Gateway,
-    places::{matcher::Matcher, overpass::Overpass},
-    queue::Queue,
     review,
-    store::{Store, jobs, tickets},
-    vision,
+    store::Store,
+    work,
 };
+use pinhole_ai::{cloudflare, read};
 use pinhole_api::{
-    COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, Places, REVISION_HEADER, Ticket,
-    TicketState, address::PinAddress,
+    AskForWork, COMMAND_HEADER, Decision, FoundPlace, HoursRule, NewReading, Outcome, PlaceAnswer,
+    Places, REVISION_HEADER, Task, Ticket, TicketState, ToFind, Work, address::PinAddress,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::sleep};
+use tokio::{net::TcpListener, task::JoinSet};
 use tower::ServiceExt;
 
 /// The fakes' answers, and what they were asked.
@@ -47,7 +44,6 @@ struct Service {
     _dir: TempDir,
     store: Arc<Store>,
     router: Router,
-    wake: Arc<Notify>,
     world: Arc<World>,
     _tasks: JoinSet<()>,
 }
@@ -94,27 +90,17 @@ impl Service {
 
         let (dir, store) = common::store().await;
         let store = Arc::new(store);
-        let context = Arc::new(Context::new(Arc::clone(&store), &Config::default()).unwrap());
-        let wake = Arc::clone(&context.wake);
-        let gateway = Gateway::new(&url, "gw", "secret").unwrap();
-        let queue = Queue {
-            store: Arc::clone(&store),
-            work: Finder {
-                store: Arc::clone(&store),
-                overpass: Overpass::new(&format!("{url}/map")).unwrap(),
-                matcher: Matcher::new(gateway, "typesafe/jev-1.14.0"),
-                budget: Config::default().budget().unwrap(),
-            },
-            wake: Arc::clone(&wake),
-            pauses: vec![Duration::from_millis(20); 3],
-            rest: Duration::from_millis(20),
+        let config = Config {
+            overpass_url: format!("{url}/map"),
+            ..Config::default()
         };
-        tasks.spawn(queue.run());
+        let gateway = Gateway::new(&url, "gw", "secret").unwrap();
+        let context = Context::with_gateway(Arc::clone(&store), &config, Some(gateway));
+        let context = Arc::new(context.unwrap());
         Self {
             _dir: dir,
             router: api::router(context),
             store,
-            wake,
             world,
             _tasks: tasks,
         }
@@ -131,47 +117,21 @@ impl Service {
             .unwrap();
         let photo = common::photo(n, Some((PLACE.0 + north, PLACE.1)));
         let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
-        let facts = vision::facts(&sign.to_string()).unwrap();
-        let mut tx = self.store.write().await.unwrap();
-        let reading = format!("r{n}");
-        sqlx::query(
-            "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
-                 sent_sha256, sent_width, sent_height, started_at)
-             VALUES (?1, ?2, 'succeeded', 'm', 1, 1, 'x', 1, 1, 1)",
-        )
-        .bind(&reading)
-        .bind(&added.photo_id)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-        for (i, fact) in facts.iter().enumerate() {
-            let id = format!("{reading}-{i}");
-            pinhole::store::readings::add_fact(&mut tx, &id, &reading, fact)
-                .await
-                .unwrap();
-        }
-        // As the reader does when it is done.
-        let job = jobs::claim(&mut tx, jobs::JobKind::ReadPhotos, &[], 1)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(jobs::succeed(&mut tx, &job.id, 1).await.unwrap());
-        let kind = jobs::JobKind::FindPlace;
-        jobs::enqueue(
-            &mut tx,
-            &app::new_id(),
-            &added.ticket_id,
-            kind,
-            &json!({}),
-            2,
-        )
-        .await
-        .unwrap();
-        tickets::set_state(&mut tx, &added.ticket_id, TicketState::Working, 2)
+        let work = self.work(1, 0).await;
+        let task = work.tasks.iter().find(|t| t.ticket_id == added.ticket_id);
+        let reading = NewReading {
+            photo_id: added.photo_id,
+            model: "m".into(),
+            prompt_version: 1,
+            schema_version: 1,
+            sent_sha256: "a".repeat(64),
+            sent_width: 1,
+            sent_height: 1,
+            facts: read::facts(&sign.to_string()).unwrap(),
+        };
+        work::read(&self.store, common::ME, &task.unwrap().id, &reading, 2)
             .await
             .unwrap();
-        tx.commit().await.unwrap();
-        self.wake.notify_waiters();
         added.ticket_id
     }
 
@@ -218,14 +178,50 @@ impl Service {
 
     /// The ticket, once the app is done with it.
     async fn found(&self, id: &str) -> Ticket {
-        for _ in 0..500 {
-            let ticket = self.ticket(id).await;
-            if ticket.state != TicketState::Working || ticket.stuck {
-                return ticket;
-            }
-            sleep(Duration::from_millis(10)).await;
+        while let Some(task) = self.work(0, 1).await.tasks.first() {
+            self.find(task).await;
         }
-        panic!("still working: {:?}", self.ticket(id).await);
+        let ticket = self.ticket(id).await;
+        assert!(ticket.state != TicketState::Working || ticket.stuck);
+        ticket
+    }
+
+    async fn work(&self, reads: u32, finds: u32) -> Work {
+        let ask = AskForWork {
+            phone: "0193f0c2-0000-7000-8000-0000000000aa".into(),
+            doing: vec![],
+            reads,
+            finds,
+        };
+        let (status, work) = self.call("POST", "/work", &json!(ask)).await;
+        assert_eq!(status, 200, "{work}");
+        serde_json::from_value(work).unwrap()
+    }
+
+    /// What the phone does to find a place. It gives up after the fourth failure.
+    async fn find(&self, task: &Task) {
+        let path = |step: &str| format!("/work/{}/{step}", task.id);
+        let (status, places) = self.call("GET", &path("places"), &Value::Null).await;
+        if status != 200 {
+            let again = (task.failures < 3).then_some(0);
+            let failed = json!({ "code": places["code"], "detail": "", "again_in_ms": again,
+                                 "counts": true });
+            self.call("POST", &path("failed"), &failed).await;
+            return;
+        }
+        let to_find: ToFind = serde_json::from_value(places).unwrap();
+        let (model, places) = ("typesafe/jev-1.14.0", &to_find.places);
+        let mut found = None;
+        if let Some(question) = cloudflare::find_place(model, &to_find.facts, places) {
+            let (status, answer) = self.call("POST", &path("answer"), &question).await;
+            if status == 200 {
+                found = Some(cloudflare::place_found(model, &answer, places).unwrap());
+            } else {
+                assert_eq!(answer["code"], "budget_used_up");
+            }
+        }
+        let found = json!(FoundPlace { found });
+        assert_eq!(self.call("POST", &path("place"), &found).await.0, 204);
     }
 
     /// Sends a command, with the ticket's current revision, and expects it to work.
@@ -754,14 +750,14 @@ async fn without_a_budget_the_mapper_still_chooses_and_publishes() {
     service.found(&id).await;
     assert_eq!((asked(), spent(&service).await), (2, 794));
 
-    // Not enough for another search.
+    // Read, and then there is not enough for the search.
+    let id = service.add(3, &sign("Tao", "10:00")).await;
     let mut tx = service.store.write().await.unwrap();
     sqlx::query("UPDATE ai_budgets SET spent = 12200")
         .execute(&mut *tx)
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let id = service.add(3, &sign("Tao", "10:00")).await;
     let ticket = service.found(&id).await;
     assert_eq!((asked(), spent(&service).await), (2, 12_200));
     assert_eq!(ticket.state, TicketState::NeedsChoice);

@@ -8,6 +8,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | --- | --- |
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
+| `ai/` | What the AI is asked, and what its answers mean, for both as well |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
@@ -15,7 +16,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the backend reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them on the phone, and each place that is done goes to OpenStreetMap right away.
+Add the photos from a walk, and the app reads them with an AI model and finds each place in OpenStreetMap, and the backend suggests changes. [Who does what](docs/reading.md). You check them on the phone, and each place that is done goes to OpenStreetMap right away.
 
 ## Setup
 
@@ -110,6 +111,8 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `shot` can also tap before it takes the picture: `scripts/dev shot walk.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 380}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot walks.png` shows the dark theme.
 
+`scripts/dev ai unpaid` lets the stand-in refuse as with a reached spend cap, and `slow`, `down` and `well` do what they say. So waiting and stopping in the middle can be tried.
+
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot walk.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
 The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.
@@ -132,7 +135,7 @@ The second one only works in an app that was built for an address with `http://`
 The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses them also has to [sign in](#accounts).
 
 1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
-2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but not read.
+2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but cannot be read.
 3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `pinhole` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
 4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
 
@@ -183,7 +186,7 @@ An invitation is tied to the account at the first sign-in, so a changed name doe
 
 #### What the AI may cost
 
-Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Places can still be chosen from the list, added and published, only without a suggestion from the AI. Give someone more while the service runs, and it goes on with their photos within a minute:
+Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Places can still be chosen from the list, added and published, only without a suggestion from the AI. Give someone more while the service runs, and their app goes on with the photos: within 15 seconds if it is open, and otherwise once they open it:
 
 ```sh
 pinhole give "Some Mapper" 0.50   # dollars, on top of what is left: about 400 photos
@@ -192,7 +195,7 @@ pinhole invites                   # also says about how many photos each budget 
 
 Every request that costs something counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays, with what it spent and got. The invitation stays as well, until `pinhole uninvite`. [How it is counted](docs/data-model.md#budgets-for-the-ai).
 
-**The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. The service asks again every five minutes. If nothing else is left to do, it may stop until the next request, where `stop_when_unused_for_minutes` is set.
+**The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. Each app asks again every five minutes while it is open.
 
 OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
 
@@ -204,7 +207,7 @@ The service gets the map and the places from servers that volunteers run. They w
 
 ### On Fly.io
 
-Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all photos are read and all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
 
 To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `pinhole.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
 

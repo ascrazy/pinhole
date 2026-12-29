@@ -23,6 +23,8 @@ scripts/dev tap <x> <y>                     tap on the emulator, in points as in
 scripts/dev adb <arguments>                 adb for this worktree's emulator
 scripts/dev offline                         take the connection to the backend away, also from the emulator
 scripts/dev online                          bring it back
+scripts/dev ai <mood>                       how the AI does from now on: "well", "slow" (20 seconds for a
+                                            photo), "unpaid" (its spend cap is reached) or "down"
 scripts/dev log                             what the backend and the stand-in say
 scripts/dev list                            what runs, for all worktrees
 scripts/dev down                            stop everything of this worktree and delete its data
@@ -76,6 +78,12 @@ serve() {
     answers "http://127.0.0.1:$port/healthz"
 }
 
+ai() {
+    [ $# = 1 ] || usage
+    need_world
+    curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/mood/$1"
+}
+
 # Without a backend, every request of the app fails at once, as in flight mode.
 offline() {
     need_world
@@ -124,7 +132,9 @@ END
                 --data-binary "@$photo"
         done
     done
-    echo "The backend runs at $backend, with two example walks. It reads them in a few seconds."
+    # The app would read them as well, but then every first picture would show it doing so.
+    "$state/bin/world" read "$backend" "$(cat "$state/session")"
+    echo "The backend runs at $backend, with two example walks."
 }
 
 # api <method> <path> <curl option>...
@@ -290,7 +300,7 @@ down() {
 command=${1:-}
 shift || usage
 case "$command" in
-    up | shot | phone | tap | offline | online | list | down) "$command" "$@" ;;
+    up | shot | phone | tap | ai | offline | online | list | down) "$command" "$@" ;;
     screen)
         [ $# = 1 ] || usage
         on_phone exec-out screencap -p >"$1"

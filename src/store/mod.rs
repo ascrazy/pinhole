@@ -1,5 +1,6 @@
 //! SQLite storage: opening, migrations and transactions. It does not decide workflow.
 
+pub mod answers;
 pub mod backup;
 pub mod budgets;
 pub mod commands;

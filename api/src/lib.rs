@@ -9,6 +9,7 @@ pub mod kinds;
 mod object;
 mod taken;
 mod text;
+mod work;
 
 use std::collections::BTreeMap;
 
@@ -17,13 +18,18 @@ pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use taken::Taken;
 pub use text::UnknownValue;
+pub use work::{
+    AskForWork, Failed, FoundPlace, Match, Models, Nearby, NewFact, NewReading, Task, ToFind,
+    ToRead, Work,
+};
 
 /// The backend asks apps with a smaller number to update. Raise it together with a change that older
 /// apps cannot deal with, and add a line here. Two branches that both do so then conflict, instead of
 /// sharing a number.
 ///
 /// 1. People sign in.
-pub const GENERATION: u32 = 1;
+/// 2. The app reads the photos. Before, the backend did.
+pub const GENERATION: u32 = 2;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";

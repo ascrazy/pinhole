@@ -22,16 +22,16 @@ class PinholeActivity : RuneActivity() {
         if (Build.VERSION.SDK_INT >= 34) {
             runeView.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
         }
-        Uploads.watch(this)
+        Work.watch(this)
     }
 
     override fun onStart() {
         super.onStart()
-        Uploads.appears(this)
+        Work.appears(this)
     }
 
     override fun onStop() {
-        Uploads.disappears()
+        Work.disappears()
         super.onStop()
     }
 

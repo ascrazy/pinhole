@@ -35,8 +35,8 @@ use pinhole::{
     send::{Courier, Outcome, SendError, send},
     store::{Store, backup, database_path, places, readings, sending, tickets, users},
     vault::Vault,
-    vision,
 };
+use pinhole_ai::read;
 use pinhole_api::{Decision, EditSource, PlaceAnswer, TicketState, WalkDetail};
 use roxmltree::Document;
 use serde_json::{Value, json};
@@ -404,12 +404,15 @@ impl Service {
         .execute(&mut *tx)
         .await
         .unwrap();
-        for (i, fact) in vision::facts(&sign.to_string()).unwrap().iter().enumerate() {
+        for (i, fact) in read::facts(&sign.to_string()).unwrap().iter().enumerate() {
             let fact_id = format!("{reading}-{i}");
             readings::add_fact(&mut tx, &fact_id, &reading, fact)
                 .await
                 .unwrap();
         }
+        readings::use_for(&mut tx, &reading, &id, &added.photo_id)
+            .await
+            .unwrap();
         tickets::set_state(&mut tx, &id, TicketState::NeedsChoice, 1)
             .await
             .unwrap();

@@ -14,7 +14,7 @@ use axum::{
 use common::{WALK, jpeg_of_size};
 use http_body_util::BodyExt;
 use pinhole::{
-    activity::{self, Works},
+    activity,
     api::{self, Context},
     app,
     config::Config,
@@ -781,47 +781,21 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
 async fn an_unused_service_stops_only_after_its_work() {
     const AFTER: Duration = Duration::from_millis(40);
     let api = Api::new().await;
-    let budget = |dollars| {
-        let config = Config {
-            ai_budget_per_user: dollars,
-            ..Config::default()
-        };
-        config.budget().unwrap()
-    };
-    let stops_with = async |reads| {
-        let works = Works {
-            reads,
-            sends: false,
-        };
-        let unused = activity::unused(&api.context.activity, &api.context.store, &works, AFTER);
+    let stops = async || {
+        let unused = activity::unused(&api.context.activity, &api.context.store, true, AFTER);
         tokio::time::timeout(AFTER * 10, unused).await.is_ok()
     };
-    let stops = async |reads: bool| stops_with(reads.then(|| budget(1.0))).await;
-    assert!(stops(true).await);
+    assert!(stops().await);
     let running = api.context.activity.request();
-    assert!(!stops(true).await, "a request is still running");
+    assert!(!stops().await, "a request is still running");
     drop(running);
-    assert!(stops(true).await);
-
+    let asking = Arc::clone(&api.context.activity).keep_awake();
+    assert!(!stops().await, "the AI was asked, and nobody waits for it");
+    drop(asking);
+    // Phones read photos, so one that waits changes nothing here.
     api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
     api.add(WALK, SIGN).await;
-    assert!(!stops(true).await, "a photo waits to be read");
-    assert!(stops(false).await, "nobody will read it");
-    // That may take forever.
-    assert!(stops_with(Some(budget(0.0))).await, "the budget is used up");
-    let limited = async |due: i64| {
-        let mut tx = api.context.store.write().await.unwrap();
-        sqlx::query("UPDATE jobs SET error_code = 'ai_limit', run_after = ?1")
-            .bind(due)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-    };
-    limited(app::now() + 60_000).await;
-    assert!(stops(true).await, "the gateway has no money");
-    limited(app::now()).await;
-    assert!(!stops(true).await, "it may have some again");
+    assert!(stops().await);
 }
 
 #[tokio::test]
@@ -847,7 +821,7 @@ async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
     };
     // A second business on the first photo.
     run(format!(
-        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1)",
+        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1, NULL)",
         other.ticket_id, added.photo_id
     ))
     .await;

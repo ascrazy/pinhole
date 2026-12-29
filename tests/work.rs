@@ -1,0 +1,812 @@
+//! What phones do with the AI, through the HTTP API, with a fake AI and a fake map server.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::{
+    io::Write,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::ConnectInfo,
+    extract::DefaultBodyLimit,
+    http::Request,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::post,
+};
+use common::{PLACE, WALK};
+use http_body_util::BodyExt;
+use pinhole::{
+    api::{self, Context},
+    app,
+    budget::Use,
+    config::Config,
+    gateway::Gateway,
+    store::{
+        Store,
+        budgets::{self, Reserved},
+        users,
+    },
+    work,
+};
+use pinhole_ai::{cloudflare, photo};
+use pinhole_api::{
+    Account, AskForWork, Failed, FoundPlace, NewReading, PlaceAnswer, Task, Ticket, TicketState,
+    ToFind, WalkDetail, Work,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::{net::TcpListener, task::JoinSet, time::sleep};
+use tower::ServiceExt;
+
+const SIGN: &[u8] = include_bytes!("data/sign-rotated-gps.jpg");
+const MINE: &str = "0193f0c2-0000-7000-8000-0000000000aa";
+const OTHER: &str = "0193f0c2-0000-7000-8000-0000000000bb";
+const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
+const ANNA: &str = "Bearer hers";
+/// (5000 × 0.07 + 1200 × 0.35) × 1.05 for a photo, and 9000 × 0.042 × 1.05 for its place.
+const PHOTO: i64 = 809;
+const FOUND: i64 = 397;
+
+struct Ai {
+    photo: (u16, Value),
+    slowness: Duration,
+    asked: Vec<&'static str>,
+}
+
+struct Service {
+    _dir: TempDir,
+    store: Arc<Store>,
+    router: Router,
+    context: Arc<Context>,
+    ai: Arc<Mutex<Ai>>,
+    map: Arc<Mutex<(u16, usize)>>,
+    _servers: JoinSet<()>,
+}
+
+fn sign() -> Value {
+    let frame = json!({ "left": 100, "top": 200, "right": 500, "bottom": 400 });
+    json!({ "name": { "value": "Bakkerij", "quote": "BAKKERIJ", "certainty": "clear", "box": frame },
+            "category": "bakery", "hours": null, "facts": [], "notices": [] })
+}
+
+fn chat(content: &str) -> Value {
+    json!({ "choices": [{ "finish_reason": "stop", "message": { "content": content } }],
+            "usage": { "prompt_tokens": 5000, "completion_tokens": 1200 } })
+}
+
+impl Service {
+    /// The budget of everyone, in photos.
+    async fn new(photos: i64) -> Self {
+        let ai = Arc::new(Mutex::new(Ai {
+            photo: (200, chat(&sign().to_string())),
+            slowness: Duration::ZERO,
+            asked: Vec::new(),
+        }));
+        let map = Arc::new(Mutex::new((200, 0)));
+        let (about_photos, about_places, around) = (ai.clone(), ai.clone(), map.clone());
+        let routes = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(async move |headers: HeaderMap| {
+                    // Neither the question nor the answer belongs in the gateway's log.
+                    assert_eq!(headers["cf-aig-collect-log-payload"], "false");
+                    assert_eq!(headers["authorization"], "Bearer secret");
+                    let slowness = {
+                        let mut ai = about_photos.lock().unwrap();
+                        ai.asked.push("photo");
+                        ai.slowness
+                    };
+                    sleep(slowness).await;
+                    let (status, answer) = about_photos.lock().unwrap().photo.clone();
+                    (StatusCode::from_u16(status).unwrap(), Json(answer)).into_response()
+                }),
+            )
+            .route(
+                "/run",
+                post(async move || {
+                    about_places.lock().unwrap().asked.push("place");
+                    Json(json!({ "result": { "usage": { "input_tokens": 9000 }, "answers": {
+                        "place": { "probabilities": { "p001": 0.97, "none": 0.03 } },
+                        "relation": { "choice": "same" }, "kind": { "choice": "shop=bakery" } } } }))
+                }),
+            )
+            .route(
+                "/map",
+                post(async move || {
+                    let mut map = around.lock().unwrap();
+                    map.1 += 1;
+                    let status = StatusCode::from_u16(map.0).unwrap();
+                    let shop = json!({ "type": "node", "id": 5, "version": 1, "lat": PLACE.0,
+                        "lon": PLACE.1, "tags": { "shop": "bakery", "name": "Bakkerij" } });
+                    (status, Json(json!({ "elements": [shop] }))).into_response()
+                }),
+            )
+            .layer(DefaultBodyLimit::disable());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let mut servers = JoinSet::new();
+        servers.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+
+        let (dir, store) = common::store().await;
+        let store = Arc::new(store);
+        let mut config = Config {
+            overpass_url: format!("{url}/map"),
+            ..Config::default()
+        };
+        let price = config.budget().unwrap().to_reserve(Use::ReadPhoto);
+        config.ai_budget_per_user = (price * photos) as f64 / 1e6;
+        let gateway = Gateway::new(&url, "gw", "secret").unwrap();
+        let context = Context::with_gateway(Arc::clone(&store), &config, Some(gateway)).unwrap();
+        let context = Arc::new(context);
+        app::put_walk(&store, common::ME, WALK, None, 1)
+            .await
+            .unwrap();
+        Self {
+            _dir: dir,
+            store,
+            router: api::router(Arc::clone(&context)),
+            context,
+            ai,
+            map,
+            _servers: servers,
+        }
+    }
+
+    async fn add(&self, count: usize) {
+        for n in 0..count {
+            let photo = common::photo(n, Some(PLACE));
+            app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, who: &str, body: Vec<u8>) -> Request<Body> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .header("authorization", who);
+        if body.starts_with(&[0x1f, 0x8b]) {
+            request = request.header("content-encoding", "gzip");
+        }
+        let mut request = request.body(Body::from(body)).unwrap();
+        let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(address));
+        request
+    }
+
+    async fn send(&self, request: Request<Body>) -> (u16, Value) {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn call(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let body = body.to_string().into_bytes();
+        self.send(self.request(method, path, common::BEARER, body))
+            .await
+    }
+
+    async fn work_for(&self, who: &str, phone: &str, doing: &[&Task]) -> Work {
+        let ask = AskForWork {
+            phone: phone.into(),
+            doing: doing.iter().map(|task| task.id.clone()).collect(),
+            reads: 3 - doing.len() as u32,
+            finds: 1,
+        };
+        let body = serde_json::to_vec(&ask).unwrap();
+        let (status, work) = self.send(self.request("POST", "/work", who, body)).await;
+        assert_eq!(status, 200, "{work}");
+        serde_json::from_value(work).unwrap()
+    }
+
+    async fn work(&self, phone: &str, doing: &[&Task]) -> Work {
+        self.work_for(common::BEARER, phone, doing).await
+    }
+
+    async fn only_task(&self) -> Task {
+        self.work(MINE, &[]).await.tasks.remove(0)
+    }
+
+    fn question(&self) -> Value {
+        cloudflare::read_photo(&self.context.relay.models.reads, &[0xff, 0xd8, 0xff, 1])
+    }
+
+    async fn ask(&self, task: &Task) -> (u16, Value) {
+        let path = format!("/work/{}/answer", task.id);
+        self.call("POST", &path, &self.question()).await
+    }
+
+    fn reading(&self, task: &Task, answer: &Value) -> Value {
+        let facts = cloudflare::photo_read(&self.context.relay.models.reads, answer).unwrap();
+        serde_json::to_value(NewReading {
+            photo_id: task.photo.clone().unwrap().id,
+            model: "m".into(),
+            prompt_version: 3,
+            schema_version: 3,
+            sent_sha256: "a".repeat(64),
+            sent_width: 1,
+            sent_height: 1,
+            facts,
+        })
+        .unwrap()
+    }
+
+    async fn fail(&self, task: &Task, code: &str, again_in_ms: Option<u64>, counts: bool) -> u16 {
+        let failed = Failed {
+            code: code.into(),
+            detail: "as planned".into(),
+            again_in_ms,
+            counts,
+        };
+        let path = format!("/work/{}/failed", task.id);
+        self.call("POST", &path, &json!(failed)).await.0
+    }
+
+    async fn tickets(&self) -> Vec<Ticket> {
+        let (_, walk) = self
+            .call("GET", &format!("/walks/{WALK}"), &Value::Null)
+            .await;
+        serde_json::from_value::<WalkDetail>(walk).unwrap().tickets
+    }
+
+    async fn account(&self, who: &str) -> Account {
+        let (_, account) = self
+            .send(self.request("GET", "/account", who, Vec::new()))
+            .await;
+        serde_json::from_value(account).unwrap()
+    }
+
+    async fn number(&self, sql: &'static str) -> i64 {
+        let mut tx = self.store.read().await.unwrap();
+        sqlx::query_scalar(sql).fetch_one(&mut *tx).await.unwrap()
+    }
+
+    async fn spent(&self) -> i64 {
+        assert_eq!(self.number("SELECT count(*) FROM ai_reservations").await, 0);
+        self.number("SELECT coalesce(sum(spent), 0) FROM ai_budgets")
+            .await
+    }
+
+    fn asked(&self) -> usize {
+        self.ai.lock().unwrap().asked.len()
+    }
+
+    async fn sql(&self, sql: &'static str) {
+        let mut tx = self.store.write().await.unwrap();
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Everything that a phone does for a photo and then for its place.
+    async fn read(&self, task: &Task) {
+        let (status, answer) = self.ask(task).await;
+        assert_eq!(status, 200, "{answer}");
+        let path = format!("/work/{}/reading", task.id);
+        let reading = self.reading(task, &answer);
+        assert_eq!(self.call("POST", &path, &reading).await.0, 204);
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_a_photo_and_finds_its_place() {
+    let service = Service::new(10).await;
+    app::add_photo(
+        &service.store,
+        WALK,
+        &pinhole::images::prepare(SIGN.to_vec(), None)
+            .map(|photo| pinhole::store::photos::NewPhoto {
+                exif_location: Some(PLACE),
+                ..photo
+            })
+            .unwrap(),
+        1,
+    )
+    .await
+    .unwrap();
+    let work = service.work(MINE, &[]).await;
+    assert_eq!((work.tasks.len(), work.left), (1, 1));
+    assert_eq!(work.models.reads, "meta/muse-ember-1.1");
+    let task = &work.tasks[0];
+    assert!(!task.asked && task.failures == 0);
+    assert_eq!(service.tickets().await[0].reading.as_str(), "reading");
+
+    // A phone that does not have the photo any more gets it as the model does.
+    let path = format!("/photos/{}/for-reading", task.photo.as_ref().unwrap().id);
+    let request = service.request("GET", &path, common::BEARER, Vec::new());
+    let response = service.router.clone().oneshot(request).await.unwrap();
+    let copy = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(copy, photo::for_model(SIGN).unwrap().jpeg);
+
+    // Its question is compressed.
+    let question = cloudflare::read_photo(&work.models.reads, &copy).to_string();
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(question.as_bytes()).unwrap();
+    let question = gzip.finish().unwrap();
+    assert!(question.len() < copy.len() * 11 / 10);
+    let path = format!("/work/{}/answer", task.id);
+    let request = service.request("POST", &path, common::BEARER, question);
+    let (status, answer) = service.send(request).await;
+    assert_eq!(status, 200, "{answer}");
+    let path = format!("/work/{}/reading", task.id);
+    let reading = service.reading(task, &answer);
+    assert_eq!(service.call("POST", &path, &reading).await.0, 204);
+    let ticket = service.tickets().await.remove(0);
+    assert_eq!(ticket.facts.len(), 2);
+    let raw = "SELECT count(*) FROM readings WHERE raw_response_json IS NOT NULL
+               AND input_tokens = 5000";
+    assert_eq!(service.number(raw).await, 1);
+
+    // Reporting it again, as after a lost answer, says that the task is over.
+    let (status, problem) = service.call("POST", &path, &reading).await;
+    assert_eq!((status, &problem["code"]), (404, &json!("no_task")));
+
+    let task = service.only_task().await;
+    assert_eq!((&task.photo, &task.ticket_id), (&None, &ticket.id));
+    let path = |step: &str| format!("/work/{}/{step}", task.id);
+    let (_, places) = service.call("GET", &path("places"), &Value::Null).await;
+    let to_find: ToFind = serde_json::from_value(places).unwrap();
+    assert_eq!((to_find.places.len(), to_find.facts.len()), (1, 2));
+    let question = cloudflare::find_place(&work.models.finds, &to_find.facts, &to_find.places);
+    let (status, answer) = service
+        .call("POST", &path("answer"), &question.unwrap())
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let found = cloudflare::place_found(&work.models.finds, &answer, &to_find.places).unwrap();
+    let found = json!(FoundPlace { found: Some(found) });
+    assert_eq!(service.call("POST", &path("place"), &found).await.0, 204);
+
+    let ticket = service.tickets().await.remove(0);
+    assert_eq!(ticket.state, TicketState::NeedsReview);
+    let place = ticket.place.unwrap();
+    assert!(place.by_app && place.answer == PlaceAnswer::Same);
+    assert_eq!(service.spent().await, PHOTO + FOUND);
+    assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 0);
+    let work = service.work(MINE, &[]).await;
+    assert_eq!(
+        (work.tasks.len(), work.left, work.again_in_ms),
+        (0, 0, None)
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_nobody_waited_for_is_kept_and_paid_once() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    service.ai.lock().unwrap().slowness = Duration::from_millis(300);
+    let task = service.only_task().await;
+    // The phone loses its connection while the model thinks.
+    let cut_off = tokio::time::timeout(Duration::from_millis(100), service.ask(&task));
+    assert!(cut_off.await.is_err());
+    // Opened again, it gets its task back at once, and asks before it prepares the photo.
+    let task = service.only_task().await;
+    assert!(task.asked);
+    let path = format!("/work/{}/answer", task.id);
+    let (status, answer) = service.call("GET", &path, &Value::Null).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(service.ask(&task).await, (200, answer));
+    assert_eq!((service.asked(), service.spent().await), (1, PHOTO));
+}
+
+#[tokio::test]
+async fn an_answer_survives_the_phone_that_asked() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    assert_eq!(service.ask(&task).await.0, 200);
+    // The other phone has to wait until the first one is surely gone.
+    let work = service.work(OTHER, &[]).await;
+    assert!(work.tasks.is_empty() && work.left == 1);
+    assert!(work.again_in_ms.unwrap() <= work::LEASE.as_millis() as u64);
+    service.sql("UPDATE jobs SET leased_until = 1").await;
+    let task = service.work(OTHER, &[]).await.tasks.remove(0);
+    assert!(task.asked);
+    service.read(&task).await;
+    assert_eq!((service.asked(), service.spent().await), (1, PHOTO));
+}
+
+#[tokio::test]
+async fn phones_share_the_work() {
+    let service = Service::new(10).await;
+    service.add(5).await;
+    let mine = service.work(MINE, &[]).await;
+    let other = service.work(OTHER, &[]).await;
+    assert_eq!((mine.tasks.len(), other.tasks.len()), (3, 2));
+    let ids: std::collections::HashSet<_> = mine
+        .tasks
+        .iter()
+        .chain(&other.tasks)
+        .map(|t| &t.id)
+        .collect();
+    assert_eq!(ids.len(), 5);
+    // What a phone does not mention any more is free again.
+    let work = service.work(MINE, &[&mine.tasks[0]]).await;
+    assert_eq!(work.tasks.len(), 2);
+    // Both ask about the same task, because one of them was offline for long.
+    service.ai.lock().unwrap().slowness = Duration::from_millis(100);
+    let task = &mine.tasks[0];
+    let (first, second) = tokio::join!(service.ask(task), service.ask(task));
+    assert_eq!((first.0, first), (200, second));
+    assert_eq!(service.asked(), 1);
+}
+
+#[tokio::test]
+async fn a_failure_waits_or_ends_as_the_phone_says() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    assert_eq!(service.ask(&task).await.0, 200);
+    // It was of no use, so the next answer is a new one.
+    assert_eq!(service.fail(&task, "bad_answer", Some(0), true).await, 204);
+    let task = service.only_task().await;
+    assert_eq!((task.failures, task.asked), (1, false));
+    assert_eq!(service.ask(&task).await.0, 200);
+    assert_eq!((service.asked(), service.spent().await), (2, 2 * PHOTO));
+
+    service.fail(&task, "unavailable", Some(60_000), true).await;
+    let work = service.work(MINE, &[]).await;
+    assert!(work.tasks.is_empty() && work.left == 1);
+    assert!((50_000..=60_000).contains(&work.again_in_ms.unwrap()));
+    let ticket = service.tickets().await.remove(0);
+    assert!(!ticket.stuck && ticket.problem.is_some());
+
+    // The gateway has no money, which can take forever, so Android need not keep the app running.
+    service.fail(&task, "ai_limit", Some(60_000), false).await;
+    let work = service.work(MINE, &[]).await;
+    assert!(work.left == 0 && work.again_in_ms.is_some());
+    // That is why the others wait as well, although nobody has tried them.
+    service.add(2).await;
+    let tickets = service.tickets().await;
+    let is_told = |ticket: &Ticket| {
+        ticket
+            .problem
+            .as_ref()
+            .is_some_and(|p| p.contains("spending"))
+    };
+    assert!(tickets.len() == 2 && tickets.iter().all(is_told));
+    let other = tickets
+        .iter()
+        .find(|other| other.id != task.ticket_id)
+        .unwrap();
+    app::delete_ticket(&service.store, &other.id, other.revision)
+        .await
+        .unwrap();
+
+    service.fail(&task, "refused", None, true).await;
+    let ticket = service.tickets().await.remove(0);
+    assert!(ticket.stuck && ticket.problem_is_error);
+    let retry = format!("/tickets/{}/retry", ticket.id);
+    assert_eq!(service.call("POST", &retry, &Value::Null).await.0, 204);
+    let task = service.only_task().await;
+    assert_eq!(task.failures, 0);
+    service.read(&task).await;
+}
+
+#[tokio::test]
+async fn refusals_of_the_gateway_reach_the_phone_and_cost_nothing() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    let cap = json!({ "error": { "message": "Spending limit exceeded" } });
+    for (status, code, answer) in [
+        (429, "ai_limit", 424),
+        (503, "unavailable", 424),
+        (400, "rejected", 422),
+    ] {
+        service.ai.lock().unwrap().photo = (status, cap.clone());
+        let (status, problem) = service.ask(&task).await;
+        assert_eq!((status, &problem["code"]), (answer, &json!(code)));
+        assert!(!problem.to_string().contains("Spending"));
+    }
+    assert_eq!(service.spent().await, 0);
+    // The model may have been done when the gateway gave up.
+    service.ai.lock().unwrap().photo = (504, cap);
+    service.ask(&task).await;
+    assert!(service.spent().await > 0);
+}
+
+#[tokio::test]
+async fn photos_wait_while_the_budget_is_used_up() {
+    let service = Service::new(1).await;
+    service.add(3).await;
+    // The first one is enough for all, so two are too many.
+    let work = service.work(MINE, &[]).await;
+    assert_eq!(work.tasks.len(), 3);
+    service.ai.lock().unwrap().slowness = Duration::from_millis(100);
+    let [first, second, third] = &work.tasks[..] else {
+        panic!("{work:?}")
+    };
+    let (paid, busy) = tokio::join!(service.ask(first), async {
+        sleep(Duration::from_millis(30)).await;
+        service.ask(second).await
+    });
+    assert_eq!((paid.0, busy.0), (200, 409));
+    let path = format!("/work/{}/reading", first.id);
+    let reading = service.reading(first, &paid.1);
+    service.call("POST", &path, &reading).await;
+    let (status, problem) = service.ask(third).await;
+    assert_eq!((status, &problem["code"]), (402, &json!("budget_used_up")));
+
+    let work = service.work(MINE, &[]).await;
+    assert!(work.tasks.iter().all(|task| task.photo.is_none()));
+    assert_eq!(
+        (work.tasks.len(), work.left, work.again_in_ms),
+        (1, 1, None)
+    );
+    // The place can be found without the AI.
+    let find = &work.tasks[0];
+    let path = |step: &str| format!("/work/{}/{step}", find.id);
+    service.call("GET", &path("places"), &Value::Null).await;
+    let nothing = json!(FoundPlace::default());
+    assert_eq!(service.call("POST", &path("place"), &nothing).await.0, 204);
+    let tickets = service.tickets().await;
+    let ticket = tickets.iter().find(|t| t.id == find.ticket_id).unwrap();
+    assert_eq!(ticket.state, TicketState::NeedsChoice);
+    let suggestion = ticket.suggestion.as_ref().unwrap();
+    assert!(suggestion.no_budget && suggestion.places.len() == 1);
+
+    let mut tx = service.store.write().await.unwrap();
+    budgets::give(&mut tx, 7, 1_000_000).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(service.work(MINE, &[]).await.tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn everyone_reads_for_themselves() {
+    let service = Service::new(10).await;
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    app::put_walk(&service.store, "anna", HERS, None, 1)
+        .await
+        .unwrap();
+    service.add(1).await;
+    let photo = common::photo(0, Some(PLACE));
+    app::add_photo(&service.store, HERS, &photo, 1)
+        .await
+        .unwrap();
+    let mine = service.only_task().await;
+    let hers = service.work_for(ANNA, MINE, &[]).await.tasks.remove(0);
+    assert_ne!(mine.id, hers.id);
+    assert_eq!(mine.photo, hers.photo);
+    // Nobody can do or see anything about the tasks of others.
+    for (method, step) in [
+        ("GET", "answer"),
+        ("POST", "answer"),
+        ("GET", "places"),
+        ("POST", "reading"),
+        ("POST", "place"),
+        ("POST", "failed"),
+    ] {
+        let body = match step {
+            "reading" => service.reading(&hers, &chat(&sign().to_string())),
+            "place" => json!({ "found": null }),
+            "failed" => json!({ "code": "a", "detail": "", "again_in_ms": null, "counts": true }),
+            _ => json!({}),
+        };
+        let path = format!("/work/{}/{step}", hers.id);
+        let (status, problem) = service.call(method, &path, &body).await;
+        assert_eq!(
+            (status, &problem["code"]),
+            (404, &json!("no_task")),
+            "{step}"
+        );
+    }
+    // What I report about the picture is not what she sees.
+    service.read(&mine).await;
+    let request = service.request("GET", &format!("/walks/{HERS}"), ANNA, Vec::new());
+    let (_, walk) = service.send(request).await;
+    assert_eq!(walk["tickets"][0]["facts"], json!([]));
+    assert_eq!(service.tickets().await[0].facts.len(), 2);
+}
+
+#[tokio::test]
+async fn what_a_phone_reports_is_checked() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    let good = service.reading(&task, &chat(&sign().to_string()));
+    let path = format!("/work/{}/reading", task.id);
+    for (key, value) in [
+        ("photo_id", json!("nope")),
+        ("model", json!("")),
+        ("sent_sha256", json!("abc")),
+        ("facts", json!(vec![good["facts"][0].clone(); 200])),
+    ] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        assert_eq!(service.call("POST", &path, &bad).await.0, 422, "{key}");
+    }
+    let mut unknown = good.clone();
+    unknown["more"] = json!(1);
+    assert_eq!(service.call("POST", &path, &unknown).await.0, 400);
+    let ask = format!("/work/{}/answer", task.id);
+    let other = json!({ "model": "openai/gpt-6", "messages": [] });
+    assert_eq!(service.call("POST", &ask, &other).await.0, 422);
+    assert_eq!(service.asked(), 0);
+    let nobody = json!({ "phone": "x", "doing": [], "reads": 1, "finds": 1 });
+    assert_eq!(service.call("POST", "/work", &nobody).await.0, 422);
+
+    service.read(&task).await;
+    let task = service.only_task().await;
+    let path = |step: &str| format!("/work/{}/{step}", task.id);
+    service.call("GET", &path("places"), &Value::Null).await;
+    let found = |object: &str, chance: f64| {
+        json!({ "found": { "model": "m", "places": [[object, chance]], "none_chance": 0.0,
+                           "renamed": false, "kind": null } })
+    };
+    let impossible = service
+        .call("POST", &path("place"), &found("node/5", 1.5))
+        .await;
+    assert_eq!(impossible.0, 422);
+    // A place that is not around the photo cannot be suggested.
+    let elsewhere = found("node/99", 1.0);
+    assert_eq!(
+        service.call("POST", &path("place"), &elsewhere).await.0,
+        204
+    );
+    let ticket = service.tickets().await.remove(0);
+    assert_eq!(ticket.state, TicketState::NeedsChoice);
+    assert!(ticket.suggestion.unwrap().places.is_empty());
+}
+
+#[tokio::test]
+async fn the_map_is_read_once_for_a_walk_and_its_failure_is_told() {
+    let service = Service::new(10).await;
+    service.add(2).await;
+    for _ in 0..2 {
+        let work = service.work(MINE, &[]).await;
+        let task = work.tasks.iter().find(|task| task.photo.is_some());
+        service.read(task.unwrap()).await;
+    }
+    service.map.lock().unwrap().0 = 504;
+    let task = service.only_task().await;
+    let path = format!("/work/{}/places", task.id);
+    let (status, problem) = service.call("GET", &path, &Value::Null).await;
+    assert_eq!((status, &problem["code"]), (424, &json!("osm_unavailable")));
+    *service.map.lock().unwrap() = (200, 0);
+    let (first, second) = tokio::join!(
+        service.call("GET", &path, &Value::Null),
+        service.call("GET", &path, &Value::Null)
+    );
+    assert_eq!((first.0, second.0), (200, 200));
+    assert_eq!(service.map.lock().unwrap().1, 1);
+}
+
+#[tokio::test]
+async fn a_photo_that_ends_the_app_each_time_is_given_up() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    for _ in 0..10 {
+        service.only_task().await;
+    }
+    assert!(service.work(MINE, &[]).await.tasks.is_empty());
+    let ticket = service.tickets().await.remove(0);
+    assert!(ticket.stuck && ticket.problem_is_error);
+}
+
+#[tokio::test]
+async fn deleting_a_photo_ends_its_task() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    service.ai.lock().unwrap().slowness = Duration::from_millis(200);
+    let task = service.only_task().await;
+    let ticket = service.tickets().await.remove(0);
+    let (answer, ()) = tokio::join!(service.ask(&task), async {
+        sleep(Duration::from_millis(50)).await;
+        app::delete_ticket(&service.store, &ticket.id, ticket.revision)
+            .await
+            .unwrap();
+    });
+    // The answer has no use, but it was paid for.
+    assert_eq!((answer.0, service.spent().await), (200, PHOTO));
+    assert_eq!(service.fail(&task, "gone", None, true).await, 404);
+    assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 0);
+}
+
+#[tokio::test]
+async fn a_reservation_becomes_the_real_cost() {
+    let service = Service::new(2).await;
+    service.add(1).await;
+    let job = service.only_task().await.id;
+    let budget = service.context.relay.budget;
+    let price = budget.to_reserve(Use::ReadPhoto);
+    let mut tx = service.store.write().await.unwrap();
+    let mut reserve = async |kind, at| {
+        budgets::reserve(&mut tx, &job, &budget, kind, at)
+            .await
+            .unwrap()
+    };
+    let Reserved::Yes(first) = reserve(Use::ReadPhoto, 10).await else {
+        panic!("there is enough");
+    };
+    assert!(matches!(
+        reserve(Use::ReadPhoto, 20).await,
+        Reserved::Yes(_)
+    ));
+    // The requests before may turn out to be cheaper.
+    assert_eq!(reserve(Use::ReadPhoto, 30).await, Reserved::Later);
+    assert_eq!(reserve(Use::FindPlace, 30).await, Reserved::Later);
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!((balance.spent, balance.photos_left(&budget)), (100, 0));
+
+    // Nobody waits for the second one any more.
+    budgets::charge_lost(&mut tx, 20).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100);
+    budgets::charge_lost(&mut tx, 21).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100 + price);
+    // It is charged only once, also if it ends after all.
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    budgets::charge_lost(&mut tx, 100).await.unwrap();
+    let after = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(after, balance);
+    let used_up = budgets::reserve(&mut tx, &job, &budget, Use::ReadPhoto, 40).await;
+    assert_eq!(used_up.unwrap(), Reserved::UsedUp);
+}
+
+#[tokio::test]
+async fn the_account_says_for_how_many_photos_the_budget_is_enough() {
+    let service = Service::new(10).await;
+    let account = service.account(common::BEARER).await;
+    let photos = |account: &Account| {
+        (
+            account.photos_read,
+            account.photos_limit,
+            account.photos_left,
+        )
+    };
+    assert_eq!(photos(&account), (0, 10, Some(10)));
+    let change = async |spent: i64, extra: i64| {
+        let mut tx = service.store.write().await.unwrap();
+        sqlx::query("REPLACE INTO ai_budgets (osm_id, spent, extra) VALUES (7, ?1, ?2)")
+            .bind(spent)
+            .bind(extra)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        photos(&service.account(common::BEARER).await)
+    };
+    assert_eq!(change(3_000, 0).await, (3, 10, Some(7)));
+    // Older apps then say that there are no more, too.
+    assert_eq!(change(12_400, 0).await, (10, 10, Some(0)));
+    // A few last requests can cost a little more than expected.
+    assert_eq!(change(13_000, 0).await, (10, 10, Some(0)));
+    assert_eq!(change(13_000, 1_000_000).await, (10, 821, Some(811)));
+}
+
+#[tokio::test]
+async fn deleting_gives_nothing_back() {
+    let service = Service::new(2).await;
+    service.add(1).await;
+    service.read(&service.only_task().await).await;
+    let before = service.account(common::BEARER).await.photos_left;
+    let ticket = service.tickets().await.remove(0);
+    app::delete_ticket(&service.store, &ticket.id, ticket.revision)
+        .await
+        .unwrap();
+    // Only the search for its place does not have to be paid any more.
+    assert_eq!(service.spent().await, PHOTO);
+    app::delete_account(&service.store, common::ME)
+        .await
+        .unwrap();
+    // The same mapper with a new account.
+    let mut tx = service.store.write().await.unwrap();
+    users::put(&mut tx, "again", 7, "Mapper", 1).await.unwrap();
+    tx.commit().await.unwrap();
+    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
+    service
+        .sql("UPDATE sessions SET user_id = 'again' WHERE user_id = 'anna'")
+        .await;
+    assert_eq!(service.account(ANNA).await.photos_left, before);
+    assert_eq!(service.spent().await, PHOTO);
+}

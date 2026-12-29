@@ -6,17 +6,14 @@
 
 use sqlx::SqliteConnection;
 
-use super::{
-    jobs::{self, JobKind},
-    users,
-};
+use super::users;
 use crate::budget::{Budget, Use};
 
 /// What came of asking for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
+pub enum Reserved {
     /// It can start. Once it is over, pass this number to [`settle`].
-    Reserved(i64),
+    Yes(i64),
     /// Not now, but perhaps once the other requests of the same mapper are over.
     Later,
     UsedUp,
@@ -42,6 +39,15 @@ impl Balance {
             Use::ReadPhoto => left - self.searches * budget.estimate(Use::FindPlace),
             Use::FindPlace => left,
         }
+    }
+
+    pub fn is_used_up(&self, budget: &Budget) -> bool {
+        // Requests that run may turn out to be cheaper, so the rest only waits.
+        let when_done = Self {
+            reserved: 0,
+            ..*self
+        };
+        when_done.photos_left(budget) == 0
     }
 
     /// About how many more photos can be read, with their places. None can start at zero.
@@ -76,25 +82,25 @@ pub async fn balance(
     })
 }
 
-/// Sets the estimate for a request aside, for the owner of a ticket. Call it in a write, right before
+/// Sets the estimate for a request aside, for the owner of a job. Call it in a write, right before
 /// the request, so that requests at the same time cannot use the same money.
 pub async fn reserve(
     db: &mut SqliteConnection,
-    ticket_id: &str,
+    job_id: &str,
     budget: &Budget,
     kind: Use,
     now: i64,
-) -> sqlx::Result<Answer> {
-    let Some(osm_id) = users::osm_id_of_ticket(db, ticket_id).await? else {
-        return Ok(Answer::UsedUp);
+) -> sqlx::Result<Reserved> {
+    let Some(osm_id) = users::osm_id_of_job(db, job_id).await? else {
+        return Ok(Reserved::UsedUp);
     };
     let balance = balance(db, osm_id, budget).await?;
     let (free, amount) = (balance.free(budget, kind), budget.to_reserve(kind));
     if free < amount {
         return Ok(if free + balance.reserved < amount {
-            Answer::UsedUp
+            Reserved::UsedUp
         } else {
-            Answer::Later
+            Reserved::Later
         });
     }
     sqlx::query!(
@@ -112,7 +118,7 @@ pub async fn reserve(
     )
     .fetch_one(db)
     .await?;
-    Ok(Answer::Reserved(id))
+    Ok(Reserved::Yes(id))
 }
 
 /// Replaces a reservation with the real cost.
@@ -165,15 +171,4 @@ pub async fn give(db: &mut SqliteConnection, osm_id: i64, amount: i64) -> sqlx::
     .execute(db)
     .await?;
     Ok(())
-}
-
-/// Users with photos that wait, and whose budget is not enough to read another one.
-pub async fn used_up(db: &mut SqliteConnection, budget: &Budget) -> sqlx::Result<Vec<String>> {
-    let mut used_up = Vec::new();
-    for (user_id, osm_id) in jobs::users_waiting(db, JobKind::ReadPhotos).await? {
-        if balance(db, osm_id, budget).await?.photos_left(budget) == 0 {
-            used_up.push(user_id);
-        }
-    }
-    Ok(used_up)
 }

@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PINHOLE_SERVER:?is missing}"
 # The gallery is not in the app.
-if [ -n "$(git status --porcelain -- phone ':!phone/gallery' api deploy/build-app.sh)" ]; then
+if [ -n "$(git status --porcelain -- phone ':!phone/gallery' ai api deploy/build-app.sh)" ]; then
     echo "Commit first: the version number counts commits." >&2
     exit 1
 fi

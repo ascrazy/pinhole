@@ -1549,11 +1549,12 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "clap",
- "fast_image_resize",
+ "flate2",
  "http-body-util",
  "image",
  "kamadak-exif",
  "opening-hours-syntax",
+ "pinhole-ai",
  "pinhole-api",
  "reqwest",
  "roxmltree",
@@ -1571,6 +1572,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "pinhole-ai"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fast_image_resize",
+ "image",
+ "pinhole-api",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
  "zune-core",
  "zune-jpeg",
 ]

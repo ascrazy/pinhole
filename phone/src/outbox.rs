@@ -99,7 +99,11 @@ impl Outbox {
     }
 
     pub fn remove(&self, photo: &Waiting) -> io::Result<()> {
-        fs::remove_file(&photo.path)?;
+        match fs::remove_file(&photo.path) {
+            // It is elsewhere now.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            removed => removed?,
+        }
         #[expect(
             clippy::let_underscore_must_use,
             reason = "fails while the walk still has photos"

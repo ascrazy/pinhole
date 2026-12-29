@@ -437,7 +437,9 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     };
     match ticket.reading {
         ReadingState::Waiting | ReadingState::Reading | ReadingState::Failed => {
+            let why = ticket.reading == ReadingState::Waiting;
             list.child(waiting("Reading this photo…"))
+                .children(problem(t, ticket).filter(|_| why))
         }
         ReadingState::Done => {
             let mut list = list.child(waiting("Looking for this place on the map…"));

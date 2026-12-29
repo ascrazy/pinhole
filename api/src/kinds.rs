@@ -11,6 +11,71 @@ pub const KEYS: [&str; 7] = [
     "tourism",
 ];
 
+/// Things on the street that have the same keys as businesses.
+const STREET: [&str; 53] = [
+    "artwork",
+    "atm",
+    "bbq",
+    "bench",
+    "bicycle_parking",
+    "bicycle_rental",
+    "bicycle_repair_station",
+    "car_sharing",
+    "charging_station",
+    "clock",
+    "compressed_air",
+    "device_charging_station",
+    "dog_park",
+    "drinking_water",
+    "fitness_station",
+    "fountain",
+    "garden",
+    "grit_bin",
+    "hunting_stand",
+    "information",
+    "letter_box",
+    "loading_dock",
+    "lounger",
+    "motorcycle_parking",
+    "outdoor_seating",
+    "park",
+    "parcel_locker",
+    "parking",
+    "parking_entrance",
+    "parking_space",
+    "photo_booth",
+    "picnic_table",
+    "pitch",
+    "playground",
+    "post_box",
+    "public_bookcase",
+    "recycling",
+    "schoolyard",
+    "shelter",
+    "smoking_area",
+    "swimming_pool",
+    "taxi",
+    "telephone",
+    "ticket_validator",
+    "toilets",
+    "track",
+    "vending_machine",
+    "viewpoint",
+    "waste_basket",
+    "waste_disposal",
+    "water_point",
+    "watering_place",
+    "weighbridge",
+];
+
+/// What a place is, as the key and value of its most important tag. None if it is no business.
+pub fn business(tags: &crate::Tags) -> Option<(&'static str, &str)> {
+    KEYS.iter().find_map(|key| {
+        let value = tags.get(*key)?;
+        (!STREET.contains(&value.as_str())).then_some((*key, value.as_str()))
+    })
+}
+
 /// Tags with a short explanation where the tag alone could be misunderstood.
 pub const KINDS: &[(&str, &str)] = &[
     ("shop=alcohol", "alcohol to take away"),

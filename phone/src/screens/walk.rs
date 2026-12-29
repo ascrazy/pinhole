@@ -48,7 +48,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     });
 
     let mut list = col().w_full().px(16.0).gap(12.0).pb(match &panel {
-        Some(_) => uploads::panel_room(s, ui),
+        Some(_) => uploads::panel_room(s, ui, id),
         None => MARGIN,
     } + message_room(ui));
     let is_coming = detail.is_none() && listed.is_some();

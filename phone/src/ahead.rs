@@ -29,6 +29,9 @@ use crate::{
 pub const PHOTOS: usize = 60;
 /// How many large copies stay besides those, for looking at again.
 const OTHERS: usize = 20;
+/// How many originals stay until they are read, at about 4 MB each. The server has all of them.
+const ORIGINALS: usize = 30;
+const UNREAD: &str = "unread-";
 /// The first pause after a failure. Each one doubles it.
 const PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
@@ -72,6 +75,11 @@ pub fn thumbnail_file(sha256: &str) -> String {
 
 pub fn large_file(sha256: &str) -> String {
     format!("large-{sha256}.jpg")
+}
+
+/// The original of a photo that was uploaded, and is not read yet.
+pub fn unread_file(sha256: &str) -> String {
+    format!("{UNREAD}{sha256}.photo")
 }
 
 /// The places around a photo are others when it has moved.
@@ -163,7 +171,7 @@ pub fn plan(
 /// Android empties the whole folder when it needs the space.
 pub fn tidy(cache: &Path, keep: &HashSet<String>) -> HashSet<String> {
     let mut large = HashSet::new();
-    let mut others = Vec::new();
+    let (mut others, mut originals) = (Vec::new(), Vec::new());
     let remove = |name: &str| {
         #[expect(clippy::let_underscore_must_use, reason = "it only takes up space")]
         let _ = fs::remove_file(cache.join(name));
@@ -178,12 +186,19 @@ pub fn tidy(cache: &Path, keep: &HashSet<String>) -> HashSet<String> {
                 let changed = entry.metadata().and_then(|file| file.modified()).ok();
                 others.push((changed, name));
             }
+        } else if name.starts_with(UNREAD) {
+            let changed = entry.metadata().and_then(|file| file.modified()).ok();
+            originals.push((changed, name));
         } else if !is_kept
             && name.ends_with(".json")
             && (name.starts_with("places-") || name.starts_with("walk-"))
         {
             remove(&name);
         }
+    }
+    originals.sort_by(|a, b| b.cmp(a));
+    for (_, name) in originals.iter().skip(ORIGINALS) {
+        remove(name);
     }
     others.sort_by(|a, b| b.cmp(a));
     for (n, (_, name)) in others.iter().enumerate() {
@@ -482,6 +497,9 @@ mod tests {
         for name in ["large-now", "thumbnail-old"] {
             put(&format!("{name}.jpg"));
         }
+        for n in 0..ORIGINALS + 5 {
+            put(&unread_file(&n.to_string()));
+        }
         for name in ["places-old", "places-now", "walk-gone", "walk-w", "walks"] {
             put(&format!("{name}.json"));
         }
@@ -494,6 +512,6 @@ mod tests {
         assert!(there("thumbnail-old.jpg") && there("walks.json"));
         assert!(!there("places-old.json") && !there("walk-gone.json"));
         let files = fs::read_dir(folder.path()).unwrap().count();
-        assert_eq!(files, OTHERS + 1 + 4);
+        assert_eq!(files, OTHERS + 1 + 4 + ORIGINALS);
     }
 }

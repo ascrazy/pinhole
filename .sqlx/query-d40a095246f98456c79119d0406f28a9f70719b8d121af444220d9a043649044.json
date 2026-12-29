@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n             JOIN walks w ON w.id = t.walk_id\n             WHERE w.user_id = (SELECT user_id FROM walks WHERE id = ?1)\n               AND j.status = 'queued' AND j.error_code = ?2 AND j.run_after > ?3)\n           AS \"waits: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "waits: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d40a095246f98456c79119d0406f28a9f70719b8d121af444220d9a043649044"
+}

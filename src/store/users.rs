@@ -182,6 +182,17 @@ pub async fn osm_id_of_ticket(
     .await
 }
 
+/// The same for a job.
+pub async fn osm_id_of_job(db: &mut SqliteConnection, job_id: &str) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar!(
+        "SELECT u.osm_id FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+         JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id WHERE j.id = ?1",
+        job_id
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// Gives someone the walks from before there were accounts.
 pub async fn claim_walks(db: &mut SqliteConnection, id: &str) -> sqlx::Result<u64> {
     let walks = sqlx::query!("UPDATE walks SET user_id = ?1 WHERE user_id IS NULL", id)

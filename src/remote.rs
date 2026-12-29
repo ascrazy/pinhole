@@ -48,10 +48,6 @@ impl RemoteError {
         Self::new("unavailable", Retry::Later(None), detail)
     }
 
-    pub fn bad_answer(detail: impl ToString) -> Self {
-        Self::new("bad_answer", Retry::Once, detail)
-    }
-
     fn refused(status: StatusCode, wait: Option<Duration>, body: &[u8]) -> Self {
         let body = String::from_utf8_lossy(&body[..body.len().min(300)]);
         let detail = format!("{status}: {body}");

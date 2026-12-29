@@ -30,7 +30,7 @@ Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events
 
 `users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
 
-A picture is stored and read once, even if two users add it. Each of them has a ticket with it, and it is deleted with the last one.
+A picture is stored once, even if two users add it. Each of them has a ticket with it and [a reading of their own](reading.md#what-the-server-checks), and it is deleted with the last one.
 
 | Table | Contents |
 | --- | --- |
@@ -48,6 +48,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | --- | --- |
 | `ai_budgets` | What someone has spent, and what they got on top of `ai_budget_per_user`. Without a row, that is nothing |
 | `ai_reservations` | One row for each request that runs right now, with its estimate |
+| `ai_answers` | Answers that were paid for, until there is a result. One for each task |
 
 **Reserve, then charge.** One write transaction checks the budget and sets the estimate aside, right before the request. So requests at the same time cannot use the same money. Afterwards, the real cost replaces the estimate. It can be a little higher, so a budget can be overspent by a fraction of a cent. Reading a photo needs enough for finding its place as well, and leaves enough for the photos that were read before and still wait for theirs.
 
@@ -59,17 +60,17 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | The service stopped in the middle | The estimate, at the stop or at the next start |
 | The end could not be written down | The estimate, after an hour |
 
-**Used up.** Photos stay in the queue and are passed over, so others go on. Places are searched without the AI, and the mapper chooses from the closest ones. Neither keeps the service awake.
+**Used up.** Photos stay in the queue, and phones do not get them. Places are searched without the AI, and the mapper chooses from the closest ones.
 
-**The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Jobs then wait and ask again every five minutes, as often as it takes, and no attempt is counted.
+**The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
-Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read once, and charged to the one whose ticket had it read.
+Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read for each of them, and each pays for theirs.
 
 ## Ticket states
 
 | State | Shown as | Next |
 | --- | --- | --- |
-| `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
+| `working` | Still reading | The phone reads the photo and finds its place, and the server takes the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
 | `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
@@ -78,7 +79,7 @@ Both tables use OpenStreetMap's number of the mapper and refer to nothing else. 
 
 *Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working` with a failed job (`no_location`), and can only be removed. `location_source` is `user` where the mapper set it when that was possible.
 
-Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
+Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket. [How they are done](reading.md).
 
 ## Schema
 
@@ -217,7 +218,7 @@ CREATE TABLE changes (
 
 The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
 
-While photos wait, a [job](../phone/android/src/Uploads.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust uploads as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
+While photos wait to be uploaded or [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
 **Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
 

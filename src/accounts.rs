@@ -15,13 +15,12 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::{
-    app::{self, new_id},
+    app::{self, millis, new_id},
     config::Config,
     osm::{
         TOKEN_FILE,
         login::{self, Login, Mapper, challenge},
     },
-    queue::millis,
     store::{Store, Tx, users},
     vault::Vault,
 };

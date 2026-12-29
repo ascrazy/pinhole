@@ -222,7 +222,15 @@ async fn an_older_database_is_backed_up_and_updated() {
          VALUES ('j1', 't', 'read_photos', 1, '{}', 'failed', 1, 1),
                 ('j2', 't', 'read_photos', 1, '{}', 'succeeded', 1, 2),
                 ('j3', 's', 'read_photos', 1, '{}', 'succeeded', 1, 1),
-                ('j4', 'here', 'find_place', 1, '{}', 'succeeded', 1, 1);",
+                ('j4', 'here', 'find_place', 1, '{}', 'succeeded', 1, 1);
+         INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, imported_at)
+         VALUES ('p', printf('%064d', 1), 'image/jpeg', 1, 1, 1, 1);
+         INSERT INTO ticket_photos VALUES ('s', 'p', 0), ('here', 'p', 0);
+         INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
+             sent_sha256, sent_width, sent_height, started_at)
+         VALUES ('r1', 'p', 'succeeded', 'm', 1, 1, 'x', 1, 1, 1),
+                ('r2', 'p', 'succeeded', 'm', 1, 1, 'x', 1, 1, 2),
+                ('r3', 'p', 'failed', 'm', 1, 1, 'x', 1, 1, 3);",
     )
     .execute(&mut old)
     .await
@@ -240,6 +248,12 @@ async fn an_older_database_is_backed_up_and_updated() {
         let ticket = tickets::get(&mut tx, id).await.unwrap().unwrap();
         assert_eq!((ticket.state, ticket.revision), (state, 1), "{id}");
     }
+    // What was read before stays for everyone who has the photo.
+    let readings: Vec<String> = sqlx::query_scalar("SELECT reading_id FROM ticket_photos")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(readings, ["r2", "r2"]);
     let failed: Vec<String> =
         sqlx::query_scalar("SELECT id FROM jobs WHERE error_code = 'no_location' ORDER BY id")
             .fetch_all(&mut *tx)

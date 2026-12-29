@@ -8,6 +8,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     routing::{delete, get, post},
 };
+use pinhole_ai::find;
 use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
@@ -19,8 +20,9 @@ use super::{
     error::{Body, Params, Problem},
 };
 use crate::{
-    app, finder,
-    places::{Element, Point, matcher},
+    app,
+    gateway::AI_LIMIT,
+    places::{Element, Point},
     review,
     rules::hours::{self, Comparison},
     store::{
@@ -28,6 +30,7 @@ use crate::{
         tickets::{self, Ticket},
         users,
     },
+    surroundings::REACH,
 };
 
 pub(crate) fn routes() -> Router<Shared> {
@@ -118,6 +121,7 @@ pub(crate) async fn of_walk(
     let sent = sending::objects_of_walk(tx, walk_id).await?;
     let sent: HashMap<_, _> = sent.into_iter().collect();
     let is_connected = users::owner_can_send(tx, walk_id).await?;
+    let waits_for_money = jobs::waits_for_money(tx, walk_id, app::now()).await?;
     for change in changes.values_mut().flatten() {
         if change.key == "opening_hours" {
             change.old_hours = change.old.as_deref().and_then(hours::as_on_sign);
@@ -127,7 +131,7 @@ pub(crate) async fn of_walk(
     for (ticket_id, suggestion) in &mut suggestions {
         let facts = facts.get(ticket_id).map_or(&[][..], Vec::as_slice);
         // Otherwise, the AI is asked whenever a sign says something.
-        suggestion.no_budget = suggestion.answer.is_none() && !matcher::sign(facts).is_empty();
+        suggestion.no_budget = suggestion.answer.is_none() && !find::sign(facts).is_empty();
         for place in &mut suggestion.places {
             compare_hours(place, facts);
         }
@@ -141,7 +145,12 @@ pub(crate) async fn of_walk(
             (_, Some(code)) => Some(why_not_sent(code)),
             (json::TicketState::Working, None) => progress
                 .as_ref()
-                .and_then(|progress| progress.error_code.as_deref())
+                .and_then(|progress| {
+                    let waits =
+                        waits_for_money && progress.reading() == json::ReadingState::Waiting;
+                    let own = progress.error_code.as_deref();
+                    own.or(waits.then_some(AI_LIMIT))
+                })
                 .map(|code| (explain(code), stuck)),
             _ => None,
         };
@@ -192,7 +201,9 @@ fn explain(code: &str) -> &'static str {
     match code {
         "unavailable" => "The AI service did not answer.",
         "limit" => "The AI service has reached a limit.",
-        "ai_limit" => "The AI service has reached its spending limit. This goes on later.",
+        "ai_limit" => {
+            "The AI service has reached its spending limit. This goes on later, while the app is open."
+        }
         "not_allowed" => "The AI service refused access, or the budget is used up.",
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",
@@ -251,7 +262,7 @@ async fn places_near(
     State(context): State<Shared>,
     OwnTicket(id): OwnTicket,
 ) -> Result<Json<json::Places>, Problem> {
-    let found = review::around(&context.store, &id, finder::REACH).await?;
+    let found = review::around(&context.store, &id, REACH).await?;
     let facts = {
         let mut tx = context.store.read().await?;
         readings::facts_of_ticket(&mut tx, &id).await?
@@ -399,7 +410,6 @@ async fn retry(
     OwnTicket(id): OwnTicket,
 ) -> Result<StatusCode, Problem> {
     app::retry(&context.store, &id, app::now()).await?;
-    context.wake.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 

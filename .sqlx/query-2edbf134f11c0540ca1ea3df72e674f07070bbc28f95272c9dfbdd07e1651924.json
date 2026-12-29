@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET status = 'failed', finished_at = ?3, error_code = 'crashed',\n             error_detail = 'phones started it again and again'\n         WHERE status = 'queued' AND starts >= ?2\n           AND ticket_id IN (SELECT t.id FROM tickets t JOIN walks w ON w.id = t.walk_id\n                             WHERE w.user_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2edbf134f11c0540ca1ea3df72e674f07070bbc28f95272c9dfbdd07e1651924"
+}

@@ -3,7 +3,7 @@
 pub mod matcher;
 pub mod overpass;
 
-use pinhole_api::{ObjectId, Tags, kinds};
+use pinhole_api::{ObjectId, Tags, kinds::business};
 use serde::{Deserialize, Serialize};
 
 /// Latitude and longitude.
@@ -20,71 +20,6 @@ pub struct Element {
     pub tags: Tags,
 }
 
-/// Things on the street that have the same keys as businesses.
-const STREET: [&str; 53] = [
-    "artwork",
-    "atm",
-    "bbq",
-    "bench",
-    "bicycle_parking",
-    "bicycle_rental",
-    "bicycle_repair_station",
-    "car_sharing",
-    "charging_station",
-    "clock",
-    "compressed_air",
-    "device_charging_station",
-    "dog_park",
-    "drinking_water",
-    "fitness_station",
-    "fountain",
-    "garden",
-    "grit_bin",
-    "hunting_stand",
-    "information",
-    "letter_box",
-    "loading_dock",
-    "lounger",
-    "motorcycle_parking",
-    "outdoor_seating",
-    "park",
-    "parcel_locker",
-    "parking",
-    "parking_entrance",
-    "parking_space",
-    "photo_booth",
-    "picnic_table",
-    "pitch",
-    "playground",
-    "post_box",
-    "public_bookcase",
-    "recycling",
-    "schoolyard",
-    "shelter",
-    "smoking_area",
-    "swimming_pool",
-    "taxi",
-    "telephone",
-    "ticket_validator",
-    "toilets",
-    "track",
-    "vending_machine",
-    "viewpoint",
-    "waste_basket",
-    "waste_disposal",
-    "water_point",
-    "watering_place",
-    "weighbridge",
-];
-
-/// What a place is, as the key and value of its most important tag.
-pub fn kind(tags: &Tags) -> Option<(&'static str, &str)> {
-    kinds::KEYS.iter().find_map(|key| {
-        let value = tags.get(*key)?;
-        (!STREET.contains(&value.as_str())).then_some((*key, value.as_str()))
-    })
-}
-
 /// Metres between two points that are not far apart.
 pub fn distance(a: Point, b: Point) -> f64 {
     const DEGREE: f64 = 111_195.0;
@@ -97,7 +32,7 @@ pub fn distance(a: Point, b: Point) -> f64 {
 pub fn near(all: &[Element], point: Point, radius: f64) -> Vec<(Element, f64)> {
     let mut found: Vec<_> = all
         .iter()
-        .filter(|element| kind(&element.tags).is_some())
+        .filter(|element| business(&element.tags).is_some())
         .map(|element| (element, distance(point, (element.lat, element.lon))))
         .filter(|(_, metres)| *metres <= radius)
         .map(|(element, metres)| (element.clone(), metres))
@@ -137,7 +72,7 @@ mod tests {
         let ids: Vec<_> = found.iter().map(|(e, _)| e.object.id).collect();
         assert_eq!(ids, [4, 2, 1]);
         assert!((found[1].1 - 111.2).abs() < 0.1);
-        assert_eq!(kind(&all[3].tags), Some(("office", "insurance")));
+        assert_eq!(business(&all[3].tags), Some(("office", "insurance")));
     }
 
     #[test]

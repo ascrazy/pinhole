@@ -52,7 +52,7 @@ async fn seeded(store: &Store) -> Tx {
     for sql in [
         "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, imported_at)
          VALUES ('p1', printf('%064d', 1), 'image/jpeg', 1, 1, 1, 1)",
-        "INSERT INTO ticket_photos VALUES ('t1', 'p1', 0)",
+        "INSERT INTO ticket_photos (ticket_id, photo_id) VALUES ('t1', 'p1')",
         "INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
              sent_sha256, sent_width, sent_height, started_at)
          VALUES ('r1', 'p1', 'succeeded', 'm', 1, 1, 'x', 1, 1, 1)",

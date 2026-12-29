@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE jobs SET status = 'queued', phone = NULL, leased_until = NULL\n         WHERE status = 'running' AND phone IS NOT NULL\n           AND (leased_until < ?4\n                OR phone = ?2 AND id NOT IN (SELECT value FROM json_each(?3)))\n           AND ticket_id IN (SELECT t.id FROM tickets t JOIN walks w ON w.id = t.walk_id\n                             WHERE w.user_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "1fd65daeeedcaa0ba1289fd9654aaec725064922d75c0ff25be0e3d328fefdc7"
+}

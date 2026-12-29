@@ -28,6 +28,8 @@ base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = "0.6"
+flate2 = "1"
+pinhole-ai = { path = "../ai" }
 pinhole-api = { path = "../api" }
 pinhole-design = { path = "design" }
 rune = { workspace = true, features = ["default"] }
@@ -69,3 +71,11 @@ opt-level = 2
 # Tests don't need fast dependencies, and compiling those takes most of the time in a new worktree.
 [profile.test.package."*"]
 opt-level = 0
+
+# Except for these: the app makes photos smaller for the model, which would take many times as long.
+[profile.test.package]
+fast_image_resize.opt-level = 3
+image.opt-level = 3
+pinhole-ai.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3

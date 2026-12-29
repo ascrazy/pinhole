@@ -138,15 +138,17 @@ pub async fn ids_of_ticket(
     .await
 }
 
-/// Photos of a ticket that no model has read yet.
-pub async fn unread(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar!(
-        "SELECT photo_id FROM ticket_photos tp WHERE ticket_id = ?1
-           AND NOT EXISTS (SELECT 1 FROM readings
-                           WHERE photo_id = tp.photo_id AND status = 'succeeded')
-         ORDER BY position",
+/// Photos of a ticket that were not read for it yet, by ID and hash.
+pub async fn unread(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query!(
+        "SELECT p.id, p.sha256 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
+         WHERE tp.ticket_id = ?1 AND tp.reading_id IS NULL ORDER BY tp.position",
         ticket_id
     )
+    .map(|row| (row.id, row.sha256))
     .fetch_all(db)
     .await
 }
@@ -236,12 +238,20 @@ pub async fn shrink(
     Ok(())
 }
 
-/// Deletes photos of a deleted ticket that no other ticket uses.
+/// Deletes photos of a deleted ticket that no other ticket uses. Of the others, it deletes what was only
+/// read for that ticket.
 pub async fn delete_unused(db: &mut SqliteConnection, ids: &[String]) -> sqlx::Result<()> {
     for id in ids {
         sqlx::query!(
             "DELETE FROM photos WHERE id = ?1
              AND NOT EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = ?1)",
+            id
+        )
+        .execute(&mut *db)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM readings WHERE photo_id = ?1 AND status <> 'running'
+             AND NOT EXISTS (SELECT 1 FROM ticket_photos WHERE reading_id = readings.id)",
             id
         )
         .execute(&mut *db)
