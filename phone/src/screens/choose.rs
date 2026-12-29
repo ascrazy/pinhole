@@ -1,7 +1,7 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
 use pinhole_api::Ticket;
-use pinhole_design::{BODY, INPUT, NAME, SMALL, Theme, field, soft};
+use pinhole_design::{BODY, INPUT, NAME, Theme, field, small, soft};
 use rune::{El, Tx, col, row, text};
 
 use super::check::{heading, inside};
@@ -33,13 +33,7 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
             .wrap(),
     );
     if let Some(line) = more {
-        lines = lines.child(
-            text(line.to_owned())
-                .font(t.font(SMALL))
-                .color(t.text_secondary)
-                .w_full()
-                .wrap(),
-        );
+        lines = lines.child(small(t, line));
     }
     row()
         .key(key)
@@ -102,11 +96,5 @@ fn more(t: &Theme, list: El, found: usize) -> El {
         return list;
     }
     let words = format!("{} more. Search to find them.", found - MOST);
-    list.child(
-        text(words)
-            .font(t.font(SMALL))
-            .color(t.text_secondary)
-            .w_full()
-            .wrap(),
-    )
+    list.child(small(t, words))
 }

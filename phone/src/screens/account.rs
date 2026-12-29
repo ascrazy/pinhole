@@ -4,7 +4,7 @@ use pinhole_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
     TITLE, TOP_GAP, Theme, alert, alert_height, breaking, button, centered, icons::LOGO, link_row,
-    portrait, quiet_button, soft,
+    portrait, quiet_button, small, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
@@ -325,13 +325,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(edits)
                 .children(used)
                 .child(ways_out)
-                .child(
-                    text("Deleting removes your walks and photos from Pinhole. Your edits stay on OpenStreetMap.")
-                        .font(t.font(SMALL))
-                        .color(t.text_secondary)
-                        .w_full()
-                        .wrap(),
-                )
+                .child(small(
+                    t,
+                    "Deleting removes your walks and photos from Pinhole. Your edits stay on OpenStreetMap.",
+                ))
                 .child(about_the_map(t)),
         );
     el().w_full()
@@ -347,13 +344,6 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 
 /// What OpenStreetMap's licence and its trademark policy ask an app to say.
 fn about_the_map(t: &Theme) -> El {
-    let small = |words: &str| {
-        text(words.to_owned())
-            .font(t.font(SMALL))
-            .color(t.text_secondary)
-            .w_full()
-            .wrap()
-    };
     col()
         .key("about-the-map")
         .w_full()
@@ -363,12 +353,13 @@ fn about_the_map(t: &Theme) -> El {
                 .label("Map data © OpenStreetMap contributors")
                 .w_full()
                 .child(
-                    small("Map data © OpenStreetMap contributors, under the Open Database License")
+                    small(t, "Map data © OpenStreetMap contributors, under the Open Database License")
                         .color(t.action_text),
                 )
                 .on_press(|s: &mut State, tx: &mut Tx| s.browse(super::COPYRIGHT, tx)),
         )
         .child(small(
+            t,
             "OpenStreetMap is a trademark of the OpenStreetMap Foundation, and is used with their \
              permission. Pinhole is not endorsed by or affiliated with the OpenStreetMap Foundation.",
         ))
