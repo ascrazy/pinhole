@@ -25,9 +25,10 @@ use crate::{
     ahead::{self, Ahead, Found, Job},
     background::Transfer,
     cache,
+    card_map::Quiet,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
-    map::TileId,
+    map::{Piece, TileId},
     outbox::{Outbox, Waiting},
     reading::Reading,
     server::{Error, Server},
@@ -70,7 +71,7 @@ pub enum Command {
         at: Option<Location>,
     },
     /// Fetch pieces of the map.
-    Tiles(Vec<TileId>),
+    Tiles(Vec<Piece>),
     /// All that the pages about the mapper's edits want now, most urgent first.
     Edits(Vec<Wish>),
     /// Read the photos of a ticket again after a failure.
@@ -162,6 +163,7 @@ pub enum News {
     /// All places and houses around a ticket's photo.
     Places(String, Places),
     Tile(TileId, Vec<u8>),
+    QuietTile(TileId, Quiet),
     /// The newest edits as they were the last time.
     RememberedEdits(Edits),
     Edits(Wish, Answer),
@@ -1006,6 +1008,7 @@ impl Worker {
 
     fn step(&mut self) {
         let start = Instant::now();
+        let tile = self.tiles.next(start);
         let done = if let Some(code) = self.code.clone() {
             self.finish_sign_in(&code)
         } else if let Some(decided) = self.acts.front().cloned() {
@@ -1014,12 +1017,15 @@ impl Worker {
             self.fetch_large(sha256, &photo_id)
         } else if let Some((ticket_id, at)) = self.places.front().cloned() {
             self.fetch_places(ticket_id, at)
-        } else if let Some(tile) = self.tiles.next(Instant::now()) {
+        } else if let Some(tile) = tile.filter(|tile| !tile.is_quiet) {
             self.fetch_tile(tile)
         } else if let Some(wish) = self.wishes.front().cloned() {
             self.fetch_edits(wish)
         } else if self.refresh {
             self.ask_server()
+        } else if let Some(tile) = tile {
+            // Nobody waits for what is only behind the words.
+            self.fetch_tile(tile)
         } else if let Some((sha256, photo_id)) = self.wanted.front().cloned() {
             self.fetch_thumbnail(&sha256, &photo_id)
         } else {
@@ -1292,8 +1298,8 @@ impl Worker {
         Ok(())
     }
 
-    fn fetch_tile(&mut self, tile: TileId) -> Result<(), Error> {
-        let bytes = match self.server.tile(tile) {
+    fn fetch_tile(&mut self, tile: Piece) -> Result<(), Error> {
+        let bytes = match self.server.tile(tile.id) {
             Err(error) if error.is_general() => return Err(error),
             Err(Error::NoMap(_)) => {
                 self.tiles.rest(Instant::now());
@@ -1302,8 +1308,12 @@ impl Worker {
             bytes => bytes.unwrap_or_default(),
         };
         self.tiles.done(tile, Instant::now());
-        if !bytes.is_empty() {
-            (self.tell)(News::Tile(tile, bytes));
+        if tile.is_quiet {
+            if let Some(quiet) = Quiet::new(&bytes) {
+                (self.tell)(News::QuietTile(tile.id, quiet));
+            }
+        } else if !bytes.is_empty() {
+            (self.tell)(News::Tile(tile.id, bytes));
         }
         Ok(())
     }

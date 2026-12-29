@@ -81,6 +81,8 @@ pub struct Theme {
     /// Behind an alert. They let what is below through, so they fit a card and the page.
     pub warning_back: Color,
     pub error_back: Color,
+    /// The darkest lines of a map behind words.
+    pub map_ink: Color,
     /// Where a photo was taken.
     pub photo_point: Color,
     /// The pin that the mapper moves.
@@ -130,6 +132,7 @@ impl Theme {
             ),
             warning_back: waiting.alpha(0.14),
             error_back: danger.alpha(0.14),
+            map_ink: base.text.alpha(0.07),
             photo_point: Color::srgb_u8(0x1a, 0x73, 0xe8),
             moving_pin: Color::srgb_u8(0xd9, 0x30, 0x25),
         }
@@ -196,6 +199,17 @@ mod tests {
                 }
                 let sign = contrast(t.danger, on(t.error_back, page));
                 assert!(sign >= 3.0, "the sign on {below}, {dark}: {sign}");
+            }
+        }
+    }
+
+    #[test]
+    fn words_are_readable_on_a_map() {
+        for dark in [false, true] {
+            let t = Theme::new(dark, TextSize::NORMAL);
+            for (name, color) in [("text", t.text), ("text_secondary", t.text_secondary)] {
+                let contrast = contrast(color, on(t.map_ink, t.card));
+                assert!(contrast >= 4.5, "{name}, {dark}: {contrast}");
             }
         }
     }

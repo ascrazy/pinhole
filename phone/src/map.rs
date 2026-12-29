@@ -20,6 +20,26 @@ pub struct TileId {
     pub y: u32,
 }
 
+/// A square to fetch, and how it will be drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    pub id: TileId,
+    /// Without its colours, behind the place of a photo.
+    pub is_quiet: bool,
+}
+
+impl Piece {
+    pub fn colored(id: TileId) -> Self {
+        let is_quiet = false;
+        Self { id, is_quiet }
+    }
+
+    pub fn quiet(id: TileId) -> Self {
+        let is_quiet = true;
+        Self { id, is_quiet }
+    }
+}
+
 /// A square and where it is on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tile {

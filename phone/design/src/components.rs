@@ -8,7 +8,7 @@ use rune_kit::{Kit, Spinner};
 
 use crate::{
     icons::{ERROR, NEXT, PLUS, TICK, WARNING},
-    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS},
+    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, MARGIN, ROW_RADIUS, ROW_SIDE},
     text_size::{Style, TextSize},
     theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
 };
@@ -416,19 +416,34 @@ pub fn link_row(
     picture: Option<El>,
     words: El,
 ) -> El {
+    link_row_on(t, key, label, None, picture, words)
+}
+
+/// The same with something behind it, which must let the card's colour through so that the words stay
+/// readable.
+#[must_use]
+pub fn link_row_on(
+    t: &Theme,
+    key: &str,
+    label: impl Into<String>,
+    behind: Option<El>,
+    picture: Option<El>,
+    words: El,
+) -> El {
     row()
         .key(key.to_owned())
         .label(label.into())
         .w_full()
         .min_h(t.size.high(54.0, NAME))
         // The words begin where those on a card do.
-        .px(14.0)
+        .px(ROW_SIDE)
         .py(12.0)
         .gap(12.0)
         .items_center()
         .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.99)
+        .children(behind)
         .children(picture)
         .child(words.grow(1.0).min_w(0.0))
         .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))

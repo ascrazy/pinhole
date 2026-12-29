@@ -80,7 +80,7 @@ If photos wait for another reason, such as the spending limit of the AI service,
 
 A photo opens on one page: the photo, below it a block with the place, and below that everything the map says about the place, always in the same order. ([Why one page](https://github.com/ascrazy/pinhole/issues/34))
 
-- **The place:** a tap on its block opens the map below the photo, to correct a wrong match or to move a new place. As long as nobody knows which place it is, the map is there from the start instead of the block and the list, because nothing can be compared yet. After another answer, everything is compared again, so all changes are open again.
+- **The place:** behind it is a pale map of the streets around it, with the place below its pin. It appears a moment after the photo. A tap on the block opens the map below the photo, to correct a wrong match or to move a new place. As long as nobody knows which place it is, the map is there from the start instead of the block and the list, because nothing can be compared yet. After another answer, everything is compared again, so all changes are open again.
 - **What changes** has a colour, a mark and dark words, with the old value crossed out, and a round button with a tick at the right. A tap on the button accepts the change and fills the button, and another tap takes that back. Nothing is accepted without a tap, and there is no button to accept everything.
 - **A tap on the row** opens the tag with all the room there is, and the photo zooms to it. This is for everything that takes more than a yes: writing another value, keeping what the map says, or leaving it out. Then it goes back to the list, and so do Android's way back and the one at the top left.
 - **What stays** is grey, and says so if it matches the sign or if the mapper kept it. Check dates are set by themselves, so they have a colour but no button.
@@ -104,7 +104,7 @@ The main button always stays in the same place. It is blue only where it sends s
 
 In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: recent walks, their photos in a size in which small letters can be read, and the places around them. This also works for a walk that was never opened, and after a restart.
 
-- **The map** has its pins, but no background. OpenStreetMap does not allow apps to fetch that ahead.
+- **The map** has its pins, but no background, and there is none behind the place either. OpenStreetMap does not allow apps to fetch that ahead.
 - **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. The list says it too.
 - **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
 - **A photo that is only there as a small copy** says so.

@@ -13,7 +13,7 @@ How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at
 | Must | A clear user agent, and for a proxy one with a contact | `pinhole/<version> (+<page>)` or `(contact: <address>)`, from `PINHOLE_CONTACT`. **Without it, this rule is not met**, and the log has a warning |
 | Must | Follow the caching headers | [tiles.rs](../src/tiles.rs). On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
 | Must | Ask for old tiles with a condition | `If-None-Match` and `If-Modified-Since`. An unchanged tile is an empty answer instead of about 10 to 30 KB |
-| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. What the phone [gets ready](data-model.md#ready-without-a-connection) for reviewing without a connection has no tiles, so the map is then plain, with all its pins |
+| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. What the phone [gets ready](data-model.md#ready-without-a-connection) for reviewing without a connection has no tiles, so the map is then plain, with all its pins. The quiet map behind the place of a photo is fetched when the photo opens, usually one or two tiles |
 | Must | Attribution on the map, never covered | Bottom right, above everything else, and a link to the licence |
 | Must | No `Referer` from an app, no `no-cache` | Neither is sent |
 | Should | Be able to change the address without an app update | `tiles_url` on the server. The attribution is in the app |
@@ -21,6 +21,8 @@ How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at
 | Should | A link to "Report a map issue" | No. Whoever uses Pinhole can fix the map |
 
 After an error, the server is left alone for 2 seconds, or a minute if it refused, and longer each time up to an hour, or for as long as it asks. Old tiles are shown meanwhile. Two phones that want the same tile cause one request. The copies take at most 100 MB, because they share a small disk with the database.
+
+**The map behind the place of a photo only says "© OSM"** (ours). It is a pale strip of about 7,500 m² without room for more, and a tap on it opens the map that has the whole name and the link. The [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) make an exception for small thumbnails, and for pictures of less than 10,000 m² (read on 2026-12-29). The tile policy itself names no exception, so the strip has the short form.
 
 **Why a proxy, although the policy generally does not recommend one** (ours): OpenStreetMap does not learn the addresses of our users and where they look, several people share one copy, requests come from one place with a contact, and the provider can change without a new app. Against it: one more thing to run, all requests come from one address, which could be blocked for everyone at once, and our server sees where people look. It knows that from their photos anyway. If the phone asked directly, it would have to do everything in the table above itself.
 
@@ -72,7 +74,7 @@ The newest 50 edits are one request, and so are 50 older ones when the list is s
 
 | | Rule | How |
 | --- | --- | --- |
-| Must | Credit OpenStreetMap, with a way to the licence | On each map, on the account page and in the README, linked to the copyright page |
+| Must | Credit OpenStreetMap, with a way to the licence | On each map (a [short form](#map-tiles) behind a place), on the account page and in the README, linked to the copyright page |
 | Must | Share a database made from the data under the same licence, if it is made public | It is not public. The server keeps places near photos and what was edited. Do not publish the database without that licence |
 | Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. |
 
