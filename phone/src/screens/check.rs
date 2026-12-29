@@ -3,10 +3,10 @@
 
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
-    PlaceKind, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button, disabled, field, half,
-    hours, link_row, loading, locked_send_button, menu_item, place_pin, plain_button, send_button,
-    shortened, small, soft, tick,
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN,
+    NAME, PIN, PlaceKind, SMALL, STEP, TextSize, Theme, Tick, alert, breaking, button, disabled,
+    field, floating, half, hours, link_row, loading, locked_send_button, menu_item, place_pin,
+    plain_button, rising, send_button, shortened, small, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -22,7 +22,7 @@ use crate::{
     facts::{Value, as_they_are},
     review::{
         Ask, Extra, Progress, Sent, Sorted, Step, compare_hours, hints, kind_of, name_of,
-        new_place, open_steps, place_details, sort, steps, title, to_check,
+        new_place, open_steps, place_details, sort, steps, title, to_accept, to_check,
     },
     server::Act,
 };
@@ -111,7 +111,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
     let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
     let (key, content) = match now {
         _ if s.waits(&ticket.id) => {
-            let words = "Your answer is saved. This photo goes on once there is a connection.";
+            let words = "Your choice is saved. This photo goes on once there is a connection.";
             ("sent", soft(t, words))
         }
         Some(step) if step.ask == Ask::Place && ticket.location.is_none() => {
@@ -129,17 +129,14 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
         None if to_check(ticket) => ("all", checking(s, t, ticket)),
         None => ("all", recorded(s, t, ticket)),
     };
+    let is_list = now.is_none() && to_check(ticket) && key == "all";
     let content = content
         .key(format!("step-{}-{key}", ticket.id))
         .w_full()
         .px(if key == "all" { SIDE - EDGE } else { SIDE })
         // The rows of the list have space inside.
-        .pt(if now.is_none() && to_check(ticket) && key == "all" {
-            SIDE - EDGE
-        } else {
-            SIDE
-        })
-        .pb(SIDE);
+        .pt(if is_list { SIDE - EDGE } else { SIDE })
+        .pb(if is_list { toast_room(ui) } else { SIDE });
     let area = col()
         .key(format!("area-{}-{key}", ticket.id))
         .w_full()
@@ -151,7 +148,12 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> E
             "all" => -SLIDE,
             _ => SLIDE,
         }))
-        .scroll_margin(8.0)
+        // What the toast is about must not be below it.
+        .scroll_margin(if s.missing().is_some() {
+            toast_room(ui)
+        } else {
+            8.0
+        })
         .scroll(ScrollSpec::default());
     // Everything on the page has a key, or it would be new whenever something above it comes or goes.
     col()
@@ -409,7 +411,10 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
             }
             button.on_press(move |s: &mut State, tx: &mut Tx| s.tick(&id, &step_id, tx))
         });
-        let line = summary::line(t, each, button).key(each.key());
+        let is_missing = s.missing() == Some(step.id.as_str());
+        let line = summary::line(t, each, button)
+            .key(each.key())
+            .children(is_missing.then(|| outline(t)));
         if is_sent {
             return line;
         }
@@ -419,6 +424,51 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
     });
     let list = summary::rows().children(rows);
     col().gap(10.0).child(list).child(rest(s, t, ticket))
+}
+
+/// Around the row that has to be accepted before publishing.
+fn outline(t: &Theme) -> El {
+    el().key("missing")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(12.0)
+        .border(2.0, t.waiting)
+        .transition(Transition::opacity())
+}
+
+/// Between the edge of the card and the toast.
+const TOAST_GAP: f32 = 8.0;
+const TOAST_SIDE: f32 = 14.0;
+const TOAST_TOP: f32 = 12.0;
+
+/// What the toast covers at the end of the list. The list always ends with this room, so that its
+/// last row can be seen, and nothing jumps when the toast comes and goes.
+fn toast_room(ui: &Ui) -> f32 {
+    let width = ui.width - 2.0 * (SIDE + TOAST_GAP + TOAST_SIDE);
+    let words = ui.theme.size.height_of(&to_accept(88), BODY, width);
+    words + 2.0 * (TOAST_TOP + TOAST_GAP)
+}
+
+/// Says what has to be done before publishing, for a moment after a tap on the locked button.
+pub(crate) fn toast(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
+    s.missing()?;
+    let open = open_steps(ticket, &s.draft(&ticket.id));
+    if open == 0 || !to_check(ticket) {
+        return None;
+    }
+    let t = &ui.theme;
+    let below = BELOW + t.size.high(BUTTON_HEIGHT, NAME) + 8.0 + TOAST_GAP;
+    let words = text(to_accept(open)).font(t.font(BODY)).color(t.bg);
+    let side = Some(SIDE + TOAST_GAP);
+    let toast = row()
+        .key("toast")
+        .pin(side, None, side, Some(below))
+        .px(TOAST_SIDE)
+        .py(TOAST_TOP)
+        .justify_center()
+        .radius(CARD_RADIUS)
+        .fill(t.text)
+        .child(words.shrink().wrap());
+    Some(floating(toast).transition(rising()))
 }
 
 /// What else is on the sign.
@@ -695,7 +745,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
     let Some(step) = now else {
         let open = open_steps(ticket, &draft);
         if open > 0 {
-            let why = format!("{open} left to answer");
+            let why = format!("{open} left to accept");
             let main = locked_send_button(t, "locked", "Publish", &why)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.show_open(&id, tx));
             return area.child(last_row(main));

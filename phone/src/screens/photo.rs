@@ -71,6 +71,7 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         .child(messages_or(s, ui, "photo", Some(offline)));
     page.child(content(s, ui, walk_id, ticket, 0, sending))
         .child(notices)
+        .children(ticket.and_then(|ticket| check::toast(s, ui, ticket)))
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
         .children(ticket.map_or_else(Vec::new, |ticket| check::question(s, ui, ticket)))
 }

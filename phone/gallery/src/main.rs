@@ -436,7 +436,7 @@ fn buttons(t: &Theme, width: f32) -> El {
                 t,
                 "locked",
                 "Publish",
-                "2 left to answer",
+                "2 left to accept",
             )),
         ),
         example(
