@@ -60,9 +60,9 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | The service stopped in the middle | The estimate, at the stop or at the next start |
 | The end could not be written down | The estimate, after an hour |
 
-**Used up.** Photos stay in the queue and are passed over, so others go on. Places are searched without the AI, and the mapper chooses from the closest ones. Neither keeps the service awake.
+**Used up.** Photos stay in the queue, and phones do not get them. Places are searched without the AI, and the mapper chooses from the closest ones.
 
-**The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Jobs then wait and ask again every five minutes, as often as it takes, and no attempt is counted.
+**The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
 Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read for each of them, and each pays for theirs.
 
@@ -70,7 +70,7 @@ Both tables use OpenStreetMap's number of the mapper and refer to nothing else. 
 
 | State | Shown as | Next |
 | --- | --- | --- |
-| `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
+| `working` | Still reading | The phone reads the photo and finds its place, and the server takes the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
 | `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
@@ -218,7 +218,7 @@ CREATE TABLE changes (
 
 The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
 
-While photos wait, a [job](../phone/android/src/Uploads.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust uploads as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
+While photos wait to be uploaded or [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
 **Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
 

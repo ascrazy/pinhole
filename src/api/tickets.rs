@@ -201,7 +201,9 @@ fn explain(code: &str) -> &'static str {
     match code {
         "unavailable" => "The AI service did not answer.",
         "limit" => "The AI service has reached a limit.",
-        "ai_limit" => "The AI service has reached its spending limit. This goes on later, while the app is open.",
+        "ai_limit" => {
+            "The AI service has reached its spending limit. This goes on later, while the app is open."
+        }
         "not_allowed" => "The AI service refused access, or the budget is used up.",
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",

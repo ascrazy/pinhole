@@ -440,6 +440,9 @@ impl Worker {
         self.look_in_outbox(None);
         if let Some(Walks { walks, .. }) = self.recall("walks") {
             self.walks.clone_from(&walks);
+            // Until the server says it. Without a connection, Android starts the app's work again later.
+            let unread: u32 = walks.iter().map(|walk| walk.unread_count).sum();
+            self.home.transfer.reads(unread as usize, true);
             self.show(None, walks, Vec::new());
             self.plan_ahead();
         }

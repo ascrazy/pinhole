@@ -11,7 +11,7 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 ## A session
 
 1. **Add photos** from the gallery. The chosen photos become one walk.
-2. **Wait for nothing.** In the background, the app reads every photo, finds the business, and compares the facts with OSM.
+2. **Wait for nothing.** In the background, the app reads every photo and finds the business, and the server compares the facts with OSM.
 3. **Open the walk.** Each photo says how much attention it needs: *choose the place*, *check the changes*, or *just confirm*.
 4. **Check each one** against its photo. "Publish" sends it to OSM.
 
@@ -30,7 +30,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
-A walk is named by its day and time, and can be renamed. Reading continues on the server when the app is closed. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
+A walk is named by its day and time, and can be renamed. The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
 
 **A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither uploaded nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added. The server refuses such photos as well, for older apps.
 
@@ -72,7 +72,9 @@ A photo is in one of three tabs, each with its number:
 
 There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in the list of those to do and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
 
-From Android 14 on, uploads go on when the mapper switches to another app. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. Closing the app stops the uploads until it is opened again, and so do older Android versions soon after switching.
+From Android 14 on, uploads and reading go on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. Swiping the app away while it is on the screen stops both until it is opened again. Then they go on by themselves. Older Android versions stop them soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
+
+If photos wait for another reason, such as the spending limit of the AI service, the panel says that too.
 
 ## Checking a photo
 
