@@ -1,22 +1,15 @@
-//! The model's answer: its JSON schema, and its translation into facts.
+//! Reading a photo: what every model is asked, the JSON schema of its answer, and the translation of that
+//! into facts.
 
-use pinhole_api::{Area, Day, HoursRule, Interval, Owner};
+use pinhole_api::{Area, Day, HoursRule, Interval, NewFact, Owner};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewFact {
-    pub kind: String,
-    pub text: Option<String>,
-    pub hours: Option<Vec<HoursRule>>,
-    /// As in [`pinhole_api::Fact`].
-    pub days_guessed: bool,
-    pub quote: Option<String>,
-    pub owner: Owner,
-    pub certain: bool,
-    pub temporary: bool,
-    pub area: Option<Area>,
-}
+/// Change the number with the prompt or the schema.
+pub const PROMPT_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 3;
+pub const PROMPT: &str = include_str!("prompt-v3.md");
+pub const QUESTION: &str = "Read this photo.";
 
 #[derive(Deserialize)]
 struct Answer {
@@ -90,7 +83,7 @@ const KINDS: [&str; 10] = [
     "other",
 ];
 
-pub(crate) fn schema() -> Value {
+pub fn schema() -> Value {
     fn object(properties: Value) -> Value {
         let names: Vec<_> = properties
             .as_object()

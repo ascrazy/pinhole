@@ -9,7 +9,7 @@ use pinhole::{
     config::Config,
     finder::Finder,
     gateway::Gateway,
-    places::{matcher::Matcher, overpass::Overpass},
+    places::overpass::Overpass,
     queue::{self, Queue, Work},
     reader::Reader,
     review,
@@ -17,7 +17,6 @@ use pinhole::{
     shrink,
     store::{self, Store, backup, budgets, database_path, jobs, users},
     vault::Vault,
-    vision::Vision,
 };
 use sqlx::SqliteConnection;
 use tokio::{
@@ -294,13 +293,15 @@ async fn start_work(
         Some(gateway) => {
             let reader = Reader {
                 store: Arc::clone(store),
-                vision: Vision::new(gateway.clone(), &config.vision_model),
+                gateway: gateway.clone(),
+                model: config.vision_model.clone(),
                 budget: config.budget()?,
             };
             let finder = Finder {
                 store: Arc::clone(store),
                 overpass: Overpass::new(&config.overpass_url)?,
-                matcher: Matcher::new(gateway, &config.decision_model),
+                gateway,
+                model: config.decision_model.clone(),
                 budget: config.budget()?,
             };
             tasks.spawn(queue(store, &context.wake, reader).run());

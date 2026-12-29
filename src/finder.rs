@@ -2,18 +2,20 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pinhole_api::{PlaceAnswer, TicketState};
-use serde_json::{Map, Value, json};
+use pinhole_ai::{cloudflare, find::Match};
+use pinhole_api::{Nearby, PlaceAnswer, TicketState};
+use serde_json::{Value, json};
 
 use crate::{
     app::{new_id, now},
     budget::{Budget, Use},
+    gateway::Gateway,
     places::{
-        self, Element, Point,
-        matcher::{self, Match, Matcher},
+        self, Element, Point, matcher,
         overpass::{Area, Overpass},
     },
     queue::{Failure, Work, millis},
+    remote::RemoteError,
     review,
     store::{
         Store,
@@ -42,8 +44,17 @@ const BUSY: Duration = Duration::from_secs(5);
 pub struct Finder {
     pub store: Arc<Store>,
     pub overpass: Overpass,
-    pub matcher: Matcher,
+    pub gateway: Gateway,
+    pub model: String,
     pub budget: Budget,
+}
+
+fn nearby((place, distance): &(Element, f64)) -> Nearby {
+    Nearby {
+        object: place.object,
+        tags: place.tags.clone(),
+        distance_m: *distance,
+    }
 }
 
 impl Work for Finder {
@@ -68,12 +79,11 @@ impl Work for Finder {
         let all = near.len();
         near.truncate(MOST);
 
-        let sign = matcher::sign(&facts);
+        let places: Vec<_> = near.iter().map(nearby).collect();
         let started = std::time::Instant::now();
-        let found = if sign.is_empty() {
-            None
-        } else {
-            self.ask(job, &sign, &near).await?
+        let found = match cloudflare::find_place(&self.model, &facts, &places) {
+            Some(question) => self.ask(job, &question, &places).await?,
+            None => None,
         };
         let ms = started.elapsed().as_millis();
 
@@ -110,7 +120,7 @@ impl Work for Finder {
             radius: RADIUS,
             as_of: area.as_of.as_deref(),
             hidden: all - candidates.len(),
-            model: found.as_ref().map(|_| self.matcher.model()),
+            model: found.as_ref().map(|_| self.model.as_str()),
             none_chance: found.as_ref().map(|found| found.none_chance),
             answer: verdict.map(|verdict| verdict.answer),
             kind: found.as_ref().and_then(|found| found.kind.as_deref()),
@@ -162,8 +172,8 @@ impl Finder {
     async fn ask(
         &self,
         job: &Job,
-        sign: &Map<String, Value>,
-        near: &[(Element, f64)],
+        question: &Value,
+        places: &[Nearby],
     ) -> Result<Option<Match>, Failure> {
         let kind = Use::FindPlace;
         let mut tx = self.store.write().await?;
@@ -174,26 +184,27 @@ impl Finder {
             Answer::Later => return Err(Failure::NotYet(BUSY)),
             Answer::UsedUp => return Ok(None),
         };
-        let reply = self.matcher.ask(sign, near).await;
-        let cost = match &reply {
-            Ok(reply) => self
-                .budget
-                .cost(kind, reply.input_tokens, reply.output_tokens),
+        let path = cloudflare::path(kind, &self.model);
+        let answer = self.gateway.post(path, question).await;
+        let tokens = |raw: &Value| cloudflare::tokens(kind, &self.model, raw);
+        let cost = match &answer {
+            Ok(raw) => self.budget.cost(kind, tokens(raw)),
             Err(error) => self.budget.cost_of_failure(kind, error),
         };
         let mut tx = self.store.write().await?;
         budgets::settle(&mut tx, reserved, cost).await?;
         tx.commit().await?;
-        let reply = reply?;
-        let (input, output) = (reply.input_tokens, reply.output_tokens);
+        let raw = answer?;
+        let tokens = tokens(&raw);
         tracing::info!(
             ticket = job.ticket_id,
-            input,
-            output,
+            input = tokens.input,
+            output = tokens.output,
             cost,
             "asked for a place"
         );
-        Ok(Some(reply.found?))
+        let found = cloudflare::place_found(&raw, places);
+        Ok(Some(found.map_err(|why| RemoteError::unusable(&why))?))
     }
 
     /// The walk's surroundings: the stored ones if they include this point. Otherwise, only what is

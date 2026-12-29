@@ -2,6 +2,7 @@
 
 use std::{env, time::Duration};
 
+use pinhole_ai::Unusable;
 use reqwest::{
     ClientBuilder, RequestBuilder, StatusCode,
     header::{HeaderMap, RETRY_AFTER},
@@ -48,8 +49,10 @@ impl RemoteError {
         Self::new("unavailable", Retry::Later(None), detail)
     }
 
-    pub fn bad_answer(detail: impl ToString) -> Self {
-        Self::new("bad_answer", Retry::Once, detail)
+    /// The answer was complete, but it says nothing that can be used.
+    pub fn unusable(why: &Unusable) -> Self {
+        let retry = if why.again { Retry::Once } else { Retry::Never };
+        Self::new(why.code, retry, why)
     }
 
     fn refused(status: StatusCode, wait: Option<Duration>, body: &[u8]) -> Self {
