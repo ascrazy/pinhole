@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pinhole</title>
 <meta name="description" content="Photograph shop doors on a walk, and turn them into pins on OpenStreetMap.">
-<meta name="theme-color" content="#d7ecc9">
+<meta name="theme-color" content="#f3f9ee">
 <link rel="icon" type="image/svg+xml" href="/app/logo.svg">
 <link rel="preload" as="font" type="font/woff2" href="/site/bricolage.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/site/inter.woff2" crossorigin>
@@ -13,54 +13,90 @@
 @font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: swap; src: url(/site/bricolage.woff2) format("woff2"); }
 @font-face { font-family: Inter; font-weight: 400 600; font-display: swap; src: url(/site/inter.woff2) format("woff2"); }
 
-/* The colours of the logo. */
-:root { --back: #d7ecc9; --green: #1f5b41; --text: #143c2b; --focus: #1a73e8; }
+/* The colours of the logo, on a lighter green, so that the logo stands out. */
+:root { --back: #f3f9ee; --green: #1f5b41; --text: #143c2b; --focus: #1a73e8; }
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--back); color: var(--text); font: 400 17px/1.5 Inter, system-ui, sans-serif; }
 a { color: inherit; }
 a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
-.page { max-width: 1120px; margin: auto; padding: 56px 32px 40px; }
-header { display: grid; grid-template-columns: 2fr 1fr; gap: 24px 56px; align-items: end; margin-bottom: 56px; }
-.brand { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; color: var(--green); font-weight: 600; }
-.brand svg { width: 15px; height: 21px; }
-h1, h2 { font-family: "Bricolage Grotesque", Inter, sans-serif; font-weight: 700; }
-h1 { font-size: clamp(40px, 6vw, 68px); line-height: 1; letter-spacing: -.035em; text-wrap: balance; }
-.get { display: block; padding: 14px 12px; border-radius: 14px; background: var(--green); color: #fff; font-weight: 600; text-align: center; text-decoration: none; }
-.get:hover { background: var(--text); }
+/* The page is as high as the window, and the screens get what the rest leaves. Only very low windows scroll. */
+.page { display: flex; flex-direction: column; gap: 20px; height: 100vh; height: 100svh; min-height: 560px; padding: 20px 32px 16px; }
+header { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px 24px; align-items: center; }
+.brand { display: flex; gap: 10px; align-items: center; color: var(--green); font-weight: 600; }
+.brand img { width: 40px; height: 40px; }
+h1, h2 { font-family: "Bricolage Grotesque", Inter, sans-serif; font-weight: 700; white-space: nowrap; }
+h1 { font-size: clamp(30px, 3vw, 44px); line-height: 1.1; letter-spacing: -.03em; }
+.links { display: flex; gap: 12px; align-items: center; justify-self: end; color: var(--green); font-size: 15px; font-weight: 500; white-space: nowrap; }
+.links a { display: flex; align-items: center; height: 44px; }
+.links a:hover { color: var(--text); }
+.get { text-decoration: underline 1px; text-underline-offset: 4px; }
+.get:hover { text-decoration-thickness: 2px; }
+.star { justify-content: center; width: 44px; margin-right: -11px; }
+.star svg { width: 22px; height: 22px; }
 
-ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 56px; padding: 0; list-style: none; }
-h2 { margin: 18px 16px 0; font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
+main { flex: 1; min-height: 0; container-type: size; }
+/* --tall is the height of a picture: what is left above the words, unless three of them get too wide. */
+ol { --pad: 14px; --gap: clamp(14px, 5cqw, 88px); --words: 44px; --room: calc((100cqw - 2 * var(--gap)) / 3);
+  --tall: min(100cqh - var(--words) - 2 * var(--pad), (var(--room) - 2 * var(--pad)) * 1688 / 780);
+  display: flex; gap: var(--gap); justify-content: center; align-items: center; height: 100%; padding: 0; list-style: none; }
+li { display: grid; justify-items: center; }
+h2 { height: var(--words); padding-top: 14px; font-size: clamp(17px, 1.7vw, 22px); line-height: 30px; letter-spacing: -.01em; }
 /* The corners of the logo: a whole frame, of which the mask leaves two opposite corners each. */
-.screen { --long: 34px; --thick: 4px; --one: linear-gradient(#000 0 0); position: relative; padding: 16px; }
-.screen::before, .screen::after { content: ""; position: absolute; inset: 0; border: var(--thick) solid var(--green); border-radius: 26px; pointer-events: none; }
+.screen { --long: 30px; --thick: 4px; --one: linear-gradient(#000 0 0); position: relative; padding: var(--pad); }
+.screen::before, .screen::after { content: ""; position: absolute; inset: 0; border: var(--thick) solid var(--green); border-radius: 24px; pointer-events: none; }
 .screen::before { mask: var(--one) 0 0 / var(--long) var(--long) no-repeat, var(--one) 100% 100% / var(--long) var(--long) no-repeat; }
 .screen::after { mask: var(--one) 100% 0 / var(--long) var(--long) no-repeat, var(--one) 0 100% / var(--long) var(--long) no-repeat; }
-.screen img { display: block; width: 100%; height: auto; border-radius: 16px; }
-footer { margin-top: 64px; color: var(--green); font-size: 13px; }
+.screen img { display: block; width: auto; height: var(--tall); border-radius: 14px; box-shadow: 0 0 0 1px rgb(20 60 43 / .1), 0 4px 16px rgb(20 60 43 / .12); }
+.dots { display: none; }
+footer { color: var(--green); font-size: 12px; line-height: 1.4; text-align: center; text-wrap: balance; }
 
-@media (max-width: 860px) {
-  ol { gap: 24px; }
-  .screen { --long: 24px; --thick: 3px; padding: 10px; }
+/* Too narrow for one line, so the words get their own. */
+@media (max-width: 920px) {
+  header { grid-template-columns: 1fr auto; }
+  h1 { grid-row: 2; grid-column: 1 / -1; text-align: center; }
+}
+/* One screen at a time, to swipe through, also on upright tablets. The next one looks in from the side. */
+@media (max-width: 700px), (max-width: 1100px) and (max-aspect-ratio: 1) {
+  .page { gap: 12px; padding: 12px 16px 10px; }
+  h1 { font-size: clamp(20px, 6.7vw, 40px); }
+  main { margin-inline: -16px; }
+  ol { --pad: 10px; --gap: 14px; --words: 38px; --room: 78cqw; --dots: 28px;
+    --tall: min(100cqh - var(--words) - var(--dots) - 2 * var(--pad), (var(--room) - 2 * var(--pad)) * 1688 / 780);
+    --wide: max(200px, var(--tall) * 780 / 1688 + 2 * var(--pad));
+    justify-content: start; height: calc(100% - var(--dots)); padding-inline: calc((100cqw - var(--wide)) / 2);
+    overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+  ol::-webkit-scrollbar { display: none; }
+  li { flex: none; width: var(--wide); scroll-snap-align: center; transition: opacity .3s; }
+  li.aside { opacity: .4; }
+  h2 { padding-top: 8px; font-size: 18px; }
+  .screen { --long: 24px; --thick: 3px; }
   .screen::before, .screen::after { border-radius: 20px; }
-  h2 { margin-inline: 10px; font-size: 18px; }
+  .dots { display: flex; justify-content: center; }
+  .dots button { width: 32px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .dots button::before { content: ""; display: block; width: 8px; height: 8px; margin: auto; border-radius: 4px; background: var(--green); opacity: .35; transition: width .3s, opacity .3s; }
+  .dots button[aria-current="true"]::before { width: 22px; opacity: 1; }
+  .dots button:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+  footer { font-size: 11px; line-height: 1.35; }
 }
-@media (max-width: 640px) {
-  .page { padding: 36px 20px; }
-  header { grid-template-columns: 1fr; }
-  ol { grid-template-columns: minmax(0, 340px); justify-content: center; gap: 44px; }
+@media (max-width: 480px) {
+  header { column-gap: 10px; }
+  .brand { gap: 8px; }
+  .brand img { width: 36px; height: 36px; }
+  .links { gap: 4px; }
 }
+@media (max-width: 345px) { .brand { font-size: 0; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 <div class="page">
 <header>
-  <div>
-    <p class="brand"><svg viewBox="38 31 24 38" aria-hidden="true"><path d="M50 67.84L39.95 49.05A11.4 11.4 0 1 1 60.05 49.05Z" fill="#e9563b"/><circle cx="50" cy="43.68" r="4.56" fill="#fff"/></svg>Pinhole</p>
-    <h1>Shop doors in, map edits out.</h1>
-  </div>
-  <div>
+  <p class="brand"><img src="/app/logo.svg" width="40" height="40" alt="">Pinhole</p>
+  <h1>Shop doors in, map edits out.</h1>
+  <div class="links">
     <a class="get" href="/app/">Download for Android</a>
+    <a class="star" href="https://github.com/ascrazy/pinhole" title="Star on GitHub" aria-label="Star on GitHub"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
   </div>
 </header>
 <main>
@@ -78,10 +114,39 @@ footer { margin-top: 64px; color: var(--green); font-size: 13px; }
     <h2>Publish to OpenStreetMap</h2>
   </li>
 </ol>
+<div class="dots">
+  <button type="button" aria-label="Show “Add photos from a walk”"></button>
+  <button type="button" aria-label="Show “Review what changed”"></button>
+  <button type="button" aria-label="Show “Publish to OpenStreetMap”"></button>
+</div>
 </main>
 <footer>
   <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. OpenStreetMap is a trademark of the OpenStreetMap Foundation, and is used with their permission. Pinhole is not endorsed by or affiliated with the OpenStreetMap Foundation.</p>
 </footer>
 </div>
+<script>
+// On narrow windows the screens change by themselves, until somebody takes over.
+const list = document.querySelector("ol");
+const screens = [...list.children];
+const dots = [...document.querySelectorAll(".dots button")];
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const step = () => screens[1].offsetLeft - screens[0].offsetLeft;
+const current = () => Math.max(0, Math.min(screens.length - 1, Math.round(list.scrollLeft / step())));
+const show = (index) => list.scrollTo({ left: index * step(), behavior: still.matches ? "auto" : "smooth" });
+const mark = () => {
+  const now = current();
+  screens.forEach((screen, index) => screen.classList.toggle("aside", index !== now));
+  dots.forEach((dot, index) => dot.setAttribute("aria-current", index === now));
+};
+const timer = setInterval(() => {
+  // Where all three are side by side, there is nothing to scroll.
+  if (!document.hidden && !still.matches && list.scrollWidth > list.clientWidth) show((current() + 1) % screens.length);
+}, 4000);
+const stop = () => clearInterval(timer);
+for (const kind of ["pointerdown", "touchstart", "wheel", "keydown"]) list.addEventListener(kind, stop, { passive: true });
+dots.forEach((dot, index) => dot.addEventListener("click", () => { stop(); show(index); }));
+list.addEventListener("scroll", mark, { passive: true });
+mark();
+</script>
 </body>
 </html>
