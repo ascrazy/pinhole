@@ -72,33 +72,6 @@ impl Default for View {
 }
 
 impl View {
-    /// As close as possible while a few places around the centre are still on the screen.
-    pub fn around(
-        centre: Location,
-        places: impl IntoIterator<Item = Location>,
-        size: (f32, f32),
-    ) -> Self {
-        const FEW: usize = 6;
-        const CLOSE: (f64, f64) = (18.4, 19.4);
-        let far = |place| {
-            let ((x, y), (cx, cy)) = (project(place, 0.0), project(centre, 0.0));
-            // The screen is taller than it is wide.
-            let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
-            (dx / f64::from(size.0)).max(dy / f64::from(size.1))
-        };
-        let mut far: Vec<f64> = places.into_iter().map(far).collect();
-        far.sort_by(f64::total_cmp);
-        let zoom = match far.get(FEW - 1).or(far.last()) {
-            // A place that far away is at four fifths of the way to the edge.
-            Some(far) if *far > 0.0 => (0.4 / far).log2(),
-            _ => CLOSE.1,
-        };
-        Self {
-            centre,
-            zoom: zoom.clamp(CLOSE.0, CLOSE.1),
-        }
-    }
-
     /// As close as possible with all of an area on the screen, but not closer than a few streets.
     pub fn fitting(area: Bounds, size: (f32, f32)) -> Self {
         const ROOM: f32 = 32.0;
@@ -304,27 +277,6 @@ mod tests {
             assert!(close(zoomed.position(SIZE, there), finger), "{by}");
             assert!((FARTHEST..=CLOSEST).contains(&zoomed.zoom));
         }
-    }
-
-    #[test]
-    fn the_map_starts_close_to_the_nearest_places() {
-        let north = |metres: f64| Location {
-            lat: HERE.lat + metres / 111_320.0,
-            lon: HERE.lon,
-        };
-        let around = |metres: &[f64]| {
-            let places = metres.iter().map(|metres| north(*metres));
-            View::around(HERE, places, SIZE)
-        };
-        let some = around(&[5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 300.0]);
-        let (_, y) = some.position(SIZE, north(40.0));
-        assert!(
-            (40.0..60.0).contains(&y),
-            "{y}: the sixth is close to the edge"
-        );
-        // Neither lost in a door handle nor in the city.
-        assert!(around(&[1.0; 8]).zoom < 20.0 && around(&[]).zoom > 19.0);
-        assert!(around(&[250.0; 8]).zoom > 18.0);
     }
 
     #[test]

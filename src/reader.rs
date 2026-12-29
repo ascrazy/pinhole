@@ -43,10 +43,16 @@ impl Work for Reader {
     }
 
     async fn work(&self, job: &Job) -> Result<(), Failure> {
-        let unread = {
+        let (ticket, unread) = {
             let mut tx = self.store.read().await?;
-            photos::unread(&mut tx, &job.ticket_id).await?
+            let ticket = tickets::get(&mut tx, &job.ticket_id).await?;
+            (ticket, photos::unread(&mut tx, &job.ticket_id).await?)
         };
+        // From when such photos were still accepted. There is nowhere to search for the place.
+        if ticket.is_some_and(|ticket| ticket.location.is_none()) {
+            let detail = "the photo has no location";
+            return Err(RemoteError::new("no_location", Retry::Never, detail).into());
+        }
         for photo_id in unread {
             self.read_photo(job, &photo_id).await?;
         }
@@ -144,15 +150,9 @@ impl Reader {
             return tx.commit().await;
         }
         if let Some(ticket) = tickets::get(&mut tx, &job.ticket_id).await? {
-            // Without a location there is nowhere to search.
-            let state = if ticket.location.is_some() {
-                let kind = JobKind::FindPlace;
-                jobs::enqueue(&mut tx, &new_id(), &ticket.id, kind, &json!({}), time).await?;
-                TicketState::Working
-            } else {
-                TicketState::NeedsChoice
-            };
-            tickets::set_state(&mut tx, &ticket.id, state, time).await?;
+            let kind = JobKind::FindPlace;
+            jobs::enqueue(&mut tx, &new_id(), &ticket.id, kind, &json!({}), time).await?;
+            tickets::set_state(&mut tx, &ticket.id, TicketState::Working, time).await?;
             let event = "photos_read";
             tickets::add_event(&mut tx, &ticket.id, Actor::Worker, event, &json!({}), time).await?;
         }

@@ -409,17 +409,20 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     let list = col().w_full().px(16.0).pb(24.0).gap(8.0);
     if ticket.stuck {
         let (id, removed) = (ticket.id.clone(), ticket.id.clone());
+        // Only photos from before the app refused these. Another try would end in the same way.
+        let is_lost = ticket.location.is_none();
         let what = match ticket.reading {
+            _ if is_lost => "This photo can't be used",
             ReadingState::Done => "The place could not be looked up",
             _ => "This photo could not be read",
         };
         return list
             .child(text(what).font(t.font(NAME)).color(t.text).w_full().wrap())
             .children(problem(t, ticket))
-            .child(
+            .children((!is_lost).then(|| {
                 button(t, "retry", "Try again")
-                    .on_press(move |s: &mut State| s.send(Command::Retry(id.clone()))),
-            )
+                    .on_press(move |s: &mut State| s.send(Command::Retry(id.clone())))
+            }))
             .child(
                 quiet_button(t, "remove", "Remove this photo", t.danger_text).on_press(
                     move |s: &mut State, tx: &mut Tx| {

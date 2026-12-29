@@ -24,7 +24,9 @@ use rune_kit::Spinner;
 use crate::{
     app::{Ask, Menu, State, Ui},
     cells::Cell,
+    labels::left_out,
     review::{problem_kind, title},
+    worker::LeftOut,
 };
 
 const COVERS: usize = 6;
@@ -78,6 +80,28 @@ fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
         move |s: &mut State, tx: &mut Tx| s.confirm(&ask, tx),
         |s: &mut State, tx: &mut Tx| s.decline(tx),
     )
+}
+
+/// The same as [`messages`] on the pages from which photos are added, with those that were left out. That
+/// stays until it is tapped, whatever else happens.
+fn messages_about_photos(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
+    let words = (s.left_out.photos > 0).then(|| left_out(s.left_out));
+    let left_out = words.map(|words| {
+        message(
+            &ui.theme,
+            &format!("{page}-left-out"),
+            &words,
+            Some(ui.theme.danger),
+        )
+        .label(format!("Hide: {words}"))
+        .on_press(|s: &mut State| s.left_out = LeftOut::default())
+    });
+    col()
+        .w_full()
+        .gap(MESSAGE_GAP)
+        .items_center()
+        .children(left_out)
+        .child(messages(s, ui, page, with_offline))
 }
 
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the

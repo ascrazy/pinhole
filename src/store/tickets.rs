@@ -123,7 +123,7 @@ pub async fn insert(
     id: &str,
     walk_id: &str,
     photo_id: &str,
-    location: Option<(f64, f64)>,
+    (lat, lon): Point,
     now: i64,
 ) -> sqlx::Result<()> {
     sqlx::query!(
@@ -133,9 +133,9 @@ pub async fn insert(
         id,
         walk_id,
         TicketState::Working.as_str(),
-        location.map(|(lat, _)| lat),
-        location.map(|(_, lon)| lon),
-        location.map(|_| LocationSource::Exif),
+        lat,
+        lon,
+        LocationSource::Exif,
         now
     )
     .execute(&mut *db)
@@ -263,30 +263,6 @@ pub async fn set_place(
         &place.kind,
         snapshot_id,
         place.replaces.map(|object| object.id),
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Moves the photo to where the mapper says it was taken, and forgets the place.
-pub async fn set_location(
-    db: &mut SqliteConnection,
-    id: &str,
-    (lat, lon): Point,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "UPDATE tickets SET lat = ?2, lon = ?3, location_source = 'user', place_answer = NULL,
-             place_answered_by = NULL, target_type = NULL, target_id = NULL, new_lat = NULL,
-             new_lon = NULL, new_kind = NULL, replaces_id = NULL, current_snapshot_id = NULL,
-             current_search_id = NULL, state = 'working', generation = generation + 1,
-             revision = revision + 1, updated_at = ?4
-         WHERE id = ?1",
-        id,
-        lat,
-        lon,
         now
     )
     .execute(db)

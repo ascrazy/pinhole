@@ -49,14 +49,6 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
         .child(lines)
 }
 
-/// A photo without a location.
-pub(crate) fn location(t: &Theme) -> El {
-    question(t, "Place", "Where did you take this photo?").child(soft(
-        t,
-        "It has no location, so the app can't look for the place on the map.",
-    ))
-}
-
 fn search(s: &State, t: &Theme, hint: &str) -> El {
     field(
         t,

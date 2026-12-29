@@ -7,6 +7,7 @@ pub mod address;
 mod edits;
 pub mod kinds;
 mod object;
+mod taken;
 mod text;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 pub use edits::{Bounds, Deed, Edit, EditDetail, EditSource, EditedObject, EditedTag, Edits};
 pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
+pub use taken::Taken;
 pub use text::UnknownValue;
 
 /// The backend asks apps with a smaller number to update. Raise it together with a change that older
@@ -37,6 +39,11 @@ pub const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
 /// Follows "A photo was not accepted:" in the app.
 pub const PHOTO_TOO_LARGE: &str =
     "it has more than 25 MB. Choose a lower resolution in the camera app and take it again";
+
+/// The same for a photo that does not say where it was taken, see [`Taken`]. Only apps from before that
+/// rule send one, so these words have to help with every reason.
+pub const NO_LOCATION: &str = "it has no location. Let the camera app save it, and include it in \
+                               Android's photo picker";
 
 /// The header of the answer to a decision with the ticket's revision right after it was carried out.
 /// The ticket itself can be newer.
@@ -448,14 +455,6 @@ pub struct Decide {
     /// Another value than the suggested one.
     #[serde(default)]
     pub value: Option<String>,
-}
-
-/// `PUT /tickets/{id}/location`: where the photo was taken.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetLocation {
-    pub expected_revision: i64,
-    pub location: Location,
 }
 
 /// `POST /tickets/{id}/done`, `/skip` and `/reopen`. What is done is sent to OpenStreetMap right away,

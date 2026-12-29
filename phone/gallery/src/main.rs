@@ -584,7 +584,7 @@ fn parts(t: &Theme, kit: &Kit, width: f32) -> El {
         let all = all.map(|(kind, words)| alert(t, kind, words));
         around.w_full().gap(8.0).children(all)
     };
-    let words = "It has no location, so the app can't look for the place on the map.";
+    let words = "Your choice is saved. This photo goes on once there is a connection.";
     let on_card = |words: El| card().padding(14.0).child(words);
     let cells = vec![
         example(t, "soft, on a card", on_card(soft(t, words))),

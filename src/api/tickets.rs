@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
     http::{StatusCode, request::Parts},
-    routing::{delete, get, post, put},
+    routing::{delete, get, post},
 };
 use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
 use serde::Deserialize;
@@ -40,7 +40,6 @@ pub(crate) fn routes() -> Router<Shared> {
             get(places_near).layer(CompressionLayer::new()),
         )
         .route("/tickets/{id}/place", post(answer_place))
-        .route("/tickets/{id}/location", put(set_location))
         .route("/tickets/{id}/decision", post(decide))
         .route("/tickets/{id}/done", post(done))
         .route("/tickets/{id}/skip", post(skip))
@@ -197,6 +196,7 @@ fn explain(code: &str) -> &'static str {
         "not_allowed" => "The AI service refused access, or the budget is used up.",
         "too_long" | "bad_answer" => "The AI gave an unusable answer.",
         "refused" => "The AI refused to read this photo.",
+        "no_location" => "The photo has no location.",
         "photo_purged" => "The photo was deleted.",
         "photo_too_large" => "The photo has too many pixels to be read.",
         "photo_damaged" => "The photo is damaged.",
@@ -323,25 +323,6 @@ async fn answer_place(
     };
     let command = command.at(body.expected_revision);
     let revision = review::answer_place(&context.store, &id, command, &answer, app::now()).await?;
-    decided(&context, &id, revision).await
-}
-
-async fn set_location(
-    State(context): State<Shared>,
-    OwnTicket(id): OwnTicket,
-    command: CommandId,
-    Body(body): Body<json::SetLocation>,
-) -> Result<Decided, Problem> {
-    let point = (body.location.lat, body.location.lon);
-    let revision = review::set_location(
-        &context.store,
-        &id,
-        command.at(body.expected_revision),
-        point,
-        app::now(),
-    )
-    .await?;
-    context.wake.notify_waiters();
     decided(&context, &id, revision).await
 }
 

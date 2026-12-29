@@ -247,10 +247,18 @@ mod tests {
             decisions.save(one).unwrap();
         }
         fs::write(decisions.folder.join(broken.file()), "{").unwrap();
+        // What an older version of the app saved, and nobody can carry out any more, counts as well.
+        let old = decided(5, "c", Act::Skip);
+        let text = serde_json::to_string(&old).unwrap();
+        let text = text.replace(
+            r#""Skip""#,
+            r#"{"Locate":{"expected_revision":0,"location":{"lat":1.0,"lon":2.0}}}"#,
+        );
+        fs::write(decisions.folder.join(old.file()), text).unwrap();
         // A file that was cut off never counted.
         fs::write(decisions.folder.join("0000000004_b_x.partial"), "{").unwrap();
         let (waiting, lost) = decisions.waiting().unwrap();
-        assert_eq!((waiting.len(), lost), (1, 2));
+        assert_eq!((waiting.len(), lost), (1, 3));
         assert_eq!(waiting[0].ticket_id, "b");
         assert_eq!(decisions.waiting().unwrap(), (waiting, 0));
     }

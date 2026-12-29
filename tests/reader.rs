@@ -260,11 +260,8 @@ impl Service {
 }
 
 fn plain(shade: u8) -> NewPhoto {
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]))
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .unwrap();
-    images::prepare(bytes.into_inner(), None).unwrap()
+    let picture = image::RgbImage::from_pixel(8, 6, image::Rgb([shade, 0, 0]));
+    images::prepare(common::png(&picture.into()), None).unwrap()
 }
 
 /// By OpenStreetMap's number of the mapper. Mine is 7, and Anna's is 42.
@@ -566,45 +563,39 @@ async fn a_stored_photo_that_is_too_large_is_not_tried_again() {
     assert_eq!(service.rows(JOBS).await, [("read_photos failed".into(), 1)]);
 }
 
+/// They were accepted before, so some can still be waiting.
 #[tokio::test]
-async fn a_photo_without_a_location_needs_a_choice_and_a_deleted_ticket_nothing() {
+async fn a_photo_without_a_location_is_not_read() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
-    let photo = |location| {
-        images::prepare(SIGN.to_vec(), None).map(|mut photo| {
-            photo.exif_location = location;
-            photo.sha256 = format!("{:064}", u8::from(location.is_some()));
-            photo
-        })
-    };
-    let without = app::add_photo(&service.store, WALK, &photo(None).unwrap(), app::now())
+    service.add_plain(WALK, 0..1).await;
+    let mut tx = service.store.write().await.unwrap();
+    sqlx::query("UPDATE tickets SET lat = NULL, lon = NULL, location_source = NULL")
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     service.start();
-    service.until(ReadingState::Done).await;
-    let ticket = service.tickets().await.remove(0);
-    assert_eq!(
-        (ticket.id.as_str(), ticket.state.as_str()),
-        (without.ticket_id.as_str(), "needs_choice")
-    );
+    let ticket = service.until(ReadingState::Failed).await;
+    assert!(ticket.stuck && ticket.problem.unwrap().contains("no location"));
+    assert_eq!(service.requests(), 0);
+    assert!(service.rows(READINGS).await.is_empty());
+}
 
+#[tokio::test]
+async fn a_deleted_ticket_needs_nothing() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    service.add_plain(WALK, 0..1).await;
     // Deleted while the model is thinking: the late answer must not break anything.
     *service.fake.hangs.lock().unwrap() = true;
-    let with = app::add_photo(
-        &service.store,
-        WALK,
-        &photo(Some(PLACE)).unwrap(),
-        app::now(),
-    )
-    .await
-    .unwrap();
-    service.wake.notify_waiters();
-    while service.requests() < 2 {
+    service.start();
+    while service.requests() < 1 {
         sleep(Duration::from_millis(5)).await;
     }
-    app::delete_ticket(&service.store, &with.ticket_id, 1)
+    let ticket = service.tickets().await.remove(0);
+    app::delete_ticket(&service.store, &ticket.id, 1)
         .await
         .unwrap();
-    assert_eq!(service.tickets().await.len(), 1);
+    assert!(service.tickets().await.is_empty());
 }
 
 #[tokio::test]

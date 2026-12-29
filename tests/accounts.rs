@@ -355,7 +355,6 @@ async fn nobody_reaches_the_things_of_others() {
     let (ticket, photo) = (&mine.ticket_id, &mine.photo_id);
     let revision = r#"{"expected_revision":1}"#;
     let place = r#"{"expected_revision":1,"answer":"new"}"#;
-    let locate = r#"{"expected_revision":1,"location":{"lat":1.0,"lon":1.0}}"#;
     let decide = r#"{"expected_revision":1,"key":"name","decision":"accepted"}"#;
     let all = [
         ("GET", format!("/walks/{WALK}"), ""),
@@ -368,7 +367,6 @@ async fn nobody_reaches_the_things_of_others() {
         ("GET", format!("/tickets/{ticket}/places"), ""),
         ("POST", format!("/tickets/{ticket}/retry"), ""),
         ("POST", format!("/tickets/{ticket}/place"), place),
-        ("PUT", format!("/tickets/{ticket}/location"), locate),
         ("POST", format!("/tickets/{ticket}/decision"), decide),
         ("POST", format!("/tickets/{ticket}/done"), revision),
         ("POST", format!("/tickets/{ticket}/skip"), revision),

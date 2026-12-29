@@ -70,13 +70,13 @@ Both tables use OpenStreetMap's number of the mapper and refer to nothing else. 
 | State | Shown as | Next |
 | --- | --- | --- |
 | `working` | Still reading | The app reads the photo, searches nearby, and fetches the object if the match is clear |
-| `needs_choice` | Choose the place | The mapper answers the place question, or sets a missing location |
+| `needs_choice` | Choose the place | The mapper answers the place question |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
 | `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
-*Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. A photo without a location is still read, and then waits in `needs_choice`.
+*Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working` with a failed job (`no_location`), and can only be removed. `location_source` is `user` where the mapper set it when that was possible.
 
 Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket.
 

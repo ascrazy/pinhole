@@ -12,7 +12,7 @@ use std::{
 
 use pinhole_api::{
     Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place,
-    PlaceAnswer, SetLocation, Tags, Ticket, TicketState, Walk, WalkDetail,
+    PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
@@ -29,7 +29,7 @@ use crate::{
     decisions::Decided,
     details::{Fate, Line, lines},
     edits::Log,
-    map::{FARTHEST, Tile, TileId, View},
+    map::{Tile, TileId, View},
     outbox::new_id,
     question::{self, Now},
     review::{
@@ -40,7 +40,7 @@ use crate::{
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
-    worker::{Command, Home, LocalPhoto, News, Status, Worker},
+    worker::{Command, Home, LeftOut, LocalPhoto, News, Status, Worker},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +60,6 @@ pub enum Page {
     },
     Map {
         ticket_id: String,
-        what: Point,
     },
 }
 
@@ -127,21 +126,9 @@ const MOMENT: f64 = 0.25;
 /// How long the app says what has to be accepted before publishing, in seconds.
 const TOLD: f64 = 3.0;
 
-/// About the size of a phone's screen, in points.
-const SCREEN: (f32, f32) = (411.0, 880.0);
-
 /// The key of a small photo in the panel.
 pub fn preview_key(sha256: &str) -> String {
     format!("preview-{sha256}")
-}
-
-/// What the mapper shows on the map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Point {
-    /// Where the photo was taken.
-    Photo,
-    /// Which of the places it is, or where a new one goes.
-    Place,
 }
 
 /// A finger is never quite still.
@@ -262,6 +249,8 @@ pub struct State {
     /// Whether the reason is shown too.
     pub offline_details: bool,
     pub notice: Option<String>,
+    /// Photos without a location, since the mapper last tapped the message about them or added others.
+    pub left_out: LeftOut,
 }
 
 impl State {
@@ -330,6 +319,7 @@ impl State {
             offline: None,
             offline_details: false,
             notice: None,
+            left_out: LeftOut::default(),
         }
     }
 
@@ -1483,7 +1473,6 @@ impl State {
                 &mut self.pages,
                 Page::Map {
                     ticket_id: id.to_owned(),
-                    what: Point::Place,
                 },
                 tx,
             );
@@ -1594,57 +1583,6 @@ impl State {
         });
     }
 
-    /// False if the button was not on the screen long enough to be meant.
-    pub fn open_map(&mut self, ticket_id: &str, what: Point, tx: &mut Tx) -> bool {
-        if !self.has_been_seen(tx) {
-            return false;
-        }
-        // Locating a photo precedes the Place step, which needs a fresh draft.
-        if what == Point::Place {
-            let draft = self.draft_mut(ticket_id);
-            (draft.object, draft.placing) = (None, None);
-        }
-        self.aim(ticket_id, what);
-        // What was sent a moment ago may be news here.
-        if what == Point::Place {
-            self.fetch_places(ticket_id);
-        }
-        let ticket_id = ticket_id.to_owned();
-        NavigationStack::push(&mut self.pages, Page::Map { ticket_id, what }, tx);
-        true
-    }
-
-    /// Moves the map to where the mapper will need it.
-    fn aim(&mut self, ticket_id: &str, what: Point) {
-        let Some(ticket) = self.any_ticket(ticket_id) else {
-            return;
-        };
-        let start = ticket
-            .location
-            // Photos of one walk are close together.
-            .or_else(|| self.neighbour(ticket_id));
-        let near = self.near.get(ticket_id).into_iter().flatten();
-        let near = near.map(|place| place.location);
-        self.map = match (start, what) {
-            (None, _) => View {
-                zoom: FARTHEST,
-                ..self.map
-            },
-            (Some(centre), Point::Place) => View::around(centre, near, SCREEN),
-            (Some(centre), Point::Photo) => View { centre, zoom: 19.0 },
-        };
-        // Corrected as soon as the page is there.
-        self.map_size = SCREEN;
-        self.want_tiles();
-    }
-
-    /// Where another photo of the same walk was taken.
-    fn neighbour(&self, ticket_id: &str) -> Option<Location> {
-        let has = |detail: &&WalkDetail| detail.tickets.iter().any(|t| t.id == ticket_id);
-        let walk = self.details.values().find(has)?;
-        walk.tickets.iter().find_map(|ticket| ticket.location)
-    }
-
     /// Moves the map, and fetches what comes into view.
     fn move_map(&mut self, view: View) {
         self.map = view;
@@ -1652,7 +1590,7 @@ impl State {
     }
 
     /// One finger on the map: drags it, or taps something.
-    pub fn touch_map(&mut self, ticket_id: &str, what: Point, drag: &Drag, tx: &mut Tx) {
+    pub fn touch_map(&mut self, ticket_id: &str, drag: &Drag, tx: &mut Tx) {
         match drag.phase {
             Phase::Down => self.grabbed = Some(self.map),
             Phase::Move => {
@@ -1666,7 +1604,7 @@ impl State {
                 };
                 if drag.dx.hypot(drag.dy) < STILL {
                     self.map = grabbed;
-                    return self.tap_map(ticket_id, what, (drag.x, drag.y), drag.clicks, tx);
+                    return self.tap_map(ticket_id, (drag.x, drag.y), drag.clicks, tx);
                 }
                 let [vx, vy] = drag.velocity;
                 if vx.hypot(vy) > FLING {
@@ -1680,14 +1618,12 @@ impl State {
     /// Opens the card of the place at this point, or closes it. A new place goes to where the map
     /// was tapped, unless that is a place: then the mapper chooses again. Tapping twice comes
     /// closer.
-    fn tap_map(&mut self, ticket_id: &str, what: Point, at: (f32, f32), clicks: u32, tx: &mut Tx) {
+    fn tap_map(&mut self, ticket_id: &str, at: (f32, f32), clicks: u32, tx: &mut Tx) {
         let draft = self.draft(ticket_id);
-        if what == Point::Place {
-            let found = self.place_at(ticket_id, at);
-            if found.is_some() || draft.object.is_some() {
-                self.stop_placing();
-                return self.mark_place(ticket_id, found);
-            }
+        let found = self.place_at(ticket_id, at);
+        if found.is_some() || draft.object.is_some() {
+            self.stop_placing();
+            return self.mark_place(ticket_id, found);
         }
         if clicks == 2 {
             self.move_map(self.map.zoomed(self.map_size, 1.0, at));
@@ -1766,22 +1702,6 @@ impl State {
             .filter(|id| !self.tiles.contains_key(id))
             .collect();
         self.send(Command::Tiles(missing));
-    }
-
-    /// The photo was taken in the middle of the map.
-    pub fn use_position(&mut self, ticket_id: &str, tx: &mut Tx) {
-        let location = SetLocation {
-            expected_revision: 0,
-            location: self.map.centre,
-        };
-        self.leave_map(tx);
-        self.draft = Draft::default();
-        self.near.remove(ticket_id);
-        self.addresses.remove(ticket_id);
-        self.act(ticket_id, Act::Locate(location));
-        if let Some(ticket) = self.any_ticket_mut(ticket_id) {
-            show(ticket, &Act::Locate(location));
-        }
     }
 
     /// The photo shows the place whose card is open.
@@ -1913,6 +1833,7 @@ impl State {
             News::Edits(wish, answer) => self.got_edits(wish, answer),
             News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
+            News::LeftOut(more) => self.left_out.add(more),
             News::Notice(text) => self.notice = Some(text),
             News::KnowsPublishing => self.knows_publishing = true,
             News::TooOld => self.is_too_old = true,
@@ -2018,12 +1939,6 @@ fn show(ticket: &mut Ticket, act: &Act) {
         }
         Act::Done => ticket.state = TicketState::Ready,
         Act::Skip | Act::Remove => ticket.state = TicketState::Skipped,
-        Act::Locate(place) => {
-            ticket.state = TicketState::Working;
-            ticket.location = Some(place.location);
-            (ticket.place, ticket.suggestion) = (None, None);
-            ticket.changes.clear();
-        }
         Act::Place(_) | Act::Reopen => return,
     }
     ticket.problem = None;
@@ -2037,6 +1952,7 @@ pub fn pick(tx: &mut Tx, walk_id: Option<String>) {
             Ok(Some(photos)) => {
                 let walk_id = walk_id.unwrap_or_else(new_id);
                 s.notice = None;
+                s.left_out = LeftOut::default();
                 *s.picked.entry(walk_id.clone()).or_default() += photos.len();
                 s.send(Command::Add {
                     walk_id: walk_id.clone(),
@@ -2122,10 +2038,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Photo",
                     photo::screen(s, &ui, walk_id, ticket_id),
                 ),
-                Page::Map { ticket_id, what } => (
+                Page::Map { ticket_id } => (
                     format!("map-page-{ticket_id}"),
                     "Map",
-                    map::screen(s, &ui, ticket_id, *what),
+                    map::screen(s, &ui, ticket_id),
                 ),
             };
             // The map lies below the clock.
@@ -3207,6 +3123,53 @@ mod tests {
         );
     }
 
+    /// Such photos are from before the app refused them.
+    #[test]
+    fn a_photo_without_a_location_can_only_be_removed() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        let ticket = &mut walk.tickets[0];
+        (ticket.location, ticket.stuck) = (None, true);
+        ticket.state = TicketState::Working;
+        tell(&mut rt, server(walk));
+        tap(&mut rt, "walk-a");
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        assert!(rt.find("retry").is_none());
+        tap(&mut rt, "remove");
+        assert_eq!(sent(&rt), [Act::Remove]);
+    }
+
+    #[test]
+    fn photos_that_were_left_out_are_mentioned_until_the_mapper_has_seen_it() {
+        let mut rt = runtime();
+        tell(&mut rt, server(checkable()));
+        // A new walk, of which nothing is left.
+        rt.update(|s, tx| {
+            s.picked.insert("new".into(), 2);
+            s.open_walk("new".into(), tx);
+        });
+        for blank in [0, 1] {
+            tell(&mut rt, News::LeftOut(LeftOut { photos: 1, blank }));
+        }
+        let done = News::Local {
+            photos: vec![],
+            added_to: Some("new".into()),
+        };
+        tell(&mut rt, done);
+        settle(&mut rt);
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("No photos were added.") && heard.contains("2 photos have no"));
+        // Other news does not replace it, and neither does leaving the page.
+        tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
+        tap(&mut rt, "walk-back");
+        settle(&mut rt);
+        assert!(rt.find("walks-notice").is_some());
+        tap(&mut rt, "walks-left-out");
+        settle(&mut rt);
+        assert!(rt.find("walks-left-out").is_none() && rt.find("walks-notice").is_some());
+    }
+
     fn change(key: &str, value: &str, decision: Decision) -> Change {
         Change {
             key: key.into(),
@@ -3676,32 +3639,6 @@ mod tests {
     }
 
     #[test]
-    fn locating_a_photo_opens_the_suggested_place_after_saving() {
-        let mut rt = open_checkable();
-        rt.update(|s, _| s.any_ticket_mut("t1").unwrap().location = None);
-        tap(&mut rt, "ticket-t1");
-        settle(&mut rt);
-        tap(&mut rt, "locate");
-        settle(&mut rt);
-        tap(&mut rt, "use-position");
-        settle(&mut rt);
-        assert!(matches!(&sent(&rt)[..], [Act::Locate(_)]));
-        tell(
-            &mut rt,
-            News::Saved(Box::new(checkable().tickets.remove(1))),
-        );
-        settle(&mut rt);
-        assert!(rt.find("card-node/1").is_some());
-        assert!(sent(&rt).is_empty());
-        let (x, y) = rt.find("place-map").unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_move(x + 350.0, y);
-        rt.pointer_up(x + 350.0, y);
-        settle(&mut rt);
-        assert!(rt.find("accept").is_none());
-    }
-
-    #[test]
     fn a_new_place_is_put_on_the_map() {
         let mut rt = open_checkable();
         rt.update(|s, _| {
@@ -3849,7 +3786,7 @@ mod tests {
         places[1].object = "way/2".parse().unwrap();
         tell(&mut rt, News::Places("t1".into(), around(places)));
         rt.update(|s, tx| {
-            s.open_map("t1", Point::Place, tx);
+            s.expand_map("t1", tx);
         });
         settle(&mut rt);
         rt.update(|s, _| s.mark_place("t1", "way/2".parse().ok()));
@@ -3998,13 +3935,7 @@ mod tests {
         tap(&mut rt, "cancel-pin");
         settle(&mut rt);
         reach(&mut rt, "on-map");
-        assert!(matches!(
-            rt.state.pages.top(),
-            Page::Map {
-                what: Point::Place,
-                ..
-            }
-        ));
+        assert!(matches!(rt.state.pages.top(), Page::Map { .. }));
         rt
     }
 
@@ -4771,7 +4702,7 @@ mod tests {
                 assert_eq!(ends(&rt, "place-map"), map, "{chosen:?} at {scale}");
             }
             rt.update(|s, tx| {
-                s.open_map("t1", Point::Place, tx);
+                s.expand_map("t1", tx);
             });
             settle(&mut rt);
             rt.update(|s, _| s.mark_place("t1", Some(places[0].object)));
@@ -5108,20 +5039,8 @@ mod tests {
         tell(&mut rt, News::Offline(None));
         settle(&mut rt);
         assert!(rt.find("small-copy").is_none(), "it comes in a moment");
-        let mut rt = open_offline(&["a1"]);
+        let rt = open_offline(&["a1"]);
         assert!(rt.find("small-copy").is_none());
-        // A photo that is being located waits too.
-        rt.update(|s, _| {
-            let location = Location { lat: 1.0, lon: 2.0 };
-            let locate = SetLocation {
-                expected_revision: 0,
-                location,
-            };
-            s.act("t1", Act::Locate(locate));
-            show(s.any_ticket_mut("t1").unwrap(), &Act::Locate(locate));
-        });
-        settle(&mut rt);
-        assert!(rt.find("next-photo").is_some());
     }
 
     #[test]

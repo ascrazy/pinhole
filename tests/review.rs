@@ -26,7 +26,7 @@ use pinhole::{
 };
 use pinhole_api::{
     COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, Places, REVISION_HEADER, Ticket,
-    TicketState, WalkDetail, address::PinAddress,
+    TicketState, address::PinAddress,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -237,8 +237,7 @@ impl Service {
 
     async fn try_act(&self, id: &str, command: &str, mut body: Value) -> (u16, Value) {
         body["expected_revision"] = json!(self.ticket(id).await.revision);
-        let method = if command == "location" { "PUT" } else { "POST" };
-        self.call(method, &format!("/tickets/{id}/{command}"), &body)
+        self.call("POST", &format!("/tickets/{id}/{command}"), &body)
             .await
     }
 }
@@ -602,29 +601,6 @@ async fn a_failing_map_server_is_asked_again_and_then_explained() {
 }
 
 #[tokio::test]
-async fn moving_the_photo_searches_again() {
-    let places = [place(1, 0.001, json!({ "shop": "massage", "name": "Tao" }))];
-    let service = Service::new(&places, json!({ "p001": 0.99, "none": 0.01 }), "same").await;
-    let id = service.add(1, &sign("Tao", "10:00")).await;
-    service.found(&id).await;
-    let far = json!({ "location": { "lat": 50.0, "lon": 20.0 } });
-    let ticket = service.act(&id, "location", far).await;
-    assert_eq!((ticket.state, ticket.place), (TicketState::Working, None));
-    let ticket = service.found(&id).await;
-    assert_eq!(ticket.location.unwrap().lat, 50.0);
-    assert_eq!(
-        ticket.outcome(),
-        Outcome::NeedsChoice,
-        "nothing is near the new position"
-    );
-    let (_, body) = service
-        .call("GET", &format!("/walks/{WALK}"), &Value::Null)
-        .await;
-    let walk: WalkDetail = serde_json::from_value(body).unwrap();
-    assert_eq!((walk.walk.to_check_count, walk.walk.unread_count), (1, 0));
-}
-
-#[tokio::test]
 async fn two_photos_do_not_add_the_same_place_twice() {
     let service = Service::new(&[], json!({ "none": 1.0 }), "not_listed").await;
     let mut ids = Vec::new();
@@ -656,9 +632,8 @@ async fn a_decision_that_is_repeated_counts_once() {
     let ids: Vec<_> = (0..9).map(|_| app::new_id()).collect();
     let send = async |command: &str, n: usize, mut body: Value, revision: i64| {
         body["expected_revision"] = json!(revision);
-        let method = if command == "location" { "PUT" } else { "POST" };
         let path = format!("/tickets/{id}/{command}");
-        service.send(method, &path, &body, Some(&ids[n])).await
+        service.send("POST", &path, &body, Some(&ids[n])).await
     };
     let count = async |sql: &'static str| -> i64 {
         let mut tx = service.store.read().await.unwrap();
@@ -774,9 +749,8 @@ async fn without_a_budget_the_mapper_still_chooses_and_publishes() {
     let asked = || service.world.questions.lock().unwrap().len();
     assert_eq!((asked(), spent(&service).await), (1, 397));
 
-    // Moving the photo asks again.
-    let there = |north: f64| json!({ "location": { "lat": PLACE.0 + north, "lon": PLACE.1 } });
-    service.act(&id, "location", there(0.0011)).await;
+    // Another photo asks again.
+    let id = service.add(2, &sign("Tao", "10:00")).await;
     service.found(&id).await;
     assert_eq!((asked(), spent(&service).await), (2, 794));
 
@@ -787,7 +761,7 @@ async fn without_a_budget_the_mapper_still_chooses_and_publishes() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    service.act(&id, "location", there(0.0012)).await;
+    let id = service.add(3, &sign("Tao", "10:00")).await;
     let ticket = service.found(&id).await;
     assert_eq!((asked(), spent(&service).await), (2, 12_200));
     assert_eq!(ticket.state, TicketState::NeedsChoice);

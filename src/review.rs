@@ -13,9 +13,7 @@ use crate::{
     places::{self, Element, Point},
     rules::{edit, hours},
     store::{
-        Store, Tx, commands, edits,
-        jobs::{self, JobKind},
-        places as stored, readings,
+        Store, Tx, commands, edits, places as stored, readings,
         sending::{self, ApprovedChange, Payload},
         tickets::{self, Actor, Placed, Ticket},
     },
@@ -592,36 +590,14 @@ pub async fn reopen(store: &Store, id: &str, command: Command<'_>, now: i64) -> 
     in_state(&ticket, &[TicketState::Skipped])?;
     let state = if ticket.place.is_some() {
         TicketState::NeedsReview
+    } else if ticket.location.is_none() {
+        // As if it had never been skipped: its last job has failed for this reason.
+        TicketState::Working
     } else {
         TicketState::NeedsChoice
     };
     tickets::set_state(&mut tx, id, state, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "reopen", &json!({}), now).await?;
-    finish(tx, id, command, now).await
-}
-
-/// The mapper says where the photo was taken, which starts a new search.
-pub async fn set_location(
-    store: &Store,
-    id: &str,
-    command: Command<'_>,
-    location: Point,
-    now: i64,
-) -> Result<i64> {
-    let location = valid(Some(location))?;
-    let mut tx = store.write().await?;
-    let ticket = match begin(&mut tx, id, command).await? {
-        Begun::Now(ticket) => ticket,
-        Begun::Before(revision) => return Ok(revision),
-    };
-    in_state(
-        &ticket,
-        &[TicketState::NeedsChoice, TicketState::NeedsReview],
-    )?;
-    edits::supersede(&mut tx, id, now).await?;
-    tickets::set_location(&mut tx, id, location, now).await?;
-    jobs::enqueue(&mut tx, &new_id(), id, JobKind::FindPlace, &json!({}), now).await?;
-    tickets::add_event(&mut tx, id, Actor::User, "set_location", &json!({}), now).await?;
     finish(tx, id, command, now).await
 }
 

@@ -7,8 +7,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use common::{PLACE, WALK, add, photo};
 use pinhole::{
-    app,
-    store::{MIGRATIONS, OpenError, Store, backup, database_path, tickets},
+    app, review,
+    store::{MIGRATIONS, OpenError, Store, backup, database_path, jobs, tickets},
 };
 use pinhole_api::TicketState;
 use sqlx::{ConnectOptions, Connection, migrate::Migrator, sqlite::SqliteConnectOptions};
@@ -215,7 +215,14 @@ async fn an_older_database_is_backed_up_and_updated() {
     sqlx::raw_sql(
         "INSERT INTO walks VALUES ('w', NULL, 1);
          INSERT INTO tickets (id, walk_id, state, created_at, updated_at)
-         VALUES ('t', 'w', 'needs_choice', 1, 1);",
+         VALUES ('t', 'w', 'needs_choice', 1, 1), ('s', 'w', 'skipped', 1, 1);
+         INSERT INTO tickets (id, walk_id, state, lat, lon, location_source, created_at, updated_at)
+         VALUES ('here', 'w', 'needs_choice', 1, 1, 'user', 1, 1);
+         INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after, created_at)
+         VALUES ('j1', 't', 'read_photos', 1, '{}', 'failed', 1, 1),
+                ('j2', 't', 'read_photos', 1, '{}', 'succeeded', 1, 2),
+                ('j3', 's', 'read_photos', 1, '{}', 'succeeded', 1, 1),
+                ('j4', 'here', 'find_place', 1, '{}', 'succeeded', 1, 1);",
     )
     .execute(&mut old)
     .await
@@ -224,11 +231,29 @@ async fn an_older_database_is_backed_up_and_updated() {
 
     let store = Store::open(dir.path()).await.unwrap();
     let mut tx = store.read().await.unwrap();
-    let ticket = tickets::get(&mut tx, "t").await.unwrap().unwrap();
-    assert_eq!(
-        (ticket.state, ticket.place),
-        (TicketState::NeedsChoice, None)
-    );
+    // Those without a location waited for the mapper to say it, which is not possible any more.
+    for (id, state) in [
+        ("t", TicketState::Working),
+        ("s", TicketState::Skipped),
+        ("here", TicketState::NeedsChoice),
+    ] {
+        let ticket = tickets::get(&mut tx, id).await.unwrap().unwrap();
+        assert_eq!((ticket.state, ticket.revision), (state, 1), "{id}");
+    }
+    let failed: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM jobs WHERE error_code = 'no_location' ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(failed, ["j2", "j3"]);
+    drop(tx);
+    let revision = review::reopen(&store, "s", 1.into(), 2).await.unwrap();
+    let mut tx = store.read().await.unwrap();
+    let ticket = tickets::get(&mut tx, "s").await.unwrap().unwrap();
+    assert_eq!((ticket.state, revision), (TicketState::Working, 2));
+    let progress = jobs::progress_of_walk(&mut tx, "w").await.unwrap();
+    let stuck = progress.iter().filter(|progress| progress.stuck());
+    assert_eq!(stuck.count(), 2);
     let backups: Vec<_> = fs::read_dir(dir.path().join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

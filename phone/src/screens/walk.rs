@@ -9,8 +9,8 @@ use pinhole_design::{
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
-    back, countdown, dots, first_time, menu, message_room, messages, problem, thumbnail, uploads,
-    waiting_page,
+    back, countdown, dots, first_time, menu, message_room, messages_about_photos, problem,
+    thumbnail, uploads, waiting_page,
 };
 use crate::{
     app::{Menu, State, Ui, pick},
@@ -55,8 +55,13 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
     list = if is_coming {
         let later = "Its photos appear here once there is a connection.";
         list.child(waiting_page(s, ui, "Loading photos…", later))
-    } else if total == 0 && detail.is_some() {
-        list.child(empty(t, None, "There are no photos in this walk."))
+    } else if total == 0 {
+        // Without a photo that can be used, a new walk only exists on this page.
+        let words = match detail {
+            Some(_) => "There are no photos in this walk.",
+            None => "No photos were added.",
+        };
+        list.child(empty(t, None, words))
     } else {
         let shown: Vec<_> = groups.iter().filter(|group| group.tab == s.tab).collect();
         if shown.is_empty() {
@@ -106,7 +111,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
             col()
                 .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
                 .gap(8.0)
-                .child(messages(s, ui, "walk", !says_offline))
+                .child(messages_about_photos(s, ui, "walk", !says_offline))
                 .children(countdown(s, ui, "walk"))
                 .children(panel),
         )

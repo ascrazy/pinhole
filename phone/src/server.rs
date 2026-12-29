@@ -8,7 +8,7 @@ use std::{
 
 use pinhole_api::{
     AddedPhoto, AnswerPlace, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits, FinishSignIn,
-    GENERATION, GENERATION_HEADER, Places, Problem, PutWalk, REVISION_HEADER, SetLocation,
+    GENERATION, GENERATION_HEADER, NO_LOCATION, Places, Problem, PutWalk, REVISION_HEADER,
     SignedIn, Ticket, WalkDetail, Walks,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -71,6 +71,9 @@ pub enum Error {
     /// The server will never accept this photo.
     #[error("{0}")]
     BadPhoto(String),
+    /// It does not say where it was taken. True if there are only zeros instead.
+    #[error("{NO_LOCATION}")]
+    NoLocation(bool),
     #[error("this version of the app is too old for the server")]
     TooOld,
     /// The session is over.
@@ -89,7 +92,6 @@ pub enum Error {
 pub enum Act {
     Place(AnswerPlace),
     Decide(Decide),
-    Locate(SetLocation),
     /// Sends the place to OpenStreetMap.
     Done,
     Skip,
@@ -279,11 +281,6 @@ impl Server {
                 decide.expected_revision = expected_revision;
                 self.command(decided, "decision", &decide)
             }
-            Act::Locate(place) => {
-                let mut place = *place;
-                place.expected_revision = expected_revision;
-                self.command(decided, "location", &place)
-            }
             Act::Done => self.command(decided, "done", &plain),
             Act::Skip => self.command(decided, "skip", &plain),
             Act::Reopen => self.command(decided, "reopen", &plain),
@@ -311,11 +308,9 @@ impl Server {
     ) -> Result<(Ticket, i64)> {
         let body = serde_json::to_vec(body).map_err(unreadable)?;
         let url = format!("{}/tickets/{}/{name}", self.address, decided.ticket_id);
-        let request = match decided.act {
-            Act::Locate(_) => self.agent.put(url),
-            _ => self.agent.post(url),
-        };
-        let answer = request
+        let answer = self
+            .agent
+            .post(url)
             .header("content-type", "application/json")
             .header(COMMAND_HEADER, &decided.id)
             .send(body);

@@ -1,5 +1,9 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
+use std::io::Cursor;
+
+use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
+use image::{DynamicImage, ImageEncoder, codecs::png::PngEncoder};
 use pinhole::{
     app::{self, Added},
     store::{
@@ -75,4 +79,40 @@ pub(crate) async fn add(store: &Store, n: usize, now: i64) -> Added {
     app::add_photo(store, WALK, &photo(n, Some(PLACE)), now)
         .await
         .unwrap()
+}
+
+/// A picture that says that it was taken at [`PLACE`], more or less.
+pub(crate) fn png(picture: &DynamicImage) -> Vec<u8> {
+    let field = |tag, value| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value,
+    };
+    let degrees = |degrees: f64| {
+        let part = |num, denom| Rational { num, denom };
+        let all = [
+            part((degrees * 1e6) as u32, 1_000_000),
+            part(0, 1),
+            part(0, 1),
+        ];
+        Value::Rational(all.to_vec())
+    };
+    let letter = |letter: &[u8]| Value::Ascii(vec![letter.to_vec()]);
+    let fields = [
+        field(Tag::GPSLatitudeRef, letter(b"N")),
+        field(Tag::GPSLatitude, degrees(PLACE.0)),
+        field(Tag::GPSLongitudeRef, letter(b"E")),
+        field(Tag::GPSLongitude, degrees(PLACE.1)),
+    ];
+    let mut writer = Writer::new();
+    for field in &fields {
+        writer.push_field(field);
+    }
+    let mut exif = Cursor::new(Vec::new());
+    writer.write(&mut exif, false).unwrap();
+    let mut png = Vec::new();
+    let mut encoder = PngEncoder::new(&mut png);
+    encoder.set_exif_metadata(exif.into_inner()).unwrap();
+    picture.write_with_encoder(encoder).unwrap();
+    png
 }
