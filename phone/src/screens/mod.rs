@@ -4,13 +4,12 @@ pub mod account;
 mod check;
 mod choose;
 pub mod edits;
+pub mod home;
 pub mod locked;
 pub mod map;
 pub mod photo;
 mod summary;
 pub mod uploads;
-pub mod walk;
-pub mod walks;
 
 use pinhole_api::Ticket;
 use pinhole_design::{
@@ -18,18 +17,15 @@ use pinhole_design::{
     empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,
     soft,
 };
-use rune::{El, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 use rune_kit::Spinner;
 
 use crate::{
     app::{Ask, Menu, State, Ui},
-    cells::Cell,
     labels::left_out,
     review::{problem_kind, title},
     worker::LeftOut,
 };
-
-const COVERS: usize = 6;
 
 /// Stays on every page for as long as it is true.
 pub const OFFLINE: &str = "No connection to the server";
@@ -52,12 +48,7 @@ fn back(t: &Theme, page: &str, to: &str) -> El {
 }
 
 /// Opens a menu, at the right end of the row at the top.
-fn dots(t: &Theme, menu: Menu) -> El {
-    let key = match menu {
-        Menu::Walk => "walk-menu",
-        Menu::Photo => "photo-menu",
-        Menu::Edit => "edit-menu",
-    };
+fn dots(t: &Theme, key: &str, menu: Menu) -> El {
     menu_button(t, key)
         .mt(8.0)
         .on_press(move |s: &mut State| s.menu = Some(menu))
@@ -139,7 +130,12 @@ fn messages_or(s: &State, ui: &Ui, page: &str, offline: Option<&str>) -> El {
 /// for as long as there is no connection, so every list ends with this room. It is there all the time,
 /// because a list that is scrolled to its end would jump if it came and went.
 fn message_room(ui: &Ui) -> f32 {
-    message_height(ui.theme.size, OFFLINE, ui.width - 2.0 * MARGIN) + MESSAGE_GAP
+    message_room_in(ui, ui.width - 2.0 * MARGIN)
+}
+
+/// The same for a line in a place that is `width` wide.
+fn message_room_in(ui: &Ui, width: f32) -> f32 {
+    message_height(ui.theme.size, OFFLINE, width) + MESSAGE_GAP
 }
 
 /// Large text can need two lines for the name.
@@ -249,22 +245,4 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
         ))
         .children((!is_over).then_some(undo)),
     )
-}
-
-fn thumbnail(s: &State, t: &Theme, page: &str, cell: &Cell, radius: f32) -> El {
-    let square = el()
-        .key(format!("{page}-{}", cell.sha256))
-        .w_full()
-        .aspect_ratio(1.0)
-        .radius(radius)
-        .fill(t.control_track);
-    match s.thumbnails.get(&cell.sha256) {
-        Some(image) => square.pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None => square,
-    }
-}
-
-/// The first photo's time, from the photos themselves, so a new walk has its name at once.
-fn first_time(cells: &[Cell]) -> Option<&str> {
-    cells.first()?.captured_local.as_deref()
 }

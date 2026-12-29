@@ -1,37 +1,13 @@
 //! Words the screens show.
 
-use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta, Timelike};
+use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 
 use crate::worker::LeftOut;
 
-fn taken(local: Option<&str>) -> Option<NaiveDateTime> {
-    local?.parse().ok()
-}
-
-/// "Thursday evening", unless the walk has a title.
-pub fn walk_name(title: Option<&str>, first_captured_local: Option<&str>) -> String {
-    if let Some(title) = title {
-        return title.to_owned();
-    }
-    let Some(time) = taken(first_captured_local) else {
-        return "New walk".into();
-    };
-    let part = match time.hour() {
-        5..12 => "morning",
-        12..18 => "afternoon",
-        18..23 => "evening",
-        _ => "night",
-    };
-    format!("{} {part}", time.format("%A"))
-}
-
-/// "24 Dec, 15 photos".
-pub fn walk_details(first_captured_local: Option<&str>, photos: usize) -> String {
-    let count = count(photos, "photo");
-    match taken(first_captured_local) {
-        Some(time) => format!("{}, {count}", time.format("%-d %b")),
-        None => count,
-    }
+/// The day on which a photo was taken, where it was taken.
+pub fn day_of(captured_local: &str) -> Option<NaiveDate> {
+    let time: NaiveDateTime = captured_local.parse().ok()?;
+    Some(time.date())
 }
 
 /// What the clock of this phone showed at a time from the server.
@@ -83,21 +59,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn walks_are_named_by_day_and_time() {
-        let name = |time| walk_name(None, Some(time));
-        assert_eq!(name("2026-12-24T19:58:03"), "Thursday evening");
-        assert_eq!(name("2026-12-20T05:00:00"), "Sunday morning");
-        assert_eq!(name("2026-12-20T12:00:00"), "Sunday afternoon");
-        assert_eq!(name("2026-12-20T23:10:00"), "Sunday night");
-        assert_eq!(
-            walk_name(Some("Old town"), Some("2026-12-20T12:00:00")),
-            "Old town"
-        );
-        assert_eq!(walk_name(None, None), "New walk");
-        assert_eq!(name("nonsense"), "New walk");
-    }
-
-    #[test]
     fn days_are_named_as_seen_from_today() {
         let date = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap_or_default();
         let today = date(2026, 1, 2);
@@ -120,14 +81,5 @@ mod tests {
         let hidden = words(3, 2);
         assert!(hidden.starts_with("3 photos have no location, so they were left out. Android"));
         assert!(hidden.contains("photo picker"), "{hidden}");
-    }
-
-    #[test]
-    fn details_count_photos() {
-        assert_eq!(
-            walk_details(Some("2026-12-04T10:00:00"), 15),
-            "4 Dec, 15 photos"
-        );
-        assert_eq!(walk_details(None, 1), "1 photo");
     }
 }

@@ -1,4 +1,4 @@
-//! The photos that a walk is waiting for, from picking them until the app knows what they show.
+//! The photos that the app is working on, from picking them until the app knows what they show.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +17,7 @@ pub enum Stage {
     Queued,
     Reading,
     FindingPlace,
-    /// It is in the walk's list.
+    /// Its result is known.
     Done,
     Failed,
 }
@@ -27,15 +27,48 @@ impl Stage {
         !matches!(self, Self::Done | Self::Failed)
     }
 
+    /// What the signs on a photo say, for those who cannot see them.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting to be uploaded",
+            Self::Sending => "uploading",
+            Self::Queued => "waiting to be read",
+            Self::Reading => "being read",
+            Self::FindingPlace => "finding its place",
+            Self::Done => "ready",
+            Self::Failed => "could not be read",
+        }
+    }
+
     fn is_uploaded(self) -> bool {
         !matches!(self, Self::Waiting | Self::Sending)
     }
 }
 
-/// Each photo of a walk and how far it has come, in the order they were taken.
-pub fn stages(cells: Vec<Cell>, tickets: &[Ticket]) -> Vec<(Cell, Stage)> {
+/// How far a photo has come. Without a ticket, only this phone knows about it.
+pub fn stage(ticket: Option<&Ticket>, status: Status) -> Stage {
+    match (ticket, status) {
+        (Some(ticket), _) if ticket.stuck => Stage::Failed,
+        (Some(ticket), _) if ticket.state != TicketState::Working => Stage::Done,
+        (Some(ticket), _) => match ticket.reading {
+            ReadingState::Waiting => Stage::Queued,
+            ReadingState::Reading => Stage::Reading,
+            ReadingState::Done => Stage::FindingPlace,
+            ReadingState::Failed => Stage::Failed,
+        },
+        (None, Status::Uploaded) => Stage::Queued,
+        (None, Status::Sending) => Stage::Sending,
+        (None, Status::Waiting) => Stage::Waiting,
+    }
+}
+
+/// Each photo and how far it has come, in the order of the cells.
+pub fn stages<'a>(
+    cells: Vec<Cell>,
+    tickets: impl IntoIterator<Item = &'a Ticket>,
+) -> Vec<(Cell, Stage)> {
     let by_photo: HashMap<&str, &Ticket> = tickets
-        .iter()
+        .into_iter()
         .flat_map(|ticket| {
             ticket
                 .photos
@@ -43,23 +76,12 @@ pub fn stages(cells: Vec<Cell>, tickets: &[Ticket]) -> Vec<(Cell, Stage)> {
                 .map(move |p| (p.sha256.as_str(), ticket))
         })
         .collect();
-    let stage = |cell: Cell| {
-        let stage = match (by_photo.get(cell.sha256.as_str()), cell.status) {
-            (Some(ticket), _) if ticket.stuck => Stage::Failed,
-            (Some(ticket), _) if ticket.state != TicketState::Working => Stage::Done,
-            (Some(ticket), _) => match ticket.reading {
-                ReadingState::Waiting => Stage::Queued,
-                ReadingState::Reading => Stage::Reading,
-                ReadingState::Done => Stage::FindingPlace,
-                ReadingState::Failed => Stage::Failed,
-            },
-            (None, Status::Uploaded) => Stage::Queued,
-            (None, Status::Sending) => Stage::Sending,
-            (None, Status::Waiting) => Stage::Waiting,
-        };
+    let with_stage = |cell: Cell| {
+        let ticket = by_photo.get(cell.sha256.as_str()).copied();
+        let stage = stage(ticket, cell.status);
         (cell, stage)
     };
-    cells.into_iter().map(stage).collect()
+    cells.into_iter().map(with_stage).collect()
 }
 
 /// Photos that came together. They stay together until all are done.
@@ -158,7 +180,7 @@ impl View<'_> {
             return "Getting your photos…".into();
         }
         if is_offline && uploaded < total {
-            return format!("Waiting for the server, {uploaded} of {total} uploaded");
+            return format!("No connection, {uploaded} of {total} uploaded");
         }
         let mut parts = Vec::new();
         if uploaded < total {
@@ -277,7 +299,7 @@ mod tests {
         assert_eq!((view.total, view.uploaded, view.finished), (3, 1, 1));
         assert_eq!(view.progress(), (0.5, 1.0 / 3.0));
         assert_eq!(view.title(false), "Uploading 2 of 3");
-        assert_eq!(view.title(true), "Waiting for the server, 1 of 3 uploaded");
+        assert_eq!(view.title(true), "No connection, 1 of 3 uploaded");
         let now = photos([Done, Reading, Reading, Sending]);
         assert_eq!(
             batch.view(&now, 0, 0.9).title(false),

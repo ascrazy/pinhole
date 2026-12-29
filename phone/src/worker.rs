@@ -38,17 +38,20 @@ use crate::{
     uploads::Uploads,
 };
 
-/// How many of the newest walks show a strip of photos on the home screen.
-pub const WALKS_WITH_COVERS: usize = 5;
-
 pub enum Command {
     /// Photos the mapper picked for a new or existing walk.
     Add {
         walk_id: String,
         photos: Vec<FileHandle>,
     },
-    /// The walk on the screen, if any.
+    /// The walk whose photo an edit led to, if one is open.
     Show(Option<String>),
+    /// Get small photos of this mapper, as hash and photo ID. Without an ID, only this phone can have
+    /// one.
+    Thumbnails {
+        osm_id: i64,
+        photos: Vec<(String, Option<String>)>,
+    },
     /// Fetch a large copy of a photo, by its hash and ID.
     Enlarge {
         sha256: String,
@@ -245,6 +248,8 @@ pub struct Worker {
     places: VecDeque<(String, Option<Location>)>,
     /// The walks as the server listed them the last time.
     walks: Vec<Walk>,
+    /// The same walks as they were when the phone got their photos, by ID.
+    known: HashMap<String, Walk>,
     ahead: Ahead,
     /// Large copies that the mapper waits for, although they are only being fetched ahead.
     awaited: HashSet<String>,
@@ -258,7 +263,7 @@ pub struct Worker {
     wishes: VecDeque<Wish>,
     /// Thumbnails to fetch from the server, as hash and photo ID.
     wanted: VecDeque<(String, String)>,
-    /// Hashes of thumbnails that were asked for, here or on the server.
+    /// Hashes of picked photos whose thumbnails were made.
     asked: HashSet<String>,
     duplicates: usize,
     /// Since when the server cannot be reached, and whether the app knows.
@@ -276,16 +281,33 @@ fn knows_publishing(files: &Path) -> PathBuf {
 
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for the
 /// network.
+///
+/// Small photos that this phone has are shown at once, because they come while the mapper scrolls.
 fn keep(
     files: &Path,
+    cache: &Path,
     commands: &Receiver<Command>,
     next: &Sender<Command>,
     tell: &Tell,
     transfer: &Transfer,
 ) {
-    for command in commands {
+    for mut command in commands {
         let mut taken_back = None;
-        match &command {
+        match &mut command {
+            Command::Thumbnails { osm_id, photos } => {
+                let folder = cache.join(session::folder(*osm_id));
+                photos.retain(|(sha256, _)| {
+                    let small = fs::read(thumbnails::path(&folder, sha256)).ok();
+                    let is_missing = small.is_none();
+                    if let Some(small) = small {
+                        tell(News::Thumbnail(sha256.clone(), small));
+                    }
+                    is_missing
+                });
+                if photos.is_empty() {
+                    continue;
+                }
+            }
             Command::Act(decided) | Command::Hold(decided) => {
                 let saved = Decisions::new(files, decided.osm_id).save(decided);
                 if let Err(error) = saved {
@@ -375,6 +397,7 @@ impl Worker {
             deleted: None,
             places: VecDeque::new(),
             walks: Vec::new(),
+            known: HashMap::new(),
             ahead: Ahead::start(&home.address, token),
             awaited: HashSet::new(),
             on_phone: HashSet::new(),
@@ -400,12 +423,13 @@ impl Worker {
     pub fn run(home: Home, commands: &Receiver<Command>) {
         let (saved, next) = channel();
         let (files, tell) = (home.files.clone(), Arc::clone(&home.tell));
+        let cache = home.cache.clone();
         let transfer = Arc::clone(&home.transfer);
         if knows_publishing(&files).exists() {
             tell(News::KnowsPublishing);
         }
         let worker = thread::spawn(move || Self::start(home, &next));
-        keep(&files, commands, &saved, &tell, &transfer);
+        keep(&files, &cache, commands, &saved, &tell, &transfer);
         drop(saved);
         #[expect(
             clippy::let_underscore_must_use,
@@ -445,7 +469,15 @@ impl Worker {
             // Until the server says it. Without a connection, Android starts the app's work again later.
             let unread: u32 = walks.iter().map(|walk| walk.unread_count).sum();
             self.home.transfer.reads(unread as usize, true);
-            self.show(None, walks, Vec::new());
+            let details: Vec<WalkDetail> = walks
+                .iter()
+                .filter_map(|walk| self.recall(&ahead::walk_name(&walk.id)))
+                .collect();
+            for detail in &details {
+                self.known
+                    .insert(detail.walk.id.clone(), detail.walk.clone());
+            }
+            self.show(None, walks, details);
             self.plan_ahead();
         }
     }
@@ -730,8 +762,8 @@ impl Worker {
 
     /// Works out what is missing, and deletes what is not needed any more.
     fn plan_ahead(&mut self) {
-        let mut plan = ahead::plan(&self.walks, self.shown.as_deref(), |id| {
-            self.recall(&format!("walk-{id}"))
+        let mut plan = ahead::plan(&self.walks, &self.known, self.shown.as_deref(), |id| {
+            self.recall(&ahead::walk_name(id))
         });
         // The server has only just got these, or does not have them yet.
         let new = self.local.iter().take(ahead::PHOTOS);
@@ -771,7 +803,7 @@ impl Worker {
                 if self.answers != self.answers_then {
                     return self.ahead.again(job);
                 }
-                self.remember(&format!("walk-{}", detail.walk.id), &detail);
+                self.remember_walk(&detail);
                 (self.tell)(News::Fetched(*detail));
                 self.ahead.plan = None;
                 return;
@@ -895,13 +927,22 @@ impl Worker {
             }
             Command::Show(walk) => {
                 if let Some(id) = &walk {
-                    if let Some(detail) = self.recall::<WalkDetail>(&format!("walk-{id}")) {
-                        self.want_thumbnails(std::slice::from_ref(&detail));
+                    if let Some(detail) = self.recall::<WalkDetail>(&ahead::walk_name(id)) {
                         (self.tell)(News::Remembered(detail));
                     }
                     self.refresh = true;
                 }
                 self.shown = walk;
+            }
+            // The phone does not have these.
+            Command::Thumbnails { photos, .. } => {
+                for (sha256, photo_id) in photos {
+                    if let Some(photo_id) = photo_id
+                        && !self.wanted.iter().any(|(known, _)| *known == sha256)
+                    {
+                        self.wanted.push_back((sha256, photo_id));
+                    }
+                }
             }
             Command::Enlarge { sha256, photo_id } => {
                 let path = self.large_path(&sha256);
@@ -1075,6 +1116,11 @@ impl Worker {
             .collect();
         ids.extend(self.shown.clone());
         let walks = self.server.walks()?;
+        // The home screen shows how these get on, and how they ended.
+        let is_busy = |walk: &&Walk| walk.unread_count + walk.sending_count > 0;
+        let busy = walks.walks.iter().chain(&self.walks).filter(is_busy);
+        let is_there = |id: &String| walks.walks.iter().any(|walk| walk.id == *id);
+        ids.extend(busy.map(|walk| walk.id.clone()).filter(is_there));
         let mut details = Vec::new();
         for id in &ids {
             match self.server.walk(id) {
@@ -1107,7 +1153,7 @@ impl Worker {
         self.local.retain(|photo| !uploaded(photo));
         self.remember("walks", &walks);
         for detail in &details {
-            self.remember(&format!("walk-{}", detail.walk.id), detail);
+            self.remember_walk(detail);
         }
         self.walks.clone_from(&walks.walks);
         self.ahead.plan = None;
@@ -1115,43 +1161,13 @@ impl Worker {
         Ok(())
     }
 
-    fn show(&mut self, account: Option<Account>, walks: Vec<Walk>, details: Vec<WalkDetail>) {
-        for walk in walks
-            .iter()
-            .filter(|walk| walk.photo_count > 0)
-            .take(WALKS_WITH_COVERS)
-        {
-            for cover in &walk.covers {
-                self.want_thumbnail(&cover.sha256, &cover.id);
-            }
-        }
-        self.want_thumbnails(&details);
+    fn show(&self, account: Option<Account>, walks: Vec<Walk>, details: Vec<WalkDetail>) {
         (self.tell)(News::Server {
             account,
             walks,
             details,
             local: self.local.clone(),
         });
-    }
-
-    fn want_thumbnails(&mut self, details: &[WalkDetail]) {
-        let tickets = details.iter().flat_map(|detail| &detail.tickets);
-        for photo in tickets.flat_map(|ticket| &ticket.photos) {
-            self.want_thumbnail(&photo.sha256, &photo.id);
-        }
-    }
-
-    fn want_thumbnail(&mut self, sha256: &str, photo_id: &str) {
-        if !self.asked.insert(sha256.to_owned()) {
-            return;
-        }
-        // What this phone has already does not wait for the server.
-        match fs::read(thumbnails::path(&self.cache, sha256)) {
-            Ok(bytes) => (self.tell)(News::Thumbnail(sha256.to_owned(), bytes)),
-            Err(_) => self
-                .wanted
-                .push_back((sha256.to_owned(), photo_id.to_owned())),
-        }
     }
 
     fn large_path(&self, sha256: &str) -> PathBuf {
@@ -1258,7 +1274,7 @@ impl Worker {
 
     /// Updates what is shown after the next start until the server answers.
     fn remember_ticket(&self, decided: &Decided, ticket: Option<&Ticket>) {
-        let name = format!("walk-{}", decided.walk_id);
+        let name = ahead::walk_name(&decided.walk_id);
         let Some(mut detail) = self.recall::<WalkDetail>(&name) else {
             return;
         };
@@ -1396,6 +1412,12 @@ impl Worker {
             self.notice(format!("Skipped {photos} added before"));
             self.duplicates = 0;
         }
+    }
+
+    fn remember_walk(&mut self, detail: &WalkDetail) {
+        let id = &detail.walk.id;
+        self.remember(&ahead::walk_name(id), detail);
+        self.known.insert(id.clone(), detail.walk.clone());
     }
 
     fn recall<T: DeserializeOwned>(&self, name: &str) -> Option<T> {

@@ -15,7 +15,7 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 
 | Now | New | Why |
 | --- | --- | --- |
-| No walks | `walks`, and every ticket belongs to one | Home screen |
+| No walks | `walks`, and every ticket belongs to one | Photos that were added together share what surrounds them on the map. The app does not show walks any more |
 | `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
 | One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
 | A place is only chosen | Place answer: `same` or `new` | New places |
@@ -236,7 +236,7 @@ Both headers are optional, so older apps and older servers keep working, without
 
 [ahead.rs](../phone/src/ahead.rs) fetches what is left to review, on a thread and a connection of its own. All of it is in the cache folder of whoever is signed in.
 
-- **What:** the photos of the walk on the screen and of the newest ones with something to check. Then for each photo, in the order in which they are reviewed: the small copy, the places around it, and the large copy. At most 60 photos, which is about three walks.
+- **What:** all walks with their tickets, because the home screen lists them by day, and those with something to check first. Then for each photo to check, in the order in which they are reviewed: the small copy, the places around it, and the large copy. At most 60 photos, which is about three walks. Small copies of other photos are fetched when they are close to the screen, and at most 120 are in memory.
 - **When:** only while the app is on the screen and nothing else is going on: no upload, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
 - **Once:** a walk is fetched again only if its numbers in the list of walks have changed, and everything else only if it is not there. After a failure, it waits for 5 to 60 seconds, and leaves something out after three. When all is there, it asks for nothing, so the service on Fly.io can stop.
 - **Large copies made here:** the phone makes them from the photos that it uploads, as the server would. So they are only downloaded if the photos came from another phone, or if the upload was faster.

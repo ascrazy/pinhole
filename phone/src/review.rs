@@ -1,5 +1,7 @@
 //! What the screens say about a ticket: its result, and the steps in which the mapper checks it.
 
+use std::cmp::Reverse;
+
 use pinhole_api::{
     Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, address::PinAddress, kinds,
@@ -12,63 +14,61 @@ use crate::{
     viewer::around,
 };
 
-/// The lists of a walk's photos.
+/// The lists of the home screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
+    /// What needs the mapper, or will soon.
     #[default]
-    ToDo,
+    Inbox,
     Done,
     Skipped,
 }
 
 impl Tab {
-    pub const ALL: [Self; 3] = [Self::ToDo, Self::Done, Self::Skipped];
+    pub const ALL: [Self; 3] = [Self::Inbox, Self::Done, Self::Skipped];
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::ToDo => "To do",
+            Self::Inbox => "Inbox",
             Self::Done => "Done",
             Self::Skipped => "Skipped",
         }
     }
+
+    /// The list that a ticket is in. Each is in exactly one.
+    pub fn of(ticket: &Ticket) -> Self {
+        match ticket.outcome() {
+            Outcome::Working | Outcome::NeedsChoice | Outcome::Changes | Outcome::StillCorrect => {
+                Self::Inbox
+            }
+            Outcome::NotSent | Outcome::Sent => Self::Done,
+            Outcome::Skipped => Self::Skipped,
+        }
+    }
 }
 
-/// The results in the order of the walk screen. Those to do are named by how much attention they
-/// need.
-const GROUPS: [(Tab, Outcome, &str); 7] = [
-    (Tab::ToDo, Outcome::NeedsChoice, "Choose the place"),
-    (Tab::ToDo, Outcome::Changes, "Check the changes"),
-    (Tab::ToDo, Outcome::StillCorrect, "Just confirm"),
-    (Tab::ToDo, Outcome::Working, "Could not be read"),
-    (Tab::Done, Outcome::NotSent, "Not sent yet"),
-    (Tab::Done, Outcome::Sent, "Sent"),
-    (Tab::Skipped, Outcome::Skipped, "Skipped"),
-];
-
-pub struct Group<'a> {
-    pub tab: Tab,
-    pub outcome: Outcome,
-    pub title: &'static str,
-    pub tickets: Vec<&'a Ticket>,
+/// The order of every list, by when a photo was taken: the newest day comes first, and each day goes
+/// from morning to evening, like the walk. Photos without a time come last.
+pub fn rank(captured_local: Option<&str>) -> (bool, Reverse<&str>, &str) {
+    let time = captured_local.unwrap_or_default();
+    let day = time.split('T').next().unwrap_or_default();
+    (captured_local.is_none(), Reverse(day), time)
 }
 
-/// The tickets sorted by result. Within a result, they stay in the order of the walk. Those that
-/// the app still works on have no result yet.
-pub fn groups(tickets: &[Ticket]) -> Vec<Group<'_>> {
-    let has_result = |ticket: &&Ticket| ticket.outcome() != Outcome::Working || ticket.stuck;
-    let group = |(tab, outcome, title)| Group {
-        tab,
-        outcome,
-        title,
-        tickets: tickets
-            .iter()
-            .filter(|ticket| ticket.outcome() == outcome)
-            .filter(has_result)
-            .collect(),
-    };
-    let mut groups: Vec<_> = GROUPS.into_iter().map(group).collect();
-    groups.retain(|group| !group.tickets.is_empty());
-    groups
+/// When the photo of a ticket was taken.
+pub fn captured(ticket: &Ticket) -> Option<&str> {
+    ticket.photos.first()?.captured_local.as_deref()
+}
+
+/// Sorts tickets of any walks by [`rank`].
+pub fn sort_by_day(tickets: &mut [&Ticket]) {
+    // Photos of the same second never change places, not even when they get their tickets.
+    fn place(ticket: &Ticket) -> impl Ord + '_ {
+        let photo = ticket.photos.first();
+        let sha256 = photo.map(|photo| photo.sha256.as_str());
+        (rank(captured(ticket)), sha256, &ticket.id)
+    }
+    tickets.sort_by_cached_key(|ticket| place(ticket));
 }
 
 /// Whether the ticket waits for the mapper.
@@ -79,12 +79,6 @@ pub fn to_check(ticket: &Ticket) -> bool {
     )
 }
 
-/// The order of the walk screen at this moment.
-pub fn order(tickets: &[Ticket]) -> Vec<String> {
-    let all = groups(tickets).into_iter().flat_map(|group| group.tickets);
-    all.map(|ticket| ticket.id.clone()).collect()
-}
-
 /// Whether something about a ticket cannot be decided before the server has worked on it.
 pub fn needs_server(ticket: &Ticket) -> bool {
     // Without a guess, the server compares again with the kind that the mapper chooses.
@@ -93,10 +87,10 @@ pub fn needs_server(ticket: &Ticket) -> bool {
 }
 
 /// The ticket to check after this one, of those that `fit`. The order stays as it was when the mapper started, although
-/// tickets move to other groups on the way. After the last one, it continues with those that were
+/// tickets move to other lists on the way. After the last one, it continues with those that were
 /// passed over, and then with those that got their result in the meantime.
 pub fn next<'a>(
-    tickets: &'a [Ticket],
+    tickets: &[&'a Ticket],
     order: &[String],
     current: Option<&str>,
     fits: impl Fn(&Ticket) -> bool,
@@ -106,6 +100,7 @@ pub fn next<'a>(
     let known = after.iter().chain(before);
     let known = known.filter_map(|id| tickets.iter().find(|ticket| ticket.id == *id));
     let new = tickets.iter().filter(|ticket| !order.contains(&ticket.id));
+    let (known, new) = (known.copied(), new.copied());
     known
         .chain(new)
         .filter(|ticket| Some(ticket.id.as_str()) != current)
@@ -196,7 +191,7 @@ pub fn reason(ticket: &Ticket) -> String {
             Some(problem) => problem.clone(),
             None => "Still working".into(),
         },
-        // The section says already that it was skipped.
+        // The list says already that it was skipped.
         Outcome::NeedsChoice | Outcome::Changes | Outcome::StillCorrect | Outcome::Skipped => {
             expect(ticket)
         }
@@ -1003,39 +998,59 @@ pub mod tests {
         steps.iter().map(|s| (s.id.as_str(), s.progress)).collect()
     }
 
+    fn taken(ticket: Ticket, time: Option<&str>) -> Ticket {
+        let photo = pinhole_api::Photo {
+            id: format!("id-{}", ticket.id),
+            sha256: ticket.id.clone(),
+            width: 3,
+            height: 4,
+            captured_local: time.map(str::to_owned),
+            captured_offset: None,
+        };
+        Ticket {
+            photos: vec![photo],
+            ..ticket
+        }
+    }
+
     #[test]
-    fn a_walk_is_checked_in_the_order_of_its_results() {
+    fn the_newest_day_comes_first_and_goes_from_morning_to_evening() {
+        let photo = |id: &str, time| taken(ticket(id, TicketState::NeedsReview), time);
+        let all = [
+            photo("old", Some("2026-12-24T09:00:00")),
+            photo("unknown", None),
+            photo("evening", Some("2026-12-25T19:00:00")),
+            photo("morning", Some("2026-12-25T08:00:00")),
+        ];
+        let mut sorted: Vec<_> = all.iter().collect();
+        sort_by_day(&mut sorted);
+        let ids: Vec<_> = sorted.iter().map(|ticket| ticket.id.as_str()).collect();
+        assert_eq!(ids, ["morning", "evening", "old", "unknown"]);
+    }
+
+    #[test]
+    fn photos_are_checked_in_the_order_of_the_inbox() {
         let news = || vec![change("phone", Some("1"), Pending)];
         let mut all = vec![
-            answered("correct", PlaceAnswer::Same, vec![]),
-            ticket("done", TicketState::Ready),
-            answered("changed-1", PlaceAnswer::Same, news()),
             ticket("choose", TicketState::NeedsChoice),
+            answered("changed-1", PlaceAnswer::Same, news()),
+            ticket("done", TicketState::Ready),
             answered("changed-2", PlaceAnswer::Same, news()),
+            answered("correct", PlaceAnswer::Same, vec![]),
         ];
-        let titles: Vec<_> = groups(&all)
-            .iter()
-            .map(|g| (g.title, g.tickets.len()))
-            .collect();
-        assert_eq!(
-            titles,
-            [
-                ("Choose the place", 1),
-                ("Check the changes", 2),
-                ("Just confirm", 1),
-                ("Sent", 1)
-            ]
-        );
-        let order = order(&all);
-        let after =
-            |all: &[Ticket], current| next(all, &order, current, |_| true).map(|t| t.id.clone());
+        let order: Vec<_> = all.iter().map(|ticket| ticket.id.clone()).collect();
+        let after = |all: &[Ticket], current| {
+            let all: Vec<_> = all.iter().collect();
+            next(&all, &order, current, |_| true).map(|t| t.id.clone())
+        };
         assert_eq!(after(&all, None).as_deref(), Some("choose"));
         // What does not fit is passed over, and keeps its place.
         let fits = |ticket: &Ticket| !needs_server(ticket);
-        assert_eq!(next(&all, &order, None, fits).unwrap().id, "changed-1");
+        let refs: Vec<_> = all.iter().collect();
+        assert_eq!(next(&refs, &order, None, fits).unwrap().id, "changed-1");
         assert_eq!(after(&all, Some("changed-1")).as_deref(), Some("changed-2"));
-        // Its place in the order stays, although it belongs to another group now.
-        all[3].state = TicketState::Ready;
+        // Its place in the order stays, although it is in another list now.
+        all[0].state = TicketState::Ready;
         assert_eq!(after(&all, Some("choose")).as_deref(), Some("changed-1"));
         assert_eq!(after(&all, Some("changed-1")).as_deref(), Some("changed-2"));
         assert_eq!(after(&all, Some("correct")).as_deref(), Some("changed-1"));

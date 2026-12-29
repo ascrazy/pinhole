@@ -84,7 +84,7 @@ pub fn list(s: &State, ui: &Ui) -> El {
         .h_full()
         .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "edits", "Account")))
-        .child(page_title(t, "Your edits", None))
+        .child(page_title(t, "Your edits"))
         .child(content);
     with_messages(s, ui, "edits", page)
 }
@@ -231,7 +231,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .justify_between()
                 .pr(8.0)
                 .child(back(t, "edit", "Edits"))
-                .child(dots(t, Menu::Edit)),
+                .child(dots(t, "edit-menu", Menu::Edit)),
         )
         .child(
             col()

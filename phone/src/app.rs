@@ -11,14 +11,14 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place,
-    PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
+    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Place, PlaceAnswer,
+    Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
-    App, AppHandle, AppSpec, Cx, Drag, El, Haptic, HapticOutcome, Image, ImageCache, LiveRegion,
-    Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx, credentials::Credentials,
+    App, AppHandle, AppSpec, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image, ImageCache,
+    LiveRegion, Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx, credentials::Credentials,
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
@@ -36,7 +36,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, account, edits, locked, map, photo, uploads, walk, walks},
+    screens::{OFFLINE, account, edits, home, locked, map, photo, uploads},
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
@@ -45,15 +45,14 @@ use crate::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
-    Walks,
+    Home,
     Account,
     /// Everything that the mapper has changed on OpenStreetMap.
     Edits,
     /// One of those edits, by its number.
     Edit(i64),
-    Walk(String),
-    /// The photos of a walk that are on their way.
-    Uploads(String),
+    /// The photos that are on their way.
+    Uploads,
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -63,10 +62,10 @@ pub enum Page {
     },
 }
 
-/// The menus behind the buttons with three dots.
+/// The menus behind the buttons with three dots, and the one below the title of the home screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
-    Walk,
+    Lists,
     Photo,
     Edit,
 }
@@ -126,11 +125,6 @@ const MOMENT: f64 = 0.25;
 /// How long the app says what has to be accepted before publishing, in seconds.
 const TOLD: f64 = 3.0;
 
-/// The key of a small photo in the panel.
-pub fn preview_key(sha256: &str) -> String {
-    format!("preview-{sha256}")
-}
-
 /// A finger is never quite still.
 pub const STILL: f32 = 8.0;
 /// How fast a finger leaves for the map or the photo to glide on, in points per second.
@@ -155,7 +149,7 @@ pub enum Look {
 pub struct State {
     pub me: Me,
     /// Their number on OpenStreetMap, to whom all decisions belong.
-    osm_id: i64,
+    pub(crate) osm_id: i64,
     /// None until the server has answered.
     pub account: Option<Account>,
     pub ask: Option<Ask>,
@@ -170,8 +164,12 @@ pub struct State {
     /// Taken by the worker when the app starts.
     start: Option<(Receiver<Command>, AppHandle<State>)>,
     images: Option<ImageCache>,
-    /// By the photo's hash.
+    /// By the photo's hash. Only the last ones that were near the screen.
     pub thumbnails: HashMap<String, Image>,
+    /// The hashes of those, and of others that are on their way. The last one was seen last.
+    pub(crate) recent: Vec<String>,
+    /// The hashes of those that are on their way.
+    pub(crate) asked: HashSet<String>,
     /// The last few photos on the photo screen, by hash.
     pub large: Vec<(String, Image)>,
     /// The hashes of the photos of which this phone has a large copy, on the screen or not.
@@ -185,13 +183,11 @@ pub struct State {
     grabbed_photo: Option<(Focus, Option<(f32, f32)>)>,
     /// The details that the summary shows. None for all.
     pub only: Option<Fate>,
-    /// Photos on their way, by walk.
-    pub batches: HashMap<String, Batch>,
+    /// Photos on their way.
+    pub batch: Batch,
     /// How much of the photo that is being uploaded has been sent, from 0 to 1.
     pub progress: f32,
-    /// The preview that the panel has scrolled to.
-    watched: Option<String>,
-    /// The list on the walk's page.
+    /// The open list on the home screen.
     pub tab: Tab,
     /// The open menu, if any.
     pub menu: Option<Menu>,
@@ -278,11 +274,13 @@ impl State {
             ask: None,
             knows_publishing: false,
             is_too_old: false,
-            pages: NavigationStackState::new(Page::Walks),
+            pages: NavigationStackState::new(Page::Home),
             commands,
             start: None,
             images: None,
             thumbnails: HashMap::new(),
+            recent: Vec::new(),
+            asked: HashSet::new(),
             large: Vec::new(),
             on_phone: HashSet::new(),
             files: HashMap::new(),
@@ -290,9 +288,8 @@ impl State {
             by_hand: None,
             grabbed_photo: None,
             only: None,
-            batches: HashMap::new(),
+            batch: Batch::default(),
             progress: 0.0,
-            watched: None,
             tab: Tab::default(),
             menu: None,
             held: Vec::new(),
@@ -382,16 +379,16 @@ impl State {
     }
 
     pub fn open_account(&mut self, tx: &mut Tx) {
-        if *self.pages.top() == Page::Walks {
+        if *self.pages.top() == Page::Home {
             self.notice = None;
             NavigationStack::push(&mut self.pages, Page::Account, tx);
         }
     }
 
-    /// Photos of all walks that the server does not have yet.
+    /// Photos that the server does not have yet.
     pub fn waiting_photos(&self) -> usize {
         let is_left = |photo: &&LocalPhoto| photo.status != Status::Uploaded;
-        self.local.iter().filter(is_left).count() + self.picked.values().sum::<usize>()
+        self.local.iter().filter(is_left).count() + self.copying()
     }
 
     /// How many tickets have decisions that cannot reach the server now.
@@ -440,15 +437,9 @@ impl State {
         }
     }
 
-    pub fn open_walk(&mut self, walk_id: String, tx: &mut Tx) {
-        // A second tap while the page slides in must not open it twice.
-        if *self.pages.top() == Page::Walks {
-            self.send(Command::Show(Some(walk_id.clone())));
-            self.menu = None;
-            self.tab = Tab::ToDo;
-            NavigationStack::push(&mut self.pages, Page::Walk(walk_id), tx);
-            self.track(tx);
-        }
+    /// Photos picked a moment ago that the worker is still copying.
+    pub fn copying(&self) -> usize {
+        self.picked.values().sum()
     }
 
     /// Takes in news from the worker.
@@ -464,66 +455,70 @@ impl State {
             news => self.apply(news),
         }
         if let Some((walk_id, ticket_id)) = missing {
+            self.want_thumbnail_of(&ticket_id);
             self.enlarge(&walk_id, &ticket_id);
         }
-        self.track(tx);
+        self.track();
         self.follow();
-        if matches!(self.pages.top(), Page::Walk(_) | Page::Uploads(_)) {
+        if matches!(self.pages.top(), Page::Home | Page::Uploads) {
             // Rows move to their new places instead of jumping there.
             tx.animated();
         }
     }
 
-    /// Every photo of a walk and how far it has come.
-    pub fn stages(&self, walk_id: &str) -> Vec<(Cell, Stage)> {
-        let cells = cells(self.photos(walk_id), self.local(walk_id));
-        batch::stages(cells, self.tickets(walk_id))
+    /// Every photo and how far it has come, in the order they were taken.
+    pub fn stages(&self) -> Vec<(Cell, Stage)> {
+        let photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
+        batch::stages(cells(photos, &self.local), self.all_tickets())
     }
 
-    /// Follows the photos of the open walk on their way.
-    fn track(&mut self, tx: &mut Tx) {
-        let open = self.pages.entries().iter().find_map(|page| match page {
-            Page::Walk(id) => Some(id.clone()),
-            _ => None,
-        });
-        let Some(id) = open else { return };
-        let stages = self.stages(&id);
-        let copying = self.picked.get(&id).copied().unwrap_or(0);
-        let batch = self.batches.entry(id).or_default();
-        batch.update(&stages, copying);
-        // The panel follows the first photo that is not finished.
-        let next = stages.iter().find(|(_, stage)| stage.is_pending());
-        let next = next.map(|(cell, _)| cell.sha256.clone());
-        if next.is_some() && next != self.watched {
-            tx.scroll_into_view(preview_key(next.as_deref().unwrap_or_default()));
-        }
-        self.watched = next;
+    /// Follows the photos on their way.
+    fn track(&mut self) {
+        let (stages, copying) = (self.stages(), self.copying());
+        self.batch.update(&stages, copying);
     }
 
-    /// Opens the page with the photos of a walk that are on their way.
-    pub fn open_uploads(&mut self, walk_id: &str, tx: &mut Tx) {
+    fn add(&mut self, photos: Vec<FileHandle>) {
+        let walk_id = new_id();
+        self.notice = None;
+        self.left_out = LeftOut::default();
+        self.menu = None;
+        self.tab = Tab::Inbox;
+        self.picked.insert(walk_id.clone(), photos.len());
+        self.send(Command::Add { walk_id, photos });
+        self.track();
+    }
+
+    /// Whether there is something to say about photos on their way.
+    pub fn has_batch(&self) -> bool {
+        !self.batch.is_empty() || self.copying() > 0
+    }
+
+    /// Opens the page with the photos that are on their way.
+    pub fn open_uploads(&mut self, tx: &mut Tx) {
         // A second tap while the page slides in must not open it twice.
-        if matches!(self.pages.top(), Page::Walk(open) if open == walk_id) {
+        if *self.pages.top() == Page::Home {
             self.menu = None;
-            let page = Page::Uploads(walk_id.to_owned());
-            NavigationStack::push(&mut self.pages, page, tx);
+            NavigationStack::push(&mut self.pages, Page::Uploads, tx);
         }
-    }
-
-    /// Whether photos of this walk are being uploaded now, and not only waiting for that. All walks
-    /// share one queue.
-    pub fn is_uploading(&self, walk_id: &str) -> bool {
-        let mut sending = self.local.iter().filter(|p| p.status == Status::Sending);
-        // Between two photos, none is on its way for a moment.
-        let is_next = sending.next().is_none_or(|photo| photo.walk_id == walk_id);
-        self.offline.is_none() && is_next && self.left_to_upload(walk_id) > 0
     }
 
     pub fn open_photo(&mut self, ticket_id: String, tx: &mut Tx) {
-        if let Page::Walk(walk_id) = self.pages.top().clone() {
-            self.order = review::order(self.tickets(&walk_id));
-            self.show_photo(walk_id, ticket_id, tx);
+        if *self.pages.top() != Page::Home {
+            return;
         }
+        let Some(walk_id) = self.walk_of(&ticket_id) else {
+            return;
+        };
+        let inbox = self.sorted_tickets().into_iter();
+        let inbox = inbox.filter(|ticket| Tab::of(ticket) == Tab::Inbox);
+        self.order = inbox.map(|ticket| ticket.id.clone()).collect();
+        self.show_photo(walk_id, ticket_id, tx);
+    }
+
+    fn walk_of(&self, ticket_id: &str) -> Option<String> {
+        let has = |detail: &&WalkDetail| detail.tickets.iter().any(|t| t.id == ticket_id);
+        Some(self.details.values().find(has)?.walk.id.clone())
     }
 
     pub fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
@@ -532,6 +527,7 @@ impl State {
         if self.ticket(&walk_id, &ticket_id).is_none() && !self.is_from_edit() {
             return;
         }
+        self.want_thumbnail_of(&ticket_id);
         self.enlarge(&walk_id, &ticket_id);
         self.forget_inputs();
         NavigationStack::push(&mut self.pages, Page::Photo { walk_id, ticket_id }, tx);
@@ -544,7 +540,7 @@ impl State {
             return;
         };
         // The following one is fetched already, because it is probably next.
-        let after = self.after(walk_id, ticket_id);
+        let after = self.after(ticket_id);
         let after = after.filter(|_| !self.is_from_edit());
         let photos: Vec<_> = [Some(ticket), after]
             .into_iter()
@@ -817,9 +813,10 @@ impl State {
     /// The photo to check after this one. Without a connection, those come first that can be finished
     /// now, and those that wait for the server do not come at all. The lists stay as they are, and this
     /// is only asked when the mapper goes on, so nothing moves when a connection comes and goes.
-    pub fn after(&self, walk_id: &str, ticket_id: &str) -> Option<&Ticket> {
+    pub fn after(&self, ticket_id: &str) -> Option<&Ticket> {
+        let tickets = self.sorted_tickets();
         let next = |fits: &dyn Fn(&Ticket) -> bool| {
-            review::next(self.tickets(walk_id), &self.order, Some(ticket_id), fits)
+            review::next(&tickets, &self.order, Some(ticket_id), fits)
         };
         if self.offline.is_none() {
             return next(&|_| true);
@@ -840,14 +837,15 @@ impl State {
         photo.is_none_or(|photo| self.on_phone.contains(&photo.sha256))
     }
 
-    /// Opens the photo that is to be checked next, or goes back to the walk after the last one.
+    /// Opens the photo that is to be checked next, or goes back to the list after the last one.
     pub fn next_photo(&mut self, tx: &mut Tx) {
-        let Page::Photo { walk_id, ticket_id } = self.pages.top().clone() else {
+        let Page::Photo { ticket_id, .. } = self.pages.top().clone() else {
             return;
         };
-        let next = self.after(&walk_id, &ticket_id);
-        match next.map(|ticket| ticket.id.clone()) {
-            Some(ticket_id) => self.show_photo(walk_id, ticket_id, tx),
+        let next = self.after(&ticket_id).map(|ticket| ticket.id.clone());
+        // It can be from another walk.
+        match next.and_then(|id| Some((self.walk_of(&id)?, id))) {
+            Some((walk_id, ticket_id)) => self.show_photo(walk_id, ticket_id, tx),
             None => self.back(tx),
         }
     }
@@ -860,29 +858,30 @@ impl State {
         let changed = self.pages.poll(now);
         self.tidy_pages();
         self.shown.1.get_or_insert(now);
-        let before = self.batches.len();
-        let pages = self.pages.entries();
-        self.batches.retain(|walk_id, batch| {
-            if !batch.is_done {
-                return true;
-            }
-            // Their page shows them for as long as it is open.
-            if pages.contains(&Page::Uploads(walk_id.clone())) {
-                batch.shown_at = None;
-                return true;
-            }
-            let left = *batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
-            if left > 0.0 {
-                tx.wake_after(Duration::from_secs_f64(left));
-            }
-            left > 0.0
-        });
+        let is_over = self.batch.is_done && self.is_batch_over(now, tx);
+        if is_over {
+            self.batch = Batch::default();
+        }
         let counted = self.count_down(now, tx);
         let told = self.missing.take_if(|(_, until)| now >= *until).is_some();
         if let Some((_, until)) = &self.missing {
             tx.wake_at(*until);
         }
-        changed || counted || told || self.batches.len() < before
+        changed || counted || told || is_over
+    }
+
+    /// Whether the good news about photos was on the screen for long enough.
+    fn is_batch_over(&mut self, now: f64, tx: &mut Tx) -> bool {
+        // Their page shows them for as long as it is open.
+        if self.pages.entries().contains(&Page::Uploads) {
+            self.batch.shown_at = None;
+            return false;
+        }
+        let left = *self.batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
+        if left > 0.0 {
+            tx.wake_after(Duration::from_secs_f64(left));
+        }
+        left <= 0.0
     }
 
     /// Tells the server what the mapper did not take back in time. True if a second has passed.
@@ -958,7 +957,7 @@ impl State {
         if let Some(ticket) = self.any_ticket_mut(&ticket_id) {
             *ticket = held.before;
         }
-        self.tab = Tab::ToDo;
+        self.tab = Tab::Inbox;
         let page = Page::Photo {
             walk_id: walk_id.clone(),
             ticket_id: ticket_id.clone(),
@@ -968,16 +967,16 @@ impl State {
             open if *open == page => {}
             // It is still sliding away.
             Page::Photo { .. } if below == Some(&page) => self.back(tx),
-            Page::Photo { walk_id: open, .. } if *open == walk_id => {
+            Page::Photo { .. } if !self.is_from_edit() => {
                 self.show_photo(walk_id, ticket_id, tx);
             }
-            Page::Walk(open) if *open == walk_id => self.open_photo(ticket_id, tx),
+            Page::Home => self.open_photo(ticket_id, tx),
             // From elsewhere, it is enough that it is among those to do again.
             _ => {}
         }
     }
 
-    /// Once the next photo has slid over the last one, the way back leads to the walk again.
+    /// Once the next photo has slid over the last one, the way back leads to the list again.
     fn tidy_pages(&mut self) {
         let is_photo = |page: &&Page| matches!(page, Page::Photo { .. });
         let resting = !self.pages.is_transitioning() && !self.pages.is_swiping();
@@ -1008,9 +1007,6 @@ impl State {
     }
 
     fn left(&mut self, page: &Page) {
-        if matches!(page, Page::Walk(_)) {
-            self.send(Command::Show(None));
-        }
         if matches!(page, Page::Photo { .. }) {
             self.forget_inputs();
             if self.is_from_edit() {
@@ -1052,8 +1048,7 @@ impl State {
     }
 
     fn decided(&mut self, ticket_id: &str, act: Act) -> Option<Decided> {
-        let has = |detail: &&WalkDetail| detail.tickets.iter().any(|t| t.id == ticket_id);
-        let walk_id = self.details.values().find(has)?.walk.id.clone();
+        let walk_id = self.walk_of(ticket_id)?;
         self.decided += 1;
         Some(Decided {
             id: new_id(),
@@ -1238,9 +1233,9 @@ impl State {
         }
     }
 
-    /// Checks a skipped photo after all. It is then in the list of those to do.
+    /// Checks a skipped photo after all. It is then in the inbox.
     pub fn reopen(&mut self, ticket_id: &str) {
-        self.tab = Tab::ToDo;
+        self.tab = Tab::Inbox;
         self.act(ticket_id, Act::Reopen);
     }
 
@@ -1737,15 +1732,6 @@ impl State {
         self.leaving.get(ticket_id).filter(|_| !is_open)
     }
 
-    pub fn photos<'a>(&'a self, walk_id: &str) -> impl Iterator<Item = &'a Photo> + use<'a> {
-        let tickets = self
-            .details
-            .get(walk_id)
-            .into_iter()
-            .flat_map(|detail| &detail.tickets);
-        tickets.flat_map(|ticket| &ticket.photos)
-    }
-
     pub fn apply(&mut self, news: News) {
         self.only_in_front |= background::OURS.only_in_front();
         match news {
@@ -1759,6 +1745,11 @@ impl State {
                 self.walks = walks;
                 self.knows_walks = true;
                 self.local = local;
+                let given = details.iter().map(|detail| detail.walk.id.clone());
+                let there: HashSet<_> = given
+                    .chain(self.walks.iter().map(|walk| walk.id.clone()))
+                    .collect();
+                self.details.retain(|id, _| there.contains(id));
                 for detail in details {
                     self.put_detail(detail);
                 }
@@ -1775,8 +1766,8 @@ impl State {
                 }
             }
             News::Thumbnail(sha256, bytes) => {
-                if let Some(images) = &self.images {
-                    self.thumbnails.insert(sha256, images.load(bytes));
+                if let Some(image) = self.images.as_ref().map(|images| images.load(bytes)) {
+                    self.put_thumbnail(sha256, image);
                 }
             }
             News::Large(sha256, path, bytes) => {
@@ -1896,21 +1887,6 @@ impl State {
         }
         self.details.insert(id, detail);
     }
-
-    pub fn local<'a>(&'a self, walk_id: &str) -> impl Iterator<Item = &'a LocalPhoto> + use<'a> {
-        let walk_id = walk_id.to_owned();
-        self.local
-            .iter()
-            .filter(move |photo| photo.walk_id == walk_id)
-    }
-
-    /// Photos that still have to reach the server.
-    pub fn left_to_upload(&self, walk_id: &str) -> usize {
-        let local = self
-            .local(walk_id)
-            .filter(|photo| photo.status != Status::Uploaded);
-        local.count() + self.picked.get(walk_id).copied().unwrap_or(0)
-    }
 }
 
 /// Changes a ticket as the server will. True if there was something to change.
@@ -1966,23 +1942,12 @@ fn show(ticket: &mut Ticket, act: &Act) {
     ticket.problem = None;
 }
 
-/// Lets the mapper choose photos for a walk, or for a new one.
-pub fn pick(tx: &mut Tx, walk_id: Option<String>) {
+/// Lets the mapper choose photos. Those that are chosen together become a walk.
+pub fn pick(tx: &mut Tx) {
     tx.pick_photos(
         PhotoPickerOptions::new().unlimited(),
-        move |s: &mut State, answer, tx| match answer {
-            Ok(Some(photos)) => {
-                let walk_id = walk_id.unwrap_or_else(new_id);
-                s.notice = None;
-                s.left_out = LeftOut::default();
-                *s.picked.entry(walk_id.clone()).or_default() += photos.len();
-                s.send(Command::Add {
-                    walk_id: walk_id.clone(),
-                    photos,
-                });
-                s.open_walk(walk_id, tx);
-                s.track(tx);
-            }
+        |s: &mut State, answer, _| match answer {
+            Ok(Some(photos)) => s.add(photos),
             Ok(None) => {}
             Err(error) => s.notice = Some(format!("The photo picker failed: {error}")),
         },
@@ -2029,14 +1994,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .with_cx(cx)
         .page(|page| {
             let (key, title, content) = match page {
-                Page::Walks => {
+                Page::Home => {
                     let content = match &s.me {
                         Me::Unknown => rune::el().w_full().h_full(),
                         Me::Out(trouble) => account::sign_in(s, &ui, trouble.as_ref()),
                         Me::Arriving => account::arriving(&ui),
-                        Me::In(_) => walks::screen(s, &ui),
+                        Me::In(_) => home::screen(s, &ui),
                     };
-                    ("walks".to_owned(), "Walks", content)
+                    ("home".to_owned(), s.tab.title(), content)
                 }
                 Page::Account => (
                     "account-page".to_owned(),
@@ -2049,11 +2014,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Edit",
                     edits::detail(s, &ui, *id),
                 ),
-                Page::Walk(id) => (format!("walk-page-{id}"), "Walk", walk::screen(s, &ui, id)),
-                Page::Uploads(id) => (
-                    format!("uploads-page-{id}"),
+                Page::Uploads => (
+                    "uploads-page".to_owned(),
                     "Uploads",
-                    uploads::screen(s, &ui, id),
+                    uploads::screen(s, &ui),
                 ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
@@ -2132,9 +2096,10 @@ pub fn start() {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use chrono::NaiveDate;
     use pinhole_api::{
-        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner, Places,
-        ReadingState, Replaced, Suggestion, TicketPlace,
+        Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner, Photo,
+        Places, ReadingState, Replaced, Suggestion, TicketPlace,
         address::{Building, Houses, spot},
     };
     use rune::{
@@ -2273,10 +2238,6 @@ mod tests {
         }
     }
 
-    fn left_edge(rt: &Runtime<State>, key: &str) -> f32 {
-        rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0[0]
-    }
-
     #[test]
     fn the_first_start_says_what_the_app_is_for() {
         let mut rt = runtime();
@@ -2292,7 +2253,7 @@ mod tests {
         assert!(rt.find("welcome").is_some() && rt.find("add").is_some());
         tell(&mut rt, server(vec![walk("a", 1)]));
         settle(&mut rt);
-        assert!(rt.find("welcome").is_none());
+        assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
         // Without a connection and without walks from before, too.
         let mut rt = runtime();
         tell(&mut rt, News::Offline(Some("no route".into())));
@@ -2312,9 +2273,20 @@ mod tests {
         }
     }
 
+    /// Everything that was sent to the worker since the last time, except for wishes for small photos.
     fn commands(rt: &Runtime<State>) -> Vec<Command> {
         let (receiver, _) = rt.state.start.as_ref().unwrap();
-        receiver.try_iter().collect()
+        let is_small = |command: &Command| matches!(command, Command::Thumbnails { .. });
+        let all = receiver.try_iter();
+        all.filter(|command| !is_small(command)).collect()
+    }
+
+    /// Opens another list of the home screen.
+    fn switch(rt: &mut Runtime<State>, list: usize) {
+        tap(rt, "lists");
+        settle(rt);
+        tap(rt, &format!("list-{list}"));
+        settle(rt);
     }
 
     #[test]
@@ -2434,19 +2406,21 @@ mod tests {
         };
         tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        assert_eq!(below(&rt, "walk-offline", 844.0), MARGIN);
+        // On the home screen, they are beside the button, which never moves.
+        let button = place_of(&rt, "add");
+        assert_eq!(below(&rt, "add", 844.0), MARGIN);
+        let is_beside = |rt: &Runtime<State>, key: &str| {
+            let [left, _, width, _] = place_of(rt, key);
+            assert_eq!(below(rt, key, 844.0), MARGIN, "{key}");
+            assert!(left + width <= button[0] - 8.0, "{key}");
+            assert_eq!(place_of(rt, "add"), button, "{key}");
+        };
+        is_beside(&rt, "home-offline");
         rt.update(|s, _| s.held = vec![held]);
         pass(&mut rt, 1.0);
-        assert_eq!(below(&rt, "walk-undo-t2", 844.0), MARGIN);
-
-        // On the home screen, they are above the button.
-        rt.update(|s, tx| s.back(tx));
-        pass(&mut rt, 1.0);
-        let button = place_of(&rt, "add")[1];
-        assert_eq!(below(&rt, "walks-undo-t2", button), 8.0);
+        is_beside(&rt, "home-undo-t2");
         rt.update(|s, _| s.held.clear());
         settle(&mut rt);
-        assert_eq!(below(&rt, "walks-offline", button), 8.0);
         tap(&mut rt, "account");
         settle(&mut rt);
         assert_eq!(below(&rt, "account-offline", 844.0), MARGIN);
@@ -2456,12 +2430,11 @@ mod tests {
 
         // The panel, and what takes its place.
         let mut rt = runtime();
-        rt.update(|s, tx| {
+        rt.update(|s, _| {
             s.picked.insert("w".into(), 1);
-            s.open_walk("w".into(), tx);
         });
         settle(&mut rt);
-        assert_eq!(below(&rt, "uploads", 844.0), MARGIN);
+        is_beside(&rt, "uploads");
         let photos = vec![local("w", 0, Status::Waiting)];
         let added_to = Some("w".into());
         tell(&mut rt, News::Local { photos, added_to });
@@ -2471,7 +2444,7 @@ mod tests {
         for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
-        assert_eq!(below(&rt, "uploads-done", 844.0), MARGIN);
+        is_beside(&rt, "uploads-done");
     }
 
     #[test]
@@ -2490,7 +2463,11 @@ mod tests {
             assert_eq!(place_of(rt, last), before, "{page}");
             let end = before[1] + before[3];
             assert!(end <= line, "{page}: {end} is below {line}");
-            assert!(line - end < 20.0, "{page} is scrolled to its end");
+            // On the home screen, the button is higher than the line.
+            assert!(
+                line - end < 40.0,
+                "{page} is scrolled to its end: {end}, {line}"
+            );
             tell(rt, News::Offline(None));
             settle(rt);
             assert_eq!(place_of(rt, last), before, "{page}");
@@ -2499,19 +2476,15 @@ mod tests {
         for scale in [1.0, 2.0] {
             let mut rt = runtime();
             rt.set_system_text_scale(scale);
-            let walks = (0..9).map(|n| walk(&format!("w{n}"), 1)).collect();
-            let news = News::Server {
-                account: Some(account(3, true)),
-                walks,
-                details: vec![read(detail("w0", 20))],
-                local: vec![],
+            tell(&mut rt, server(read(detail("w", 36))));
+            settle(&mut rt);
+            // All were taken at the same time, and "w9" comes after "w35".
+            check(&mut rt, "home", "photos-Inbox", "ticket-t9");
+            let end = |key: &str| {
+                let [_, top, _, height] = place_of(&rt, key);
+                top + height
             };
-            tell(&mut rt, news);
-            settle(&mut rt);
-            check(&mut rt, "walks", "walks-list", "walk-w8");
-            rt.update(|s, tx| s.open_walk("w0".into(), tx));
-            settle(&mut rt);
-            check(&mut rt, "walk", "photos-w0-To do", "ticket-t19");
+            assert!(end("ticket-t9") <= place_of(&rt, "add")[1]);
 
             // A small phone, where the account has to scroll too.
             let mut rt = runtime_of((360.0, 480.0));
@@ -2610,7 +2583,7 @@ mod tests {
         tell(&mut rt, News::SignedOut(None));
         tell(&mut rt, signed("tom"));
         settle(&mut rt);
-        assert!(rt.find("walk-a").is_none() && *rt.state.pages.top() == Page::Walks);
+        assert!(rt.find("loading").is_none() && *rt.state.pages.top() == Page::Home);
     }
 
     #[test]
@@ -2669,7 +2642,6 @@ mod tests {
             settle(rt);
         };
         server_says(account(1, true), &mut rt);
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
         server_says(account(0, true), &mut rt);
@@ -2701,7 +2673,6 @@ mod tests {
         };
         let cap = Some("The AI service has reached its spending limit.");
         server_says(cap, ReadingState::Waiting, &mut rt);
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("limit").is_some());
         // It is tried again, so the old reason does not count now.
@@ -2713,33 +2684,23 @@ mod tests {
     }
 
     #[test]
-    fn walks_and_photos_are_read_aloud_with_what_tells_them_apart() {
+    fn photos_are_read_aloud_with_what_tells_them_apart() {
         let mut rt = runtime();
-        let mut to_check = walk("a", 3);
-        to_check.to_check_count = 2;
-        let mut unreadable = detail("a", 3);
-        unreadable.tickets[0].stuck = true;
-        unreadable.tickets[0].problem = Some("Too dark.".into());
-        let news = News::Server {
-            account: None,
-            walks: vec![to_check, walk("b", 1)],
-            details: vec![unreadable],
-            local: vec![],
-        };
-        tell(&mut rt, news);
+        let mut all = read(detail("a", 3));
+        all.tickets[0].state = TicketState::Working;
+        all.tickets[0].facts.clear();
+        all.tickets[0].place = None;
+        all.tickets[0].stuck = true;
+        all.tickets[0].problem = Some("Too dark.".into());
+        tell(&mut rt, server(all));
         settle(&mut rt);
-        let is_read = |rt: &Runtime<State>, words: &str| {
-            let nodes = rt.accessibility_tree().nodes;
-            nodes.iter().any(|(_, node)| node.label() == Some(words))
-        };
-        assert!(is_read(
-            &rt,
-            "Thursday evening, 24 Dec, 3 photos, 2 to check"
-        ));
-        assert!(is_read(&rt, "Thursday evening, 24 Dec, 1 photo"));
-        tap(&mut rt, "walk-a");
-        settle(&mut rt);
-        assert!(is_read(&rt, "No name, Too dark."));
+        assert_eq!(heard(&rt, "ticket-t0").label(), Some("No name, Too dark."));
+        let second = heard(&rt, "ticket-t1");
+        assert!(second.label().unwrap().starts_with("Shop 1, "));
+        assert_eq!(
+            heard(&rt, "lists").label(),
+            Some("Inbox, 3. Show another list")
+        );
     }
 
     /// What a screen reader gets of an element.
@@ -2752,13 +2713,18 @@ mod tests {
     #[test]
     fn what_is_chosen_can_be_heard() {
         let mut rt = open_checkable();
-        let lists = |rt: &Runtime<State>| {
-            ["list-0", "list-1", "list-2"].map(|key| heard(rt, key).is_selected())
+        let lists = |rt: &mut Runtime<State>| {
+            tap(rt, "lists");
+            settle(rt);
+            ["list-0", "list-1", "list-2"].map(|key| heard(rt, key).toggled())
         };
-        assert_eq!(lists(&rt), [Some(true), Some(false), Some(false)]);
+        let (on, off) = (Some(Toggled::True), Some(Toggled::False));
+        assert_eq!(lists(&mut rt), [on, off, off]);
         tap(&mut rt, "list-1");
         settle(&mut rt);
-        assert_eq!(lists(&rt), [Some(false), Some(true), Some(false)]);
+        assert_eq!(lists(&mut rt), [off, on, off]);
+        tap(&mut rt, "list-0");
+        settle(&mut rt);
 
         // The place on the map.
         rt.update(|s, tx| s.show_photo("a".into(), "t1".into(), tx));
@@ -2814,119 +2780,66 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_slides_in_from_the_right_and_back_out() {
+    fn photos_are_in_their_place_from_picking_to_their_result() {
         let mut rt = runtime();
-        let walks = vec![walk("a", 15)];
-        tell(
-            &mut rt,
-            News::Server {
-                account: None,
-                walks,
-                details: vec![],
-                local: vec![local("b", 0, Status::Waiting)],
-            },
-        );
-        assert!(rt.find("walk-a").is_some() && rt.find("walk-b").is_some());
-        settle(&mut rt);
-        tap(&mut rt, "walk-a");
-        rt.frame(1.0 / 60.0);
-        assert!(
-            rt.find("walk-menu").is_some(),
-            "before anything else is known"
-        );
-        tell(&mut rt, News::Remembered(detail("a", 4)));
-        let start = left_edge(&rt, "walk-menu");
-        for _ in 0..6 {
-            rt.frame(1.0 / 60.0);
-        }
-        let middle = left_edge(&rt, "walk-menu");
-        settle(&mut rt);
-        let end = left_edge(&rt, "walk-menu");
-        assert!(start > middle && middle > end, "{start} → {middle} → {end}");
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
-        assert!(rt.find("preview-a3").is_some());
-
-        tap(&mut rt, "walk-back");
-        for _ in 0..6 {
-            rt.frame(1.0 / 60.0);
-        }
-        assert!(
-            left_edge(&rt, "walk-menu") > end,
-            "it leaves the way it came"
-        );
-        settle(&mut rt);
-        assert!(rt.find("walk-menu").is_none() && rt.find("walk-a").is_some());
-    }
-
-    #[test]
-    fn a_panel_follows_photos_until_they_are_in_the_list() {
-        let mut rt = runtime();
-        rt.update(|s, tx| {
-            s.picked.insert("w".into(), 3);
-            s.open_walk("w".into(), tx);
+        rt.update(|s, _| {
+            s.picked.insert("w".into(), 4);
         });
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some() && rt.find("copying-2").is_some());
-        let place = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
-        let empty: Vec<_> = (0..3)
-            .map(|n| place(&rt, &format!("copying-{n}")))
-            .collect();
-        let previews = |rt: &Runtime<State>| -> Vec<_> {
-            (0..3)
-                .map(|n| place(rt, &format!("preview-w{n}")))
-                .collect()
-        };
-        let mut photos: Vec<_> = (0..3).map(|n| local("w", n, Status::Waiting)).collect();
+        assert!(rt.find("uploads").is_some() && rt.find("welcome").is_none());
+        let mut photos: Vec<_> = (0..4).map(|n| local("w", n, Status::Waiting)).collect();
         let on_phone = |photos: &[LocalPhoto], added: bool| News::Local {
             photos: photos.to_vec(),
             added_to: added.then(|| "w".into()),
         };
         tell(&mut rt, on_phone(&photos, true));
         settle(&mut rt);
-        assert_eq!(previews(&rt), empty, "photos take the places held for them");
+        let places: Vec<_> = (0..4)
+            .map(|n| place_of(&rt, &format!("photo-w{n}")))
+            .collect();
+        assert_eq!(rt.state.number_in(Tab::Inbox), 0, "none can be checked yet");
         photos[0].status = Status::Sending;
         tell(&mut rt, on_phone(&photos, false));
         tell(&mut rt, News::Progress(0.5));
-        assert!(rt.find("ticket-t0").is_none());
 
-        // The first one has a result while the others are on their way.
-        let mut some = read(detail("w", 1));
-        some.walk.id = "w".into();
+        // The first two have a result while the others are on their way.
         let news = |detail: WalkDetail, local: &[LocalPhoto]| News::Server {
             account: None,
             walks: vec![detail.walk.clone()],
             details: vec![detail],
             local: local.to_vec(),
         };
-        tell(&mut rt, news(some, &photos[1..]));
+        tell(&mut rt, news(read(detail("w", 2)), &photos[2..]));
         settle(&mut rt);
-        assert!(rt.find("ticket-t0").is_some(), "it is in the list");
-        assert_eq!(previews(&rt), empty, "and still in the panel");
-        assert!(rt.find("uploads-done").is_none());
+        let keys = ["ticket-t0", "ticket-t1", "photo-w2", "photo-w3"];
+        assert_eq!(keys.map(|key| place_of(&rt, key)).to_vec(), places);
+        assert_eq!(rt.state.number_in(Tab::Inbox), 2);
+        assert!(rt.find("uploads").is_some() && rt.find("uploads-done").is_none());
 
         // The good news goes away by itself.
-        tell(&mut rt, news(read(detail("w", 3)), &[]));
+        tell(&mut rt, news(read(detail("w", 4)), &[]));
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(rt.find("uploads-done").is_some() && rt.find("ticket-t2").is_some());
+        assert!(rt.find("uploads-done").is_some());
+        let keys = ["ticket-t0", "ticket-t1", "ticket-t2", "ticket-t3"];
+        assert_eq!(keys.map(|key| place_of(&rt, key)).to_vec(), places);
         settle(&mut rt);
         assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
     }
 
-    /// Three photos of a walk with others in its list, of which the first one is being uploaded.
+    /// Three photos that are on their way, next to others with a result. The first one is being uploaded.
     fn open_uploading() -> (Runtime<State>, WalkDetail) {
         let mut rt = runtime();
         let mut old = checkable();
-        let photos = old.tickets.iter_mut().flat_map(|ticket| &mut ticket.photos);
-        for photo in photos {
-            photo.sha256 = format!("old-{}", photo.sha256);
-        }
         // Enough for some of them to be below the panel.
-        for n in 0..12 {
+        for n in 0..24 {
             let mut more = old.tickets[0].clone();
             more.id = format!("more{n}");
             old.tickets.push(more);
+        }
+        for (n, ticket) in old.tickets.iter_mut().enumerate() {
+            ticket.photos[0].sha256 = format!("old{n:02}");
         }
         let status = |n| match n {
             0 => Status::Sending,
@@ -2940,27 +2853,23 @@ mod tests {
         };
         tell(&mut rt, news);
         settle(&mut rt);
-        tap(&mut rt, "walk-a");
-        settle(&mut rt);
         (rt, old)
     }
 
     #[test]
     fn a_tap_anywhere_on_the_panel_shows_all_uploads() {
-        let uploads = Page::Uploads("a".into());
         let (mut rt, _) = open_uploading();
         let [left, top, width, height] = place_of(&rt, "uploads");
         let is_below = |n| {
-            let [_, y, _, h] = place_of(&rt, &format!("ticket-more{n}"));
-            y < top + height && y + h > top
+            let place = rt.presented(&format!("ticket-more{n}"));
+            place.is_some_and(|([_, y, _, h], ..)| y < top + height && y + h > top)
         };
-        assert!((0..12).any(is_below), "a tap could reach a photo below");
+        assert!((0..24).any(is_below), "a tap could reach a photo below");
         for (x, y) in [
             (left + 2.0, top + height / 2.0),
             (left + width / 2.0, top + 4.0),
             (left + width / 2.0, top + height - 4.0),
             rt.find("uploads-bar").unwrap(),
-            rt.find("preview-a1").unwrap(),
         ] {
             // Twice, which must not open it twice.
             for _ in 0..2 {
@@ -2969,12 +2878,12 @@ mod tests {
                 rt.frame(1.0 / 60.0);
             }
             settle(&mut rt);
-            assert_eq!(*rt.state.pages.top(), uploads, "{x}, {y}");
-            assert_eq!(rt.state.pages.entries().len(), 3);
+            assert_eq!(*rt.state.pages.top(), Page::Uploads, "{x}, {y}");
+            assert_eq!(rt.state.pages.entries().len(), 2);
             assert!(rt.find("large-a0").is_some());
             tap(&mut rt, "uploads-back");
             settle(&mut rt);
-            assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+            assert_eq!(*rt.state.pages.top(), Page::Home);
         }
     }
 
@@ -2992,10 +2901,10 @@ mod tests {
         tell(&mut rt, server(all));
         settle(&mut rt);
         pass(&mut rt, 6.0);
-        assert!(rt.state.batches["a"].is_done);
+        assert!(rt.state.batch.is_done);
         assert_eq!(place_of(&rt, "large-a0"), before, "nothing moves");
 
-        // Back on the walk, the good news is there for as long as always.
+        // Back on the home screen, the good news is there for as long as always.
         tap(&mut rt, "uploads-back");
         pass(&mut rt, 1.0);
         assert!(rt.find("uploads-done").is_some());
@@ -3004,46 +2913,129 @@ mod tests {
     }
 
     #[test]
-    fn the_list_of_walks_shows_which_one_is_being_uploaded() {
-        let mut rt = runtime();
-        let news = News::Server {
-            account: None,
-            walks: vec![walk("a", 3), walk("b", 3)],
-            details: vec![],
-            local: vec![
-                local("a", 7, Status::Sending),
-                local("a", 8, Status::Waiting),
-                local("b", 9, Status::Waiting),
-            ],
-        };
-        tell(&mut rt, news);
-        settle(&mut rt);
-        let says = |rt: &Runtime<State>, words: &str| {
-            let nodes = rt.accessibility_tree().nodes;
-            let mut labels = nodes.iter().filter_map(|(_, node)| node.label());
-            labels.any(|label| label.ends_with(words))
-        };
-        assert!(says(&rt, ", 2 uploading") && says(&rt, ", 1 to upload"));
-        assert!(rt.find("uploads").is_none());
-        // Nothing is on its way without a connection.
-        tell(&mut rt, News::Offline(Some("no route".into())));
-        settle(&mut rt);
-        assert!(says(&rt, ", 2 to upload") && !says(&rt, "uploading"));
+    fn the_home_screen_fits_a_small_phone_with_large_text() {
+        for scale in [1.0, 2.0] {
+            let mut rt = runtime_of((360.0, 640.0));
+            rt.set_system_text_scale(scale);
+            tell(&mut rt, server(checkable()));
+            rt.update(|s, _| {
+                s.picked.insert("w".into(), 1);
+            });
+            tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
+            settle(&mut rt);
+            let right = |rt: &Runtime<State>, key: &str| {
+                let [left, _, width, _] = place_of(rt, key);
+                left + width
+            };
+            assert!(right(&rt, "lists") <= place_of(&rt, "account")[0]);
+            let add = place_of(&rt, "add");
+            for key in ["uploads", "home-notice"] {
+                assert!(right(&rt, key) <= add[0], "{key} at {scale}");
+            }
+            let days = place_of(&rt, "ticket-t0");
+            assert!(days[1] + days[3] < place_of(&rt, "home-notice")[1]);
+            tap(&mut rt, "lists");
+            settle(&mut rt);
+            assert!(place_of(&rt, "menu")[1] >= 44.0 && right(&rt, "menu") <= 360.0);
+        }
     }
 
     #[test]
-    fn more_photos_are_added_from_the_menu() {
+    fn a_tap_beside_the_lists_only_closes_them() {
         let mut rt = open_checkable();
-        assert!(rt.find("add-more").is_none());
-        tap(&mut rt, "walk-menu");
+        assert!(rt.find("list-1").is_none());
+        tap(&mut rt, "lists");
         settle(&mut rt);
-        assert!(rt.find("add-more").is_some());
-        // A tap elsewhere only closes it.
-        rt.pointer_down(100.0, 500.0);
-        rt.pointer_up(100.0, 500.0);
+        assert!(rt.find("list-1").is_some());
+        let (x, y) = rt.find("ticket-t2").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
         settle(&mut rt);
-        assert!(rt.find("add-more").is_none());
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+        assert!(rt.find("list-1").is_none());
+        assert_eq!(*rt.state.pages.top(), Page::Home);
+    }
+
+    /// A walk whose photos were taken at another time, with other IDs.
+    fn walk_at(id: &str, time: &str) -> WalkDetail {
+        let mut walk = read(detail(id, 2));
+        for (n, ticket) in walk.tickets.iter_mut().enumerate() {
+            ticket.id = format!("{id}{n}");
+            ticket.photos[0].captured_local = Some(time.into());
+        }
+        walk
+    }
+
+    #[test]
+    fn photos_of_all_walks_are_listed_by_day_and_checked_in_that_order() {
+        let mut rt = runtime();
+        let walks = [
+            walk_at("old", "2026-12-20T10:00:00"),
+            walk_at("evening", "2026-12-24T19:00:00"),
+            walk_at("morning", "2026-12-24T09:00:00"),
+        ];
+        let mut listed: Vec<_> = walks.iter().map(|detail| detail.walk.clone()).collect();
+        listed.push(walk("far", 5));
+        let news = News::Server {
+            account: None,
+            walks: listed,
+            details: walks.to_vec(),
+            local: vec![],
+        };
+        tell(&mut rt, news);
+        settle(&mut rt);
+        let today = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let keys = |rt: &Runtime<State>| -> Vec<_> {
+            let lines = rt.state.lines(Tab::Inbox, 3, today);
+            lines.iter().map(|line| line.key().to_owned()).collect()
+        };
+        let all = [
+            "day-2026-12-24",
+            "shots-2026-12-24-0",
+            "shots-2026-12-24-1",
+            "day-2026-12-20",
+            "shots-2026-12-20-0",
+        ];
+        assert_eq!(keys(&rt)[..5], all);
+        assert_eq!(keys(&rt)[5..], ["more-photos"], "one walk is not here yet");
+
+        // The next photo can be from another walk.
+        tap(&mut rt, "ticket-morning0");
+        settle(&mut rt);
+        for next in ["morning1", "evening0", "evening1", "old0", "old1"] {
+            tap(&mut rt, "done");
+            settle(&mut rt);
+            assert_eq!(on(&rt), next);
+        }
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Home);
+        assert!(keys(&rt).is_empty());
+
+        // A walk that was deleted elsewhere is gone here, too.
+        tell(&mut rt, server(walks[0].clone()));
+        assert_eq!(rt.state.details.len(), 1);
+    }
+
+    #[test]
+    fn only_photos_near_the_screen_are_fetched() {
+        let mut rt = runtime();
+        tell(&mut rt, server(read(detail("a", 300))));
+        settle(&mut rt);
+        let wanted = |rt: &Runtime<State>| -> Vec<String> {
+            let (receiver, _) = rt.state.start.as_ref().unwrap();
+            let photos = receiver.try_iter().filter_map(|command| match command {
+                Command::Thumbnails { photos, .. } => Some(photos),
+                _ => None,
+            });
+            photos.flatten().map(|(sha256, _)| sha256).collect()
+        };
+        let first = wanted(&rt);
+        assert!(first.len() > 20 && first.len() < 100, "{}", first.len());
+        rt.update(|_, tx| tx.scroll_to_y("photos-Inbox", 1.0e6));
+        settle(&mut rt);
+        let last = wanted(&rt);
+        assert!(!last.is_empty() && last.len() < 100, "{}", last.len());
+        assert!(last.iter().all(|photo| !first.contains(photo)));
     }
 
     #[test]
@@ -3052,10 +3044,10 @@ mod tests {
         tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
         tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        assert!(rt.find("walks-offline").is_some());
-        tap(&mut rt, "walks-notice");
+        assert!(rt.find("home-offline").is_some());
+        tap(&mut rt, "home-notice");
         settle(&mut rt);
-        assert!(rt.find("walks-notice").is_none());
+        assert!(rt.find("home-notice").is_none());
     }
 
     fn read(mut detail: WalkDetail) -> WalkDetail {
@@ -3099,7 +3091,7 @@ mod tests {
     }
 
     #[test]
-    fn a_photo_opens_over_its_walk_and_a_fact_zooms_in() {
+    fn a_photo_opens_over_the_list_and_a_fact_zooms_in() {
         let mut rt = runtime();
         let server = |detail| News::Server {
             account: None,
@@ -3108,9 +3100,8 @@ mod tests {
             local: vec![],
         };
         tell(&mut rt, server(detail("a", 4)));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
-        assert!(rt.find("ticket-t2").is_none(), "it is being read");
+        assert_eq!(rt.state.number_in(Tab::Inbox), 0, "all are being read");
         tell(&mut rt, server(read(detail("a", 4))));
         settle(&mut rt);
         reach(&mut rt, "ticket-t2");
@@ -3138,13 +3129,9 @@ mod tests {
         assert_eq!((rt.state.look, height(&rt)), (Look::Step, both));
         assert!(rt.find("done").is_some());
 
-        // Back leads to the walk first, and then home.
         tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
-        tap(&mut rt, "walk-back");
-        settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Walks);
+        assert_eq!(*rt.state.pages.top(), Page::Home);
     }
 
     #[test]
@@ -3163,7 +3150,6 @@ mod tests {
                 local: vec![],
             },
         );
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         tap(&mut rt, "ticket-t0");
         settle(&mut rt);
@@ -3185,7 +3171,6 @@ mod tests {
         (ticket.location, ticket.stuck) = (None, true);
         ticket.state = TicketState::Working;
         tell(&mut rt, server(walk));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         reach(&mut rt, "ticket-t0");
         assert!(rt.find("retry").is_none());
@@ -3197,10 +3182,9 @@ mod tests {
     fn photos_that_were_left_out_are_mentioned_until_the_mapper_has_seen_it() {
         let mut rt = runtime();
         tell(&mut rt, server(checkable()));
-        // A new walk, of which nothing is left.
-        rt.update(|s, tx| {
+        // Two new photos, of which nothing is left.
+        rt.update(|s, _| {
             s.picked.insert("new".into(), 2);
-            s.open_walk("new".into(), tx);
         });
         for blank in [0, 1] {
             tell(&mut rt, News::LeftOut(LeftOut { photos: 1, blank }));
@@ -3212,15 +3196,14 @@ mod tests {
         tell(&mut rt, done);
         settle(&mut rt);
         let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("No photos were added.") && heard.contains("2 photos have no"));
-        // Other news does not replace it, and neither does leaving the page.
+        assert!(rt.find("uploads").is_none() && heard.contains("2 photos have no"));
+        // Other news does not replace it.
         tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
-        tap(&mut rt, "walk-back");
         settle(&mut rt);
-        assert!(rt.find("walks-notice").is_some());
-        tap(&mut rt, "walks-left-out");
+        assert!(rt.find("home-notice").is_some());
+        tap(&mut rt, "home-left-out");
         settle(&mut rt);
-        assert!(rt.find("walks-left-out").is_none() && rt.find("walks-notice").is_some());
+        assert!(rt.find("home-left-out").is_none() && rt.find("home-notice").is_some());
     }
 
     fn change(key: &str, value: &str, decision: Decision) -> Change {
@@ -3323,7 +3306,6 @@ mod tests {
     fn open_checkable() -> Runtime<State> {
         let mut rt = runtime();
         tell(&mut rt, server(checkable()));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         rt
     }
@@ -3339,11 +3321,8 @@ mod tests {
     }
 
     #[test]
-    fn a_ready_walk_is_sorted_by_result_and_checked_one_by_one() {
+    fn photos_are_checked_one_by_one() {
         let mut rt = open_checkable();
-        let top = |rt: &Runtime<State>, n: u32| rt.presented(&format!("ticket-t{n}")).unwrap().0[1];
-        assert!(top(&rt, 1) < top(&rt, 0) && top(&rt, 0) < top(&rt, 2));
-
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
         let on = |rt: &Runtime<State>| match rt.state.pages.top() {
@@ -3354,13 +3333,17 @@ mod tests {
         tap(&mut rt, "photo-menu");
         settle(&mut rt);
         tap(&mut rt, "skip");
-        assert_eq!(on(&rt), "t0");
+        assert_eq!(on(&rt), "t2");
         settle(&mut rt);
         assert_eq!(
             rt.state.pages.depth(),
-            3,
+            2,
             "the skipped photo is not behind this one"
         );
+
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        assert_eq!(on(&rt), "t0", "one that was passed over");
 
         // Every change has a button, and "Publish" waits for all of them in the same place.
         let button = rt.presented("locked").unwrap().0;
@@ -3382,14 +3365,7 @@ mod tests {
         assert_eq!(rt.presented("done").unwrap().0, button);
         tap(&mut rt, "done");
         settle(&mut rt);
-        assert_eq!(on(&rt), "t2");
-        tap(&mut rt, "done");
-        settle(&mut rt);
-        assert_eq!(
-            *rt.state.pages.top(),
-            Page::Walk("a".into()),
-            "after the last one"
-        );
+        assert_eq!(*rt.state.pages.top(), Page::Home, "after the last one");
         let sent = sent(&rt);
         let keys: Vec<_> = sent
             .iter()
@@ -3400,7 +3376,7 @@ mod tests {
                 _ => "?",
             })
             .collect();
-        assert_eq!(keys, ["skip", "name", "phone", "website", "done", "done"]);
+        assert_eq!(keys, ["skip", "done", "name", "phone", "website", "done"]);
     }
 
     #[test]
@@ -3525,7 +3501,7 @@ mod tests {
         assert!(sent(&rt).is_empty());
         tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+        assert_eq!(*rt.state.pages.top(), Page::Home);
     }
 
     #[test]
@@ -4297,7 +4273,6 @@ mod tests {
         let mut walk = checkable();
         walk.tickets[0].stuck = true;
         tell(&mut rt, server(walk));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         reach(&mut rt, "ticket-t0");
         rt.update(|s, tx| s.remove("t0", tx));
@@ -4353,7 +4328,7 @@ mod tests {
         assert!(rt.state.ticket("a", "t0").is_none());
         assert!(rt.state.leaving("t0").is_some(), "its page slides away");
         settle(&mut rt);
-        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t2"));
+        assert!(matches!(rt.state.pages.top(), Page::Photo { ticket_id, .. } if ticket_id == "t1"));
         assert_eq!(sent(&rt), [Act::Remove]);
         assert!(rt.state.leaving.is_empty());
         // An older answer does not bring it back, but a refusal does.
@@ -4453,7 +4428,6 @@ mod tests {
         let mut walk = checkable();
         walk.tickets[0].problem = Some("The map changed.".into());
         tell(&mut rt, server(walk));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         reach(&mut rt, "ticket-t0");
         assert!(rt.find("problem").is_some() && rt.find("place").is_some());
@@ -4474,12 +4448,12 @@ mod tests {
         walk.tickets[2].state = TicketState::Sent;
         walk.tickets[2].map_url = Some("https://example.org/changeset/1".into());
         tell(&mut rt, server(walk));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(rt.find("nothing").is_some(), "there is nothing to do");
-        tap(&mut rt, "list-1");
-        settle(&mut rt);
-        assert!(rt.find("group-Not sent yet").is_some() && rt.find("group-Sent").is_some());
+        let title = heard(&rt, "lists");
+        let words = "Inbox, 0, not all sent. Show another list";
+        assert_eq!(title.label(), Some(words), "nobody misses it");
+        switch(&mut rt, 1);
 
         reach(&mut rt, "ticket-t2");
         assert!(rt.find("open-map").is_some());
@@ -4507,9 +4481,10 @@ mod tests {
         }
         tell(&mut rt, server(later));
         settle(&mut rt);
-        assert!(
-            rt.find("ticket-t1").is_some() && rt.find("group-Sent").is_none(),
-            "with one kind of result, the tab says it already"
+        assert!(rt.find("ticket-t1").is_some());
+        assert_eq!(
+            heard(&rt, "lists").label(),
+            Some("Done, 3. Show another list")
         );
     }
 
@@ -4580,18 +4555,17 @@ mod tests {
         };
         let mut rt = runtime();
         tell(&mut rt, news(TicketState::NeedsReview, None));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         open_last(&mut rt);
         let waits = "2 places are on the map, 1 not sent yet.";
 
         tap(&mut rt, "done");
         pass(&mut rt, 1.0);
-        assert!(rt.find("walk-undo-t2").is_some());
+        assert!(rt.find("home-undo-t2").is_some());
         says(&rt, waits);
         let top = rt.presented("nothing").unwrap().0[1];
 
-        tap(&mut rt, "walk-undo-t2");
+        tap(&mut rt, "home-undo-t2");
         assert_eq!(take_back(&mut rt), 1);
         pass(&mut rt, 1.0);
         assert!(rt.find("done").is_some(), "it is to do again");
@@ -4616,31 +4590,6 @@ mod tests {
         settle(&mut rt);
         says(&rt, "3 places are on the map.");
         assert_eq!(rt.presented("nothing").unwrap().0[1], top, "nothing jumps");
-    }
-
-    #[test]
-    fn a_walk_is_sent_once_all_of_it_is() {
-        let mut rt = runtime();
-        let mut label = |ready, sending, status: &str| {
-            let mut walk = walk("a", 3);
-            (walk.ready_count, walk.sending_count) = (ready, sending);
-            walk.sent_count = 3 - ready;
-            let news = News::Server {
-                account: None,
-                walks: vec![walk],
-                details: vec![],
-                local: vec![],
-            };
-            tell(&mut rt, news);
-            settle(&mut rt);
-            let words = format!("Thursday evening, 24 Dec, 3 photos, {status}");
-            let nodes = rt.accessibility_tree().nodes;
-            let is_read = nodes.iter().any(|(_, n)| n.label() == Some(&*words));
-            assert!(is_read, "{words}");
-        };
-        label(2, 2, "sending");
-        label(2, 1, "1 not sent");
-        label(0, 0, "sent");
     }
 
     #[test]
@@ -4715,7 +4664,6 @@ mod tests {
         rt.set_safe_area([32.0, 0.0, 20.0, 0.0]);
         rt.set_system_text_scale(text_scale);
         tell(&mut rt, server(checkable()));
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         reach(&mut rt, "ticket-t0");
         rt
@@ -4882,7 +4830,7 @@ mod tests {
             pass(&mut rt, 1.0);
             assert!(on(&rt, "t2") && rt.find("done").is_some());
             assert_eq!(state(&rt, "t2"), TicketState::NeedsReview);
-            assert_eq!(rt.state.pages.depth(), 3);
+            assert_eq!(rt.state.pages.depth(), 2);
         }
         pass(&mut rt, 6.0);
         assert_eq!(sent(&rt), []);
@@ -5019,7 +4967,6 @@ mod tests {
             assert_eq!(state(&rt, "t4"), TicketState::Skipped);
         }
         settle(&mut rt);
-        tap(&mut rt, "walk-a");
         settle(&mut rt);
         reach(&mut rt, "ticket-t1");
         assert!(rt.find("saving").is_some() && rt.find("place-map").is_none());
@@ -5100,45 +5047,45 @@ mod tests {
         settle(&mut rt);
         tap(&mut rt, "next-photo");
         settle(&mut rt);
+        assert_eq!(on(&rt), "t2");
+        tap(&mut rt, "done");
+        settle(&mut rt);
         assert_eq!(on(&rt), "t0");
         for key in ["tick-name", "tick-phone", "tick-old-website", "done"] {
             tap(&mut rt, key);
             settle(&mut rt);
         }
-        assert_eq!(on(&rt), "t2");
-        tap(&mut rt, "done");
-        settle(&mut rt);
         // The first one cannot go on, so it does not come again, but it can be opened.
         assert_eq!(on(&rt), "");
         let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("Goes on once there is a connection"));
+        assert!(heard.contains("goes on once there is a connection"));
         reach(&mut rt, "ticket-t1");
         tap(&mut rt, "next-photo");
         settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Walk("a".into()));
+        assert_eq!(*rt.state.pages.top(), Page::Home);
     }
 
     #[test]
     fn what_can_be_finished_without_a_connection_comes_first() {
-        // From the last one of the list, with all others still to do.
+        // From the first one of the list, with all others still to do.
         let after = |photos: &[&str], offline: bool| {
             let mut rt = open_offline(photos);
-            rt.update(|s, tx| s.show_photo("a".into(), "t2".into(), tx));
+            rt.update(|s, tx| s.show_photo("a".into(), "t0".into(), tx));
             if !offline {
                 tell(&mut rt, News::Offline(None));
             }
-            let after = rt.state.after("a", "t2").map(|ticket| ticket.id.clone());
+            let after = rt.state.after("t0").map(|ticket| ticket.id.clone());
             // The connection comes and goes, and the mapper stays where they are.
             for why in [None, Some("no route".to_owned()), None] {
                 tell(&mut rt, News::Offline(why));
             }
             settle(&mut rt);
-            assert_eq!(on(&rt), "t2");
+            assert_eq!(on(&rt), "t0");
             after.unwrap()
         };
         assert_eq!(after(&["a0", "a1", "a2"], false), "t1", "as in the list");
-        assert_eq!(after(&["a0", "a1", "a2"], true), "t0");
-        assert_eq!(after(&["a1", "a2"], true), "t1", "none is ready");
+        assert_eq!(after(&["a0", "a1", "a2"], true), "t2");
+        assert_eq!(after(&["a0", "a1"], true), "t1", "none is ready");
     }
 
     #[test]
@@ -5233,16 +5180,11 @@ mod tests {
             ["ticket-t0", "ticket-t1", "ticket-t2"].map(|key| rt.find(key).is_some())
         };
         assert_eq!(shown(&rt), [true; 3]);
-        let place = |rt: &Runtime<State>| rt.presented("list-now").unwrap().0;
-        let start = place(&rt);
-        tap(&mut rt, "list-2");
-        settle(&mut rt);
+        switch(&mut rt, 2);
         assert_eq!(shown(&rt), [false; 3]);
-        assert!(place(&rt)[0] > start[0] + 150.0, "the mark moves along");
 
         // A skipped photo changes its list, and comes back when it is checked after all.
-        tap(&mut rt, "list-0");
-        settle(&mut rt);
+        switch(&mut rt, 0);
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
         tap(&mut rt, "photo-menu");
@@ -5252,8 +5194,7 @@ mod tests {
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(shown(&rt), [true, false, true]);
-        tap(&mut rt, "list-2");
-        settle(&mut rt);
+        switch(&mut rt, 2);
         assert_eq!(shown(&rt), [false, true, false]);
         tap(&mut rt, "ticket-t1");
         settle(&mut rt);
@@ -5261,7 +5202,7 @@ mod tests {
         settle(&mut rt);
         tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert_eq!(rt.state.tab, Tab::ToDo);
+        assert_eq!(rt.state.tab, Tab::Inbox);
     }
 
     fn wishes(rt: &Runtime<State>) -> Vec<Vec<Wish>> {

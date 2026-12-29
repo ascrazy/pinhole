@@ -4,6 +4,8 @@
 pub const BUTTON_HEIGHT: f32 = 52.0;
 /// Height of buttons that are next to each other or on a card.
 pub const COMPACT_HEIGHT: f32 = 46.0;
+/// Side of the round button that floats in a corner.
+pub const ICON_BUTTON: f32 = 56.0;
 /// Corners of buttons, and of the rows of a list.
 pub const ROW_RADIUS: f32 = 14.0;
 /// Between the edges of a row that leads somewhere and what is in it.

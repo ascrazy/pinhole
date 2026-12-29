@@ -1,5 +1,5 @@
-//! Photos on their way: a panel that floats above their walk, and a page with all of them, which a
-//! tap on the panel opens.
+//! Photos on their way: a panel that floats above the inbox, and a page with all of them, which a tap
+//! on the panel opens.
 
 use pinhole_api::TicketState;
 use pinhole_design::{
@@ -7,40 +7,31 @@ use pinhole_design::{
     page_title, raised, shortened, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
-use rune_kit::Spinner;
+use rune_kit::{Kit, Spinner};
 
-use super::{back, countdown, first_time, message_room, messages_about_photos, rising, thumbnail};
+use super::{back, countdown, message_room, messages_about_photos, rising};
 use crate::{
-    app::{State, Ui, preview_key},
+    app::{State, Ui},
     batch::{Stage, View},
-    cells::{Cell, cells},
-    labels::{count, walk_name},
+    cells::Cell,
+    labels::count,
+    review::Tab,
     worker::is_used_up,
 };
 
-/// Room below the walk's list, so that the panel hides nothing for good. This is for normal text.
-const PANEL: f32 = 150.0;
-/// The panel is higher while it explains why photos wait.
-const LIMIT: f32 = 72.0;
+/// Height of the panel with normal text, and the space above it.
+const PANEL: f32 = 70.0;
 /// Between the edge of the panel and its words.
 const INSIDE: f32 = 14.0;
 /// The sign on the panel that it opens a page, and the space before it.
 const SIGN: f32 = 16.0;
 const SIGN_GAP: f32 = 6.0;
 /// The longest that the panel says while photos are on their way.
-const LONGEST: &str = "Waiting for the server, 88 of 88 uploaded";
+const LONGEST: &str = "No connection, 88 of 88 uploaded";
 const USED_UP: &str = "Your AI budget is used up. These photos stay here, and are read once whoever \
                        runs this server gives you more.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
-/// A photo on the panel.
-const PREVIEW: Look = Look {
-    radius: 8.0,
-    mark: 16.0,
-    from_edge: 2.0,
-    disc: 0.0,
-};
-const PREVIEW_SIDE: f32 = 40.0;
 /// A photo on the page.
 const LARGE: Look = Look {
     radius: 12.0,
@@ -53,37 +44,29 @@ const COLUMNS: usize = 2;
 const SHAPE: f32 = 3.0 / 4.0;
 
 /// How the state of a photo is drawn on it.
-struct Look {
+pub(super) struct Look {
     /// Corners of the photo.
-    radius: f32,
+    pub radius: f32,
     /// Size of the sign.
-    mark: f32,
-    from_edge: f32,
+    pub mark: f32,
+    pub from_edge: f32,
     /// Size of the dark disc behind the spinner, which is hard to see on white paper.
-    disc: f32,
+    pub disc: f32,
 }
 
 /// All photos that came together, large enough to see what is on them.
-pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
+pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let walk = s.walks.iter().find(|walk| walk.id == id);
-    let photos = cells(s.photos(id), s.local(id));
-    let captured =
-        first_time(&photos).or_else(|| walk.and_then(|walk| walk.first_captured_local.as_deref()));
-    let name = walk_name(walk.and_then(|walk| walk.title.as_deref()), captured);
     let mut page = col()
         .w_full()
         .h_full()
         .gap(TOP_GAP)
-        .child(row().w_full().child(back(t, "uploads", &name)))
-        .child(page_title(t, "Uploads", None));
+        .child(row().w_full().child(back(t, "uploads", Tab::Inbox.title())))
+        .child(page_title(t, "Uploads"));
 
-    let stages = s.stages(id);
-    let copying = s.picked.get(id).copied().unwrap_or(0);
-    let batch = s.batches.get(id);
-    let batch = batch.filter(|batch| !batch.is_empty() || copying > 0);
-    if let Some(batch) = batch {
-        let view = batch.view(&stages, copying, s.progress);
+    if s.has_batch() {
+        let stages = s.stages();
+        let view = s.batch.view(&stages, s.copying(), s.progress);
         let mut grid = row().w_full().gap(8.0).equal_columns(COLUMNS);
         for (cell, stage) in &view.photos {
             grid = grid.child(large(s, ui, cell, *stage, view.sending));
@@ -105,8 +88,8 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
                     .px(MARGIN)
                     .pb(6.0)
                     .gap(10.0)
-                    .child(heading(s, ui, &view, ui.width - 2.0 * MARGIN))
-                    .children(reason(s, id, &view).map(|words| soft(t, words)))
+                    .child(heading(s, ui, &view, ui.width - 2.0 * MARGIN, true))
+                    .children(reason(s, &view).map(|words| soft(t, words)))
                     .child(bar(t, &view)),
             )
             .child(
@@ -128,7 +111,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
         page = page.child(empty(t, None, "No photos are on their way."));
     }
     // The line above the photos says it itself while they wait.
-    let says_offline = s.left_to_upload(id) > 0;
+    let says_offline = s.waiting_photos() > 0;
     el().w_full().h_full().child(page).child(
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
@@ -142,7 +125,7 @@ pub fn screen(s: &State, ui: &Ui, id: &str) -> El {
 fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
     let photo = el()
         .key(format!("large-{}", cell.sha256))
-        .label(format!("Photo, {}", spoken(stage)))
+        .label(format!("Photo, {}", stage.words()))
         .w_full()
         .aspect_ratio(SHAPE)
         .radius(LARGE.radius)
@@ -151,43 +134,37 @@ fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
         Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fit),
         None => photo,
     };
-    with_stage(ui, photo, stage, sending, &LARGE)
+    let sha256 = cell.sha256.clone();
+    with_stage(&ui.theme, &ui.kit, photo, stage, sending, &LARGE).on_visible(
+        move |s: &mut State, is_visible, _| {
+            if is_visible {
+                s.want_thumbnails([(sha256.clone(), None)]);
+            }
+        },
+    )
 }
 
-/// What the signs on a photo say, for those who cannot see them.
-fn spoken(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Waiting => "waiting to be uploaded",
-        Stage::Sending => "uploading",
-        Stage::Queued => "waiting to be read",
-        Stage::Reading => "being read",
-        Stage::FindingPlace => "finding its place",
-        Stage::Done => "ready",
-        Stage::Failed => "could not be read",
-    }
-}
-
-/// What the end of the walk's list needs so that the panel covers nothing for good.
-pub fn panel_room(s: &State, ui: &Ui, id: &str) -> f32 {
+/// What the panel takes at the end of the list, which is `width` wide.
+pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
-    let grown = line_height(ui, panel_width(ui)) - TextSize::NORMAL.line(BODY);
+    let grown = line_height(ui, width_inside(width)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
     let words = if s.account.as_ref().is_some_and(is_used_up) {
         USED_UP
-    } else if let Some(problem) = trouble(s, id) {
+    } else if let Some(problem) = trouble(s) {
         problem
     } else if s.only_in_front {
         KEEP_OPEN
     } else {
         return room;
     };
-    let more = size.more(words, BODY, ui.width - 2.0 * (MARGIN + INSIDE));
-    room + LIMIT + more.min(resting_height(ui))
+    let more = size.height_of(words, BODY, width - 2.0 * INSIDE);
+    room + 10.0 + more.min(resting_height(ui))
 }
 
-/// Width of the line on the panel that says what happens.
-fn panel_width(ui: &Ui) -> f32 {
-    ui.width - 2.0 * (MARGIN + INSIDE) - SIGN_GAP - SIGN
+/// Width of the line that says what happens, on a panel that is `width` wide.
+fn width_inside(width: f32) -> f32 {
+    width - 2.0 * INSIDE - SIGN_GAP - SIGN
 }
 
 /// Height of the line that says what happens. With large text there is always room for a second line if that can
@@ -202,22 +179,13 @@ fn line_height(ui: &Ui, width: f32) -> f32 {
     lines * size.line(BODY)
 }
 
-/// How far the photos on their way have come. A tap anywhere on it opens their page.
-pub fn panel(s: &State, ui: &Ui, id: &str, view: &View) -> El {
+/// How far the photos on their way have come, `width` wide. The photos themselves are in the list, so it
+/// shows none. A tap anywhere on it opens their page.
+pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let t = &ui.theme;
-    let mut previews = row().px(INSIDE).gap(6.0);
-    for (cell, stage) in &view.photos {
-        previews = previews.child(preview(s, ui, cell, *stage, view.sending));
-    }
-    for n in 0..view.copying {
-        previews = previews.child(
-            el().key(format!("copying-{n}"))
-                .size(PREVIEW_SIDE, PREVIEW_SIDE)
-                .radius(PREVIEW.radius)
-                .fill(t.control_track),
-        );
-    }
-    let heading = heading(s, ui, view, panel_width(ui)).grow(1.0).min_w(0.0);
+    let heading = heading(s, ui, view, width_inside(width), false)
+        .grow(1.0)
+        .min_w(0.0);
     let card = raised(
         t,
         col()
@@ -229,7 +197,7 @@ pub fn panel(s: &State, ui: &Ui, id: &str, view: &View) -> El {
             .radius(CARD_RADIUS)
             .press_scale(0.99),
     );
-    opens_page(card, id)
+    opens_page(card)
         .transition(rising())
         .child(
             row()
@@ -240,32 +208,24 @@ pub fn panel(s: &State, ui: &Ui, id: &str, view: &View) -> El {
                 .child(heading)
                 .child(icon(&NEXT, SIGN).color(t.text_secondary).opacity(0.6)),
         )
-        .children(reason(s, id, view).map(|words| {
+        .children(reason(s, view).map(|words| {
             let words = soft(t, words);
             let place = col().w_full().px(INSIDE).key("limit");
             if !t.size.is_large() {
                 return place.child(words);
             }
-            // On a small screen, the panel would cover the tabs.
+            // On a small screen, the panel would cover the title.
             place
                 .max_h(resting_height(ui))
                 .scroll(ScrollSpec::default())
                 .child(words)
         }))
         .child(col().w_full().px(INSIDE).child(bar(t, view)))
-        .child(
-            el().key("uploads-photos")
-                .w_full()
-                .scroll_x()
-                .scroll_margin(60.0)
-                .child(previews),
-        )
 }
 
 /// Without this, a tap would reach what is below the panel.
-fn opens_page(panel: El, id: &str) -> El {
-    let id = id.to_owned();
-    panel.on_press(move |s: &mut State, tx: &mut Tx| s.open_uploads(&id, tx))
+fn opens_page(panel: El) -> El {
+    panel.on_press(|s: &mut State, tx: &mut Tx| s.open_uploads(tx))
 }
 
 /// What happens now.
@@ -279,8 +239,8 @@ fn words(s: &State, view: &View) -> String {
     }
 }
 
-/// What happens now, in a place that is `width` wide, and how many photos are ready.
-fn heading(s: &State, ui: &Ui, view: &View, width: f32) -> El {
+/// What happens now, in a place that is `width` wide, and how many photos are ready if there is room.
+fn heading(s: &State, ui: &Ui, view: &View, width: f32, says_ready: bool) -> El {
     let t = &ui.theme;
     let mut heading = row().w_full().justify_between().gap(8.0).child(shortened(
         t,
@@ -293,7 +253,7 @@ fn heading(s: &State, ui: &Ui, view: &View, width: f32) -> El {
         heading = heading.h(line_height(ui, width));
     }
     let ready = view.finished - view.failed;
-    if ready > 0 && view.finished < view.total {
+    if says_ready && ready > 0 && view.finished < view.total {
         heading = heading.child(
             text(format!("{ready} ready"))
                 .font(t.font(BODY))
@@ -322,21 +282,20 @@ fn bar(t: &Theme, view: &View) -> El {
 }
 
 /// Why the photos are not read, or what they need for it.
-fn reason<'a>(s: &'a State, id: &str, view: &View) -> Option<&'a str> {
+fn reason<'a>(s: &'a State, view: &View) -> Option<&'a str> {
     if rests(s, view) {
         return Some(USED_UP);
     }
     let is_waiting = is_all_there(view) && view.queued() > 0;
     let keep_open = s.only_in_front && view.finished < view.total;
-    trouble(s, id)
+    trouble(s)
         .filter(|_| is_waiting)
         .or(keep_open.then_some(KEEP_OPEN))
 }
 
 /// What went wrong with a photo that will be tried again.
-fn trouble<'a>(s: &'a State, id: &str) -> Option<&'a str> {
-    let mut tickets = s.details.get(id)?.tickets.iter();
-    tickets.find_map(|ticket| {
+fn trouble(s: &State) -> Option<&str> {
+    s.all_tickets().find_map(|ticket| {
         let problem = ticket.problem.as_deref()?;
         (ticket.state == TicketState::Working && !ticket.stuck).then_some(problem)
     })
@@ -365,17 +324,15 @@ fn waiting(photos: usize) -> String {
     )
 }
 
-/// A small photo on the panel.
-fn preview(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
-    let photo = thumbnail(s, &ui.theme, "up", cell, PREVIEW.radius);
-    el().key(preview_key(&cell.sha256))
-        .size(PREVIEW_SIDE, PREVIEW_SIDE)
-        .child(with_stage(ui, photo, stage, sending, &PREVIEW))
-}
-
 /// A photo is dark until it is on the server, and has a tick once its result is known.
-fn with_stage(ui: &Ui, photo: El, stage: Stage, sending: f32, look: &Look) -> El {
-    let t = &ui.theme;
+pub(super) fn with_stage(
+    t: &Theme,
+    kit: &Kit,
+    photo: El,
+    stage: Stage,
+    sending: f32,
+    look: &Look,
+) -> El {
     let photo = photo.clip_rounded(look.radius);
     let cover = |top: f32, alpha: f32| {
         el().pin_frac(Some(0.0), Some(top), Some(0.0), Some(0.0))
@@ -402,7 +359,7 @@ fn with_stage(ui: &Ui, photo: El, stage: Stage, sending: f32, look: &Look) -> El
                 .radius(look.disc / 2.0)
                 .center()
                 .fill(Color::BLACK.alpha(0.5));
-            let spinner = spinner.build(&ui.kit);
+            let spinner = spinner.build(kit);
             let sign = if look.disc > 0.0 {
                 disc.child(spinner)
             } else {
@@ -416,7 +373,7 @@ fn with_stage(ui: &Ui, photo: El, stage: Stage, sending: f32, look: &Look) -> El
 }
 
 /// Takes the panel's place for a moment.
-pub fn good_news(t: &Theme, id: &str, view: &View) -> El {
+pub fn good_news(t: &Theme, view: &View) -> El {
     let words = format!("✓ {}", view.result());
     let card = floating(
         row()
@@ -430,7 +387,7 @@ pub fn good_news(t: &Theme, id: &str, view: &View) -> El {
             .radius(CARD_RADIUS)
             .fill(t.done),
     );
-    opens_page(card, id).transition(rising()).child(
+    opens_page(card).transition(rising()).child(
         text(words)
             .font(t.font(NAME))
             .color(Color::WHITE)

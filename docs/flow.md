@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** everything below. Not built yet: renaming a walk, joining photos of one business, and everything that reviewing offline for longer needs. [Short stretches](#without-a-connection) already work.
+**Built so far:** everything below. Not built yet: joining photos of one business, and everything that reviewing offline for longer needs. [Short stretches](#without-a-connection) already work.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
@@ -10,10 +10,10 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 
 ## A session
 
-1. **Add photos** from the gallery. The chosen photos become one walk.
+1. **Add photos** from the gallery. They appear in the inbox at once.
 2. **Wait for nothing.** In the background, the app reads every photo and finds the business, and the server compares the facts with OSM.
-3. **Open the walk.** Each photo says how much attention it needs: *choose the place*, *check the changes*, or *just confirm*.
-4. **Check each one** against its photo. "Publish" sends it to OSM.
+3. **Open the first photo** in the inbox.
+4. **Check each one** against its photo. "Publish" sends it to OSM, and opens the next.
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
 
@@ -22,15 +22,14 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Screen | Purpose |
 | --- | --- |
 | Sign in | The first page, until someone is signed in with OpenStreetMap |
-| Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
-| Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
+| Inbox (home) | All photos that need the mapper, by day. The title leads to two other lists, Done and Skipped. The round button adds photos. Before the first photo, it says what the app is for |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
 | Account | Behind the circle on the home screen: who is signed in, their edits, for about how many photos their AI budget is still enough, signing out and deleting the account |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
-A walk is named by its day and time, and can be renamed. The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
+The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
 
 **A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither uploaded nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added. The server refuses such photos as well, for older apps.
 
@@ -60,17 +59,23 @@ All of this is public and read from OpenStreetMap each time, through our server,
 
 The pages only show edits. Reverting one may come later.
 
-## The walk
+## The home screen
 
-A photo is in one of three tabs, each with its number:
+It shows the photos of all walks as a grid, with a title for each day. The newest day comes first, and each day goes from morning to evening, so that checking follows the walk. "Publish" goes through the inbox in the same order, also from one walk to the next.
 
-- **To do**, by how much attention the photos need: *Choose the place*, *Check the changes*, *Just confirm*. Those that could not be read come last. A walk opens here, and "Publish" goes through them in this order.
-- **Done**: what is on the map. What could not be sent stands above it with the reason, and then the tab has an orange dot, so that nobody misses it.
-- **Skipped**: can be checked after all, which moves a photo back to those to do.
+The app opens with the **inbox**. Its title is a button that opens the menu with all lists, each with its number:
+
+- **Inbox**: everything that needs the mapper. Photos that are not read yet are there as well, but they are darker and don't count. Those that could not be read have a red mark.
+- **Done**: what the mapper finished. What could not be sent has an orange dot, and so have the title and the menu, whichever list is open, so that nobody misses it. The photo says why.
+- **Skipped**: can be checked after all, which moves a photo back to the inbox.
+
+**Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are uploaded and compared with the map together.
+
+What floats at the bottom, such as messages and the countdown after "Publish", is beside the round button, which never moves.
 
 ## New photos
 
-There is no separate page for uploading. A panel at the bottom of the walk shows all photos that came together, as small pictures with one progress bar: grey for what is uploaded, green for what is read. As soon as a photo has a result, it also appears in the list of those to do and can be checked, while the others are still on their way. Rows make room for it smoothly. The panel stays until all photos have a result, and then says for a few seconds how many are ready.
+New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until they are uploaded, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is uploaded, green for what is read. A tap on it shows them larger. It stays until all photos have a result, and then says for a few seconds how many are ready.
 
 From Android 14 on, uploads and reading go on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. Swiping the app away while it is on the screen stops both until it is opened again. Then they go on by themselves. Older Android versions stop them soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
 
@@ -102,10 +107,10 @@ The main button always stays in the same place. It is blue only where it sends s
 
 ## Without a connection
 
-In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: recent walks, their photos in a size in which small letters can be read, and the places around them. This also works for a walk that was never opened, and after a restart.
+In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: the walks, their photos in a size in which small letters can be read, and the places around them. This also works after a restart.
 
 - **The map** has its pins, but no background, and there is none behind the place either. OpenStreetMap does not allow apps to fetch that ahead.
-- **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. The list says it too.
+- **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. In the inbox, it is dark again.
 - **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
 - **A photo that is only there as a small copy** says so.
 
@@ -119,11 +124,11 @@ There is no list of finished places to send later, and no question about a comme
 
 **What is done is locked.** Until the place is on the map, nothing can be done with its photo. Otherwise, a change could overtake the upload, and the app would have to publish a second version. Once it is on the map, the photo has a link to the place on openstreetmap.org. Reverting an edit in the app may come later.
 
-Only what OpenStreetMap has is said to be on the map. Until then, also during the countdown, an empty "To do" counts it as "not sent yet". While the server sends the last places of a walk, the list of walks says "sending".
+Only what OpenStreetMap has is said to be on the map. Until then, also during the countdown, an empty inbox counts it as "not sent yet".
 
 Beyond that, the mapper only hears of sending if it did not work:
 
-- **Not sent yet:** a refused account, no connection, or trouble at OSM. The section says why, and the app keeps trying.
+- **Not sent yet:** a refused account, no connection, or trouble at OSM. The photo says why, and the app keeps trying.
 - **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.
 - **Not accepted:** OSM refuses this one place. Its photo is back among those to check as well, since it would wait forever.
 
@@ -205,6 +210,6 @@ Storage, backups, the job queue and the opening-hours checks still fit.
 
 ## Open questions
 
-- Is one upload always one walk, or are photos from different days split automatically?
+- Does the home screen need filters, or another order?
 - Which extras are worth offering first? Wi-Fi, dogs, payment and appointments are offered now.
 - Should "still correct" places get a new `check_date` every time, or only if the last check is some months old?

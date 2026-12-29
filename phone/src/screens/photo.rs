@@ -16,7 +16,6 @@ use super::{OFFLINE, back, check, countdown, messages_or, problem, waiting, wait
 use crate::{
     app::{Look, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
-    labels::walk_name,
     review::{Step, steps, title, to_check},
     viewer::{Focus, Placement, around},
     worker::Command,
@@ -150,20 +149,14 @@ fn content(
     sending: Option<El>,
 ) -> El {
     let t = &ui.theme;
-    let walk = s.details.get(walk_id).map(|detail| &detail.walk);
-    let name = walk_name(
-        walk.and_then(|walk| walk.title.as_deref()),
-        walk.and_then(|walk| walk.first_captured_local.as_deref()),
-    );
-    let tickets = s.tickets(walk_id);
-    let left = tickets.iter().filter(|ticket| to_check(ticket)).count() + finished;
+    let left = s.left_to_check() + finished;
     let top = row().w_full().items_center().justify_between().child(
         match ticket.filter(|ticket| s.is_inside(ticket)) {
             // Out of a tag or the map, and not out of the photo.
             Some(ticket) => pinhole_design::back(t, "step-back", &title(ticket))
                 .on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx)),
             None if s.is_from_edit() => back(t, "photo", "Edit"),
-            None => back(t, "photo", &name),
+            None => back(t, "photo", s.tab.title()),
         },
     );
     let menu = ticket.and_then(|ticket| check::menu_button(t, ticket));
@@ -185,7 +178,7 @@ fn content(
     let top = top.child(right.children(menu));
     let page = col().w_full().h_full().gap(GAP).child(top);
     let Some(ticket) = ticket else {
-        if walk.is_none() {
+        if !s.details.contains_key(walk_id) {
             let later = "This photo appears here once there is a connection.";
             return page
                 .child(waiting_page(s, ui, "Loading the photo…", later).key("photo-loading"));
