@@ -510,11 +510,13 @@ fn fact(s: &State, ui: &Ui, n: usize, fact: &Row) -> El {
     if fact.area.is_none() {
         return card;
     }
-    card.press_scale(0.99).on_press(move |s: &mut State| {
-        s.look_at(if s.look == Look::Fact(n) {
-            Look::Step
-        } else {
-            Look::Fact(n)
-        });
-    })
+    card.checked(chosen)
+        .press_scale(0.99)
+        .on_press(move |s: &mut State| {
+            s.look_at(if s.look == Look::Fact(n) {
+                Look::Step
+            } else {
+                Look::Fact(n)
+            });
+        })
 }

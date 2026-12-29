@@ -495,6 +495,7 @@ fn number_of(t: &Theme, fate: Fate, count: usize, chosen: bool) -> El {
     let height = t.size.high(30.0, SMALL);
     row()
         .key(format!("only-{word}"))
+        .checked(chosen)
         .label(words.clone())
         .h(height)
         .pl(if mark.is_some() { 5.0 } else { 10.0 })

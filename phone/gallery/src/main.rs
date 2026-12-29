@@ -123,6 +123,7 @@ fn top(s: &State, t: &Theme) -> El {
         )
         .child(
             row()
+                .role("radiogroup")
                 .gap(8.0)
                 .children(looks.into_iter().map(|(words, look)| {
                     option(t, format!("look-{words}"), words, s.look == look)
@@ -131,6 +132,7 @@ fn top(s: &State, t: &Theme) -> El {
         )
         .child(
             row()
+                .role("radiogroup")
                 .w_full()
                 .flex_wrap()
                 .gap(8.0)
@@ -480,10 +482,13 @@ fn buttons(t: &Theme, width: f32) -> El {
 
 fn inputs(s: &State, t: &Theme, width: f32) -> El {
     let answers = ["Yes", "No", "Not sure"].into_iter().enumerate();
-    let answers = row().gap(8.0).children(answers.map(|(n, words)| {
-        option(t, format!("answer-{n}"), words, s.answer == n)
-            .on_press(move |s: &mut State| s.answer = n)
-    }));
+    let answers = row()
+        .role("radiogroup")
+        .gap(8.0)
+        .children(answers.map(|(n, words)| {
+            option(t, format!("answer-{n}"), words, s.answer == n)
+                .on_press(move |s: &mut State| s.answer = n)
+        }));
     let cells = vec![
         example(
             t,

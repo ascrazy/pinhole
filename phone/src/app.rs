@@ -2134,7 +2134,10 @@ mod tests {
         Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner,
         ReadingState, Replaced, Suggestion, TicketPlace,
     };
-    use rune::{Env, Runtime, TouchPhase};
+    use rune::{
+        Env, Runtime, TouchPhase,
+        a11y::{Action as Press, Role, Toggled},
+    };
 
     use super::*;
     use crate::edits::{
@@ -2704,6 +2707,77 @@ mod tests {
         tap(&mut rt, "walk-a");
         settle(&mut rt);
         assert!(is_read(&rt, "No name, Too dark."));
+    }
+
+    /// What a screen reader gets of an element.
+    fn heard(rt: &Runtime<State>, key: &str) -> rune::a11y::Node {
+        let mut nodes = rt.accessibility_tree().nodes.into_iter();
+        let node = nodes.find(|(_, node)| node.author_id() == Some(key));
+        node.unwrap_or_else(|| panic!("no {key}")).1
+    }
+
+    #[test]
+    fn what_is_chosen_can_be_heard() {
+        let mut rt = open_checkable();
+        let lists = |rt: &Runtime<State>| {
+            ["list-0", "list-1", "list-2"].map(|key| heard(rt, key).is_selected())
+        };
+        assert_eq!(lists(&rt), [Some(true), Some(false), Some(false)]);
+        tap(&mut rt, "list-1");
+        settle(&mut rt);
+        assert_eq!(lists(&rt), [Some(false), Some(true), Some(false)]);
+
+        // The place on the map.
+        rt.update(|s, tx| s.show_photo("a".into(), "t1".into(), tx));
+        settle(&mut rt);
+        let pins = |rt: &Runtime<State>| {
+            ["dot-node/1", "dot-node/2"].map(|key| heard(rt, key).is_selected())
+        };
+        assert_eq!(pins(&rt), [Some(true), Some(false)]);
+        tap(&mut rt, "dot-node/2");
+        settle(&mut rt);
+        assert_eq!(pins(&rt), [Some(false), Some(true)]);
+
+        // What is shown on the photo, and which details are shown. A second tap takes both back.
+        let mut walk = checkable();
+        walk.tickets[0].state = TicketState::Working;
+        walk.tickets[2].state = TicketState::Sent;
+        tell(&mut rt, server(walk));
+        for (ticket, key) in [("t0", "fact-1"), ("t2", "only-unchanged")] {
+            rt.update(|s, tx| s.show_photo("a".into(), ticket.into(), tx));
+            settle(&mut rt);
+            for state in [Toggled::False, Toggled::True, Toggled::False] {
+                assert_eq!(heard(&rt, key).toggled(), Some(state), "{key}");
+                tap(&mut rt, key);
+                settle(&mut rt);
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_used_now_can_be_heard() {
+        let is_off = |rt: &Runtime<State>, key: &str, words: &str| {
+            let node = heard(rt, key);
+            assert_eq!((node.role(), node.label()), (Role::Button, Some(words)));
+            // Without the focus, TalkBack skips it.
+            let is_off = node.is_disabled() && node.supports_action(Press::Focus);
+            is_off && !node.supports_action(Press::Click)
+        };
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        assert!(!is_off(&rt, "accept", "Use this place"));
+        rt.update(|s, _| s.draft_mut("t1").object = None);
+        settle(&mut rt);
+        assert!(is_off(&rt, "pick-pin", "Tap a place on the map"));
+        tap(&mut rt, "pick-pin");
+        assert!(sent(&rt).is_empty());
+
+        tap(&mut rt, "dot-node/2");
+        settle(&mut rt);
+        tap(&mut rt, "accept");
+        settle(&mut rt);
+        assert!(is_off(&rt, "saving", "Saving…"));
     }
 
     #[test]

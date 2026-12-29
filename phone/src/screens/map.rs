@@ -620,6 +620,9 @@ fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El
     };
     place_pin(kind_of(&place.tags), side, is_chosen)
         .key(format!("dot-{}", place.object))
+        // Without a role like this one, Rune leaves out what is selected.
+        .role("listitem")
+        .a11y_selected(is_chosen)
         .label(place_name(place))
         .absolute(x - side / 2.0, y - side / 2.0)
 }
