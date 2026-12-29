@@ -1,5 +1,7 @@
 //! Commands: each does its work in one transaction.
 
+use std::time::Duration;
+
 use pinhole_api::{NO_LOCATION, TicketState};
 use serde_json::json;
 use uuid::Uuid;
@@ -48,6 +50,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Current time in Unix milliseconds.
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
+}
+
+pub fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 pub fn new_id() -> String {

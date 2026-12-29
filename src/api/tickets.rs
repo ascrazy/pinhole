@@ -410,7 +410,6 @@ async fn retry(
     OwnTicket(id): OwnTicket,
 ) -> Result<StatusCode, Problem> {
     app::retry(&context.store, &id, app::now()).await?;
-    context.wake.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 

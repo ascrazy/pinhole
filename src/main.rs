@@ -6,11 +6,10 @@ use pinhole::{
     accounts, activity, api, app, budget,
     config::Config,
     gateway::Gateway,
-    queue::millis,
     review,
     send::{self, Courier},
     shrink,
-    store::{self, Store, backup, budgets, database_path, jobs, users},
+    store::{self, Store, backup, budgets, database_path, users},
     vault::Vault,
 };
 use sqlx::SqliteConnection;
@@ -241,11 +240,8 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
         tracing::warn!("some requests did not finish in time");
         servers.shutdown().await;
     }
-    // What is cut off now starts over after the next start.
     work.shutdown().await;
-    let mut tx = store.write().await?;
-    jobs::interrupt(&mut tx, app::now()).await?;
-    tx.commit().await?;
+    charge(&store, i64::MAX).await?;
     drop(context);
     if let Some(store) = Arc::into_inner(store) {
         store.close().await;
@@ -258,12 +254,8 @@ async fn start_work(
     context: &api::Context,
     config: &Config,
 ) -> anyhow::Result<JoinSet<()>> {
-    let mut tx = store.write().await?;
-    let interrupted = jobs::recover(&mut tx, app::now()).await?;
-    tx.commit().await?;
-    if interrupted > 0 {
-        tracing::warn!(interrupted, "a crash cut work off");
-    }
+    // What a crash cut off.
+    charge(store, i64::MAX).await?;
     let mut tasks = JoinSet::new();
     tasks.spawn(charge_lost(Arc::clone(store)));
     if let Some(site) = &config.osm_url {
@@ -284,16 +276,17 @@ async fn start_work(
     Ok(tasks)
 }
 
-/// Charges AI requests whose end could not be written down, for example because the disk was full. What
-/// a stop cut off is charged at the next start.
+/// Charges AI requests from before this time whose answers nobody will get.
+async fn charge(store: &Store, before: i64) -> sqlx::Result<()> {
+    let mut tx = store.write().await?;
+    budgets::charge_lost(&mut tx, before).await?;
+    tx.commit().await
+}
+
+/// Does so for those whose end could not be written down, for example because the disk was full.
 async fn charge_lost(store: Arc<Store>) {
-    let charge = async || {
-        let mut tx = store.write().await?;
-        budgets::charge_lost(&mut tx, app::now() - millis(LOST)).await?;
-        tx.commit().await
-    };
     loop {
-        if let Err(error) = charge().await {
+        if let Err(error) = charge(&store, app::now() - app::millis(LOST)).await {
             tracing::error!(%error, "cannot charge lost AI requests");
         }
         tokio::time::sleep(LOST).await;

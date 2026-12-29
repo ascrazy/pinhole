@@ -24,8 +24,7 @@ use super::{
     error::{Body, Problem},
 };
 use crate::{
-    app::{self, now},
-    queue::millis,
+    app::{self, millis, now},
     relay::{Outcome, Refusal, Relay},
     remote::{RemoteError, Retry},
     store::{

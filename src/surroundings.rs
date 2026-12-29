@@ -6,13 +6,12 @@ use pinhole_api::Nearby;
 use tokio::sync::Semaphore;
 
 use crate::{
-    app::{new_id, now},
+    app::{millis, new_id, now},
     flights::{Flight, Flights},
     places::{
         self, Element, Point,
         overpass::{Area, Overpass},
     },
-    queue::millis,
     remote::RemoteError,
     store::{Store, places as stored, tickets::Ticket},
 };
