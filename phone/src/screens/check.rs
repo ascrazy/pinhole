@@ -108,8 +108,17 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
 /// or if there is no connection.
 fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let tiles = s.shown_card_tiles(ticket);
+    let has_map = !tiles.is_empty();
+    // Where houses fill the map, it is almost as grey as the page.
+    let edge = has_map.then(|| {
+        el().key("place-edge")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(ROW_RADIUS)
+            .border(1.0, t.control_track)
+            .transition(Transition::opacity())
+    });
     // Short, so that it fits below the arrow. The whole name is on the map that a tap opens.
-    let credit = (!tiles.is_empty()).then(|| {
+    let credit = has_map.then(|| {
         text("© OSM")
             .key("place-credit")
             .font(t.size.on_map(Style::new(9.0, 500.0)))
@@ -130,6 +139,7 @@ fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
         .clip_rounded(ROW_RADIUS)
         .on_layout(|s: &mut State, [_, _, w, h]| s.size_card((w, h)))
         .children(tiles.into_iter().map(square))
+        .children(edge)
         .children(credit)
 }
 
