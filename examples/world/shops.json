@@ -23,5 +23,8 @@
     "kind": "shop=tea", "phone": null, "hours": "We-Su 11:00-17:00", "map": null },
   { "photo": "2-4-hours-without-days", "north": 210, "wall": "#3f9c8f", "name": "Little Hippo", "category": "kindergarten",
     "kind": "amenity=kindergarten", "phone": null, "hours": "07:30-18:00",
-    "map": { "amenity": "kindergarten", "name": "Little Hippo" } }
+    "map": { "amenity": "kindergarten", "name": "Little Hippo" } },
+  { "photo": "2-5-parcel-locker", "north": 240, "wall": "#c98a2b", "name": "Parcel Box", "category": "parcel locker",
+    "kind": "amenity=parcel_locker", "phone": null, "hours": "Mo-Su 06:00-22:00",
+    "map": { "amenity": "parcel_locker", "name": "Parcel Box SEA01" } }
 ]
