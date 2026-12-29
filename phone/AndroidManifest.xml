@@ -10,9 +10,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Uploads go on while another app is on the screen. Android gives this without asking. -->
+    <!-- Uploads and reading go on while another app is on the screen. Android gives this without asking. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
-    <!-- The app never asks for it, but whoever wants to see the uploads can allow it in the settings. -->
+    <!-- The app never asks for it, but whoever wants to see them can allow it in the settings. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- "Ask in ChatGPT" opens it. Android hides other apps from this one otherwise. -->
@@ -61,7 +61,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name="me.ascrazy.pinhole.UploadJob"
+            android:name="me.ascrazy.pinhole.WorkJob"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
     </application>

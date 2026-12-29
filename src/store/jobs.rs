@@ -488,6 +488,28 @@ pub async fn live(
     .await
 }
 
+/// Whether the AI refused a job of a walk's owner because it has no money, and the next try is still to
+/// come. Until then, their other photos are not even tried.
+pub async fn waits_for_money(
+    db: &mut SqliteConnection,
+    walk_id: &str,
+    now: i64,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+             JOIN walks w ON w.id = t.walk_id
+             WHERE w.user_id = (SELECT user_id FROM walks WHERE id = ?1)
+               AND j.status = 'queued' AND j.error_code = ?2 AND j.run_after > ?3)
+           AS "waits: bool""#,
+        walk_id,
+        AI_LIMIT,
+        now
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// The phone still works on a job.
 pub async fn extend(db: &mut SqliteConnection, id: &str, until: i64) -> sqlx::Result<()> {
     sqlx::query!(

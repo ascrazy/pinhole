@@ -29,6 +29,7 @@ use crate::{
     edits::{Answer, Wish},
     map::TileId,
     outbox::{Outbox, Waiting},
+    reading::Reading,
     server::{Error, Server},
     session::{self, Proof, Trouble, read_dev_link, read_link},
     thumbnails,
@@ -219,6 +220,7 @@ pub struct Worker {
     waiting: VecDeque<Waiting>,
     local: Vec<LocalPhoto>,
     uploads: Uploads,
+    reading: Reading,
     upload_pause: Duration,
     upload_at: Option<Instant>,
     shown: Option<String>,
@@ -338,16 +340,24 @@ impl Worker {
         let token = session.as_ref().map(|session| session.token.as_str());
         let osm_id = session.as_ref().map(|session| session.osm_id);
         let own = osm_id.map_or_else(|| "nobody".into(), session::folder);
+        let outbox = Outbox::new(home.files.join(&own).join("outbox"));
         Self {
             server: Server::new(&home.address, token),
-            outbox: Outbox::new(home.files.join(&own).join("outbox")),
-            cache: home.cache.join(own),
+            cache: home.cache.join(&own),
             tell: Arc::clone(&home.tell),
             code: None,
             too_old: false,
             waiting: VecDeque::new(),
             local: Vec::new(),
             uploads: Uploads::start(&home.address, token),
+            reading: Reading::start(
+                &home.address,
+                token,
+                &home.files,
+                &outbox,
+                &home.cache.join(&own),
+                &home.transfer,
+            ),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,
@@ -376,6 +386,7 @@ impl Worker {
             failing: None,
             offline: false,
             pause: FIRST_PAUSE,
+            outbox,
             retry_at: None,
             home,
             session,
@@ -429,6 +440,9 @@ impl Worker {
         self.look_in_outbox(None);
         if let Some(Walks { walks, .. }) = self.recall("walks") {
             self.walks.clone_from(&walks);
+            // Until the server says it. Without a connection, Android starts the app's work again later.
+            let unread: u32 = walks.iter().map(|walk| walk.unread_count).sum();
+            self.home.transfer.reads(unread as usize, true);
             self.show(None, walks, Vec::new());
             self.plan_ahead();
         }
@@ -486,6 +500,7 @@ impl Worker {
     /// folder.
     fn change_session(&mut self, session: Option<SignedIn>, trouble: Option<Trouble>) {
         let (visible, deleted) = (self.visible, self.deleted);
+        self.home.transfer.reads(0, true);
         *self = Self::new(self.home.clone(), session);
         self.visible = visible;
         self.deleted = deleted.filter(|_| self.session.is_none());
@@ -618,6 +633,8 @@ impl Worker {
     fn work(&mut self, commands: &Receiver<Command>) {
         loop {
             self.look_after_uploads();
+            // The mapper sees each result right away.
+            self.refresh |= self.reading.has_changed();
             self.look_ahead();
             let command = match self.wait() {
                 Some(wait) => match commands.recv_timeout(wait) {
@@ -664,7 +681,7 @@ impl Worker {
         } else {
             self.ask_again.map(|at| until(Some(at)))
         };
-        let upload = if self.uploads.current.is_some() {
+        let upload = if self.uploads.current.is_some() || self.reading.is_busy() {
             Some(TICK)
         } else {
             (!self.too_old && !self.waiting.is_empty()).then(|| until(self.upload_at))
@@ -927,7 +944,7 @@ impl Worker {
                 match self.server.retry(&ticket_id) {
                     Err(Error::SignedOut) => return self.signed_out(),
                     Err(error) => self.notice(error.to_string()),
-                    Ok(()) => {}
+                    Ok(()) => self.reading.insist(),
                 }
                 self.refresh = true;
             }
@@ -1062,6 +1079,9 @@ impl Worker {
             }
         }
         self.refresh = false;
+        if walks.walks.iter().any(|walk| walk.unread_count > 0) {
+            self.reading.look_if_idle();
+        }
         let any = |has: fn(&Walk) -> bool| walks.walks.iter().any(has);
         // Photos that wait for more budget are in no hurry. The last ones that it was enough for are.
         let moves = |ticket: &Ticket| {
@@ -1312,6 +1332,7 @@ impl Worker {
     }
 
     fn uploaded(&mut self, photo: &Waiting, result: Result<AddedPhoto, Error>) {
+        let is_there = result.is_ok();
         match result {
             Ok(added) => {
                 self.is_reachable();
@@ -1349,6 +1370,11 @@ impl Worker {
         self.upload_at = None;
         self.upload_pause = FIRST_PAUSE;
         // Only now is the photo safe on the server, or useless.
+        if is_there {
+            self.reading.keep(&photo.sha256, &photo.path);
+            self.home.transfer.arrived();
+            self.reading.look();
+        }
         if let Err(error) = self.outbox.remove(photo) {
             self.notice(format!("cannot remove an uploaded photo: {error}"));
         }

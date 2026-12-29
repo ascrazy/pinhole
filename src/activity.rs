@@ -8,11 +8,7 @@ use std::{
 
 use tokio::time::sleep;
 
-use crate::{
-    app::now,
-    budget::Budget,
-    store::{Store, budgets, jobs, sending},
-};
+use crate::store::{Store, sending};
 
 /// The requests of clients that may use the service.
 #[derive(Debug)]
@@ -82,41 +78,28 @@ impl Drop for Awake {
     }
 }
 
-/// The background work that this service can do. Work that it cannot do must not keep it awake.
-#[derive(Debug, Clone)]
-pub struct Works {
-    /// With what everyone can spend on it.
-    pub reads: Option<Budget>,
-    pub sends: bool,
-}
-
-impl Works {
-    /// Whether something is left to do, also if it has to wait for another attempt. Photos that only
-    /// money can help do not count, because that may take forever.
-    async fn left(&self, store: &Store) -> sqlx::Result<bool> {
-        let mut tx = store.read().await?;
-        if let Some(budget) = &self.reads {
-            let used_up = budgets::used_up(&mut tx, budget).await?;
-            if jobs::is_busy(&mut tx, &used_up, now()).await? {
-                return Ok(true);
-            }
-        }
-        // Without those whose owner has to sign in again first.
-        Ok(self.sends && !sending::waiting(&mut tx).await?.is_empty())
+/// Whether nothing is left to do. Photos that nobody has read do not count: phones do that, and each of
+/// their requests keeps the service awake.
+async fn is_done(store: &Store, sends: bool) -> sqlx::Result<bool> {
+    if !sends {
+        return Ok(true);
     }
+    // Without those whose owner has to sign in again first.
+    let waiting = sending::waiting(&mut *store.read().await?).await?;
+    Ok(waiting.is_empty())
 }
 
 /// Returns once there was no request for that long and no work is left.
-pub async fn unused(activity: &Activity, store: &Store, works: &Works, after: Duration) {
+pub async fn unused(activity: &Activity, store: &Store, sends: bool, after: Duration) {
     loop {
         let quiet = activity.quiet_for();
         if quiet < after {
             sleep(after - quiet).await;
             continue;
         }
-        match works.left(store).await {
+        match is_done(store, sends).await {
             // A request may have come in while the database was asked.
-            Ok(false) if activity.quiet_for() >= after => return,
+            Ok(true) if activity.quiet_for() >= after => return,
             Ok(_) => {}
             Err(error) => tracing::error!(%error, "cannot tell whether work is left"),
         }

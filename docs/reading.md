@@ -2,8 +2,6 @@
 
 How a photo becomes facts and a place. The phone drives it: it decides what to ask the AI and when, and sends each question to a **provider**. The server keeps what is left to do and all results.
 
-> The endpoints exist, but the app does not use them yet. Until it does, the server still reads the photos itself.
-
 ## Who does what
 
 | Phone | Server |
@@ -51,6 +49,32 @@ phone                                   server                          AI gatew
 | `GET /photos/{id}/for-reading` | The picture as the model gets it, for a phone that does not have the photo any more |
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
+
+## On the phone
+
+[reading.rs](../phone/src/reading.rs) does up to three photos and one place at a time. It saves nothing about them, because the server knows what is left.
+
+- **When it asks for work:** after the start, after each upload and each result, when a pause is over, and whenever the list of walks has photos in progress while it does nothing.
+- **The picture** is made from the original, which stays in the cache folder until the photo is read, for at most 30 photos. If it is not there, such as on a new phone, it comes from the server as the model gets it.
+- **Without a connection,** it keeps its tasks and tries again until there is one.
+
+| What went wrong | What the phone does |
+| --- | --- |
+| The AI service is down, or Overpass | Tries again after 30 seconds, 2, 10 and 30 minutes, 2 and 6 hours, then gives up |
+| The AI service has reached its spend cap | Leaves it alone for five minutes, as often as it takes |
+| An answer that is of no use | Asks once more after 30 seconds |
+| The photo is damaged, or was refused | Gives up |
+| The budget is used up | Photos wait. Places are listed without a suggestion |
+
+**In the background,** the [job](../phone/android/src/Work.kt) that keeps uploads going also covers reading, from Android 14 on. Tried on the emulator with Android 16:
+
+| | Reading goes on |
+| --- | --- |
+| Another app on the screen, or the screen off | Yes |
+| The app swiped away after leaving it | Yes |
+| The app swiped away while it is on the screen, or stopped by Android | When it is opened again |
+| Android before 14 | Only while the app is on the screen, which the app says |
+| Everything waits for two minutes, such as for the AI service | Not until Android starts the job again, or the app is opened |
 
 ## States of a task
 

@@ -6,12 +6,14 @@ use std::{
     time::Duration,
 };
 
+use flate2::{Compression, write::GzEncoder};
 use pinhole_api::{
-    AddedPhoto, AnswerPlace, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits, FinishSignIn,
-    GENERATION, GENERATION_HEADER, NO_LOCATION, Places, Problem, PutWalk, REVISION_HEADER,
-    SignedIn, Ticket, WalkDetail, Walks,
+    AddedPhoto, AnswerPlace, AskForWork, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits,
+    Failed, FinishSignIn, FoundPlace, GENERATION, GENERATION_HEADER, NO_LOCATION, NewReading,
+    Places, Problem, PutWalk, REVISION_HEADER, SignedIn, Ticket, ToFind, WalkDetail, Walks, Work,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use ureq::{
     Agent, Body, SendBody,
     http::{HeaderValue, Request, Response},
@@ -364,6 +366,125 @@ impl Server {
         let url = format!("{}/tickets/{ticket_id}/retry", self.address);
         bytes(self.agent.post(url).send_empty()).map(drop)
     }
+}
+
+/// Why a request about a task did not work. What it means depends on the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// 0 if there was no answer.
+    pub status: u16,
+    /// Empty if it does not come from our server.
+    pub code: String,
+    pub detail: String,
+    pub wait: Option<Duration>,
+}
+
+impl Refusal {
+    fn unreachable(error: impl ToString) -> Self {
+        Self {
+            status: 0,
+            code: String::new(),
+            detail: error.to_string(),
+            wait: None,
+        }
+    }
+}
+
+type Told<T> = std::result::Result<T, Refusal>;
+
+/// Reading photos and finding their places. See docs/reading.md.
+impl Server {
+    fn tell(&self, path: &str, body: &impl Serialize) -> Told<Vec<u8>> {
+        let body = serde_json::to_vec(body).map_err(Refusal::unreachable)?;
+        let request = self
+            .agent
+            .post(format!("{}/work{path}", self.address))
+            .header("content-type", "application/json");
+        told(request.send(body)).map(|(_, body)| body)
+    }
+
+    /// Asks for something to do, and says what this phone still works on.
+    pub fn work(&self, ask: &AskForWork) -> Told<Work> {
+        parsed(&self.tell("", ask)?)
+    }
+
+    /// Asks the AI. None if it needs longer: then [`Self::answer`] has the answer later.
+    pub fn ask(&self, task: &str, question: &Value) -> Told<Option<Value>> {
+        let mut body = GzEncoder::new(Vec::new(), Compression::fast());
+        // Without this, a photo takes a third more data than it has bytes.
+        serde_json::to_writer(&mut body, question).map_err(Refusal::unreachable)?;
+        let body = body.finish().map_err(Refusal::unreachable)?;
+        let request = self
+            .agent
+            .post(format!("{}/work/{task}/answer", self.address))
+            .header("content-type", "application/json")
+            .header("content-encoding", "gzip");
+        if_there(told(request.send(body))?)
+    }
+
+    /// The answer to a question that was asked before.
+    pub fn answer(&self, task: &str) -> Told<Option<Value>> {
+        let url = format!("{}/work/{task}/answer", self.address);
+        if_there(told(self.agent.get(url).call())?)
+    }
+
+    pub fn was_read(&self, task: &str, reading: &NewReading) -> Told<()> {
+        self.tell(&format!("/{task}/reading"), reading).map(drop)
+    }
+
+    /// What is needed to find a place. None if the server still gets the map.
+    pub fn to_find(&self, task: &str) -> Told<Option<ToFind>> {
+        let url = format!("{}/work/{task}/places", self.address);
+        if_there(told(self.agent.get(url).call())?)
+    }
+
+    pub fn was_found(&self, task: &str, found: &FoundPlace) -> Told<()> {
+        self.tell(&format!("/{task}/place"), found).map(drop)
+    }
+
+    pub fn failed(&self, task: &str, why: &Failed) -> Told<()> {
+        self.tell(&format!("/{task}/failed"), why).map(drop)
+    }
+
+    /// A photo that this phone does not have any more, as the model gets it.
+    pub fn for_reading(&self, photo_id: &str) -> Told<Vec<u8>> {
+        let url = format!("{}/photos/{photo_id}/for-reading", self.address);
+        told(self.agent.get(url).call()).map(|(_, bytes)| bytes)
+    }
+}
+
+fn parsed<T: DeserializeOwned>(body: &[u8]) -> Told<T> {
+    serde_json::from_slice(body).map_err(Refusal::unreachable)
+}
+
+fn if_there<T: DeserializeOwned>((status, body): (u16, Vec<u8>)) -> Told<Option<T>> {
+    if status == 202 {
+        return Ok(None);
+    }
+    parsed(&body).map(Some)
+}
+
+fn told(response: std::result::Result<Response<Body>, ureq::Error>) -> Told<(u16, Vec<u8>)> {
+    let mut response = response.map_err(Refusal::unreachable)?;
+    let status = response.status();
+    let wait = response.headers().get("retry-after");
+    let wait = wait.and_then(|wait| wait.to_str().ok()?.parse().ok());
+    let body = response.body_mut().read_to_vec();
+    let body = body.map_err(Refusal::unreachable)?;
+    if status.is_success() {
+        return Ok((status.as_u16(), body));
+    }
+    let problem = serde_json::from_slice::<Problem>(&body).ok();
+    let (code, detail) = problem.map_or_else(
+        || (String::new(), format!("the server answered {status}")),
+        |problem| (problem.code, problem.detail),
+    );
+    Err(Refusal {
+        status: status.as_u16(),
+        code,
+        detail,
+        wait: wait.map(Duration::from_secs),
+    })
 }
 
 /// Counts what is read from a photo.

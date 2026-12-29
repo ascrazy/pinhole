@@ -63,5 +63,6 @@ tower = { version = "0.5.3", features = ["util"] }
 [profile.dev.package]
 fast_image_resize.opt-level = 3
 image.opt-level = 3
+pinhole-ai.opt-level = 3
 zune-core.opt-level = 3
 zune-jpeg.opt-level = 3

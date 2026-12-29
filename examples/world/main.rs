@@ -5,6 +5,8 @@
 //! everything in memory.
 #![allow(clippy::unwrap_used)]
 
+mod phone;
+
 use std::{
     collections::BTreeMap,
     env,
@@ -69,7 +71,20 @@ struct Shop {
     map: Option<BTreeMap<String, String>>,
 }
 
+/// How the AI is doing. `scripts/dev ai` changes it.
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mood {
+    Well,
+    /// Takes 20 seconds for a photo.
+    Slow,
+    /// Its spend cap is reached.
+    Unpaid,
+    Down,
+}
+
 struct World {
+    mood: Mutex<Mood>,
     /// With a tiny copy of the photo, to recognise it.
     shops: Vec<(Shop, RgbImage)>,
     /// OpenStreetMap's objects by ID. All of them are nodes.
@@ -146,6 +161,7 @@ impl World {
             (shop, tiny(&photo))
         };
         Self {
+            mood: Mutex::new(Mood::Well),
             shops: shops.into_iter().map(with_photo).collect(),
             nodes: Mutex::new(nodes),
             changesets: Mutex::default(),
@@ -184,9 +200,15 @@ fn rules(hours: &str) -> Value {
 }
 
 /// Reads a photo.
-async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mood = *world.mood.lock().unwrap();
+    if let Some(refusal) = refuses(mood) {
+        return refusal;
+    }
     // As slow as a fast model, so that the app shows that it is waiting.
-    sleep(Duration::from_secs(2)).await;
+    let seconds = if mood == Mood::Slow { 20 } else { 2 };
+    sleep(Duration::from_secs(seconds)).await;
+    println!("read a photo");
     let url = body.pointer("/messages/1/content/0/image_url/url").unwrap();
     let (_, photo) = url.as_str().unwrap().split_once(',').unwrap();
     let shop = world.on_photo(&BASE64_STANDARD.decode(photo).unwrap());
@@ -215,10 +237,27 @@ async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Valu
         json!({ "id": "example", "usage": { "prompt_tokens": 5058, "completion_tokens": 1248 },
                 "choices": [{ "finish_reason": "stop", "message": { "content": answer } }] }),
     )
+    .into_response()
+}
+
+fn refuses(mood: Mood) -> Option<Response> {
+    let cap = json!({ "success": false, "error": { "message": "Spending limit exceeded" } });
+    match mood {
+        Mood::Well | Mood::Slow => None,
+        Mood::Unpaid => Some((StatusCode::TOO_MANY_REQUESTS, Json(cap)).into_response()),
+        Mood::Down => Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+    }
+}
+
+async fn set_mood(State(world): State<Shared>, Path(mood): Path<Mood>) {
+    *world.mood.lock().unwrap() = mood;
 }
 
 /// Says which place a sign belongs to.
-async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Response {
+    if let Some(refusal) = refuses(*world.mood.lock().unwrap()) {
+        return refusal;
+    }
     let state = &body["input"]["state"];
     let sign = state["sign"]["name"].as_str().unwrap_or_default();
     // "Bakery Sunrise (not sure)" is the same shop.
@@ -248,6 +287,7 @@ async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Json<Va
         "kind": { "choice": kind },
     } } }),
     )
+    .into_response()
 }
 
 fn metres_per_degree_east() -> f64 {
@@ -498,6 +538,12 @@ async fn allow(Form(allow): Form<Allow>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    let arguments: Vec<_> = env::args().skip(1).collect();
+    if let [command, server, session] = &arguments[..]
+        && command == "read"
+    {
+        return phone::run(server.clone(), session.clone()).await;
+    }
     let port: u16 = env::args()
         .nth(1)
         .and_then(|port| port.parse().ok())
@@ -505,6 +551,7 @@ async fn main() {
     let routes = Router::new()
         .route("/ai/v1/chat/completions", post(read))
         .route("/ai/run", post(decide))
+        .route("/mood/{mood}", post(set_mood))
         .route("/overpass", post(search))
         .route("/tiles/{z}/{x}/{y}", get(tile))
         .route("/oauth2/authorize", get(authorize))

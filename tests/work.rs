@@ -447,6 +447,23 @@ async fn a_failure_waits_or_ends_as_the_phone_says() {
     service.fail(&task, "ai_limit", Some(60_000), false).await;
     let work = service.work(MINE, &[]).await;
     assert!(work.left == 0 && work.again_in_ms.is_some());
+    // That is why the others wait as well, although nobody has tried them.
+    service.add(2).await;
+    let tickets = service.tickets().await;
+    let is_told = |ticket: &Ticket| {
+        ticket
+            .problem
+            .as_ref()
+            .is_some_and(|p| p.contains("spending"))
+    };
+    assert!(tickets.len() == 2 && tickets.iter().all(is_told));
+    let other = tickets
+        .iter()
+        .find(|other| other.id != task.ticket_id)
+        .unwrap();
+    app::delete_ticket(&service.store, &other.id, other.revision)
+        .await
+        .unwrap();
 
     service.fail(&task, "refused", None, true).await;
     let ticket = service.tickets().await.remove(0);
