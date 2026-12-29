@@ -668,6 +668,43 @@ async fn the_newest_app_is_offered() {
 }
 
 #[tokio::test]
+async fn the_landing_page_has_all_that_it_loads() {
+    let (dir, store) = common::store().await;
+    let config = Config {
+        app_dir: Some(dir.path().to_owned()),
+        ..Config::default()
+    };
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &config).unwrap()));
+    let get = async |path: &str| {
+        let response = router.clone().oneshot(request("GET", path, "")).await;
+        let (parts, body) = response.unwrap().into_parts();
+        assert_eq!(parts.status, 200, "{path}");
+        let kind = parts.headers["content-type"].to_str().unwrap().to_owned();
+        (kind, body.collect().await.unwrap().to_bytes())
+    };
+    let (kind, page) = get("/").await;
+    assert_eq!(kind, "text/html; charset=utf-8");
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    assert!(page.contains("href=\"/app/\""), "it leads to the app");
+    let files: HashSet<_> = page
+        .split(['"', '(', ')'])
+        .filter(|part| part.starts_with('/') && !part.starts_with("/>"))
+        .collect();
+    assert!(files.len() > 5, "{files:?}");
+    for file in files {
+        let (kind, content) = get(file).await;
+        let expected = match file.rsplit_once('.') {
+            Some((_, "webp")) => "image/webp",
+            Some((_, "woff2")) => "font/woff2",
+            Some((_, "svg")) => "image/svg+xml",
+            _ => "text/html; charset=utf-8",
+        };
+        assert_eq!(kind, expected, "{file}");
+        assert!(!content.is_empty(), "{file}");
+    }
+}
+
+#[tokio::test]
 async fn a_public_service_wants_a_session_for_all_but_the_app() {
     let (dir, store) = common::store().await;
     let config = Config {
@@ -691,7 +728,12 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
         router.clone().oneshot(request).await.unwrap().status()
     };
     std::fs::write(dir.path().join("pinhole-0.1.50.apk"), "the app").unwrap();
-    for path in ["/app/", "/app/logo.svg", "/app/files/pinhole-0.1.50.apk"] {
+    for path in [
+        "/",
+        "/app/",
+        "/app/logo.svg",
+        "/app/files/pinhole-0.1.50.apk",
+    ] {
         assert_eq!(status(path, None).await, 200, "{path} is for everyone");
     }
     for path in ["/api/v1/walks", "/api/v1/account", "/healthz"] {

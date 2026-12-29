@@ -11,6 +11,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
+| `site/` | Landing page, which the backend serves at `/` |
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
