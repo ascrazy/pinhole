@@ -1,11 +1,12 @@
 //! The place picker and its full-screen map.
 
-use pinhole_api::{Location, ObjectType, Place, Tags, Ticket, kinds};
+use pinhole_api::{Location, ObjectType, Place, Tags, Ticket, address::PinAddress, kinds};
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
+    BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
     PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
     icons::{BACK, EXPAND, NEW_PIN},
     map_button, map_tool, message_height, place_pin, plain_button, raised, shortened, small,
+    warning,
 };
 use rune::{
     Align, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Spring, SpringPair, Transition,
@@ -17,7 +18,7 @@ use crate::{
     app::{Point, State, Ui},
     facts,
     map::{Tile, View},
-    review::{place_details, place_hint, place_name},
+    review::{address_words, place_details, place_hint, place_name},
 };
 
 /// From here on, there is room for pins with icons. Farther out, places are dots.
@@ -36,6 +37,9 @@ pub fn paper() -> Color {
 const EDGE: f32 = 12.0;
 /// What marks the end of a card's words, from the point that it is about.
 const ABOVE_PIN: f32 = CHOSEN_PIN / 2.0 + 12.0;
+/// Height of the pin that the mapper moves, and what is between it and its address.
+const MARK: f32 = 52.0;
+const ABOVE_MARK: f32 = 10.0;
 /// Below the buttons. The line with the map's authors is there, which nothing may cover.
 const ABOVE_CREDIT: f32 = 28.0;
 
@@ -62,6 +66,8 @@ fn card_width(size: TextSize, map: f32) -> f32 {
 /// What the card of a place says.
 struct About {
     name: String,
+    /// Or why it has none. None if that is not known.
+    address: Option<Result<String, &'static str>>,
     what: Vec<String>,
     hours: Vec<Hours>,
     same_hours: Option<bool>,
@@ -69,23 +75,16 @@ struct About {
 }
 
 impl About {
-    fn new(place: &Place) -> Self {
-        let street = place.tags.get("addr:street").map(|street| {
-            let number = place.tags.get("addr:housenumber");
-            number.map_or_else(|| street.clone(), |number| format!("{street} {number}"))
-        });
-        let what: Vec<_> = kinds::place_tag(&place.tags)
-            .into_iter()
-            .chain(street)
-            .collect();
+    fn new(place: &Place, address: Option<&PinAddress>) -> Self {
         let far = format!("{:.0} m from the photo", place.distance_m);
         let contact = ["phone", "contact:phone", "website", "contact:website"];
         let contact = contact.iter().filter_map(|key| place.tags.get(*key));
         Self {
             name: place_name(place),
-            what: [what.join(" · "), far]
+            address: address.map(address_words),
+            what: kinds::place_tag(&place.tags)
                 .into_iter()
-                .filter(|line| !line.is_empty())
+                .chain([far])
                 .collect(),
             hours: hours_of(place),
             same_hours: place.same_hours,
@@ -97,11 +96,20 @@ impl About {
     fn height(&self, size: TextSize, width: f32) -> f32 {
         let high = |words: &str, style| size.height_of(words, style, width);
         let name = high(&self.name, NAME).min(2.0 * size.line(NAME));
+        let address = self.address.as_ref().map_or(0.0, |address| {
+            let sign = if address.is_err() {
+                SIGN + SIGN_GAP
+            } else {
+                0.0
+            };
+            let words = address.as_ref().map_or_else(|why| *why, String::as_str);
+            size.height_of(words, SMALL, width - sign)
+        });
         let what = self.what.iter().map(|words| high(words, SMALL));
         let hours = hours_lines(size, HoursLook::Small, &self.hours, width) as f32;
         let hint = self.same_hours.map(|same| high(hint_words(same), SMALL));
         let whole_lines = (hours + self.contact.len() as f32) * size.line(SMALL);
-        name + what.chain(hint).sum::<f32>() + whole_lines
+        name + address + what.chain(hint).sum::<f32>() + whole_lines
     }
 }
 
@@ -122,7 +130,13 @@ fn highest_card(messages: &[&str], size: TextSize, map: (f32, f32)) -> f32 {
 
 /// What a marked place needs around it, so that its card fits above it and below the messages: left,
 /// top, right, bottom.
-pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -> [f32; 4] {
+pub fn room(
+    place: &Place,
+    address: Option<&PinAddress>,
+    messages: &[&str],
+    size: TextSize,
+    map: (f32, f32),
+) -> [f32; 4] {
     const LINE: f32 = 20.0;
     let has = |keys: &[&str]| {
         keys.iter()
@@ -142,7 +156,8 @@ pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -
     );
     let contact = has(&["phone", "contact:phone", "website", "contact:website"]).min(2);
     let hint = usize::from(place.same_hours.is_some());
-    let lines = name + (2 + hours + hint + contact) as f32;
+    let address_line = usize::from(address.is_some());
+    let lines = name + (2 + address_line + hours + hint + contact) as f32;
     let rules = usize::from(hours > 0) + usize::from(contact > 0);
     let replace = if can_replace(place) {
         COMPACT_HEIGHT + 8.0
@@ -152,7 +167,7 @@ pub fn room(place: &Place, messages: &[&str], size: TextSize, map: (f32, f32)) -
     let mut card =
         2.0 * INSIDE + 12.0 + COMPACT_HEIGHT + replace + lines * LINE + rules as f32 * 12.0;
     if size.is_large() {
-        let about = About::new(place);
+        let about = About::new(place, address);
         let height = |size| about.height(size, card_width(size, map.0) - 2.0 * INSIDE);
         let button = size.high(COMPACT_HEIGHT, NAME) - COMPACT_HEIGHT;
         let buttons = if can_replace(place) { 2.0 } else { 1.0 };
@@ -313,15 +328,20 @@ pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
 /// How many lines the small card has below the name, on a map with this height.
 fn preview_lines(size: TextSize, height: f32) -> usize {
     if !size.is_large() {
-        return if height >= 165.0 { 2 } else { 1 };
+        return match height {
+            230.0.. => 3,
+            165.0.. => 2,
+            _ => 1,
+        };
     }
     // Below the name there have to be at least the pin and the space around the card.
     let left = height - 40.0 - ABOVE_PIN - 24.0 - size.line(NAME);
-    (left / size.line(SMALL)).clamp(0.0, 2.0) as usize
+    (left / size.line(SMALL)).clamp(0.0, 3.0) as usize
 }
 
 /// What a marked place needs around it on the map below a photo.
 pub fn preview_room((w, h): (f32, f32), size: TextSize) -> [f32; 4] {
+    /// With two lines below the name.
     const ABOVE: f32 = 128.0;
     /// The marked pin stays clear of the buttons in the corner.
     const BELOW: f32 = EDGE + TOOL + CHOSEN_PIN / 2.0 + 4.0;
@@ -329,6 +349,8 @@ pub fn preview_room((w, h): (f32, f32), size: TextSize) -> [f32; 4] {
     let above = if size.is_large() {
         let lines = preview_lines(size, h) as f32;
         24.0 + size.line(NAME) + lines * size.line(SMALL) + ABOVE_PIN
+    } else if preview_lines(size, h) > 2 {
+        ABOVE + size.line(SMALL)
     } else {
         ABOVE
     };
@@ -399,7 +421,15 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, what: Point, inline: bool) -> El {
         map = map.child(mark(&ui.theme, size));
         const DOOR: &str = "Move the pin to the door";
         let width = size.0 - 40.0;
-        if inline && size.1 > 190.0 + 2.0 * text_size.more(DOOR, SMALL, width) {
+        // While the mapper moves the pin, only the words of its address change, and nothing else.
+        let is_new = what == Point::Place;
+        let address = s.address_at(ticket_id, s.map.centre).filter(|_| is_new);
+        let least = match &address {
+            Some(_) => 2.0 * (46.0 + bubble_height(text_size) + ABOVE_MARK + MARK),
+            None => 190.0,
+        };
+        map = map.children(address.map(|found| bubble(&ui.theme, size, &found)));
+        if inline && size.1 > least + 2.0 * text_size.more(DOOR, SMALL, width) {
             map = map.child(
                 row()
                     .pin(Some(0.0), Some(8.0), Some(0.0), None)
@@ -518,7 +548,12 @@ fn places(
         .collect();
     if has_mark {
         let (x, y) = (s.map_size.0 / 2.0, s.map_size.1 / 2.0);
-        taken.push([x - 17.0, y - 52.0, x + 17.0, y]);
+        taken.push([x - 17.0, y - MARK, x + 17.0, y]);
+        if picks && s.address_at(ticket_id, s.map.centre).is_some() {
+            // As wide as most addresses, so that names don't come and go with each house.
+            let (side, bottom) = (BUBBLE / 2.0, y - MARK - ABOVE_MARK);
+            taken.push([x - side, bottom - bubble_height(size), x + side, bottom]);
+        }
     }
     let mut pins = Vec::new();
     let mut names = Vec::new();
@@ -651,11 +686,93 @@ fn mark(t: &Theme, size: (f32, f32)) -> El {
     let (x, y) = (size.0 / 2.0, size.1 / 2.0);
     col()
         .key("pin")
-        .absolute(x - 17.0, y - 52.0)
-        .size(34.0, 52.0)
+        .absolute(x - 17.0, y - MARK)
+        .size(34.0, MARK)
         .items_center()
         .child(floating(el().size(34.0, 34.0).radius(17.0).fill(red)).border(4.0, Color::WHITE))
         .child(el().size(3.5, 18.0).fill(red))
+}
+
+/// About how wide the address of a new pin is, and the space around its words.
+const BUBBLE: f32 = 150.0;
+const BUBBLE_PADDING: (f32, f32) = (14.0, 7.0);
+/// The sign of a warning on the map.
+const SIGN: f32 = 16.0;
+const SIGN_GAP: f32 = 5.0;
+
+/// With both of its lines.
+fn bubble_height(size: TextSize) -> f32 {
+    2.0 * BUBBLE_PADDING.1 + size.line(CHOSEN) + size.line(SMALL)
+}
+
+/// The address that a new pin gets, right above it.
+fn bubble(t: &Theme, map: (f32, f32), found: &PinAddress) -> El {
+    let (first, second) = match found {
+        PinAddress::One(address) => (address.clone(), None),
+        PinAddress::Nearest(address, all) => {
+            let second = format!("Nearest of {all} in this building");
+            (address.clone(), Some(second))
+        }
+        PinAddress::NotOnBuilding => ("No address".into(), Some("This building has none".into())),
+        PinAddress::Outside => ("No address".into(), Some("Outside a building".into())),
+    };
+    let is_missing = matches!(found, PinAddress::NotOnBuilding | PinAddress::Outside);
+    let height = bubble_height(t.size);
+    // On a small map, it covers the upper end of the pin.
+    let bottom = (map.1 / 2.0 + MARK + ABOVE_MARK).min(map.1 - height - 4.0);
+    let line = |words: String, font, color| {
+        text(words)
+            .font(t.font(font))
+            .color(color)
+            .align(Align::Center)
+            .min_w(0.0)
+            .truncate()
+    };
+    let first = row()
+        .max_w_full()
+        .items_center()
+        .gap(SIGN_GAP)
+        .children(is_missing.then(|| warning(t, SIGN)))
+        .child(line(first, CHOSEN, t.text));
+    let words = raised(t, col())
+        .max_w((map.0 - 2.0 * EDGE).max(0.0))
+        .px(BUBBLE_PADDING.0)
+        .py(BUBBLE_PADDING.1)
+        .radius(CARD_RADIUS)
+        .items_center()
+        .child(first)
+        .children(second.map(|words| line(words, SMALL, t.text_secondary)));
+    let arrow = row()
+        .pin(Some(0.0), None, Some(0.0), Some(-6.0))
+        .justify_center()
+        .child(
+            el().size(14.0, 14.0)
+                .rotate(std::f32::consts::FRAC_PI_4)
+                .fill(t.raised),
+        );
+    row()
+        .pin(Some(0.0), None, Some(0.0), Some(bottom))
+        .justify_center()
+        .child(
+            col()
+                .key("pin-address")
+                // The arrow is half behind it.
+                .child(arrow)
+                .child(words),
+        )
+}
+
+/// The address on a card, or a warning that there is none.
+fn address_line(t: &Theme, address: Result<String, &'static str>) -> El {
+    let sign = address.is_err().then(|| warning(t, SIGN));
+    let words = address.unwrap_or_else(str::to_owned);
+    let words = text(words).font(t.font(SMALL)).color(t.text);
+    row()
+        .w_full()
+        .items_center()
+        .gap(SIGN_GAP)
+        .children(sign)
+        .child(words.grow(1.0).min_w(0.0).wrap())
 }
 
 /// More about the marked place, with the buttons to use or replace it.
@@ -673,15 +790,40 @@ fn card(
     let Some((x, y)) = visible(s, place.location, CHOSEN_PIN) else {
         return Vec::new();
     };
+    let address = s.address_of(ticket_id, place);
     if inline {
         let expand = ticket_id.to_owned();
-        let line = |words: String| {
+        let line = |words: String, color| {
             text(words)
                 .font(t.font(SMALL))
-                .color(t.text_secondary)
-                .w_full()
+                .color(color)
+                .grow(1.0)
+                .min_w(0.0)
                 .truncate()
         };
+        let most = preview_lines(t.size, size.1);
+        // With little room, all of it shares a line.
+        let about = place_details(
+            place,
+            address.as_ref().filter(|_| most < 3),
+            "from the photo",
+        );
+        let missing = address
+            .as_ref()
+            .and_then(|found| address_words(found).err());
+        let own_line = address.as_ref().filter(|_| most > 2 || missing.is_some());
+        let own_line = own_line.map(|found| {
+            row()
+                .w_full()
+                .items_center()
+                .gap(SIGN_GAP)
+                .children(missing.map(|_| warning(t, SIGN)))
+                .child(line(
+                    address_words(found).unwrap_or_else(str::to_owned),
+                    t.text,
+                ))
+        });
+        let plain = |words: String| row().w_full().child(line(words, t.text_secondary));
         let likely = ticket.is_some_and(|t| {
             t.place.is_none() && crate::review::initial_object(t) == Some(place.object)
         });
@@ -705,20 +847,20 @@ fn card(
             )
             .children(
                 [
-                    Some(place_details(place, "from the photo")),
-                    place_hint(place).map(str::to_owned),
+                    own_line,
+                    Some(plain(about)),
+                    place_hint(place).map(|words| plain(words.to_owned())),
                 ]
                 .into_iter()
                 .flatten()
-                .take(preview_lines(t.size, size.1))
-                .map(line),
+                .take(most),
             )
             .key("preview")
             .label(format!("{}: more on the full map", place_name(place)))
             .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
         return popup(t, size, width, (x, y), place, preview);
     }
-    let about = About::new(place);
+    let about = About::new(place, address.as_ref());
     let mut lines = col().w_full().gap(3.0).child(
         text(about.name)
             .font(t.font(NAME))
@@ -727,6 +869,7 @@ fn card(
             .wrap()
             .max_lines(2),
     );
+    lines = lines.children(about.address.map(|address| address_line(t, address)));
     lines = lines.children(about.what.into_iter().map(|words| small(t, words)));
     if !about.hours.is_empty() {
         let hours = hours(t, HoursLook::Small, &about.hours);

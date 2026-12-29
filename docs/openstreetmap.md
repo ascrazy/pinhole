@@ -35,7 +35,7 @@ After an error, the server is left alone for 2 seconds, or a minute if it refuse
 | Should | Declare how much time and memory a query needs | 60 seconds and 64 MB. The defaults are 180 seconds and 512 MB |
 | Ours | Say whom to contact | The same user agent as for tiles |
 
-A busy place in Berlin was 390 KB. Each photo that arrived late used to load the surroundings of the whole walk again. Now only what is new is loaded, and nothing for a door within about 30 metres.
+The businesses of a busy place in Berlin were 390 KB. With all buildings and addresses, for the [address of a pin](data-model.md#the-address-of-a-pin), one place is 1.3 MB in Warsaw and 2.6 MB in Amsterdam, and a street of 600 metres there 4.6 MB (2026-12-29). Each photo that arrived late used to load the surroundings of the whole walk again. Now only what is new is loaded, and nothing for a door within about 30 metres.
 
 ## Edits
 

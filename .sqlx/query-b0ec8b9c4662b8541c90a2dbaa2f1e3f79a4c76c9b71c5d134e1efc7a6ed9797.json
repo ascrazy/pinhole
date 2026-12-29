@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO osm_areas (id, walk_id, points_json, radius_m, data_as_of, places_json,\n             fetched_at, houses_json)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "b0ec8b9c4662b8541c90a2dbaa2f1e3f79a4c76c9b71c5d134e1efc7a6ed9797"
+}

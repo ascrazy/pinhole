@@ -2,7 +2,8 @@
 //! returns the ticket's revision right afterwards.
 
 use pinhole_api::{
-    Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState, kinds,
+    Action, Change, Decision, Location, ObjectId, ObjectType, PlaceAnswer, Tags, TicketState,
+    address::Addresses, kinds,
 };
 use serde_json::json;
 
@@ -335,14 +336,33 @@ async fn find(tx: &mut Tx, ticket: &Ticket, object: ObjectId) -> Result<Element>
         .ok_or(Error::UnknownPlace)
 }
 
-/// Businesses around a ticket's photo, closest first.
-pub async fn places_near(store: &Store, id: &str, radius: f64) -> Result<Vec<(Element, f64)>> {
+/// What is around a ticket's photo.
+#[derive(Default)]
+pub struct Around {
+    /// Businesses, closest first.
+    pub places: Vec<(Element, f64)>,
+    /// None if they are not known.
+    pub addresses: Option<Addresses>,
+}
+
+pub async fn around(store: &Store, id: &str, radius: f64) -> Result<Around> {
     let mut tx = store.read().await?;
     let ticket = tickets::get(&mut tx, id).await?.ok_or(Error::NoTicket)?;
     let area = stored::area(&mut tx, &ticket.walk_id, 0).await?;
-    Ok(match ticket.location.zip(area) {
-        Some((point, area)) => places::near(&area.places, point, radius),
-        None => Vec::new(),
+    let Some((point, area)) = ticket.location.zip(area) else {
+        return Ok(Around::default());
+    };
+    let (lat, lon) = point;
+    let around = Location { lat, lon };
+    let is_known = area.covers(point, radius);
+    let houses = area.houses.as_ref().filter(|_| is_known);
+    Ok(Around {
+        places: places::near(&area.places, point, radius),
+        addresses: houses.map(|houses| Addresses {
+            around,
+            radius_m: radius,
+            houses: houses.near(around, radius),
+        }),
     })
 }
 

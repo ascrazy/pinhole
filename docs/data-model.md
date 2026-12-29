@@ -239,7 +239,7 @@ Both headers are optional, so older apps and older servers keep working, without
 - **When:** only while the app is on the screen and nothing else is going on: no upload, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
 - **Once:** a walk is fetched again only if its numbers in the list of walks have changed, and everything else only if it is not there. After a failure, it waits for 5 to 60 seconds, and leaves something out after three. When all is there, it asks for nothing, so the service on Fly.io can stop.
 - **Large copies made here:** the phone makes them from the photos that it uploads, as the server would. So they are only downloaded if the photos came from another phone, or if the upload was faster.
-- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Its originals, which were uploaded before, have 57 MB. The server needs about 0.3 seconds of a desktop computer's processor for each copy, one at a time.
+- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Since 2026-12-29, the houses around each photo add 16 to 73 KB, depending on the city. Its originals, which were uploaded before, have 57 MB. The server needs about 0.3 seconds of a desktop computer's processor for each copy, one at a time.
 - **Cleaning up:** large copies of photos that are done go, except for the 20 newest, and so do places and walks that nobody needs. That leaves at most about 50 MB. Android can empty the folder at any time.
 
 Reviewing offline for longer will need more. These come with it, as new tables:
@@ -255,6 +255,17 @@ Reviewing offline for longer will need more. These come with it, as new tables:
 4. Otherwise the ticket waits in `needs_choice` with the likeliest places in `candidates`.
 
 `searches` keeps the model, its suggestion and the chance that no place fits, so that later walks show whether 90% is the right limit.
+
+### The address of a pin
+
+A business on the map often has no address of its own. Whoever uses the map then takes that of the building around it. [address.rs](../api/src/address.rs) does the same, in this order:
+
+1. The pin's own address.
+2. That of the building around it.
+3. That of a point inside the building or on its wall, such as an entrance. If there are several addresses, the closest one, and the app says that it is one of several.
+4. None: the pin is outside a building, or the map has no address for the building.
+
+The request in step 1 above also gets all buildings and addresses, and `osm_areas.houses_json` keeps them. The phone gets those within 300 metres together with the places, and looks for the address itself, so it changes while the pin moves, also without a connection. Beyond that distance, and for walks whose surroundings were read before 2026-12-29, the app says nothing. The address is only shown, never sent to OpenStreetMap.
 
 ## Sending
 

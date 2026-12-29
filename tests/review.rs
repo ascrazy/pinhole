@@ -25,8 +25,8 @@ use pinhole::{
     vision,
 };
 use pinhole_api::{
-    COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, REVISION_HEADER, Ticket,
-    TicketState, WalkDetail,
+    COMMAND_HEADER, Decision, HoursRule, Outcome, PlaceAnswer, Places, REVISION_HEADER, Ticket,
+    TicketState, WalkDetail, address::PinAddress,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -803,4 +803,49 @@ async fn without_a_budget_the_mapper_still_chooses_and_publishes() {
     }
     let done = service.act(&id, "done", json!({})).await;
     assert_eq!(done.state, TicketState::Ready);
+}
+
+#[tokio::test]
+async fn the_phone_learns_which_houses_are_around_a_photo() {
+    let at = |north: f64, east: f64| json!({ "lat": PLACE.0 + north, "lon": PLACE.1 + east });
+    let corners = [
+        at(-1e-4, -1e-4),
+        at(1e-4, -1e-4),
+        at(1e-4, 1e-4),
+        at(-1e-4, 1e-4),
+        at(-1e-4, -1e-4),
+    ];
+    let house = json!({ "type": "way", "id": 9, "geometry": corners,
+        "tags": { "building": "yes", "addr:street": "Sea Lane", "addr:housenumber": "4" } });
+    let far = json!({ "type": "node", "id": 8, "lat": PLACE.0 + 0.0035, "lon": PLACE.1,
+        "tags": { "addr:street": "Sea Lane", "addr:housenumber": "99" } });
+    let shop = place(1, 0.0, json!({ "shop": "tea", "name": "Tea" }));
+    let service = Service::new(&[shop, house, far], json!({ "none": 1.0 }), "not_listed").await;
+    let id = service.add_at(0, 0.0, &sign("Tea", "09:00")).await;
+    let ticket = service.found(&id).await;
+    let path = format!("/tickets/{id}/places");
+    let (status, near) = service.call("GET", &path, &Value::Null).await;
+    assert_eq!(status, 200);
+    let near: Places = serde_json::from_value(near).unwrap();
+    assert_eq!(near.places.len(), 1, "a house is no business");
+    let addresses = near.addresses.unwrap();
+    assert_eq!(addresses.houses.buildings.len(), 1);
+    assert!(addresses.houses.points.is_empty(), "too far away");
+    let found = addresses.at(ticket.location.unwrap());
+    assert_eq!(found, Some(PinAddress::One("Sea Lane 4".into())));
+
+    // Surroundings from before the app asked for houses. They are read again for the next photo.
+    let mut tx = service.store.write().await.unwrap();
+    sqlx::query("UPDATE osm_areas SET houses_json = NULL")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (_, near) = service.call("GET", &path, &Value::Null).await;
+    assert_eq!(near["addresses"], Value::Null);
+    let next = service.add_at(1, 1e-5, &sign("Tea", "09:00")).await;
+    service.found(&next).await;
+    let (_, near) = service.call("GET", &path, &Value::Null).await;
+    assert_eq!(near["addresses"]["buildings"][0]["address"], "Sea Lane 4");
+    assert_eq!(service.world.queries.lock().unwrap().len(), 2);
 }
