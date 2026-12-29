@@ -16,8 +16,8 @@ use pinhole_api::{
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
-    App, AppHandle, AppSpec, Cx, Drag, El, Image, ImageCache, Phase, PhotoPickerOptions, Share,
-    Spring, TextEdit, Tx, credentials::Credentials,
+    App, AppHandle, AppSpec, Cx, Drag, El, Haptic, HapticOutcome, Image, ImageCache, LiveRegion,
+    Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx, credentials::Credentials,
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
@@ -123,6 +123,9 @@ static NO_TAGS: Tags = Tags::new();
 /// How long a step has to be on the screen before it can be answered, in seconds.
 const MOMENT: f64 = 0.25;
 
+/// How long the app says what has to be accepted before publishing, in seconds.
+const TOLD: f64 = 3.0;
+
 /// About the size of a phone's screen, in points.
 const SCREEN: (f32, f32) = (411.0, 880.0);
 
@@ -225,6 +228,9 @@ pub struct State {
     shown: ((String, Option<String>), Option<f64>),
     /// The last button in the list that was tapped, and when.
     ticked: Option<(String, f64)>,
+    /// The step that has to be accepted before publishing, after a tap on "Publish", and until when the
+    /// app points at it.
+    missing: Option<(String, f64)>,
     /// The keys of the changes that are being written, each with a line in `edits`.
     pub editing: Vec<String>,
     pub edits: [TextEdit; 3],
@@ -300,6 +306,7 @@ impl State {
             step: None,
             shown: (Default::default(), None),
             ticked: None,
+            missing: None,
             editing: Vec::new(),
             edits: Default::default(),
             filter: TextEdit::default(),
@@ -692,6 +699,7 @@ impl State {
         }
         if is_new {
             self.shown = (now, None);
+            self.missing = None;
             self.by_hand = None;
             self.grabbed_photo = None;
         }
@@ -739,16 +747,35 @@ impl State {
         row.map(Line::key)
     }
 
-    /// Shows what still needs an answer before the photo can be published.
+    /// Shows the first change that has to be accepted before the photo can be published, and says so.
     pub fn show_open(&mut self, ticket_id: &str, tx: &mut Tx) {
-        let is_open = |step: &Step| step.progress == Progress::Open;
-        if let Some(key) = self.row_of(ticket_id, is_open) {
-            tx.scroll_center_unless_visible_in(format!("area-{ticket_id}-all"), key);
-        }
+        let Some(ticket) = self.any_ticket(ticket_id) else {
+            return;
+        };
+        let all = lines(ticket);
+        let mut rows = all
+            .iter()
+            .filter_map(|line| Some((line, line.step.as_ref()?)));
+        let Some((line, step)) = rows.find(|(_, step)| step.progress == Progress::Open) else {
+            return;
+        };
+        let words = review::to_accept(review::open_steps(ticket, &self.draft(ticket_id)));
+        let until = tx.clock() + TOLD;
+        tx.scroll_center_unless_visible_in(format!("area-{ticket_id}-all"), line.key());
+        tx.haptic(Haptic::Notify(HapticOutcome::Error));
+        tx.announce(words, LiveRegion::Polite);
+        tx.wake_at(until);
+        self.missing = Some((step.id.clone(), until));
+    }
+
+    /// The step that the app points at because it has to be accepted before publishing.
+    pub fn missing(&self) -> Option<&str> {
+        self.missing.as_ref().map(|(step, _)| step.as_str())
     }
 
     /// The button of a row in the list: accepts what the row says, or takes that back.
     pub fn tick(&mut self, ticket_id: &str, step: &str, tx: &mut Tx) {
+        self.missing = None;
         let now = tx.clock();
         // The second half of a double tap would take it back.
         let is_twice = self
@@ -844,7 +871,11 @@ impl State {
             left > 0.0
         });
         let counted = self.count_down(now, tx);
-        changed || counted || self.batches.len() < before
+        let told = self.missing.take_if(|(_, until)| now >= *until).is_some();
+        if let Some((_, until)) = &self.missing {
+            tx.wake_at(*until);
+        }
+        changed || counted || told || self.batches.len() < before
     }
 
     /// Tells the server what the mapper did not take back in time. True if a second has passed.
@@ -3320,6 +3351,48 @@ mod tests {
             })
             .collect();
         assert_eq!(keys, ["skip", "name", "phone", "website", "done", "done"]);
+    }
+
+    #[test]
+    fn publishing_too_early_points_at_what_has_to_be_accepted() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        assert!(rt.find("toast").is_none() && rt.find("missing").is_none());
+        // The lowest change is the only one left, and the list is at its start.
+        for step in ["name", "phone"] {
+            reach(&mut rt, &format!("tick-{step}"));
+        }
+        rt.update(|_, tx| tx.scroll_into_view("detail-name"));
+        settle(&mut rt);
+        tap(&mut rt, "locked");
+        pass(&mut rt, 1.0);
+        let [_, top, _, height] = rt.presented("missing").unwrap().0;
+        assert_eq!(rt.presented("detail-website").unwrap().0[1], top);
+        let toast = rt.presented("toast").unwrap().0;
+        assert!(top + height <= toast[1], "the toast does not cover it");
+        assert!(toast[1] + toast[3] < rt.presented("locked").unwrap().0[1]);
+
+        // It leaves by itself, and at once when the change is accepted.
+        pass(&mut rt, TOLD);
+        assert!(rt.state.missing().is_none() && rt.find("toast").is_none());
+        tap(&mut rt, "locked");
+        assert_eq!(rt.state.missing(), Some("old-website"));
+        tap(&mut rt, "tick-old-website");
+        assert!(rt.state.missing().is_none() && rt.find("done").is_some());
+
+        // Another photo does not begin with it.
+        tap(&mut rt, "tick-old-website");
+        settle(&mut rt);
+        tap(&mut rt, "tick-old-website");
+        settle(&mut rt);
+        tap(&mut rt, "locked");
+        assert!(rt.state.missing().is_some());
+        tap(&mut rt, "photo-back");
+        pass(&mut rt, 1.0);
+        assert!(rt.state.missing().is_some());
+        tap(&mut rt, "ticket-t2");
+        assert!(rt.state.missing().is_none());
     }
 
     #[test]

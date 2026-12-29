@@ -135,7 +135,7 @@ const TICK_ROOM: f32 = 48.0;
 /// What a [`tick`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
-    /// It waits for an answer.
+    /// It waits to be accepted.
     Open,
     /// It can be added, but nothing waits for it.
     Optional,
