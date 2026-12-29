@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, osm_id IS NOT NULL AS \"signed_in: bool\" FROM invites ORDER BY name",
+  "query": "SELECT name, osm_id FROM invites ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -15,10 +15,15 @@
         }
       },
       {
-        "name": "signed_in: bool",
+        "name": "osm_id",
         "ordinal": 1,
         "type_info": "Integer",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "invites",
+            "name": "osm_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -26,8 +31,8 @@
     },
     "nullable": [
       false,
-      false
+      true
     ]
   },
-  "hash": "2dd76ab7e7e792488e5ff95be389fd109244f689d95ef16dbc8ca53ccfc7ce53"
+  "hash": "3653a19cf58f3af6483f91d996342f02d7277bd64fde277c454f421914341843"
 }

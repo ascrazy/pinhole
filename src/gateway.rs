@@ -5,7 +5,10 @@ use std::{env, time::Duration};
 use anyhow::{Context, ensure};
 use serde_json::Value;
 
-use crate::remote::{self, RemoteError};
+use crate::remote::{self, RemoteError, Retry};
+
+/// The code of errors after which a job waits until the gateway has money again.
+pub const AI_LIMIT: &str = "ai_limit";
 
 #[derive(Clone)]
 pub struct Gateway {
@@ -63,6 +66,25 @@ impl Gateway {
             .header("cf-aig-collect-log-payload", "false")
             .header("cf-aig-skip-cache", "true")
             .json(body);
-        remote::json(request).await
+        remote::json(request).await.map_err(out_of_money)
+    }
+}
+
+/// The gateway's own refusals for a spend cap, a rate limit or missing credits. They end by themselves
+/// or once someone pays, however long that takes. A spend cap answers 429 with "Spending limit
+/// exceeded", but Cloudflare's documentation shows several forms, so every 429 counts.
+fn out_of_money(error: RemoteError) -> RemoteError {
+    let is_refusal = match error.status {
+        Some(402 | 429) => true,
+        Some(403) => error.detail.to_lowercase().contains("insufficient balance"),
+        _ => false,
+    };
+    match error.retry {
+        Retry::Later(wait) if is_refusal => RemoteError {
+            code: AI_LIMIT,
+            retry: Retry::Wait(wait),
+            ..error
+        },
+        _ => error,
     }
 }

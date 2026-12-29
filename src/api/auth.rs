@@ -14,15 +14,13 @@ use serde::Deserialize;
 use super::{
     Shared,
     error::{Body, Params, Problem},
-    rfc3339,
 };
 use crate::{
     accounts::Error,
     app::now,
     osm::login::form,
     store::{
-        Tx,
-        usage::{self, Use},
+        Tx, budgets,
         users::{self, Thing},
     },
 };
@@ -249,13 +247,14 @@ pub(crate) async fn view(
 ) -> Result<json::Account, Problem> {
     let user = users::get(tx, &viewer.id).await?;
     let user = user.ok_or_else(not_signed_in)?;
-    let (kind, limits, now) = (Use::ReadPhoto, context.readings, now());
-    let again = usage::again_at(tx, Some(user.osm_id), kind, limits, now).await?;
+    let balance = budgets::balance(tx, user.osm_id, &context.budget).await?;
+    let left = balance.photos_left(&context.budget);
+    let limit = context.budget.photos(balance.total);
     Ok(json::Account {
         profile_url: context.profile(&user.name),
-        photos_read: usage::count(tx, user.osm_id, kind, now).await?,
-        photos_limit: limits.per_user,
-        photos_again_at: again.map(rfc3339),
+        photos_read: limit.saturating_sub(left),
+        photos_limit: limit,
+        photos_left: Some(left),
         can_send: user.can_send,
         osm_id: user.osm_id,
         name: user.name,

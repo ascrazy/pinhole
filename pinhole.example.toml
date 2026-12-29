@@ -24,7 +24,7 @@ public = false
 
 # Reads the photos, through Cloudflare AI Gateway. The environment must have
 # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID and CLOUDFLARE_AI_GATEWAY_TOKEN.
-# "anthropic/claude-haiku-5.5" also works.
+# "anthropic/claude-haiku-5.5" also works. Any other model needs its price in src/budget.rs.
 vision_model = "meta/muse-ember-1.1"
 
 # Decides which nearby place a sign belongs to, through the same gateway. It gets the text on the
@@ -42,13 +42,11 @@ overpass_url = "https://overpass-api.de/api/interpreter"
 # the app.
 tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-# How many photos are read in 24 hours, for everyone together. The others wait, and are read by
-# themselves later. Each request to the AI counts, also a repeated one after a failure, and nothing is
-# given back when a photo or an account is deleted. One costs about $0.001.
-max_readings_per_day = 300
-
-# The same for one OpenStreetMap account. Reaching it does not hold up the others.
-max_readings_per_user = 100
+# What each OpenStreetMap account can spend on the AI, in dollars, for reading photos and finding their
+# places. A photo costs about $0.0012, so this is enough for about ten. It does not renew, and nothing is
+# given back when a photo or an account is deleted. `pinhole give <name> <dollars>` gives someone more.
+# There is no limit for everyone together here: set a spend cap in Cloudflare AI Gateway.
+ai_budget_per_user = 0.0125
 
 # Where people sign in, and where checked places are sent. Without all three settings, nobody can sign
 # in. Register an application on that site as described in the README, with the redirect URI

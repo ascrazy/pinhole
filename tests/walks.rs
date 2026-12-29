@@ -749,7 +749,14 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
 async fn an_unused_service_stops_only_after_its_work() {
     const AFTER: Duration = Duration::from_millis(40);
     let api = Api::new().await;
-    let stops = async |reads: bool| {
+    let budget = |dollars| {
+        let config = Config {
+            ai_budget_per_user: dollars,
+            ..Config::default()
+        };
+        config.budget().unwrap()
+    };
+    let stops_with = async |reads| {
         let works = Works {
             reads,
             sends: false,
@@ -757,6 +764,7 @@ async fn an_unused_service_stops_only_after_its_work() {
         let unused = activity::unused(&api.context.activity, &api.context.store, &works, AFTER);
         tokio::time::timeout(AFTER * 10, unused).await.is_ok()
     };
+    let stops = async |reads: bool| stops_with(reads.then(|| budget(1.0))).await;
     assert!(stops(true).await);
     let running = api.context.activity.request();
     assert!(!stops(true).await, "a request is still running");
@@ -767,6 +775,21 @@ async fn an_unused_service_stops_only_after_its_work() {
     api.add(WALK, SIGN).await;
     assert!(!stops(true).await, "a photo waits to be read");
     assert!(stops(false).await, "nobody will read it");
+    // That may take forever.
+    assert!(stops_with(Some(budget(0.0))).await, "the budget is used up");
+    let limited = async |due: i64| {
+        let mut tx = api.context.store.write().await.unwrap();
+        sqlx::query("UPDATE jobs SET error_code = 'ai_limit', run_after = ?1")
+            .bind(due)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    limited(app::now() + 60_000).await;
+    assert!(stops(true).await, "the gateway has no money");
+    limited(app::now()).await;
+    assert!(!stops(true).await, "it may have some again");
 }
 
 #[tokio::test]

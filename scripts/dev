@@ -106,6 +106,7 @@ overpass_url = "$world/overpass"
 tiles_url = "$world/tiles/{z}/{x}/{y}.png"
 osm_client_id = "pinhole"
 public_url = "$backend"
+ai_budget_per_user = 1
 END
     # A copy, so that the next build does not disturb it.
     install -D target/debug/pinhole "$state/bin/pinhole"

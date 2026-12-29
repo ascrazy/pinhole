@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ai_reservations WHERE id = ?1 RETURNING osm_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "osm_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ai_reservations",
+            "name": "osm_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "81c2e87528d635a9929a0569c940a8629e5ebf6a4ee6b98d0422fec17a7002cd"
+}

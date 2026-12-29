@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n             JOIN walks w ON w.id = t.walk_id\n             WHERE j.status = 'running' OR (j.status = 'queued' AND w.user_id IS NOT NULL\n               AND NOT (j.kind = 'read_photos' AND w.user_id IN (SELECT value FROM json_each(?1)))\n               AND (j.error_code IS NOT ?2 OR j.run_after <= ?3))) AS \"busy: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "busy: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a462ced0df3ba3ba9dd0eec1b32080632ba17d9341826d4d5fc346bf32c9c316"
+}

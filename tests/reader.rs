@@ -24,15 +24,17 @@ use http_body_util::BodyExt;
 use pinhole::{
     api::{self, Context},
     app,
+    budget::{Budget, Use},
     config::Config,
     gateway::Gateway,
     images,
     queue::Queue,
     reader::Reader,
     store::{
-        Store, jobs,
+        Store,
+        budgets::{self, Answer},
+        jobs,
         photos::NewPhoto,
-        usage::{self, Limits, Use},
         users,
     },
     vision::Vision,
@@ -102,7 +104,14 @@ struct Service {
     url: String,
     reading: JoinSet<()>,
     _server: JoinSet<()>,
-    max_per_user: u32,
+    budget: Budget,
+}
+
+/// Enough for this many photos.
+fn budget(photos: i64) -> Budget {
+    let mut budget = Config::default().budget().unwrap();
+    budget.per_user = photos * budget.to_reserve(Use::ReadPhoto);
+    budget
 }
 
 impl Service {
@@ -134,30 +143,28 @@ impl Service {
             url,
             reading: JoinSet::new(),
             _server: server,
-            max_per_user: 100,
+            budget: budget(100),
         }
     }
 
-    fn start_with(&mut self, model: &str, max_per_day: u32) {
+    fn start_with(&mut self, model: &str) {
         let gateway = Gateway::new(&self.url, "gw", "secret").unwrap();
         let queue = Queue {
             store: Arc::clone(&self.store),
             work: Reader {
                 store: Arc::clone(&self.store),
                 vision: Vision::new(gateway, model),
-                limits: Limits {
-                    everyone: max_per_day,
-                    per_user: self.max_per_user,
-                },
+                budget: self.budget,
             },
             wake: Arc::clone(&self.wake),
             pauses: vec![Duration::from_millis(20); 3],
+            rest: Duration::from_millis(20),
         };
         self.reading.spawn(queue.run());
     }
 
     fn start(&mut self) {
-        self.start_with(MODEL, 100);
+        self.start_with(MODEL);
     }
 
     async fn call(&self, method: &str, path: &str, body: impl Into<Body>) -> (StatusCode, Vec<u8>) {
@@ -261,7 +268,12 @@ fn plain(shade: u8) -> NewPhoto {
 }
 
 /// By OpenStreetMap's number of the mapper. Mine is 7, and Anna's is 42.
-const USES: &str = "SELECT kind || ' ' || osm_id, count(*) FROM ai_uses GROUP BY 1 ORDER BY 1";
+const SPENT: &str = "SELECT cast(osm_id AS TEXT), spent FROM ai_budgets ORDER BY 1";
+const RESERVED: &str = "SELECT cast(osm_id AS TEXT), count(*) FROM ai_reservations GROUP BY 1";
+/// What the answers of `chat` cost: (5000 × 0.07 + 1200 × 0.35) × 1.05.
+const COST: i64 = 809;
+/// What a photo costs on average.
+const ESTIMATE: i64 = 835;
 const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
 const READINGS: &str = "SELECT coalesce(error_code, status), count(*) FROM readings GROUP BY 1";
 const JOBS: &str = "SELECT kind || ' ' || status, count(*) FROM jobs GROUP BY 1";
@@ -342,7 +354,7 @@ async fn the_request_has_no_metadata_and_asks_not_to_be_logged() {
                              "usage": { "input_tokens": 5000, "output_tokens": 1200 } });
         let reply = if model == MODEL { chat(&text) } else { claude };
         let mut service = Service::new([(200, reply)]).await;
-        service.start_with(model, 100);
+        service.start_with(model);
         service.add(SIGN).await;
         service.until(ReadingState::Done).await;
         let requests = service.fake.requests.lock().unwrap();
@@ -394,13 +406,14 @@ async fn an_outage_is_survived() {
     assert_eq!(
         readings,
         [
-            ("limit".into(), 1),
+            ("ai_limit".into(), 1),
             ("succeeded".into(), 1),
             ("unavailable".into(), 1)
         ]
     );
-    // Each request may have cost money.
-    assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 3)]);
+    // Only the answer cost something.
+    assert_eq!(service.rows(SPENT).await, [("7".into(), COST)]);
+    assert_eq!(service.rows(RESERVED).await, []);
 }
 
 #[tokio::test]
@@ -459,6 +472,56 @@ async fn a_reading_that_was_cut_off_starts_over() {
         service.rows(READINGS).await,
         [("interrupted".into(), 1), ("succeeded".into(), 1)]
     );
+    // The first request may have cost money, together with its place.
+    let lost = service.budget.to_reserve(Use::ReadPhoto);
+    assert_eq!(service.rows(SPENT).await, [("7".into(), lost + COST)]);
+    assert_eq!(service.rows(RESERVED).await, []);
+}
+
+#[tokio::test]
+async fn a_spend_cap_is_waited_for() {
+    // As in the documentation of Cloudflare AI Gateway. More often than a failure is tried again.
+    let cap = json!({ "success": false, "error": { "message": "Spending limit exceeded",
+                      "bucket": "b", "spent": 5.01, "limit": 5 } });
+    let credits =
+        json!({ "error": [{ "code": 2052, "message": "Insufficient unified billing balance" }] });
+    let no_billing =
+        json!({ "error": [{ "code": 2049, "message": "Insufficient balance; add money" }] });
+    let refusals = std::iter::repeat_n((429, cap), 6);
+    let refusals = refusals.chain([(402, credits), (403, no_billing)]);
+    let answers = refusals.chain([(200, chat(&facts().to_string()))]);
+    let mut service = Service::new(answers).await;
+    service.start();
+    service.add(SIGN).await;
+    assert_eq!(service.until(ReadingState::Done).await.facts.len(), 5);
+    assert_eq!(service.requests(), 9);
+    let attempts = "SELECT status, attempts FROM jobs WHERE kind = 'read_photos'";
+    assert_eq!(service.rows(attempts).await, [("succeeded".into(), 1)]);
+    assert_eq!(service.rows(SPENT).await, [("7".into(), COST)]);
+}
+
+#[tokio::test]
+async fn what_may_have_cost_money_is_charged() {
+    let without_tokens = json!({ "choices": chat(&facts().to_string())["choices"] });
+    for (reply, tries, spent) in [
+        ((200, without_tokens), 1, ESTIMATE),
+        // Unusable, but paid.
+        ((200, chat("nonsense")), 2, 2 * COST),
+        // The model may have been done when the gateway stopped waiting.
+        ((504, json!({})), 4, 4 * ESTIMATE),
+        ((503, json!({})), 4, 0),
+        ((400, json!({})), 1, 0),
+    ] {
+        let mut service = Service::new([reply]).await;
+        service.start();
+        service.add(SIGN).await;
+        let jobs = "SELECT kind, count(*) FROM jobs WHERE kind = 'read_photos'
+                    AND status IN ('succeeded', 'failed') GROUP BY 1";
+        service.settles(jobs, &[("read_photos", 1)]).await;
+        assert_eq!(service.requests(), tries);
+        assert_eq!(service.rows(SPENT).await, [("7".into(), spent)]);
+        assert_eq!(service.rows(RESERVED).await, []);
+    }
 }
 
 #[tokio::test]
@@ -545,7 +608,7 @@ async fn a_photo_without_a_location_needs_a_choice_and_a_deleted_ticket_nothing(
 }
 
 #[tokio::test]
-async fn the_daily_limit_stops_new_readings() {
+async fn a_used_up_budget_stops_new_readings_until_there_is_more() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
     for n in 0..4 {
         let mut photo = images::prepare(SIGN.to_vec(), None).unwrap();
@@ -554,7 +617,8 @@ async fn the_daily_limit_stops_new_readings() {
             .await
             .unwrap();
     }
-    service.start_with(MODEL, 2);
+    service.budget = budget(2);
+    service.start();
     let jobs = [
         ("find_place queued", 2),
         ("read_photos queued", 2),
@@ -573,10 +637,24 @@ async fn the_daily_limit_stops_new_readings() {
         (count(ReadingState::Done), count(ReadingState::Waiting)),
         (2, 2)
     );
+
+    // Enough for one more.
+    let mut tx = service.store.write().await.unwrap();
+    let price = service.budget.to_reserve(Use::ReadPhoto);
+    budgets::give(&mut tx, 7, price).await.unwrap();
+    tx.commit().await.unwrap();
+    service.wake.notify_waiters();
+    let jobs = [
+        ("find_place queued", 3),
+        ("read_photos queued", 1),
+        ("read_photos succeeded", 3),
+    ];
+    service.settles(JOBS, &jobs).await;
+    assert_eq!(service.requests(), 3);
 }
 
 #[tokio::test]
-async fn a_user_at_their_limit_does_not_hold_up_the_others() {
+async fn a_user_without_a_budget_does_not_hold_up_the_others() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
     common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
     app::put_walk(&service.store, "anna", HERS, None, 1)
@@ -584,7 +662,7 @@ async fn a_user_at_their_limit_does_not_hold_up_the_others() {
         .unwrap();
     service.add_plain(WALK, 0..3).await;
     service.add_plain(HERS, 3..4).await;
-    service.max_per_user = 2;
+    service.budget = budget(2);
     service.start();
     let read = "SELECT w.user_id, count(*) FROM readings r JOIN ticket_photos USING (photo_id)
                 JOIN tickets t ON t.id = ticket_id JOIN walks w ON w.id = t.walk_id
@@ -598,11 +676,11 @@ async fn a_user_at_their_limit_does_not_hold_up_the_others() {
 #[tokio::test]
 async fn deleting_gives_nothing_back() {
     let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
-    service.max_per_user = 2;
+    service.budget = budget(2);
     service.start();
     let read = service.add_plain(WALK, 0..2).await;
-    service.settles(USES, &[("read_photo 7", 2)]).await;
     service.settles(READINGS, &[("succeeded", 2)]).await;
+    service.settles(SPENT, &[("7", 2 * COST)]).await;
     for added in &read {
         let tickets = service.tickets().await;
         let ticket = tickets.iter().find(|ticket| ticket.id == added.ticket_id);
@@ -611,7 +689,6 @@ async fn deleting_gives_nothing_back() {
             .unwrap();
     }
     service.settles(READINGS, &[]).await;
-    assert_eq!(service.account().await.photos_read, 2);
     service.add_plain(WALK, 2..3).await;
     service.settles(JOBS, &[("read_photos queued", 1)]).await;
 
@@ -629,7 +706,7 @@ async fn deleting_gives_nothing_back() {
         .unwrap();
     service.add_plain(HERS, 3..4).await;
     service.settles(JOBS, &[("read_photos queued", 1)]).await;
-    assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 2)]);
+    assert_eq!(service.rows(SPENT).await, [("7".into(), 2 * COST)]);
     assert_eq!(service.requests(), 2);
 }
 
@@ -653,87 +730,98 @@ async fn a_photo_that_two_mappers_have_is_charged_once() {
     }
     assert_eq!(service.rows(done).await, [("succeeded".into(), 2)]);
     assert_eq!(service.requests(), 1);
-    let uses = service
-        .rows("SELECT kind, count(*) FROM ai_uses GROUP BY 1")
+    let spent = "SELECT 'all', sum(spent) FROM ai_budgets";
+    assert_eq!(service.rows(spent).await, [("all".into(), COST)]);
+}
+
+#[tokio::test]
+async fn jobs_at_once_cannot_use_the_same_money() {
+    let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
+    // All requests stay open, so none is finished when the next job looks.
+    *service.fake.hangs.lock().unwrap() = true;
+    service.budget = budget(2);
+    service.add_plain(WALK, 0..6).await;
+    service.start();
+    // Until both are reserved, a third job can start for a moment. It is put back before its request.
+    service.settles(RESERVED, &[("7", 2)]).await;
+    service
+        .settles(
+            JOBS,
+            &[("read_photos queued", 4), ("read_photos running", 2)],
+        )
         .await;
-    assert_eq!(uses, [("read_photo".into(), 1)]);
+    assert_eq!(service.requests(), 2);
+    assert_eq!(service.rows(SPENT).await, [("7".into(), 0)]);
 }
 
 #[tokio::test]
-async fn jobs_at_once_cannot_pass_a_limit() {
-    for (everyone, per_user) in [(2, 100), (100, 2)] {
-        let mut service = Service::new([(200, chat(&facts().to_string()))]).await;
-        // All requests stay open, so none is finished when the next job looks.
-        *service.fake.hangs.lock().unwrap() = true;
-        service.max_per_user = per_user;
-        service.add_plain(WALK, 0..6).await;
-        service.start_with(MODEL, everyone);
-        // Until both are counted, a third job can start for a moment. It is put back before its request.
-        service.settles(USES, &[("read_photo 7", 2)]).await;
-        service
-            .settles(
-                JOBS,
-                &[("read_photos queued", 4), ("read_photos running", 2)],
-            )
-            .await;
-        assert_eq!(service.requests(), 2);
-        assert_eq!(service.rows(USES).await, [("read_photo 7".into(), 2)]);
-    }
-}
-
-#[tokio::test]
-async fn the_account_says_when_reading_goes_on() {
-    const DAY: i64 = 24 * 60 * 60 * 1000;
+async fn a_reservation_becomes_the_real_cost() {
     let service = Service::new([(200, json!({}))]).await;
     let ticket = service.add_plain(WALK, 0..1).await.remove(0).ticket_id;
-    let limits = Limits {
-        everyone: 3,
-        per_user: 2,
-    };
-    let (kind, now) = (Use::ReadPhoto, app::now());
+    let (budget, price) = (budget(2), budget(1).per_user);
     let mut tx = service.store.write().await.unwrap();
-    for (at, works) in [(now, true), (now + 5, true), (now + 6, false)] {
-        let charged = usage::charge(&mut tx, &ticket, kind, limits, at).await;
-        assert_eq!(charged.unwrap(), works);
-    }
-    // When the first one is a day old. Others can go on until the limit for everyone is reached.
-    let mine = usage::again_at(&mut tx, Some(7), kind, limits, now + 6).await;
-    assert_eq!(mine.unwrap(), Some(now + DAY));
-    let hers = usage::again_at(&mut tx, Some(42), kind, limits, now + 6).await;
-    assert_eq!(hers.unwrap(), None);
-    for (at, works) in [(now + DAY - 1, false), (now + DAY, true)] {
-        let charged = usage::charge(&mut tx, &ticket, kind, limits, at).await;
-        assert_eq!(charged.unwrap(), works);
-    }
-    // Nothing is kept for longer than it counts.
-    usage::forget_old(&mut tx, now + DAY + 5).await.unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_uses")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
-    sqlx::query("DELETE FROM ai_uses")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(service.account().await.photos_again_at, None);
-    let mut tx = service.store.write().await.unwrap();
-    let limits = Limits {
-        everyone: 300,
-        per_user: 100,
+    let mut reserve = async |kind, at| {
+        budgets::reserve(&mut tx, &ticket, &budget, kind, at)
+            .await
+            .unwrap()
     };
-    for _ in 0..100 {
-        assert!(
-            usage::charge(&mut tx, &ticket, kind, limits, now)
-                .await
-                .unwrap()
-        );
-    }
-    tx.commit().await.unwrap();
+    let Answer::Reserved(first) = reserve(Use::ReadPhoto, 10).await else {
+        panic!("there is enough");
+    };
+    assert!(matches!(
+        reserve(Use::ReadPhoto, 20).await,
+        Answer::Reserved(_)
+    ));
+    // The requests before may turn out to be cheaper.
+    assert_eq!(reserve(Use::ReadPhoto, 30).await, Answer::Later);
+    assert_eq!(reserve(Use::FindPlace, 30).await, Answer::Later);
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!((balance.spent, balance.photos_left(&budget)), (100, 0));
+
+    // Nobody waits for the second one any more.
+    budgets::charge_lost(&mut tx, 20).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100);
+    budgets::charge_lost(&mut tx, 21).await.unwrap();
+    let balance = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(balance.spent, 100 + price);
+    // It is charged only once, also if it ends after all.
+    budgets::settle(&mut tx, first, 100).await.unwrap();
+    budgets::charge_lost(&mut tx, 100).await.unwrap();
+    let after = budgets::balance(&mut tx, 7, &budget).await.unwrap();
+    assert_eq!(after, balance);
+    let used_up = budgets::reserve(&mut tx, &ticket, &budget, Use::ReadPhoto, 40).await;
+    assert_eq!(used_up.unwrap(), Answer::UsedUp);
+}
+
+#[tokio::test]
+async fn the_account_says_for_how_many_photos_the_budget_is_enough() {
+    let service = Service::new([(200, json!({}))]).await;
     let account = service.account().await;
-    assert_eq!((account.photos_read, account.photos_limit), (100, 100));
-    let again = account.photos_again_at.unwrap();
-    let again = chrono::DateTime::parse_from_rfc3339(&again).unwrap();
-    assert_eq!(again.timestamp_millis(), now + DAY);
+    let photos = |account: &Account| {
+        (
+            account.photos_read,
+            account.photos_limit,
+            account.photos_left,
+        )
+    };
+    assert_eq!(photos(&account), (0, 10, Some(10)));
+    let change = async |spent: i64, extra: i64| {
+        let mut tx = service.store.write().await.unwrap();
+        sqlx::query("REPLACE INTO ai_budgets (osm_id, spent, extra) VALUES (7, ?1, ?2)")
+            .bind(spent)
+            .bind(extra)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        photos(&service.account().await)
+    };
+    assert_eq!(change(3_000, 0).await, (3, 10, Some(7)));
+    // Older apps then say that there are no more, too.
+    assert_eq!(change(12_400, 0).await, (10, 10, Some(0)));
+    // A few last requests can cost a little more than expected.
+    assert_eq!(change(13_000, 0).await, (10, 10, Some(0)));
+    assert_eq!(change(13_000, 1_000_000).await, (10, 821, Some(811)));
 }

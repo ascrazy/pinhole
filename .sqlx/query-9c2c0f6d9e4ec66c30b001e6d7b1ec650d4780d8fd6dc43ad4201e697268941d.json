@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO ai_budgets (osm_id) VALUES (?1) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9c2c0f6d9e4ec66c30b001e6d7b1ec650d4780d8fd6dc43ad4201e697268941d"
+}

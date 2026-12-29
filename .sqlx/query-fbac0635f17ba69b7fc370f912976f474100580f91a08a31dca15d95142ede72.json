@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT osm_id FROM users WHERE name = ?1 COLLATE NOCASE ORDER BY signed_in_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "osm_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "osm_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fbac0635f17ba69b7fc370f912976f474100580f91a08a31dca15d95142ede72"
+}

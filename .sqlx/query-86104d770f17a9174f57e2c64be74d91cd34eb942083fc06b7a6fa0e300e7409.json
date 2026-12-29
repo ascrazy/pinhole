@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE ai_budgets SET spent = spent + lost.amount\n         FROM (SELECT osm_id, sum(amount) AS amount FROM ai_reservations WHERE at < ?1\n               GROUP BY osm_id) AS lost\n         WHERE lost.osm_id = ai_budgets.osm_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "86104d770f17a9174f57e2c64be74d91cd34eb942083fc06b7a6fa0e300e7409"
+}

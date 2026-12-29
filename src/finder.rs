@@ -3,19 +3,21 @@
 use std::{sync::Arc, time::Duration};
 
 use pinhole_api::{PlaceAnswer, TicketState};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::{
     app::{new_id, now},
+    budget::{Budget, Use},
     places::{
         self, Element, Point,
-        matcher::{self, Matcher},
+        matcher::{self, Match, Matcher},
         overpass::{Area, Overpass},
     },
     queue::{Failure, Work, millis},
     review,
     store::{
         Store,
+        budgets::{self, Answer},
         jobs::{self, Job, JobKind},
         places::{self as stored, NewSearch},
         readings,
@@ -34,11 +36,14 @@ const MOST: usize = 120;
 const SHOWN: usize = 6;
 /// How long a walk's surroundings are used before they are read again.
 const FRESH: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long to wait while other requests of the same mapper hold the rest of their budget.
+const BUSY: Duration = Duration::from_secs(5);
 
 pub struct Finder {
     pub store: Arc<Store>,
     pub overpass: Overpass,
     pub matcher: Matcher,
+    pub budget: Budget,
 }
 
 impl Work for Finder {
@@ -68,7 +73,7 @@ impl Work for Finder {
         let found = if sign.is_empty() {
             None
         } else {
-            Some(self.matcher.ask(&sign, &near).await?)
+            self.ask(job, &sign, &near).await?
         };
         let ms = started.elapsed().as_millis();
 
@@ -143,7 +148,7 @@ impl Work for Finder {
             ticket = ticket.id,
             ms,
             places = near.len(),
-            input = found.as_ref().and_then(|found| found.input_tokens),
+            asked = found.is_some(),
             settled = settled.is_some(),
             "looked for a place"
         );
@@ -152,6 +157,45 @@ impl Work for Finder {
 }
 
 impl Finder {
+    /// Which of these places is on the sign, or None if the mapper's budget is used up. Then they
+    /// choose from the places without a suggestion.
+    async fn ask(
+        &self,
+        job: &Job,
+        sign: &Map<String, Value>,
+        near: &[(Element, f64)],
+    ) -> Result<Option<Match>, Failure> {
+        let kind = Use::FindPlace;
+        let mut tx = self.store.write().await?;
+        let answer = budgets::reserve(&mut tx, &job.ticket_id, &self.budget, kind, now()).await?;
+        tx.commit().await?;
+        let reserved = match answer {
+            Answer::Reserved(id) => id,
+            Answer::Later => return Err(Failure::NotYet(BUSY)),
+            Answer::UsedUp => return Ok(None),
+        };
+        let reply = self.matcher.ask(sign, near).await;
+        let cost = match &reply {
+            Ok(reply) => self
+                .budget
+                .cost(kind, reply.input_tokens, reply.output_tokens),
+            Err(error) => self.budget.cost_of_failure(kind, error),
+        };
+        let mut tx = self.store.write().await?;
+        budgets::settle(&mut tx, reserved, cost).await?;
+        tx.commit().await?;
+        let reply = reply?;
+        let (input, output) = (reply.input_tokens, reply.output_tokens);
+        tracing::info!(
+            ticket = job.ticket_id,
+            input,
+            output,
+            cost,
+            "asked for a place"
+        );
+        Ok(Some(reply.found?))
+    }
+
     /// The walk's surroundings: the stored ones if they include this point. Otherwise, only what is
     /// around the new photos is read, because a walk often arrives one photo after the other.
     async fn area(&self, ticket: &Ticket, point: Point) -> Result<Area, Failure> {

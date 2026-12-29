@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use pinhole::{
     accounts,
     activity::{self, Works},
-    api, app,
+    api, app, budget,
     config::Config,
     finder::Finder,
     gateway::Gateway,
@@ -15,7 +15,7 @@ use pinhole::{
     review,
     send::{self, Courier},
     shrink,
-    store::{self, Store, backup, database_path, jobs, usage, users},
+    store::{self, Store, backup, budgets, database_path, jobs, users},
     vault::Vault,
     vision::Vision,
 };
@@ -29,8 +29,8 @@ use tokio::{
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
-/// How often to delete the record of old AI requests.
-const FORGET: Duration = Duration::from_secs(60 * 60);
+/// How often to look for lost AI requests, and how old they are by then. No request takes that long.
+const LOST: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Parser)]
 #[command(
@@ -64,8 +64,16 @@ enum Command {
     },
     /// Take an invitation back. It signs them out, but keeps their walks and photos.
     Uninvite { name: String },
-    /// List who is invited.
+    /// List who is invited, and what is left of their AI budget.
     Invites,
+    /// Give someone more to spend on the AI, on top of what is left. Safe while the service runs,
+    /// which then goes on with their photos.
+    Give {
+        /// The name on their OpenStreetMap profile. They must have signed in once.
+        name: String,
+        /// Such as 0.50. The answer says about how many photos that is.
+        dollars: f64,
+    },
     /// Print a session for the app, without signing in. Only for development: the server must not be
     /// public, and `osm_url` must be missing or on this computer.
     DevSession {
@@ -110,14 +118,32 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Command::Invites => {
             let mut db = database(&config).await?;
-            for (name, has_signed_in) in users::invites(&mut db).await? {
-                let note = if has_signed_in {
-                    ""
-                } else {
-                    " (not signed in yet)"
+            let budget = config.budget()?;
+            for (name, osm_id) in users::invites(&mut db).await? {
+                let note = match osm_id {
+                    Some(id) => {
+                        let left = budgets::balance(&mut db, id, &budget).await?;
+                        format!("about {} photos left", left.photos_left(&budget))
+                    }
+                    None => "not signed in yet".into(),
                 };
-                println!("{name}{note}");
+                println!("{name} ({note})");
             }
+        }
+        Command::Give { name, dollars } => {
+            let amount = budget::from_dollars(dollars)?;
+            let budget = config.budget()?;
+            let mut db = database(&config).await?;
+            let Some(osm_id) = users::osm_id_of(&mut db, name.trim()).await? else {
+                eprintln!("{name} has not signed in yet");
+                return Ok(ExitCode::FAILURE);
+            };
+            budgets::give(&mut db, osm_id, amount).await?;
+            let left = budgets::balance(&mut db, osm_id, &budget).await?;
+            println!(
+                "{name} can read about {} more photos now.",
+                left.photos_left(&budget)
+            );
         }
         Command::DevSession { name } => {
             anyhow::ensure!(
@@ -161,7 +187,7 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     let context = Arc::new(api::Context::new(Arc::clone(&store), config)?);
     let gateway = Gateway::from_env()?;
     let works = Works {
-        reads: gateway.is_some(),
+        reads: gateway.as_ref().map(|_| config.budget()).transpose()?,
         sends: config.osm_url.is_some(),
     };
     let mut work = start_work(&store, &context, config, gateway).await?;
@@ -248,7 +274,7 @@ async fn start_work(
         tracing::warn!(interrupted, "a crash cut work off");
     }
     let mut tasks = JoinSet::new();
-    tasks.spawn(forget_uses(Arc::clone(store)));
+    tasks.spawn(charge_lost(Arc::clone(store)));
     if let Some(site) = &config.osm_url {
         let courier = Courier {
             store: Arc::clone(store),
@@ -269,12 +295,13 @@ async fn start_work(
             let reader = Reader {
                 store: Arc::clone(store),
                 vision: Vision::new(gateway.clone(), &config.vision_model),
-                limits: config.readings(),
+                budget: config.budget()?,
             };
             let finder = Finder {
                 store: Arc::clone(store),
                 overpass: Overpass::new(&config.overpass_url)?,
                 matcher: Matcher::new(gateway, &config.decision_model),
+                budget: config.budget()?,
             };
             tasks.spawn(queue(store, &context.wake, reader).run());
             tasks.spawn(queue(store, &context.wake, finder).run());
@@ -284,18 +311,19 @@ async fn start_work(
     Ok(tasks)
 }
 
-/// Deletes the record of AI requests that no limit counts any more, also if there are no new ones.
-async fn forget_uses(store: Arc<Store>) {
-    let forget = async || {
+/// Charges AI requests whose end could not be written down, for example because the disk was full. What
+/// a stop cut off is charged at the next start.
+async fn charge_lost(store: Arc<Store>) {
+    let charge = async || {
         let mut tx = store.write().await?;
-        usage::forget_old(&mut tx, app::now()).await?;
+        budgets::charge_lost(&mut tx, app::now() - queue::millis(LOST)).await?;
         tx.commit().await
     };
     loop {
-        if let Err(error) = forget().await {
-            tracing::error!(%error, "cannot delete old AI requests");
+        if let Err(error) = charge().await {
+            tracing::error!(%error, "cannot charge lost AI requests");
         }
-        tokio::time::sleep(FORGET).await;
+        tokio::time::sleep(LOST).await;
     }
 }
 
@@ -305,6 +333,7 @@ fn queue<W: Work>(store: &Arc<Store>, wake: &Arc<Notify>, work: W) -> Queue<W> {
         work,
         wake: Arc::clone(wake),
         pauses: queue::pauses(),
+        rest: queue::REST,
     }
 }
 

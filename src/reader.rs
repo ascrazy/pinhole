@@ -7,16 +7,17 @@ use serde_json::json;
 
 use crate::{
     app::{new_id, now},
+    budget::{Budget, Use},
     images::{self, ImageError, Turn},
     queue::{Failure, Work, millis},
     remote::{RemoteError, Retry},
     store::{
         Store, Tx,
+        budgets::{self, Answer},
         jobs::{self, Job, JobKind},
         photos::{self, Size},
         readings,
         tickets::{self, Actor},
-        usage::{self, Limits, Use},
     },
     vision::Vision,
 };
@@ -29,28 +30,16 @@ const LONGEST: Duration = Duration::from_secs(3 * 60);
 pub struct Reader {
     pub store: Arc<Store>,
     pub vision: Vision,
-    pub limits: Limits,
+    pub budget: Budget,
 }
 
 impl Work for Reader {
     const KIND: JobKind = JobKind::ReadPhotos;
     const AT_ONCE: usize = 3;
 
-    async fn may_start(&self, tx: &mut Tx) -> sqlx::Result<bool> {
-        // Only saves work. What counts is the check right before each request.
-        let again = usage::again_at(tx, None, Use::ReadPhoto, self.limits, now()).await?;
-        Ok(again.is_none())
-    }
-
     async fn resting(&self, tx: &mut Tx) -> sqlx::Result<Vec<String>> {
-        let mut resting = Vec::new();
-        for (user_id, osm_id) in jobs::users_waiting(tx, JobKind::ReadPhotos).await? {
-            let again = usage::again_at(tx, Some(osm_id), Use::ReadPhoto, self.limits, now());
-            if again.await?.is_some() {
-                resting.push(user_id);
-            }
-        }
-        Ok(resting)
+        // Only saves work. What counts is the check right before each request.
+        budgets::used_up(tx, &self.budget).await
     }
 
     async fn work(&self, job: &Job) -> Result<(), Failure> {
@@ -106,9 +95,10 @@ impl Reader {
             return Err(Failure::NotYet(ELSEWHERE));
         }
         let kind = Use::ReadPhoto;
-        if !usage::charge(&mut tx, &job.ticket_id, kind, self.limits, time).await? {
+        let answer = budgets::reserve(&mut tx, &job.ticket_id, &self.budget, kind, time).await?;
+        let Answer::Reserved(reserved) = answer else {
             return Err(Failure::NotYet(Duration::ZERO));
-        }
+        };
         let model = self.vision.model();
         readings::start(&mut tx, &reading_id, photo_id, model, &sent, time).await?;
         tx.commit().await?;
@@ -116,7 +106,14 @@ impl Reader {
         let started = std::time::Instant::now();
         let reply = self.vision.read(&sent.jpeg).await;
         let ms = started.elapsed().as_millis();
+        let cost = match &reply {
+            Ok(reply) => self
+                .budget
+                .cost(kind, reply.input_tokens, reply.output_tokens),
+            Err(error) => self.budget.cost_of_failure(kind, error),
+        };
         let mut tx = self.store.write().await?;
+        budgets::settle(&mut tx, reserved, cost).await?;
         let (reply, facts) = match &reply {
             Ok(reply) => (Some(reply), reply.facts.as_ref()),
             Err(error) => (None, Err(error)),
@@ -133,6 +130,7 @@ impl Reader {
             ms,
             input = reply.and_then(|reply| reply.input_tokens),
             output = reply.and_then(|reply| reply.output_tokens),
+            cost,
             facts = facts.map(Vec::len).unwrap_or_default(),
             error = code,
             "read a photo"

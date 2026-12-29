@@ -206,6 +206,20 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
     )
 }
 
+/// For about how many photos the budget is enough, and what that means.
+fn budget_words(left: u32) -> (String, &'static str) {
+    if left == 0 {
+        let about = "New photos are not read until whoever runs this server gives you more. You can \
+                     still choose places and publish.";
+        return ("Used up".into(), about);
+    }
+    let about = "For reading photos and finding their places. It does not renew.";
+    (
+        format!("About {} left", count(left as usize, "photo")),
+        about,
+    )
+}
+
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let Me::In(name) = &s.me else { return el() };
@@ -248,9 +262,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
     let edits = link_row(t, "open-edits", "Your edits", None, words)
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
-    let used = s.account.as_ref().map(|account| {
-        let share = account.photos_read as f32 / account.photos_limit.max(1) as f32;
-        let words = format!("{} of {}", account.photos_read, account.photos_limit);
+    let budget = s.account.as_ref().and_then(|account| {
+        let left = account.photos_left?;
+        let share = left as f32 / account.photos_limit.max(1) as f32;
+        let (words, about) = budget_words(left);
         let bar = el()
             .w_full()
             .h(8.0)
@@ -261,8 +276,8 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share.min(1.0)), Some(0.0))
                     .fill(t.text),
             );
-        card()
-            .key("photos-read")
+        let card = card()
+            .key("budget")
             .padding(14.0)
             .gap(10.0)
             .child(
@@ -270,10 +285,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                     .w_full()
                     .justify_between()
                     .items_center()
-                    .child(text("Photos in 24 hours").font(t.font(NAME)).color(t.text))
+                    .child(text("AI budget").font(t.font(NAME)).color(t.text))
                     .child(text(words).font(t.font(BODY)).color(t.text_secondary)),
             )
             .child(bar)
+            .child(small(t, about));
+        Some(card)
     });
     let action = |key: &str, words: &str, color: Color| {
         row()
@@ -323,7 +340,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(head)
                 .children(refused(s, t))
                 .child(edits)
-                .children(used)
+                .children(budget)
                 .child(ways_out)
                 .child(small(
                     t,

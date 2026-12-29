@@ -286,6 +286,8 @@ pub async fn suggestions_of_walk(
         .map(|row| {
             let suggestion = Suggestion {
                 answer: row.suggested_answer.map(|Text(answer)| answer),
+                // Only the facts tell.
+                no_budget: false,
                 kind: row.suggested_kind,
                 places: Vec::new(),
             };

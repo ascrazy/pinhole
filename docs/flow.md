@@ -25,7 +25,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Walks (home) | All walks, newest first, each with what it is waiting for: reading, photos to check, places that could not be sent, or nothing. "Add photos" starts a new one. Sent walks stay here, so there is no separate history. Before the first walk, it says what the app is for |
 | Walk | Three tabs: what is to do, done and skipped. New photos float above them in a panel until they are read. "Add more photos" is in the menu |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
-| Account | Behind the circle on the home screen: who is signed in, their edits, how many photos were read in 24 hours, signing out and deleting the account |
+| Account | Behind the circle on the home screen: who is signed in, their edits, for about how many photos their AI budget is still enough, signing out and deleting the account |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, to put a new one there, or to say where a photo without a location was taken |
@@ -40,9 +40,9 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 - **By invitation:** someone who is not invited sees that, with their name, and can check again.
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
-- **Daily limit:** the panel with the new photos says whose limit is reached, the mapper's own or the one for everyone, and from when on the rest are read. Deleting photos gives nothing back.
+- **AI budget used up:** the panel with the new photos says that they are read once the mapper gets more. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
 - **Signing out** always asks. The question also says if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
-- **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap. How many photos were read still counts for the rest of the 24 hours.
+- **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap. What was spent on the AI still counts after signing in again.
 
 ## Your edits
 

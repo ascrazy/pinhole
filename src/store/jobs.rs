@@ -5,6 +5,9 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqliteConnection;
 
+use super::budgets;
+use crate::gateway::AI_LIMIT;
+
 text_enum!(JobKind {
     /// Read the ticket's photos with the vision model.
     ReadPhotos = "read_photos",
@@ -44,7 +47,7 @@ pub async fn enqueue(
 }
 
 /// Starts a job that is due, if any. Users take turns: first comes whoever was served least recently.
-/// `resting` are those whose jobs have to wait.
+/// `resting` are those whose jobs have to wait. So do walks without an owner, until it is known.
 pub async fn claim(
     db: &mut SqliteConnection,
     kind: JobKind,
@@ -61,7 +64,7 @@ pub async fn claim(
          WHERE id = (SELECT j.id FROM jobs j JOIN owned USING (ticket_id)
                      LEFT JOIN served USING (user_id)
                      WHERE j.kind = ?1 AND j.status = 'queued' AND j.run_after <= ?2
-                       AND user_id NOT IN (SELECT value FROM json_each(?3))
+                       AND user_id IS NOT NULL AND user_id NOT IN (SELECT value FROM json_each(?3))
                      ORDER BY served.at, j.run_after, j.id LIMIT 1)
          RETURNING id, ticket_id, attempts",
         kind,
@@ -97,7 +100,7 @@ pub async fn next_due(
     sqlx::query_scalar!(
         "SELECT min(j.run_after) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE j.kind = ?1 AND j.status = 'queued'
-           AND w.user_id NOT IN (SELECT value FROM json_each(?2))",
+           AND w.user_id IS NOT NULL AND w.user_id NOT IN (SELECT value FROM json_each(?2))",
         kind,
         super::to_json(&resting)?
     )
@@ -159,6 +162,50 @@ pub async fn put_back(db: &mut SqliteConnection, id: &str, next: i64) -> sqlx::R
     Ok(())
 }
 
+/// Queues a running job again that a service did not want now. That was no attempt either.
+pub async fn rest(
+    db: &mut SqliteConnection,
+    id: &str,
+    next: i64,
+    code: &str,
+    detail: &str,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = ?2,
+             error_code = ?3, error_detail = ?4
+         WHERE id = ?1 AND status = 'running'",
+        id,
+        next,
+        code,
+        detail
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Whether a job runs or can start. Photos of `used_up` users cannot be read for now. What waits for
+/// the AI gateway to have money again does not count until it is due.
+pub async fn is_busy(
+    db: &mut SqliteConnection,
+    used_up: &[String],
+    now: i64,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+             JOIN walks w ON w.id = t.walk_id
+             WHERE j.status = 'running' OR (j.status = 'queued' AND w.user_id IS NOT NULL
+               AND NOT (j.kind = 'read_photos' AND w.user_id IN (SELECT value FROM json_each(?1)))
+               AND (j.error_code IS NOT ?2 OR j.run_after <= ?3))) AS "busy: bool""#,
+        super::to_json(&used_up)?,
+        AI_LIMIT,
+        now
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// After the last work before a planned stop: what was cut off starts over, as if it never started.
 pub async fn interrupt(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     let jobs = sqlx::query!(
@@ -168,7 +215,7 @@ pub async fn interrupt(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64>
     )
     .execute(&mut *db)
     .await?;
-    interrupt_readings(db, now).await?;
+    interrupt_requests(db, now).await?;
     Ok(jobs.rows_affected())
 }
 
@@ -185,18 +232,19 @@ pub async fn recover(db: &mut SqliteConnection, now: i64) -> sqlx::Result<u64> {
     )
     .execute(&mut *db)
     .await?;
-    interrupt_readings(db, now).await?;
+    interrupt_requests(db, now).await?;
     Ok(jobs.rows_affected())
 }
 
-async fn interrupt_readings(db: &mut SqliteConnection, now: i64) -> sqlx::Result<()> {
+/// Requests to the AI whose answers nobody will get.
+async fn interrupt_requests(db: &mut SqliteConnection, now: i64) -> sqlx::Result<()> {
     sqlx::query!(
         "UPDATE readings SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'",
         now
     )
-    .execute(db)
+    .execute(&mut *db)
     .await?;
-    Ok(())
+    budgets::charge_lost(db, i64::MAX).await
 }
 
 /// The kind of a ticket's latest job, if that job failed.

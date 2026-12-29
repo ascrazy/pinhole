@@ -40,13 +40,30 @@ A picture is stored and read once, even if two users add it. Each of them has a 
 
 The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted. If OpenStreetMap refuses it, it is deleted, and that user's places wait until they sign in again.
 
-## Limits for the AI
+## Budgets for the AI
 
-`ai_uses` has one row for each request to a paid model, written in the same transaction that checks the limits, right before the request starts. So requests at the same time cannot pass a limit together, and a repeated request counts again. A photo that two users have is read once, and counts for the one whose ticket had it read.
+Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budget.rs), with Cloudflare's fee of 5% on credits.
 
-A row has OpenStreetMap's number of the mapper, the kind of request and the time. It refers to nothing else, so deleting a photo, a ticket or an account does not change it, and the same mapper is recognised after signing in again. Only the last 24 hours count. Older rows are deleted at every start and once an hour.
+| Table | Contents |
+| --- | --- |
+| `ai_budgets` | What someone has spent, and what they got on top of `ai_budget_per_user`. Without a row, that is nothing |
+| `ai_reservations` | One row for each request that runs right now, with its estimate |
 
-So far, the only kind is `read_photo`. Another kind needs no change of the schema, only its own limits.
+**Reserve, then charge.** One write transaction checks the budget and sets the estimate aside, right before the request. So requests at the same time cannot use the same money. Afterwards, the real cost replaces the estimate. It can be a little higher, so a budget can be overspent by a fraction of a cent. Reading a photo needs enough for finding its place as well, and leaves enough for the photos that were read before and still wait for theirs.
+
+| What happened | Charged |
+| --- | --- |
+| An answer, also an unusable one | Its tokens, or the estimate if it does not say how many |
+| Refused, an error of the service, or no connection | Nothing, because only tokens cost money |
+| No complete answer, or a timeout in between | The estimate, because the model may have done its work |
+| The service stopped in the middle | The estimate, at the stop or at the next start |
+| The end could not be written down | The estimate, after an hour |
+
+**Used up.** Photos stay in the queue and are passed over, so others go on. Places are searched without the AI, and the mapper chooses from the closest ones. Neither keeps the service awake.
+
+**The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Jobs then wait and ask again every five minutes, as often as it takes, and no attempt is counted.
+
+Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read once, and charged to the one whose ticket had it read.
 
 ## Ticket states
 
