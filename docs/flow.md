@@ -82,7 +82,7 @@ A photo opens on one page: the photo, below it a block with the place, and below
 - **Why to look twice** is in the row itself, such as "The sign gives no days, so check them."
 - **The extras on the sign** are at the end, with a plus instead of a tick. Nothing waits for them.
 
-"Publish" is there from the start, but light and locked until every change has an answer. It says how many are left, and a tap on it shows the next one. If nothing differs, the photo needs one tap.
+"Publish" is there from the start, but light and locked until every change is accepted or left out. It says how many are "left to accept". A tap on it scrolls to the first of them and puts an orange line around it, the phone buzzes once, and a toast says "Accept 3 changes before publishing" for three seconds. The app says "accept" for this everywhere, and not "answer" or "confirm". If nothing differs, the photo needs one tap.
 
 **Tags, not names:** what is a tag is shown as on OpenStreetMap, here, in the list of edits and on the map: `addr:street` and not "Street", `shop=car_repair` and not "car repair". Mappers know the tags, and see exactly what is sent. There is no setting for it. Only opening hours are in words, such as "Mon–Fri 7:00–18:00", because they are compared with the sign. Another type can be two tags, such as `shop` removed and `amenity` added, which share a row and its button. Questions that are about more than one tag have words, such as "Type" and "Old details", and so does what a sign says without a tag for it.
 

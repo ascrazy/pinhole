@@ -783,7 +783,13 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
     steps
 }
 
-/// How many questions have no answer yet.
+/// What has to be done before publishing, if `open` changes are not accepted yet.
+pub fn to_accept(open: usize) -> String {
+    let changes = if open == 1 { "change" } else { "changes" };
+    format!("Accept {open} {changes} before publishing")
+}
+
+/// How many changes are neither accepted nor refused yet.
 pub fn open_steps(ticket: &Ticket, draft: &Draft) -> usize {
     let all = steps(ticket, draft).into_iter();
     all.filter(|step| step.progress == Progress::Open).count()
