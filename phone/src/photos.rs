@@ -1,5 +1,5 @@
-//! The pictures of one mapper's photos. The server never gets them, so what is in this folder is all that
-//! Pinhole has. Android deletes it only together with the app.
+//! The pictures of one owner's photos. What is in this folder is all that Pinhole has. Android deletes it only
+//! together with the app.
 //!
 //! Each photo is known by the hash of the file that was picked, which needs neither a server nor an
 //! account:
@@ -8,21 +8,27 @@
 //! - `large-<hash>.jpg`: a copy in which small letters can still be read. It stays.
 //! - `small-<hash>.jpg`: for the lists.
 //!
-//! Before all of that, a new photo is in the [`outbox`](crate::outbox) until the server knows that it exists.
+//! Before all of that, a new photo is in the [`outbox`](crate::outbox) until it has a ticket.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
-    time::Duration,
 };
 
 use pinhole_ai::photo::{self, ImageError};
 use uuid::Uuid;
 
-use crate::ahead::{large_file, thumbnail_file};
+/// Under which names older versions of the app kept copies in the cache of photos that they had uploaded.
+fn thumbnail_file(sha256: &str) -> String {
+    format!("thumbnail-{sha256}.jpg")
+}
+
+fn large_file(sha256: &str) -> String {
+    format!("large-{sha256}.jpg")
+}
 
 const ORIGINAL: &str = "original-";
 /// Under which name older versions of the app kept uploaded photos in the cache until they were read.
@@ -76,15 +82,6 @@ fn remove(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
-/// Whether nobody writes to it any more.
-fn is_old(path: &Path) -> bool {
-    let changed = fs::metadata(path).and_then(|file| file.modified());
-    changed.is_ok_and(|at| {
-        at.elapsed()
-            .is_ok_and(|age| age > Duration::from_secs(60 * 60))
-    })
-}
-
 fn names(folder: &Path) -> impl Iterator<Item = String> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten();
     files.map(|file| file.file_name().to_string_lossy().into_owned())
@@ -123,12 +120,14 @@ impl Photos {
         fs::rename(file, self.original_path(sha256))
     }
 
-    /// Takes over what an older version of the app left in the cache for reading. The server knows these
-    /// photos already.
+    /// Takes over what an older version of the app left in the cache for reading.
     pub fn take_old(&self) {
         for name in names(&self.cache) {
             if let Some(sha256) = hash_in(&name, OLD_ORIGINAL, ".photo") {
-                #[expect(clippy::let_underscore_must_use, reason = "the server has it, too")]
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "it is tried again at the next start"
+                )]
                 let _ = self.take(sha256, &self.cache.join(&name));
             }
         }
@@ -187,22 +186,10 @@ impl Photos {
         }
     }
 
-    /// The server went back to a copy of its database in which the photo was not read yet. The large copy
-    /// has to do.
-    pub fn read_again(&self, sha256: &str) {
-        if let (None, Some((_, large))) = (self.original(sha256), self.large(sha256)) {
-            #[expect(clippy::let_underscore_must_use, reason = "the next start tries again")]
-            let _ = save(&self.original_path(sha256), &large);
-        }
-    }
-
-    /// The hashes of all photos that may still have to be read.
-    pub fn to_read(&self) -> Vec<String> {
-        let mut all: Vec<_> = names(&self.folder)
-            .filter_map(|name| hash_in(&name, ORIGINAL, "").map(str::to_owned))
-            .collect();
-        all.sort();
-        all
+    /// Whether there is a picture in which small letters can be read, or from which one can be made.
+    pub fn is_sharp(&self, sha256: &str) -> bool {
+        let old = || self.cache.join(large_file(sha256)).exists();
+        self.original_path(sha256).exists() || self.has_large(sha256) || old()
     }
 
     pub fn here(&self) -> Here {
@@ -233,26 +220,6 @@ impl Photos {
             self.cache.join(thumbnail_file(sha256)),
         ] {
             remove(&path);
-        }
-    }
-
-    /// Deletes all photos that are not among `known`, for example because the mapper removed them on another
-    /// phone, and what was left behind by an app that was stopped while writing.
-    pub fn keep_only(&self, known: &HashSet<&str>) {
-        let mut hashes = HashMap::<String, Vec<String>>::new();
-        for name in names(&self.folder) {
-            let hash = name.split_once('-').map_or("", |(_, rest)| rest);
-            let hash = hash.split('.').next().unwrap_or_default().to_owned();
-            hashes.entry(hash).or_default().push(name);
-        }
-        for (hash, names) in hashes {
-            let is_known = known.contains(hash.as_str());
-            for name in names {
-                let path = self.folder.join(&name);
-                if !is_known || name.ends_with(".partial") && is_old(&path) {
-                    remove(&path);
-                }
-            }
         }
     }
 
@@ -292,17 +259,13 @@ mod tests {
     fn an_original_goes_once_it_is_read_and_its_copy_stays() {
         let (folder, photos) = photos();
         put(&photos, folder.path(), "a");
-        assert_eq!(photos.to_read(), ["a"]);
         assert_eq!(photos.here().sharp, all(&["a"]));
         photos.was_read("a");
-        assert_eq!((photos.to_read().len(), photos.original("a")), (0, None));
+        assert_eq!(photos.original("a"), None);
         let (path, large) = photos.large("a").unwrap();
         assert_eq!(large, photo::large(SIGN).unwrap());
         assert!(path.starts_with(folder.path().join("files")));
-        assert_eq!(photos.here().sharp, all(&["a"]));
-        // The server can forget that, after a restored backup.
-        photos.read_again("a");
-        assert_eq!(photos.to_read(), ["a"]);
+        assert!(photos.is_sharp("a") && !photos.is_sharp("b"));
 
         photos.put_small("a", b"small");
         photos.remove("a");
@@ -339,19 +302,5 @@ mod tests {
             (here.sharp, here.any),
             (all(&["a", "b"]), all(&["a", "b", "c"]))
         );
-    }
-
-    #[test]
-    fn photos_that_are_gone_elsewhere_go_here_too() {
-        let (folder, photos) = photos();
-        for sha256 in ["a", "b"] {
-            put(&photos, folder.path(), sha256);
-            photos.put_small(sha256, b"small");
-        }
-        let writing = photos.folder.join("large-a.x.partial");
-        fs::write(&writing, "half").unwrap();
-        photos.keep_only(&HashSet::from(["a"]));
-        assert_eq!(photos.here().any, all(&["a"]));
-        assert!(writing.exists(), "somebody may be writing it");
     }
 }

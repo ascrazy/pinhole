@@ -155,19 +155,6 @@ pub async fn token(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<V
     Ok(token.flatten())
 }
 
-/// Whether what the owner of a walk is done with can be sent.
-pub async fn owner_can_send(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<bool> {
-    let can = sqlx::query_scalar!(
-        r#"SELECT u.osm_token IS NOT NULL AS "can_send: bool"
-         FROM walks w JOIN users u ON u.id = w.user_id
-         WHERE w.id = ?1"#,
-        walk_id
-    )
-    .fetch_optional(db)
-    .await?;
-    Ok(can.unwrap_or(false))
-}
-
 /// The number that OpenStreetMap knows a ticket's mapper by.
 pub async fn osm_id_of_ticket(
     db: &mut SqliteConnection,
@@ -177,17 +164,6 @@ pub async fn osm_id_of_ticket(
         "SELECT u.osm_id FROM tickets t JOIN walks w ON w.id = t.walk_id
          JOIN users u ON u.id = w.user_id WHERE t.id = ?1",
         ticket_id
-    )
-    .fetch_optional(db)
-    .await
-}
-
-/// The same for a job.
-pub async fn osm_id_of_job(db: &mut SqliteConnection, job_id: &str) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar!(
-        "SELECT u.osm_id FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-         JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id WHERE j.id = ?1",
-        job_id
     )
     .fetch_optional(db)
     .await
@@ -358,44 +334,6 @@ pub async fn take_code(
         .map(|code| (code.challenge, code.user_id)))
 }
 
-/// What belongs to someone, and is not for anyone else.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Thing {
-    Walk,
-    Ticket,
-    Photo,
-}
-
-pub async fn owns(
-    db: &mut SqliteConnection,
-    user_id: &str,
-    thing: Thing,
-    id: &str,
-) -> sqlx::Result<bool> {
-    let query = match thing {
-        Thing::Walk => sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM walks WHERE id = ?2 AND user_id = ?1) AS "owns: bool""#,
-            user_id,
-            id
-        ),
-        Thing::Ticket => sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM tickets t JOIN walks w ON w.id = t.walk_id
-                              WHERE t.id = ?2 AND w.user_id = ?1) AS "owns: bool""#,
-            user_id,
-            id
-        ),
-        // The same picture is stored once. Whoever added it has a ticket with it.
-        Thing::Photo => sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
-                              JOIN walks w ON w.id = t.walk_id
-                              WHERE tp.photo_id = ?2 AND w.user_id = ?1) AS "owns: bool""#,
-            user_id,
-            id
-        ),
-    };
-    query.fetch_one(db).await
-}
-
 /// Whether something of theirs may be on its way to the map at this moment.
 pub async fn is_sending(db: &mut SqliteConnection, id: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar!(
@@ -413,6 +351,12 @@ pub async fn is_sending(db: &mut SqliteConnection, id: &str) -> sqlx::Result<boo
 
 /// Deletes an account with everything in it. What is on the map stays there.
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
+    sqlx::query!(
+        "DELETE FROM ai_questions WHERE osm_id = (SELECT osm_id FROM users WHERE id = ?1)",
+        id
+    )
+    .execute(&mut *db)
+    .await?;
     let photos = sqlx::query_scalar!(
         "SELECT DISTINCT tp.photo_id FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1",

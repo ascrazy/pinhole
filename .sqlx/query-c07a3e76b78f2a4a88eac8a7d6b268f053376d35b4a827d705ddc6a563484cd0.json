@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS \"extra!: i64\",\n                  coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS \"spent!: i64\",\n                  coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)\n                      AS \"reserved!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "extra!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "spent!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "reserved!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c07a3e76b78f2a4a88eac8a7d6b268f053376d35b4a827d705ddc6a563484cd0"
+}

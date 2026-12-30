@@ -15,7 +15,7 @@ Take photos of business signs while walking the neighborhood. Later, work throug
 
 - **First backend:** single-user Rust service without accounts or authentication. Support existing businesses through review and a recorded publishing intent. See [backend model](backend-model.md).
 - **Mobile:** Rust with [Rune](https://github.com/anomalyco/rune). Three main views: inbox, ticket and history. Validate gallery access, GPS metadata, map integration and share-sheet support on real devices early.
-- **Accounts, since 2026-12-25:** sign in with OpenStreetMap, by invitation. See [flow](flow.md#signing-in).
+- **Accounts, since 2026-12-25:** sign in with OpenStreetMap, by invitation. Since 2026-12-30 only to publish and for Pinhole AI. See [flow](flow.md#signing-in).
 - **Personal editor:** add OAuth, test against the OSM development environment, then enable explicit user-initiated publishing.
 - **Field workflow:** offline collection, batch imports, sharing from the gallery, combining multiple photos and resumable processing. Keep photos private and on the phone; strip unnecessary metadata before model requests.
 - **Later:** new POIs with precise placement and duplicate checks, closures and replacements. Consider regional search infrastructure only if needed.

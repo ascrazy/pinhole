@@ -15,9 +15,9 @@ mod summary;
 
 use pinhole_api::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
-    empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,
-    soft,
+    BODY, CARD_RADIUS, Confirmation, Effect, MARGIN, NAME, SMALL, TextSize, Theme, alert,
+    confirmation, empty, floating, loading, menu_button, message, message_height, middle, rising,
+    shortened, soft,
 };
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::Spinner;
@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Stays on every page for as long as it is true.
-pub const OFFLINE: &str = "No connection to the server";
+pub const OFFLINE: &str = "No connection";
 /// Between messages, and between them and what is next to them.
 const MESSAGE_GAP: f32 = 8.0;
 
@@ -60,6 +60,28 @@ fn dots(t: &Theme, key: &str, menu: Menu) -> El {
 fn menu(ui: &Ui, items: Vec<El>) -> Vec<El> {
     let close = |s: &mut State, _: &mut Tx| s.menu = None;
     pinhole_design::menu(&ui.theme, ui.width, ui.top + 54.0, close, items)
+}
+
+/// The questions that can come up on every page from which the mapper can sign in.
+fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
+    let Some(question) = &s.ask else {
+        return Vec::new();
+    };
+    let asked = match question {
+        Ask::NotInvited(name) => Confirmation {
+            title: "Publishing needs an invitation",
+            words: format!(
+                "Hi, {name}. For now, only invited mappers can publish and use Pinhole AI. Everything else works, \
+                 and what you have done stays on this phone."
+            ),
+            confirm: "Use another account",
+            cancel: "OK",
+            effect: Effect::Plain,
+        },
+        Ask::ConnectPlan(_) => ai::connect_question(),
+        _ => return Vec::new(),
+    };
+    ask(ui, question, asked)
 }
 
 /// Asks before something happens. What the answers do is up to the state.
@@ -95,11 +117,6 @@ fn messages_about_photos(s: &State, ui: &Ui, with_offline: bool) -> El {
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
-    messages_or(s, ui, page, with_offline.then_some(OFFLINE))
-}
-
-/// The same with other words about the connection.
-fn messages_or(s: &State, ui: &Ui, page: &str, offline: Option<&str>) -> El {
     let t = &ui.theme;
     let mut list = col().w_full().gap(MESSAGE_GAP).items_center();
     if let Some(notice) = &s.notice {
@@ -109,11 +126,11 @@ fn messages_or(s: &State, ui: &Ui, page: &str, offline: Option<&str>) -> El {
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
-    if let Some((why, words)) = s.offline.as_ref().zip(offline) {
+    if let Some(why) = s.offline.as_ref().filter(|_| with_offline) {
         let words = if s.offline_details {
             format!("{OFFLINE}: {why}")
         } else {
-            words.to_owned()
+            OFFLINE.to_owned()
         };
         list = list.child(
             message(t, &format!("{page}-offline"), words, Some(t.waiting))

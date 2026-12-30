@@ -6,6 +6,8 @@ pub const VERSION: &str = match option_env!("PINHOLE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+pub use pinhole_core::{places, rules};
+
 pub mod accounts;
 pub mod activity;
 pub mod api;
@@ -13,19 +15,14 @@ pub mod app;
 pub mod budget;
 pub mod config;
 pub mod edits;
+pub mod export;
 pub mod flights;
 pub mod forget;
 pub mod gateway;
-pub mod images;
+pub mod handover;
 pub mod osm;
-pub mod places;
 pub mod relay;
 pub mod remote;
-pub mod review;
-pub mod rules;
 pub mod send;
 pub mod store;
-pub mod surroundings;
-pub mod tiles;
 pub mod vault;
-pub mod work;

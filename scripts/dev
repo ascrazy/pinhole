@@ -11,19 +11,20 @@ export MISE_TRUSTED_CONFIG_PATHS=$root
 
 usage() {
     cat >&2 <<'END'
-scripts/dev up                              start a backend with example data, from scratch
+scripts/dev up                              start a backend and everything that it needs, from scratch
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
                                             THEME=dark before it shows the dark theme, and PHONE=<name>
                                             keeps what the app saved for the next picture with that name.
-                                            With PHOTOS=none, a new phone does not have the example photos,
-                                            like a second one of the same mapper
+                                            A new phone has the example photos, and an account that has read
+                                            them. With ACCOUNT=none, nobody is signed in, and no AI has read
+                                            them. With PHOTOS=none, there are none, as after installing it
 scripts/dev phone [full]                    start an emulator, and install and open the app on it. Its
                                             Android is small, without a status bar, notifications or a
                                             real browser. "full" has them, and needs more memory
 scripts/dev screen <out.png>                picture of the emulator
 scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
 scripts/dev adb <arguments>                 adb for this worktree's emulator
-scripts/dev offline                         take the connection to the backend away, also from the emulator
+scripts/dev offline                         take the connection away, also from the emulator
 scripts/dev online                          bring it back
 scripts/dev ai <mood>                       how the AI does from now on: "well", "slow" (20 seconds for a
                                             photo), "unpaid" (its spend cap is reached) or "down"
@@ -96,14 +97,16 @@ chatgpt() {
     curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/chatgpt/$1"
 }
 
-# Without a backend, every request of the app fails at once, as in flight mode.
+# Then every request of the app fails at once, as in flight mode.
 offline() {
     need_world
+    curl --silent --fail --request POST "http://127.0.0.1:$((port + 1))/offline/true"
     stop "$unit-backend"
 }
 
 online() {
     need_world
+    curl --silent --fail --request POST "http://127.0.0.1:$((port + 1))/offline/false"
     runs "$unit-backend" || serve
 }
 
@@ -135,16 +138,43 @@ END
     answers "$world"
     serve
     "$state/bin/pinhole" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
-    # The app would read them as well, but then every first picture would show it doing so. The pictures
-    # are only on phones, so this also makes the folder in which the app expects them.
-    "$state/bin/world" read "$backend" "$(cat "$state/session")" "$state/photos"
-    echo "The backend runs at $backend, with two example walks."
+    echo "The backend runs at $backend."
 }
 
 need_world() {
     runs "$unit-world" || fail "Run scripts/dev up first."
     port=$(cat "$state/port")
     server=http://127.0.0.1:$port
+}
+
+# app <home> <option>...: runs the desktop app with its own folder, so that it finds neither old photos nor
+# another worktree's.
+app() {
+    local home=$1 session=()
+    shift
+    [ "${ACCOUNT:-}" = none ] || session=("PINHOLE_SESSION=$(cat "$state/session")")
+    env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
+        XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none "${session[@]}" \
+        "$root/phone/target/debug/pinhole-phone" --realtime --size 411x880 "$@" 2>"$state/shot.log" ||
+        fail "$(tail -5 "$state/shot.log")"
+}
+
+# example <home>: gives a new phone the example photos.
+example() {
+    if [ "${PHOTOS:-}" = none ]; then
+        mkdir -p "$1"
+    elif [ "${ACCOUNT:-}" = none ]; then
+        "$state/bin/world" photos "$1/data/pinhole/user-0/outbox"
+    else
+        # The app reads them once. Otherwise, every first picture would show it doing so.
+        if [ ! -d "$state/example" ]; then
+            "$state/bin/world" photos "$state/example.partial/data/pinhole/user-1/outbox"
+            app "$state/example.partial" --at 40 --snap "$state/example.png"
+            mv "$state/example.partial" "$state/example"
+        fi
+        mkdir -p "$1"
+        cp -R "$state/example/." "$1/"
+    fi
 }
 
 shot() {
@@ -156,19 +186,11 @@ shot() {
     # Like the tests, so that nothing has to be compiled twice.
     (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
         cargo build --locked --quiet --profile test --bin pinhole-phone)
-    # Its own folder, new each time unless PHONE names one, so that it finds neither old photos nor
-    # another worktree's.
+    # New each time, unless PHONE names one.
     local home=$state/phone-${PHONE:-}
     [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
-    if [ ! -d "$home/data" ]; then
-        mkdir -p "$home/data/pinhole/user-1"
-        [ "${PHOTOS:-}" = none ] || cp -R "$state/photos" "$home/data/pinhole/user-1/"
-    fi
-    env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
-        XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none PINHOLE_SESSION="$(cat "$state/session")" \
-        "$root/phone/target/debug/pinhole-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
-        "${script[@]}" --at "${3:-5}" --snap "$out" 2>"$state/shot.log" ||
-        fail "$(tail -5 "$state/shot.log")"
+    [ -d "$home/data" ] || example "$home"
+    app "$home" --theme "${THEME:-light}" "${script[@]}" --at "${3:-5}" --snap "$out"
     echo "$out"
 }
 
@@ -260,13 +282,30 @@ phone() {
         echo "$avd" >"$state/avd"
     fi
     serial=$(cat "$state/serial")
-    "$adb" -s "$serial" install -r \
+    # Lets us reach the app's files. That starts adb's end there anew, so it comes before the rest.
+    "$adb" -s "$serial" root >/dev/null
+    "$adb" -s "$serial" wait-for-device
+    "$adb" -s "$serial" install --no-incremental -r \
         "$root/phone/target/android/pinhole-phone/pinhole-phone-x86_64.apk" >/dev/null
     # On the emulator, these addresses lead to this worktree's backend and stand-in.
     "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
     "$adb" -s "$serial" reverse "tcp:$((port + 1))" "tcp:$((port + 1))" >/dev/null
-    "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
-        -d 'me.ascrazy.pinhole://signed-in?session=$(cat "$state/session")'" >/dev/null
+    if [ "${PHOTOS:-}" != none ]; then
+        # Where the app finds those that were picked. The picker hides where they were taken.
+        rm -rf "$state/outbox"
+        "$state/bin/world" photos "$state/outbox"
+        "$adb" -s "$serial" push "$state/outbox" /data/local/tmp/ >/dev/null
+        # shellcheck disable=SC2016 # Runs on the emulator.
+        "$adb" -s "$serial" shell 'cd /data/data/me.ascrazy.pinhole && [ ! -e files/owner.json ] &&
+            [ ! -e files/user-0 ] && mkdir -p files/user-0 && cp -r /data/local/tmp/outbox files/user-0/ &&
+            chown -R "$(stat -c %u:%g .)" files && restorecon -R files; true'
+    fi
+    if [ "${ACCOUNT:-}" = none ]; then
+        "$adb" -s "$serial" shell "am start -W me.ascrazy.pinhole/.PinholeActivity" >/dev/null
+    else
+        "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
+            -d 'me.ascrazy.pinhole://signed-in?session=$(cat "$state/session")'" >/dev/null
+    fi
     echo "The app runs on $serial."
 }
 

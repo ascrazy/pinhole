@@ -78,21 +78,73 @@ pub fn to_check(ticket: &Ticket) -> bool {
     )
 }
 
-/// Whether something about a ticket cannot be decided before the server has worked on it.
-pub fn needs_server(ticket: &Ticket) -> bool {
-    // Without a guess, the server compares again with the kind that the mapper chooses.
-    let has_to_choose = |step: &Step| step.ask == Ask::Kind && step.changes.is_empty();
-    ticket.place.is_none() || sort(ticket).steps.iter().any(has_to_choose)
+/// What the ID of a step starts with that is only there because the mapper writes a detail themselves.
+pub const WRITE: &str = "write-";
+/// What mappers write down first from a sign. The rest is in other editors.
+const OFTEN: [&str; 5] = ["name", "opening_hours", "phone", "website", "email"];
+
+/// Whether no AI has read the photo, so that the mapper says what is on the sign.
+pub fn is_by_hand(ticket: &Ticket) -> bool {
+    let is_unread = ticket.photos.iter().all(|photo| photo.read_by.is_none());
+    is_unread && ticket.facts.is_empty() && to_check(ticket)
 }
 
-/// The ticket to check after this one, of those that `fit`. The order stays as it was when the mapper started, although
+/// The details that are neither on the map nor written yet, and that a sign often has.
+pub fn to_write(ticket: &Ticket) -> Vec<&'static str> {
+    let Some(place) = ticket.place.as_ref().filter(|_| is_by_hand(ticket)) else {
+        return Vec::new();
+    };
+    let is_there = |key: &str| {
+        let is_changed = ticket.changes.iter().any(|change| change.key == key);
+        let mut same = [key.to_owned(), format!("contact:{key}")].into_iter();
+        is_changed || same.any(|key| place.tags.contains_key(&key))
+    };
+    OFTEN.into_iter().filter(|key| !is_there(key)).collect()
+}
+
+/// Whether the mapper can write another value for something that the map says. The type has a list of its own.
+pub fn can_write(ticket: &Ticket, key: &str) -> bool {
+    let is_kind = kinds::KEYS.contains(&key);
+    is_by_hand(ticket) && !is_kind && !key.starts_with("check_date") && key != "Old place"
+}
+
+/// The step for a detail that nothing was suggested for, by its ID, or for another type.
+pub fn by_hand(ticket: &Ticket, id: &str) -> Option<Step> {
+    let place = ticket.place.as_ref().filter(|_| is_by_hand(ticket))?;
+    let is_changed = |of: &dyn Fn(&Change) -> bool| ticket.changes.iter().any(of);
+    if id == "type" {
+        let kind = place.kind.as_deref();
+        let is_known = is_changed(&|change| change.says_kind(kind));
+        return (!is_known).then(|| Step::new("type", "Type", Ask::Kind, Progress::Open));
+    }
+    let key = id.strip_prefix(WRITE)?;
+    let old = place.tags.get(key).cloned();
+    let change = Change {
+        key: key.into(),
+        action: Action::Set,
+        value: old.clone(),
+        old,
+        suggested: None,
+        decision: Decision::Pending,
+        source: "user".into(),
+        fact_id: None,
+        optional: false,
+        issues: Vec::new(),
+        old_hours: None,
+        new_hours: None,
+    };
+    let mut step = Step::new(id, key, Ask::Fact, Progress::Open);
+    step.changes = vec![change];
+    Some(step)
+}
+
+/// The ticket to check after this one. The order stays as it was when the mapper started, although
 /// tickets move to other lists on the way. After the last one, it continues with those that were
 /// passed over, and then with those that got their result in the meantime.
 pub fn next<'a>(
     tickets: &[&'a Ticket],
     order: &[String],
     current: Option<&str>,
-    fits: impl Fn(&Ticket) -> bool,
 ) -> Option<&'a Ticket> {
     let at = current.and_then(|current| order.iter().position(|id| id == current));
     let (before, after) = order.split_at(at.map_or(0, |at| at + 1));
@@ -103,7 +155,7 @@ pub fn next<'a>(
     known
         .chain(new)
         .filter(|ticket| Some(ticket.id.as_str()) != current)
-        .find(|ticket| to_check(ticket) && fits(ticket))
+        .find(|ticket| to_check(ticket))
 }
 
 /// The business's name as it will be on the map if that is known, and as on the sign otherwise.
@@ -991,7 +1043,6 @@ pub mod tests {
             captured_local: time.map(str::to_owned),
             captured_offset: None,
             read_by: None,
-            on_server: true,
         };
         Ticket {
             photos: vec![photo],
@@ -1027,13 +1078,9 @@ pub mod tests {
         let order: Vec<_> = all.iter().map(|ticket| ticket.id.clone()).collect();
         let after = |all: &[Ticket], current| {
             let all: Vec<_> = all.iter().collect();
-            next(&all, &order, current, |_| true).map(|t| t.id.clone())
+            next(&all, &order, current).map(|t| t.id.clone())
         };
         assert_eq!(after(&all, None).as_deref(), Some("choose"));
-        // What does not fit is passed over, and keeps its place.
-        let fits = |ticket: &Ticket| !needs_server(ticket);
-        let refs: Vec<_> = all.iter().collect();
-        assert_eq!(next(&refs, &order, None, fits).unwrap().id, "changed-1");
         assert_eq!(after(&all, Some("changed-1")).as_deref(), Some("changed-2"));
         // Its place in the order stays, although it is in another list now.
         all[0].state = TicketState::Ready;
@@ -1382,8 +1429,6 @@ pub mod tests {
 
         // Without a guess, the mapper chooses the type.
         let new = answered("t", PlaceAnswer::New, vec![]);
-        assert!(needs_server(&ticket) && needs_server(&new));
-        assert!(!needs_server(&answered("t", PlaceAnswer::Same, vec![])));
         let all = steps(&new, &Draft::default());
         assert_eq!(
             short(&all),

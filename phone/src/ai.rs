@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{cache, session};
+use crate::{cache, owner::GUEST, session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +34,8 @@ impl Ai {
     }
 }
 
-/// What the mapper has chosen. A plan of ChatGPT is there or not, so only ours can be switched off.
+/// What the mapper has chosen. A plan of ChatGPT is there or not, so only ours can be switched off. Without an
+/// account, it is off until they want it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub is_pinhole_on: bool,
@@ -51,6 +52,18 @@ impl Default for Choice {
 }
 
 impl Choice {
+    fn usual(osm_id: i64) -> Self {
+        Self {
+            is_pinhole_on: osm_id != GUEST,
+            ..Self::default()
+        }
+    }
+
+    /// Whether they have chosen anything yet.
+    pub fn is_chosen(files: &Path, osm_id: i64) -> bool {
+        Self::file(files, osm_id).exists()
+    }
+
     fn file(files: &Path, osm_id: i64) -> std::path::PathBuf {
         files.join(session::folder(osm_id)).join("ai.json")
     }
@@ -58,7 +71,7 @@ impl Choice {
     pub fn load(files: &Path, osm_id: i64) -> Self {
         let saved = fs::read(Self::file(files, osm_id)).ok();
         let choice = saved.and_then(|saved| serde_json::from_slice(&saved).ok());
-        choice.unwrap_or_default()
+        choice.unwrap_or_else(|| Self::usual(osm_id))
     }
 
     pub fn save(self, files: &Path, osm_id: i64) {
@@ -73,10 +86,10 @@ impl Choice {
     }
 
     /// The one that does everything now. It stays the one if it cannot go on, so that nobody pays for
-    /// something without knowing. None if there is no AI at all.
-    pub fn used(self, has_plan: bool) -> Option<Ai> {
+    /// something without knowing. Ours needs an account. None if there is no AI at all.
+    pub fn used(self, is_signed_in: bool, has_plan: bool) -> Option<Ai> {
         let is_there = |ai: &Ai| match ai {
-            Ai::Pinhole => self.is_pinhole_on,
+            Ai::Pinhole => self.is_pinhole_on && is_signed_in,
             Ai::ChatGpt => has_plan,
         };
         self.order().into_iter().find(is_there)
@@ -94,11 +107,15 @@ mod tests {
             is_pinhole_on,
             first,
         };
-        assert_eq!(Choice::default().used(true), Some(Ai::Pinhole));
-        assert_eq!(choice(true, Ai::ChatGpt).used(true), Some(Ai::ChatGpt));
-        assert_eq!(choice(true, Ai::ChatGpt).used(false), Some(Ai::Pinhole));
-        assert_eq!(choice(false, Ai::Pinhole).used(true), Some(Ai::ChatGpt));
-        assert_eq!(choice(false, Ai::Pinhole).used(false), None);
+        let used = |choice: Choice, has_plan| choice.used(true, has_plan);
+        assert_eq!(used(Choice::default(), true), Some(Ai::Pinhole));
+        assert_eq!(used(choice(true, Ai::ChatGpt), true), Some(Ai::ChatGpt));
+        assert_eq!(used(choice(true, Ai::ChatGpt), false), Some(Ai::Pinhole));
+        assert_eq!(used(choice(false, Ai::Pinhole), true), Some(Ai::ChatGpt));
+        assert_eq!(used(choice(false, Ai::Pinhole), false), None);
+        // Ours needs an account.
+        assert_eq!(Choice::default().used(false, true), Some(Ai::ChatGpt));
+        assert_eq!(Choice::default().used(false, false), None);
     }
 
     #[test]
@@ -111,6 +128,7 @@ mod tests {
         mine.save(folder.path(), 1);
         assert_eq!(Choice::load(folder.path(), 1), mine);
         assert_eq!(Choice::load(folder.path(), 2), Choice::default());
+        assert!(!Choice::load(folder.path(), GUEST).is_pinhole_on);
     }
 
     #[test]

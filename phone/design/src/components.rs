@@ -7,7 +7,7 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use crate::{
-    icons::{ERROR, NEXT, PLUS, TICK, WARNING},
+    icons::{ERROR, NEXT, PERSON, PLUS, TICK, WARNING},
     sizes::{
         BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE,
     },
@@ -472,6 +472,16 @@ pub fn portrait(t: &Theme, name: &str, size: f32) -> El {
         .radius(size / 2.0)
         .fill(t.brand)
         .child(text(letter).font(font).color(t.on_color))
+}
+
+/// In the place of a portrait, for someone who is not signed in.
+#[must_use]
+pub fn nobody(t: &Theme, size: f32) -> El {
+    el().size(size, size)
+        .center()
+        .radius(size / 2.0)
+        .fill(t.control_track)
+        .child(icon(&PERSON, size * 0.6).color(t.text_secondary))
 }
 
 /// A line of a menu.

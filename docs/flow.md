@@ -2,7 +2,7 @@
 
 It builds on the [product brief](product.md) and wins where the two differ. The [backend plan](backend-plan.md) came earlier; use it only for topics not covered here or in the [data model](data-model.md).
 
-**Built so far:** everything below. Not built yet: joining photos of one business, and everything that reviewing offline for longer needs. [Short stretches](#without-a-connection) already work.
+**Built so far:** everything below. Not built yet: joining photos of one business, and publishing without our server.
 
 **Promise:** I add the photos from a walk, and each one becomes a checked OSM edit in under a minute.
 
@@ -10,10 +10,10 @@ It builds on the [product brief](product.md) and wins where the two differ. The 
 
 ## A session
 
-1. **Add photos** from the gallery. They appear in the inbox at once.
-2. **Wait for nothing.** In the background, the app reads every photo and finds the business, and the server compares the facts with OSM.
+1. **Add photos** from the gallery. They appear in the inbox at once. Nobody needs an account for that.
+2. **Wait for nothing.** In the background, the AI that the mapper chose reads every photo and finds the business, and the app compares the facts with OSM. Without an AI, the mapper [says what is on the sign](#without-an-ai).
 3. **Open the first photo** in the inbox.
-4. **Check each one** against its photo. "Publish" sends it to OSM, and opens the next.
+4. **Check each one** against its photo. "Publish" sends it to OSM, and opens the next. The first time, it leads to [signing in](#signing-in).
 
 Reading comes before choosing the place, because the name, type and hours on the sign help to find it.
 
@@ -21,17 +21,16 @@ Reading comes before choosing the place, because the name, type and hours on the
 
 | Screen | Purpose |
 | --- | --- |
-| Sign in | The first page, until someone is signed in with OpenStreetMap |
 | Inbox (home) | All photos that need the mapper, by day. The title leads to two other lists, Done and Skipped. The round button adds photos. Before the first photo, it says what the app is for |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
-| Account | Behind the circle on the home screen: who is signed in, their edits, for about how many photos their AI budget is still enough, signing out and deleting the account |
+| Account | Behind the circle on the home screen: who is signed in, their edits, signing out and deleting the account. For everyone: which AIs read the photos. Without an account, also what one is for |
 | Your edits | From the account: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
 The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. Photos added before are skipped.
 
-**The photos stay on the phone.** Our server gets where and when each was taken and what the sign says, but not the picture. Only the AI gets it, to read it. So another phone of the same mapper shows places and results, with a sign in the place of the picture. A photo that is not read yet says there that another phone may still read it, and can be added again or removed. ([Details](data-model.md#where-the-pictures-are))
+**Everything stays on the phone:** the photos, what is on them, where they were taken, and all decisions. The AI that the mapper chose gets the picture, to read it. Our server gets what is published, and Overpass and the map server which area is looked at. So another phone of the same mapper starts empty. ([Details](local-first.md))
 
 **A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither kept nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added.
 
@@ -39,15 +38,24 @@ The phone reads the photos, so that goes on only while the app is running, also 
 
 ## Signing in
 
-OpenStreetMap's page slides in over the app, the mapper allows it to edit in their name, and the page slides out again. The app is only for people who already map, so it does not offer to create an account. That one permission is both the account and the way to send edits, so there is nothing to connect later. ([Screens](../phone/docs/accounts/screens.png))
+**The app opens without it.** Only two things need an account: publishing, and Pinhole AI. The app asks at that moment, and afterwards the mapper is back where they were, with everything they did, also if Android has closed the app in between. On the page behind the circle, they can sign in at any time.
+
+OpenStreetMap's page slides in over the app, the mapper allows it to edit in their name, and the page slides out again. The app is only for people who already map, so it does not offer to create an account. That one permission is both the account and the way to send edits, so there is nothing to connect later. ([Screens](../phone/docs/accounts/screens.png), partly from before that)
 
 - **In the mapper's own browser:** all web pages open as Android's Custom Tabs. Passwords and an earlier sign-in work there, the app cannot see what is typed, and no tab stays behind. A browser that has no Custom Tabs opens them as usual.
-- **By invitation:** someone who is not invited sees that, with their name, and can check again.
-- **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
+- **By invitation:** someone who is not invited hears that publishing and Pinhole AI need an invitation for now. Everything else goes on, and nothing is lost.
+- **Whose photos they are:** what was added without an account goes to whoever signs in, with a connected ChatGPT plan. If they have the same photo from before, the one that is further along stays.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
+- **The session ends by itself,** after half a year without use or when the invitation is taken back. Everything is still there. Only "Publish" asks to sign in again.
 - **AI budget used up:** the panel with the new photos says that they are read once the mapper gets more. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
-- **Signing out** always asks. The question says that all photos stay on this phone until the same mapper signs in again, and also if some are not read yet, or if there is no connection and decisions are not sent yet.
-- **Deleting the account** always asks. It deletes all photos from the server and from this phone, but nothing in the gallery or on OpenStreetMap. Pictures on another phone of the mapper go when they sign in there again. What was spent on the AI still counts after signing in again.
+- **Signing out** always asks. Then the app is as empty as after installing it, and nobody else who uses the phone sees anything. All of it is there again when the same mapper signs in.
+- **Deleting the account** always asks. It deletes all photos and places from this phone, and what the server has, but nothing in the gallery or on OpenStreetMap. What was spent on the AI still counts after signing in again.
+
+## Without an AI
+
+A photo can be checked right after it was added. The map asks which place it is. Then the usual page shows what the map says about it. Each detail there has a pencil and can be changed, and below them are those that a sign often has and the map lacks, with a plus. Opening hours are written as OpenStreetMap has them, and the app says below the line what they mean. For another type, there is the usual list.
+
+A button on the photo, "Let an AI read this", leads to the two AIs. It is in nobody's way, and what was entered [stays](reading.md#without-an-ai).
 
 ## Your edits
 
@@ -57,7 +65,7 @@ Tapping one opens it at once with what the list knows: a small map, the comment,
 
 The app is a small picture with its name, in the same line as the time, so that what changed starts higher up. The menu at the top right has "See it on OpenStreetMap" and, if the edit came from a photo in Pinhole, "See it in Pinhole". That opens the page of that photo, with the sign and what was sent, and the way back leads to the edit again.
 
-All of this is public and read from OpenStreetMap each time, through our server, which stores nothing of it. The server only adds which photo an edit came from. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
+All of this is public and read from OpenStreetMap each time, through our server, which stores nothing of it. The server only adds which photo an edit came from, which is there if it was published from this phone. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
 
 The pages only show edits. Reverting one may come later.
 
@@ -77,7 +85,7 @@ What floats at the bottom, such as messages and the countdown after "Publish", i
 
 ## New photos
 
-New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. It stays until all photos have a result, and then says for a few seconds how many are ready. A tap hides that at once. Photos that only another phone can read are not among them.
+New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. It stays until all photos have a result, and then says for a few seconds how many are ready. A tap hides that at once. Without an AI, they are ready at once.
 
 From Android 14 on, reading goes on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, which shows how many are ready, but only if the mapper allows notifications. So the first time that photos are on their way, the panel offers "Show progress when you leave the app". Android's own question only comes after a tap on that, and "No" beside it does without. Either way, the offer is over for good on this phone. If nobody answers, it goes with these photos and does not come back. It is not there if Android would not ask, on older Android versions, or while the panel has to say why photos wait. Everything else is the same without the notification. Swiping the app away while it is on the screen stops reading until it is opened again. Then it goes on by itself. Older Android versions stop it soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
 
@@ -109,16 +117,16 @@ The main button always stays in the same place. It is blue only where it sends s
 
 ## Without a connection
 
-In a lift or a staircase, checking goes on. While there is a connection, the app gets what is left to check ready by itself: the walks, their photos in a size in which small letters can be read, and the places around them. This also works after a restart.
+Everything up to "Publish" works, because it is all on the phone: adding photos, choosing a place, checking and deciding, also after a restart. What needs a connection waits, and goes on by itself:
 
-- **The map** has its pins, but no background, and there is none behind the place either. OpenStreetMap does not allow apps to fetch that ahead.
-- **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. In the inbox, it is dark again.
-- **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
-- **A photo that is only there as a small copy** says so. That can only happen with photos that an older version of the app uploaded.
+- **Reading photos,** if an AI does it.
+- **What is around a photo.** It is fetched once for the photos that were added together, and then stays. Photos that were added without a connection have no pins until there is one, but a new place can be put on the map.
+- **The pictures of the map.** Those that were on the screen lately are still there. OpenStreetMap does not allow apps to fetch them ahead.
+- **Publishing.** Such places are in "Done" with an orange dot.
 
 ## Publishing
 
-"Publish" opens the next photo at once, and says the same on every photo, also if only the date of the check is sent. A bar at the bottom counts down five seconds, and a tap on it takes it back and returns to the photo. Until then, only the phone knows of it. After that, the server sends the place in the background. If the app leaves the screen earlier, the server hears of it right away. If the app is stopped before that, or has no connection, it is sent after the next start. What was taken back is never sent.
+"Publish" opens the next photo at once, and says the same on every photo, also if only the date of the check is sent. A bar at the bottom counts down five seconds, and a tap on it takes it back and returns to the photo. Until then, nobody else knows of it. After that, the phone makes the finished edit and hands it to the server, which sends it in the background. If the app leaves the screen earlier, that happens right away. If the app is stopped before that, or has no connection, it is sent after the next start. What was taken back is never sent.
 
 **The first time,** a question comes before that. It says that this goes to OpenStreetMap in the mapper's name, for everyone to see. Once confirmed, it does not come again on this phone, whoever is signed in. "Not now", going back or a tap beside it sends nothing, and the next tap asks again.
 
@@ -131,7 +139,8 @@ Only what OpenStreetMap has is said to be on the map. Until then, also during th
 Beyond that, the mapper only hears of sending if it did not work:
 
 - **Not sent yet:** a refused account, no connection, or trouble at OSM. The photo says why, and the app keeps trying.
-- **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so.
+- **The map changed:** someone else edited the same details in the meantime. The photo is back among those to check, and says so. What the mapper wrote is still there.
+- **Published from another phone already:** possible with photos from before the phones kept everything themselves. The photo says so.
 - **Not accepted:** OSM refuses this one place. Its photo is back among those to check as well, since it would wait forever.
 
 ## Which place

@@ -591,6 +591,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallible-iterator"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fallible-streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+
+[[package]]
 name = "fast_image_resize"
 version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1551,9 +1563,9 @@ dependencies = [
  "chrono",
  "clap",
  "http-body-util",
- "opening-hours-syntax",
  "pinhole-ai",
  "pinhole-api",
+ "pinhole-core",
  "reqwest",
  "roxmltree",
  "rustix",
@@ -1597,6 +1609,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinhole-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "opening-hours-syntax",
+ "pinhole-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pinhole-design"
 version = "0.1.0"
 dependencies = [
@@ -1627,10 +1650,13 @@ dependencies = [
  "pinhole",
  "pinhole-ai",
  "pinhole-api",
+ "pinhole-core",
  "pinhole-design",
+ "roxmltree",
  "rune",
  "rune-kit",
  "rune-notify",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -2685,6 +2711,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "rusqlite"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4edff0039f148731aee2fd80f76dbfeb12d204ab3d1c544838d34e02151049b"
+dependencies = [
+ "bitflags",
+ "fallible-iterator",
+ "fallible-streaming-iterator",
+ "libsqlite3-sys",
+ "smallvec",
 ]
 
 [[package]]

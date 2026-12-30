@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.osm_type AS \"osm_type: Text<ObjectType>\", s.osm_id, s.osm_version, s.tags_json, s.lat, s.lon\n           FROM tickets t JOIN osm_snapshots s ON s.ticket_id = t.id AND s.osm_type = 'node'\n             AND s.osm_id = t.replaces_id\n           WHERE t.id = ?1 ORDER BY s.fetched_at DESC, s.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "osm_type: Text<ObjectType>",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "osm_type"
+          }
+        }
+      },
+      {
+        "name": "osm_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "name": "osm_version",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "osm_version"
+          }
+        }
+      },
+      {
+        "name": "tags_json",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "tags_json"
+          }
+        }
+      },
+      {
+        "name": "lat",
+        "ordinal": 4,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "lat"
+          }
+        }
+      },
+      {
+        "name": "lon",
+        "ordinal": 5,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "osm_snapshots",
+            "name": "lon"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "d1d80480e1a9f1078b4bbc81871ccc88aab7a1e1d905e5412aad515017348787"
+}

@@ -1,11 +1,11 @@
 //! The Pinhole provider: passes what a phone asks on to the AI gateway, and charges the mapper's budget.
 //!
-//! A question belongs to a task, and there is one answer for each. It is kept until the phone has made
-//! something of it. So nothing is paid twice if the phone is cut off, and asks again.
+//! A question has an ID that the phone makes, and there is one answer for each. It is kept until the phone
+//! has made something of it. So nothing is paid twice if the phone is cut off, and asks again.
 
 use std::{sync::Arc, time::Duration};
 
-use pinhole_ai::cloudflare::{self, MAX_REQUEST_BYTES};
+use pinhole_ai::cloudflare::{self, MAX_REQUEST_BYTES, Tokens};
 use pinhole_api::Models;
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
@@ -16,15 +16,16 @@ use tokio::{
 
 use crate::{
     activity::Activity,
-    app::now,
+    app::{millis, now},
     budget::{Budget, Use},
     config::Config,
     flights::{Flight, Flights},
     gateway::Gateway,
     remote::{RemoteError, Retry},
     store::{
-        Store, answers,
+        Store, Tx,
         budgets::{self, Reserved},
+        questions,
     },
 };
 
@@ -49,6 +50,24 @@ pub enum Refusal {
 
 pub type Outcome = Result<Arc<str>, Refusal>;
 
+/// Which question it is, and who pays for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub osm_id: i64,
+    pub id: String,
+    /// How many photos of this mapper were read and still need their place, for which the budget is kept.
+    pub waiting: u32,
+}
+
+impl Question {
+    fn key(&self) -> String {
+        format!("{}/{}", self.osm_id, self.id)
+    }
+}
+
+/// How long an answer is kept that no phone deletes.
+const KEPT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
 pub struct Relay {
     store: Arc<Store>,
     /// Counts what runs, so that the service does not stop in the middle.
@@ -56,7 +75,7 @@ pub struct Relay {
     gateway: Option<Gateway>,
     pub budget: Budget,
     pub models: Models,
-    /// By task.
+    /// By [`Question::key`].
     flights: Arc<Flights<Outcome>>,
     room: Arc<Semaphore>,
 }
@@ -102,8 +121,8 @@ impl Relay {
         }
     }
 
-    pub fn running(&self, task: &str) -> Option<Flight<Outcome>> {
-        self.flights.get(task)
+    pub fn running(&self, question: &Question) -> Option<Flight<Outcome>> {
+        self.flights.get(&question.key())
     }
 
     /// Whether this is a question that we want to pay for. If not, says why.
@@ -115,7 +134,7 @@ impl Relay {
     pub fn ask(
         &self,
         kind: Use,
-        task: &str,
+        which: Question,
         question: Vec<u8>,
         room: Option<OwnedSemaphorePermit>,
     ) -> Flight<Outcome> {
@@ -129,9 +148,10 @@ impl Relay {
                 Use::FindPlace => self.models.finds.clone(),
             },
             kind,
-            task: task.to_owned(),
+            which,
         };
-        self.flights.start(task, async move {
+        let key = asked.which.key();
+        self.flights.start(&key, async move {
             let outcome = asked.answer(question).await;
             drop((room, running));
             outcome.unwrap_or_else(|error| {
@@ -155,20 +175,34 @@ struct Asked {
     budget: Budget,
     model: String,
     kind: Use,
-    task: String,
+    which: Question,
 }
 
 impl Asked {
+    async fn known(&self, tx: &mut Tx) -> sqlx::Result<Option<String>> {
+        questions::get(tx, self.which.osm_id, &self.which.id).await
+    }
+
+    async fn reserve(&self, tx: &mut Tx) -> sqlx::Result<Reserved> {
+        let (osm_id, budget) = (self.which.osm_id, &self.budget);
+        let balance = budgets::balance(tx, osm_id, budget, self.which.waiting.into()).await?;
+        budgets::reserve(tx, osm_id, &balance, budget, self.kind, now()).await
+    }
+
+    async fn keep(&self, tx: &mut Tx, answer: &str, tokens: Tokens) -> sqlx::Result<()> {
+        questions::tidy(tx, now() - millis(KEPT)).await?;
+        questions::add(tx, self.which.osm_id, &self.which.id, answer, tokens, now()).await
+    }
+
     async fn answer(&self, question: Vec<u8>) -> anyhow::Result<Outcome> {
         let Some(gateway) = &self.gateway else {
             return Ok(Err(Refusal::NoGateway));
         };
         let mut tx = self.store.write().await?;
-        if let Some(known) = answers::get(&mut tx, &self.task).await? {
+        if let Some(known) = self.known(&mut tx).await? {
             return Ok(Ok(known.into()));
         }
-        let reserved =
-            budgets::reserve(&mut tx, &self.task, &self.budget, self.kind, now()).await?;
+        let reserved = self.reserve(&mut tx).await?;
         tx.commit().await?;
         let reserved = match reserved {
             Reserved::Yes(id) => id,
@@ -190,12 +224,12 @@ impl Asked {
         let mut tx = self.store.write().await?;
         budgets::settle(&mut tx, reserved, cost).await?;
         if let Ok(answer) = &answer {
-            answers::add(&mut tx, &self.task, answer, tokens, now()).await?;
+            self.keep(&mut tx, answer, tokens).await?;
         }
         tx.commit().await?;
         // Nothing of the question or the answer in the log.
         tracing::info!(
-            task = self.task,
+            question = self.which.key(),
             kind = ?self.kind,
             ms = started.elapsed().as_millis(),
             input = tokens.input,

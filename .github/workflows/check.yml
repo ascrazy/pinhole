@@ -96,7 +96,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package pinhole --package pinhole-ai --package pinhole-api
+        run: cargo clean --package pinhole --package pinhole-ai --package pinhole-api --package pinhole-core
 
   # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
@@ -138,8 +138,8 @@ jobs:
         run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
         run: |
-          cargo clean --package pinhole-phone --package pinhole-design --package pinhole-gallery --package pinhole --package pinhole-ai --package pinhole-api
-          cargo clean --target aarch64-linux-android --package pinhole-phone --package pinhole-design --package pinhole-ai --package pinhole-api
+          cargo clean --package pinhole-phone --package pinhole-design --package pinhole-gallery --package pinhole --package pinhole-ai --package pinhole-api --package pinhole-core
+          cargo clean --target aarch64-linux-android --package pinhole-phone --package pinhole-design --package pinhole-ai --package pinhole-api --package pinhole-core
 
   # What follows builds a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
@@ -222,7 +222,7 @@ jobs:
         working-directory: phone
         run: mise exec -- ../deploy/build-app.sh
       - name: Collect
-        run: install -D -t dist phone/target/publish/*/pinhole-0.1.${{ steps.app.outputs.version }}-unsigned.apk
+        run: install -D -t dist phone/target/publish/*/pinhole-0.2.${{ steps.app.outputs.version }}-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app

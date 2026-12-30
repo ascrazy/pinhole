@@ -8,7 +8,8 @@ use pinhole_ai::{
     photo::ModelImage,
     read::{PROMPT_VERSION, SCHEMA_VERSION},
 };
-use pinhole_api::{Fact, Match, Models, Nearby, NewFact, Task};
+use pinhole_api::{Fact, Match, Models, Nearby, NewFact};
+use pinhole_core::record::Work;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -23,7 +24,7 @@ use crate::{
 pub enum Trouble {
     /// No connection to our server, or it has a problem. Nothing is wrong with the task.
     Offline(String),
-    /// Someone else has finished the task, or the photo is gone.
+    /// The photo is gone, or someone else uses the app now.
     Over,
     /// The rest of the mapper's budget is needed for what is asked right now.
     Busy,
@@ -31,6 +32,8 @@ pub enum Trouble {
     UsedUp,
     /// The mapper's own AI cannot be used right now, whatever the task is. [`ChatGpt`] knows why.
     Waits,
+    /// This phone cannot save what came of it.
+    Unsaved(String),
     /// The provider has no money. That ends by itself, or once someone pays.
     Unpaid(Why),
     /// Another try can work: at least after this time, if the provider says so.
@@ -43,9 +46,8 @@ pub enum Trouble {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Why {
-    /// The server has words for the mapper for it.
+    /// See `core/src/words.rs`.
     pub code: String,
-    /// For the server's log. Nothing from the photo.
     pub detail: String,
     pub at_least: Option<Duration>,
 }
@@ -79,20 +81,30 @@ pub struct Read {
     pub facts: Vec<NewFact>,
 }
 
+/// Which question it is. The ID is saved before anybody is asked, and stays the same until there is a result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub id: String,
+    /// It may have been asked before, by an app that was stopped then.
+    pub is_again: bool,
+    /// How many photos were read and still need their place.
+    pub waiting: usize,
+}
+
 pub trait Provider {
-    fn read_photo(&self, task: &Task, picture: &ModelImage) -> Result<Read, Trouble>;
+    fn read_photo(&self, asking: &Asking, picture: &ModelImage) -> Result<Read, Trouble>;
 
     /// Which of the places a sign with these facts belongs to. None if the sign says too little to ask.
     fn find_place(
         &self,
-        task: &Task,
+        asking: &Asking,
         facts: &[Fact],
         places: &[Nearby],
     ) -> Result<Option<Match>, Trouble>;
 }
 
 /// Our server, which passes questions to Cloudflare AI Gateway and charges the mapper's budget there.
-/// Everyone has it.
+/// Everyone with an account has it.
 #[derive(Clone, Copy)]
 pub struct Pinhole<'a> {
     pub server: &'a Server,
@@ -100,21 +112,23 @@ pub struct Pinhole<'a> {
 }
 
 impl Pinhole<'_> {
-    /// The answer belongs to the task. So asking again after a lost connection costs nothing.
-    fn answer(&self, task: &Task, question: &Value) -> Result<Value, Trouble> {
-        let mut answer = if task.asked {
-            match self.server.answer(&task.id) {
-                Err(refusal) if refusal.code == "no_answer" => self.server.ask(&task.id, question),
+    /// The answer belongs to the ID. So asking again after a lost connection costs nothing.
+    fn answer(&self, asking: &Asking, kind: Work, question: &Value) -> Result<Value, Trouble> {
+        let ask = || self.server.ask(&asking.id, kind, asking.waiting, question);
+        // A photo is large, so it is only sent again if that is necessary.
+        let mut answer = if asking.is_again {
+            match self.server.answer(&asking.id) {
+                Err(refusal) if refusal.code == "no_answer" => ask(),
                 answer => answer,
             }
         } else {
-            self.server.ask(&task.id, question)
+            ask()
         };
         loop {
             match answer {
                 Ok(Some(answer)) => return Ok(answer),
                 // It takes longer than one request may.
-                Ok(None) => answer = self.server.answer(&task.id),
+                Ok(None) => answer = self.server.answer(&asking.id),
                 // The server was started again in between.
                 Err(refusal) if refusal.code == "no_answer" => {
                     return Err(Trouble::Offline("the answer got lost".into()));
@@ -127,12 +141,12 @@ impl Pinhole<'_> {
 
 impl Pinhole<'_> {
     /// An answer that was asked for before the mapper connected an AI of their own. It is paid already.
-    fn known(&self, task: &Task) -> Result<Option<Value>, Trouble> {
-        if !task.asked {
+    fn known(&self, asking: &Asking) -> Result<Option<Value>, Trouble> {
+        if !asking.is_again {
             return Ok(None);
         }
         loop {
-            match self.server.answer(&task.id) {
+            match self.server.answer(&asking.id) {
                 Ok(Some(answer)) => return Ok(Some(answer)),
                 Ok(None) => {}
                 Err(refusal) => {
@@ -148,9 +162,13 @@ impl Pinhole<'_> {
 }
 
 impl Provider for Pinhole<'_> {
-    fn read_photo(&self, task: &Task, picture: &ModelImage) -> Result<Read, Trouble> {
+    fn read_photo(&self, asking: &Asking, picture: &ModelImage) -> Result<Read, Trouble> {
         let model = &self.models.reads;
-        let answer = self.answer(task, &cloudflare::read_photo(model, &picture.jpeg))?;
+        let answer = self.answer(
+            asking,
+            Work::Read,
+            &cloudflare::read_photo(model, &picture.jpeg),
+        )?;
         Ok(Read {
             model: model.clone(),
             facts: cloudflare::photo_read(model, &answer)?,
@@ -159,7 +177,7 @@ impl Provider for Pinhole<'_> {
 
     fn find_place(
         &self,
-        task: &Task,
+        asking: &Asking,
         facts: &[Fact],
         places: &[Nearby],
     ) -> Result<Option<Match>, Trouble> {
@@ -167,7 +185,7 @@ impl Provider for Pinhole<'_> {
         let Some(question) = cloudflare::find_place(model, facts, places) else {
             return Ok(None);
         };
-        let answer = self.answer(task, &question)?;
+        let answer = self.answer(asking, Work::Find, &question)?;
         Ok(Some(cloudflare::place_found(model, &answer, places)?))
     }
 }
@@ -178,34 +196,45 @@ pub struct OwnPlan<'a> {
     /// Whose plan it is.
     pub osm_id: i64,
     pub answers: &'a Answers,
-    pub pinhole: Pinhole<'a>,
+    /// None without an account. Then nothing was paid there either.
+    pub pinhole: Option<Pinhole<'a>>,
 }
 
 impl OwnPlan<'_> {
+    /// An answer of our AI from before, and the models behind it.
+    fn paid(&self, asking: &Asking) -> Result<Option<(&Models, Value)>, Trouble> {
+        let Some(pinhole) = &self.pinhole else {
+            return Ok(None);
+        };
+        Ok(pinhole
+            .known(asking)?
+            .map(|answer| (pinhole.models, answer)))
+    }
+
     /// Every answer is saved before anything else happens with it, and asked for only once. `about` stands
     /// for the question.
-    fn answer(&self, task: &Task, question: &Value, about: &str) -> Result<String, Trouble> {
-        if let Some(saved) = self.answers.get(&task.id, about) {
+    fn answer(&self, asking: &Asking, question: &Value, about: &str) -> Result<String, Trouble> {
+        if let Some(saved) = self.answers.get(&asking.id, about) {
             return Ok(saved);
         }
         let answer = self.chatgpt.ask(self.osm_id, question)?;
-        self.answers.save(&task.id, about, &answer);
+        self.answers.save(&asking.id, about, &answer);
         Ok(answer)
     }
 
     /// The next try needs another answer.
-    fn check<T>(&self, task: &Task, result: Result<T, Unusable>) -> Result<T, Trouble> {
+    fn check<T>(&self, asking: &Asking, result: Result<T, Unusable>) -> Result<T, Trouble> {
         if result.is_err() {
-            self.answers.forget(&task.id);
+            self.answers.forget(&asking.id);
         }
         Ok(result?)
     }
 }
 
 impl Provider for OwnPlan<'_> {
-    fn read_photo(&self, task: &Task, picture: &ModelImage) -> Result<Read, Trouble> {
-        if let Some(paid) = self.pinhole.known(task)? {
-            let model = &self.pinhole.models.reads;
+    fn read_photo(&self, asking: &Asking, picture: &ModelImage) -> Result<Read, Trouble> {
+        if let Some((models, paid)) = self.paid(asking)? {
+            let model = &models.reads;
             return Ok(Read {
                 model: model.clone(),
                 facts: cloudflare::photo_read(model, &paid)?,
@@ -213,21 +242,21 @@ impl Provider for OwnPlan<'_> {
         }
         // Without the photo, which belongs to the task.
         let about = format!("{} {PROMPT_VERSION} {SCHEMA_VERSION}", chatgpt::READS);
-        let answer = self.answer(task, &chatgpt::read_photo(&picture.jpeg), &about)?;
+        let answer = self.answer(asking, &chatgpt::read_photo(&picture.jpeg), &about)?;
         Ok(Read {
             model: chatgpt::READS.into(),
-            facts: self.check(task, chatgpt::photo_read(&answer))?,
+            facts: self.check(asking, chatgpt::photo_read(&answer))?,
         })
     }
 
     fn find_place(
         &self,
-        task: &Task,
+        asking: &Asking,
         facts: &[Fact],
         places: &[Nearby],
     ) -> Result<Option<Match>, Trouble> {
-        if let Some(paid) = self.pinhole.known(task)? {
-            let found = cloudflare::place_found(&self.pinhole.models.finds, &paid, places)?;
+        if let Some((models, paid)) = self.paid(asking)? {
+            let found = cloudflare::place_found(&models.finds, &paid, places)?;
             return Ok(Some(found));
         }
         let Some(question) = chatgpt::find_place(facts, places) else {
@@ -236,8 +265,8 @@ impl Provider for OwnPlan<'_> {
         // The answer only has the number of a place, so the places must be the same.
         let about = Sha256::digest(question.to_string());
         let about: String = about.iter().map(|byte| format!("{byte:02x}")).collect();
-        let answer = self.answer(task, &question, &about)?;
-        self.check(task, chatgpt::place_found(&answer, places))
+        let answer = self.answer(asking, &question, &about)?;
+        self.check(asking, chatgpt::place_found(&answer, places))
             .map(Some)
     }
 }
@@ -256,7 +285,6 @@ impl From<Refusal> for Trouble {
             at_least: wait,
         };
         match (status, code.as_str()) {
-            (404 | 410, "no_task" | "not_found") => Self::Over,
             (_, "budget_busy") => Self::Busy,
             (_, "budget_used_up") => Self::UsedUp,
             (_, "ai_limit") => Self::Unpaid(why),
@@ -284,7 +312,6 @@ mod tests {
                 wait: Some(Duration::from_secs(7)),
             })
         };
-        assert_eq!(trouble(404, "no_task"), Trouble::Over);
         assert_eq!(trouble(402, "budget_used_up"), Trouble::UsedUp);
         assert_eq!(trouble(409, "budget_busy"), Trouble::Busy);
         // A proxy's own page has no code.

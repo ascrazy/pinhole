@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PINHOLE_SERVER:?is missing}"
 # The gallery is not in the app.
-if [ -n "$(git status --porcelain -- phone ':!phone/gallery' ai api deploy/build-app.sh)" ]; then
+if [ -n "$(git status --porcelain -- phone ':!phone/gallery' ai api core deploy/build-app.sh)" ]; then
     echo "Commit first: the version number counts commits." >&2
     exit 1
 fi
@@ -22,7 +22,7 @@ version=$(in_manifest versionName)
 if [ "$code" = 1 ]; then
     version=$(deploy/app-version.sh)
     code=${version%%-*}
-    version=0.1.$version
+    version=0.2.$version
 fi
 folder=$PWD/phone/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
 apk=$folder/pinhole-$version-unsigned.apk

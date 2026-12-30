@@ -1,15 +1,12 @@
-//! Adding photos, locking, backup and restore on real files.
+//! Locking, backup and restore on real files.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
-use common::{PLACE, WALK, add, photo};
-use pinhole::{
-    app, review,
-    store::{MIGRATIONS, OpenError, Store, backup, database_path, jobs, tickets},
-};
+use common::{ME, WALK, hand_over};
+use pinhole::store::{MIGRATIONS, OpenError, Store, backup, database_path, jobs, tickets};
 use pinhole_api::TicketState;
 use sqlx::{ConnectOptions, Connection, migrate::Migrator, sqlite::SqliteConnectOptions};
 
@@ -19,26 +16,6 @@ async fn count(store: &Store, table: &'static str) -> i64 {
         .fetch_one(&mut *tx)
         .await
         .unwrap()
-}
-
-#[tokio::test]
-async fn the_same_photo_added_at_once_gives_one_ticket() {
-    let (_dir, store) = common::store().await;
-    let store = Arc::new(store);
-    let all: Vec<_> = (0..8)
-        .map(|_| {
-            let store = Arc::clone(&store);
-            tokio::spawn(async move { add(&store, 1, 1000).await })
-        })
-        .collect();
-    let mut results = Vec::new();
-    for added in all {
-        results.push(added.await.unwrap());
-    }
-    assert_eq!(results.iter().filter(|r| !r.duplicate).count(), 1);
-    assert!(results.iter().all(|r| r.ticket_id == results[0].ticket_id));
-    assert_eq!(count(&store, "tickets").await, 1);
-    assert_eq!(count(&store, "photos").await, 1);
 }
 
 #[tokio::test]
@@ -67,7 +44,7 @@ async fn a_database_from_before_the_new_name_stays_in_use() {
 #[tokio::test]
 async fn files_are_private() {
     let (dir, store) = common::store().await;
-    add(&store, 1, 1000).await;
+    hand_over(&store, ME, WALK, 1).await;
     let data = dir.path().join("data");
     let copy = backup::run(&data, &dir.path().join("backups"), None)
         .await
@@ -81,14 +58,14 @@ async fn files_are_private() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn backups_taken_while_photos_arrive_restore_completely() {
+async fn backups_taken_while_edits_arrive_restore_completely() {
     let (dir, store) = common::store().await;
     let store = Arc::new(store);
     let writer = {
         let store = Arc::clone(&store);
         tokio::spawn(async move {
             for n in 0..150 {
-                add(&store, n, 1000).await;
+                hand_over(&store, ME, WALK, n).await;
             }
         })
     };
@@ -108,17 +85,18 @@ async fn backups_taken_while_photos_arrive_restore_completely() {
         fs::copy(copy, database_path(&restored)).unwrap();
         let restored = Store::open(&restored).await.unwrap();
         let tickets = count(&restored, "tickets").await;
-        for table in ["photos", "ticket_photos", "jobs"] {
+        for table in ["edits", "approvals"] {
             assert_eq!(count(&restored, table).await, tickets, "{table}");
         }
-        assert!(add(&restored, 1000 + n, 1000).await.ticket_id.len() == 36);
+        hand_over(&restored, ME, WALK, 1000 + n).await;
+        assert_eq!(count(&restored, "tickets").await, tickets + 1);
     }
 }
 
 #[tokio::test]
 async fn old_backups_are_removed_but_other_files_are_not() {
     let (dir, store) = common::store().await;
-    add(&store, 1, 1000).await;
+    hand_over(&store, ME, WALK, 1).await;
     let target = dir.path().join("backups");
     fs::create_dir(&target).unwrap();
     for name in [
@@ -148,7 +126,7 @@ async fn old_backups_are_removed_but_other_files_are_not() {
 async fn check_finds_damage() {
     let (dir, store) = common::store().await;
     for n in 0..20 {
-        add(&store, n, 1000).await;
+        hand_over(&store, ME, WALK, n).await;
     }
     let copy = backup::run(&dir.path().join("data"), &dir.path().join("b"), None)
         .await
@@ -230,10 +208,7 @@ async fn an_older_database_is_backed_up_and_updated() {
             .unwrap();
     assert_eq!(failed, ["j2", "j3"]);
     drop(tx);
-    let revision = review::reopen(&store, "s", 1.into(), 2).await.unwrap();
     let mut tx = store.read().await.unwrap();
-    let ticket = tickets::get(&mut tx, "s").await.unwrap().unwrap();
-    assert_eq!((ticket.state, revision), (TicketState::Working, 2));
     let progress = jobs::progress_of_walk(&mut tx, "w").await.unwrap();
     let stuck = progress.iter().filter(|progress| progress.stuck());
     assert_eq!(stuck.count(), 2);
@@ -331,32 +306,4 @@ async fn an_unknown_migration_is_found_even_if_it_is_not_the_last() {
         backup::check(&path).await.unwrap(),
         ["this program does not know migration 0"]
     );
-}
-
-/// Run with: cargo test --release --test storage -- --ignored --nocapture
-#[tokio::test]
-#[ignore = "writes about 1 GB"]
-async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
-    let (_dir, store) = common::store().await;
-    app::put_walk(&store, common::ME, WALK, None, 1000)
-        .await
-        .unwrap();
-    for n in 0..1000 {
-        let photo = photo(n, PLACE);
-        let added = app::add_photo(&store, WALK, &photo, 1000).await.unwrap();
-        // As older versions of the app left them.
-        common::upload(&store, &added.photo_id, &vec![n as u8; 1_000_000]).await;
-    }
-    let started = std::time::Instant::now();
-    let mut tx = store.read().await.unwrap();
-    let walks = pinhole::store::walks::list(&mut tx, common::ME)
-        .await
-        .unwrap();
-    let tickets = pinhole::store::tickets::of_walk(&mut tx, WALK)
-        .await
-        .unwrap();
-    let elapsed = started.elapsed();
-    println!("listed {} tickets in {elapsed:?}", tickets.len());
-    assert_eq!((walks[0].photo_count, tickets.len()), (1000, 1000));
-    assert!(elapsed.as_millis() < 100);
 }

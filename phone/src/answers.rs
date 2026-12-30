@@ -1,7 +1,7 @@
-//! Answers of the mapper's own AI, from when they arrive until the server has their results. Each one
+//! Answers of the mapper's own AI, from when they arrive until their results are saved. Each one
 //! counted against the mapper's plan, so none is asked for twice, also if the app is stopped in between.
 //!
-//! `<folder>/<task ID>.json`. Each mapper has a folder of their own.
+//! `<folder>/<ID of the question>.json`. Each mapper has a folder of their own.
 
 use std::{
     fs,
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{cache, session};
 
-/// By then, nobody needs them any more, for example because another phone was faster.
+/// By then, nobody needs them any more, for example because the photo was removed.
 const OLD: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 #[derive(Clone)]
@@ -32,7 +32,7 @@ impl Answers {
         Self(files.join(session::folder(osm_id)).join("answers"))
     }
 
-    /// None if the ID is not one of our server's, so that it cannot lead to another folder.
+    /// None if it is no ID, so that it cannot lead to another folder.
     fn file(&self, task: &str) -> Option<PathBuf> {
         let id = Uuid::parse_str(task).ok()?;
         Some(self.0.join(format!("{id}.json")))

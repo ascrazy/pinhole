@@ -39,14 +39,12 @@ pub fn cells<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::Status;
 
     fn local(sha256: &str, time: Option<&str>) -> LocalPhoto {
         LocalPhoto {
             walk_id: "w".into(),
             sha256: sha256.into(),
             captured_local: time.map(str::to_owned),
-            status: Status::Waiting,
         }
     }
 
@@ -59,21 +57,18 @@ mod tests {
             captured_local: time.map(str::to_owned),
             captured_offset: None,
             read_by: None,
-            on_server: false,
         }
     }
 
     #[test]
-    fn a_photo_keeps_its_place_from_picking_to_the_server() {
+    fn a_photo_keeps_its_place_from_picking_to_its_ticket() {
         let (early, late) = (Some("2026-12-24T19:00:00"), Some("2026-12-24T19:05:00"));
         let order = |cells: Vec<Cell>| cells.into_iter().map(|c| c.sha256).collect::<Vec<_>>();
         let mut phone = vec![local("c", None), local("a", late), local("b", early)];
         let nothing: [Photo; 0] = [];
         let expected = ["b", "a", "c"];
         assert_eq!(order(cells(&nothing, &phone)), expected);
-        phone[2].status = Status::Added;
-        assert_eq!(order(cells(&nothing, &phone)), expected);
-        // The server knows one of them, before and after the phone has forgotten it.
+        // One of them has a ticket, before and after it is gone from the others.
         let server = [on_server("b", early)];
         assert_eq!(order(cells(&server, &phone)), expected);
         phone.pop();

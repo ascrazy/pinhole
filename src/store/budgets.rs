@@ -6,7 +6,6 @@
 
 use sqlx::SqliteConnection;
 
-use super::users;
 use crate::budget::{Budget, Use};
 
 /// What came of asking for a request.
@@ -56,20 +55,18 @@ impl Balance {
     }
 }
 
+/// If so many photos were read and still need their place.
 pub async fn balance(
     db: &mut SqliteConnection,
     osm_id: i64,
     budget: &Budget,
+    searches: i64,
 ) -> sqlx::Result<Balance> {
     let row = sqlx::query!(
         r#"SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS "extra!: i64",
                   coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS "spent!: i64",
                   coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)
-                      AS "reserved!: i64",
-                  (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-                   JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
-                   WHERE u.osm_id = ?1 AND j.kind = 'find_place'
-                     AND j.status IN ('queued', 'running')) AS "searches!: i64""#,
+                      AS "reserved!: i64""#,
         osm_id
     )
     .fetch_one(db)
@@ -78,23 +75,20 @@ pub async fn balance(
         total: budget.per_user + row.extra,
         spent: row.spent,
         reserved: row.reserved,
-        searches: row.searches,
+        searches,
     })
 }
 
-/// Sets the estimate for a request aside, for the owner of a job. Call it in a write, right before
-/// the request, so that requests at the same time cannot use the same money.
+/// Sets the estimate for a request aside. Get the balance in the same write, right before the request, so
+/// that requests at the same time cannot use the same money.
 pub async fn reserve(
     db: &mut SqliteConnection,
-    job_id: &str,
+    osm_id: i64,
+    balance: &Balance,
     budget: &Budget,
     kind: Use,
     now: i64,
 ) -> sqlx::Result<Reserved> {
-    let Some(osm_id) = users::osm_id_of_job(db, job_id).await? else {
-        return Ok(Reserved::UsedUp);
-    };
-    let balance = balance(db, osm_id, budget).await?;
     let (free, amount) = (balance.free(budget, kind), budget.to_reserve(kind));
     if free < amount {
         return Ok(if free + balance.reserved < amount {

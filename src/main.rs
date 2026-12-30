@@ -7,7 +7,6 @@ use pinhole::{
     config::Config,
     forget,
     gateway::Gateway,
-    review,
     send::{self, Courier},
     store::{self, Store, backup, budgets, database_path, photos, users},
     vault::Vault,
@@ -113,7 +112,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             for (name, osm_id) in users::invites(&mut db).await? {
                 let note = match osm_id {
                     Some(id) => {
-                        let left = budgets::balance(&mut db, id, &budget).await?;
+                        let left = budgets::balance(&mut db, id, &budget, 0).await?;
                         format!("about {} photos left", left.photos_left(&budget))
                     }
                     None => "not signed in yet".into(),
@@ -130,7 +129,7 @@ async fn main() -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             };
             budgets::give(&mut db, osm_id, amount).await?;
-            let left = budgets::balance(&mut db, osm_id, &budget).await?;
+            let left = budgets::balance(&mut db, osm_id, &budget, 0).await?;
             println!(
                 "{name} can read about {} more photos now.",
                 left.photos_left(&budget)
@@ -182,10 +181,6 @@ async fn database(config: &Config) -> anyhow::Result<SqliteConnection> {
 
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&config.data_dir).await?);
-    let refreshed = review::refresh(&store, app::now()).await?;
-    if refreshed > 0 {
-        tracing::info!(refreshed, "suggestions of older rules were made again");
-    }
     let gateway = Gateway::from_env()?;
     let context = api::Context::with_gateway(Arc::clone(&store), config, gateway)?;
     let context = Arc::new(context);

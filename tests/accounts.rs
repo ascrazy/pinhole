@@ -29,13 +29,13 @@ use pinhole::{
     store::{Store, users},
     vault::Vault,
 };
-use pinhole_api::{AddedPhoto, Problem, SignedIn, WalkDetail, Walks};
+use pinhole_api::{Account, Problem, SignedIn};
+use pinhole_core::edit::Export;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-const SIGN: &[u8] = include_bytes!("data/sign-rotated-gps.jpg");
 const SECRET: &str = "the-app-alone-knows-this";
 const APP: &str = "me.ascrazy.pinhole://signed-in?";
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -195,18 +195,19 @@ impl Service {
         format!("Bearer {}", session.token)
     }
 
-    async fn walks(&self, bearer: &str) -> Walks {
-        self.call("GET", "/api/v1/walks", bearer, Vec::new())
+    async fn account(&self, bearer: &str) -> Account {
+        self.call("GET", "/api/v1/account", bearer, Vec::new())
             .await
             .json()
     }
 
-    async fn add(&self, bearer: &str, walk: &str, photo: &[u8]) -> AddedPhoto {
-        let path = format!("/api/v1/walks/{walk}");
-        self.call("PUT", &path, bearer, b"{}".to_vec()).await;
-        let path = format!("{path}/photos");
-        let photo = common::described(photo).into_bytes();
-        self.call("POST", &path, bearer, photo).await.json()
+    /// The walks that someone has here.
+    async fn walks(&self, bearer: &str) -> Vec<String> {
+        let export: Export = self
+            .call("GET", "/api/v1/export", bearer, Vec::new())
+            .await
+            .json();
+        export.walks.into_iter().map(|walk| walk.id).collect()
     }
 
     async fn count(&self, table: &'static str) -> i64 {
@@ -273,8 +274,7 @@ async fn an_invited_mapper_signs_in() {
     let back = service.allow().await;
     let session: SignedIn = service.finish(&back["code"], SECRET).await.json();
     assert_eq!((session.osm_id, session.name.as_str()), (42, "Anna B"));
-    let account = service.walks(&format!("Bearer {}", session.token)).await;
-    let account = account.account.unwrap();
+    let account = service.account(&format!("Bearer {}", session.token)).await;
     assert!(account.can_send);
     assert_eq!((account.photos_read, account.photos_limit), (0, 10));
     assert_eq!(account.photos_left, Some(10));
@@ -313,7 +313,7 @@ async fn others_stay_outside() {
     assert_eq!(start.problem().0, 400);
 
     for bearer in ["", "Bearer nope", "Basic my-session"] {
-        for path in ["/walks", "/account", "/map/1/1/1", "/photos/x/original"] {
+        for path in ["/export", "/account", "/ai", "/publish/x"] {
             let path = format!("/api/v1{path}");
             let reply = service.call("GET", &path, bearer, Vec::new()).await;
             assert_eq!(reply.problem(), (401, "sign_in_needed".into()), "{path}");
@@ -339,7 +339,7 @@ async fn an_invitation_belongs_to_the_account_and_not_to_the_name() {
     assert!(users::uninvite(&mut db, "Anna").await.unwrap());
     assert!(!users::uninvite(&mut db, "Anna").await.unwrap());
     let reply = service
-        .call("GET", "/api/v1/walks", &anna, Vec::new())
+        .call("GET", "/api/v1/account", &anna, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
 }
@@ -350,102 +350,54 @@ async fn nobody_reaches_the_things_of_others() {
     service.invite("Anna").await;
     service.mapper(42, "Anna");
     let anna = service.sign_in().await;
-    let mine = service.add(BEARER, WALK, SIGN).await;
-    let (ticket, photo) = (&mine.ticket_id, &mine.photo_id);
-    let revision = r#"{"expected_revision":1}"#;
-    let place = r#"{"expected_revision":1,"answer":"new"}"#;
-    let decide = r#"{"expected_revision":1,"key":"name","decision":"accepted"}"#;
-    common::upload(&service.store, photo, SIGN).await;
-    let described = common::described(SIGN);
-    let all = [
-        ("GET", format!("/walks/{WALK}"), ""),
-        ("PUT", format!("/walks/{WALK}"), r#"{"title":"Mine"}"#),
-        ("POST", format!("/walks/{WALK}/photos"), &described),
-        ("GET", format!("/photos/{photo}/thumbnail"), ""),
-        ("GET", format!("/photos/{photo}/large"), ""),
-        ("GET", format!("/photos/{photo}/original"), ""),
-        ("GET", format!("/tickets/{ticket}"), ""),
-        ("GET", format!("/tickets/{ticket}/places"), ""),
-        ("POST", format!("/tickets/{ticket}/retry"), ""),
-        ("POST", format!("/tickets/{ticket}/place"), place),
-        ("POST", format!("/tickets/{ticket}/decision"), decide),
-        ("POST", format!("/tickets/{ticket}/done"), revision),
-        ("POST", format!("/tickets/{ticket}/skip"), revision),
-        ("POST", format!("/tickets/{ticket}/reopen"), revision),
-        (
-            "DELETE",
-            format!("/tickets/{ticket}?expected_revision=1"),
-            "",
-        ),
-    ];
-    for (method, path, body) in &all {
-        let path = format!("/api/v1{path}");
-        let reply = service
-            .call(method, &path, &anna, body.as_bytes().to_vec())
-            .await;
-        assert_eq!(
-            reply.problem(),
-            (404, "not_found".into()),
-            "{method} {path}"
-        );
+    common::before(&service.store, ME).await;
+    let sent = common::hand_over(&service.store, ME, WALK, 1).await;
+    assert_eq!(service.walks(BEARER).await, [WALK]);
+    assert!(service.walks(&anna).await.is_empty());
+    let path = format!("/api/v1/publish/{sent}");
+    let body = serde_json::to_vec(&common::new_place(WALK, 2)).unwrap();
+    for (method, body) in [("GET", Vec::new()), ("PUT", body)] {
+        let reply = service.call(method, &path, &anna, body).await;
+        assert_eq!(reply.problem().0, 404, "{method}");
     }
-    assert!(service.walks(&anna).await.walks.is_empty());
-    assert_eq!(service.walks(BEARER).await.walks[0].title, None);
-
-    // The same picture is new to her, although it is stored once.
-    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
-    let hers = service.add(&anna, HERS, SIGN).await;
-    assert_eq!((hers.walk_id.as_str(), hers.duplicate), (HERS, false));
-    assert_ne!(hers.ticket_id, mine.ticket_id);
-    assert!(service.add(&anna, HERS, SIGN).await.duplicate);
-    assert_eq!(service.count("photos").await, 1);
+    let mine = service.call("GET", &path, BEARER, Vec::new()).await;
+    assert_eq!(mine.status, 200);
 
     // Deleting hers leaves mine alone.
+    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
+    let path = format!("/api/v1/publish/{}", common::ticket(300));
+    let hers = serde_json::to_vec(&common::new_place(HERS, 3)).unwrap();
+    assert_eq!(service.call("PUT", &path, &anna, hers).await.status, 200);
     let gone = service
         .call("DELETE", "/api/v1/account", &anna, Vec::new())
         .await;
     assert_eq!(gone.status, 204);
     assert_eq!(service.fake.lock().unwrap().revoked, ["token-of-42"]);
     let reply = service
-        .call("GET", "/api/v1/walks", &anna, Vec::new())
+        .call("GET", "/api/v1/account", &anna, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
     assert_eq!(
         (service.count("users").await, service.count("walks").await),
         (1, 1)
     );
-    let path = format!("/api/v1/photos/{photo}/original");
-    assert_eq!(
-        service.call("GET", &path, BEARER, Vec::new()).await.body,
-        SIGN
-    );
     // She may come back, and starts with nothing.
-    assert!(
-        service
-            .walks(&service.sign_in().await)
-            .await
-            .walks
-            .is_empty()
-    );
+    let anna = service.sign_in().await;
+    assert!(service.walks(&anna).await.is_empty());
 }
 
 #[tokio::test]
 async fn an_account_is_deleted_with_everything_in_it() {
     let service = Service::new().await;
-    let added = service.add(BEARER, WALK, SIGN).await;
-    common::upload(&service.store, &added.photo_id, SIGN).await;
+    common::before(&service.store, ME).await;
+    common::upload_all(&service.store, b"picture").await;
     let mut tx = service.store.write().await.unwrap();
-    // As after the place was sent.
+    // One place is being sent right now.
     for sql in [
-        "UPDATE tickets SET state = 'ready', place_answer = 'same', place_answered_by = 'user',
-             target_type = 'node', target_id = 1",
-        "INSERT INTO edits SELECT 'e', id, NULL, 1, 'approved', 1, 1 FROM tickets",
-        "INSERT INTO approvals SELECT 'a', id, 'e', '{}', 1, NULL FROM tickets",
         "INSERT INTO changesets (id, walk_id, osm_id, status, comment, created_at)
          SELECT 'c', id, 1, 'uploading', '', 1 FROM walks",
-        "INSERT INTO sends VALUES ('c', 'a')",
-        "INSERT INTO handled_commands SELECT id, '0193f0c2-0000-7000-8000-000000000002', 1, 1
-         FROM tickets",
+        "INSERT INTO sends SELECT 'c', a.id FROM approvals a JOIN tickets t ON t.id = a.ticket_id
+         WHERE t.state = 'ready'",
     ] {
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
     }
@@ -457,13 +409,10 @@ async fn an_account_is_deleted_with_everything_in_it() {
     };
     assert_eq!(delete().await.problem(), (409, "sending".into()));
     let mut tx = service.store.write().await.unwrap();
-    for sql in [
-        "UPDATE changesets SET status = 'done'",
-        "INSERT INTO results VALUES ('a', 'c', 'node', 1, 2, 1)",
-        "UPDATE tickets SET state = 'sent'",
-    ] {
-        sqlx::query(sql).execute(&mut *tx).await.unwrap();
-    }
+    sqlx::query("UPDATE changesets SET status = 'done'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(delete().await.status, 204);
     for table in [
@@ -485,7 +434,6 @@ async fn an_account_is_deleted_with_everything_in_it() {
     ] {
         assert_eq!(service.count(table).await, 0, "{table}");
     }
-    assert!(!added.duplicate);
 }
 
 #[tokio::test]
@@ -503,7 +451,7 @@ async fn signing_out_ends_only_this_session() {
         .await;
     assert_eq!(reply.problem().0, 401);
     // Both use the same token of OpenStreetMap, so it is not given back.
-    assert!(service.walks(&tablet).await.account.unwrap().can_send);
+    assert!(service.account(&tablet).await.can_send);
     assert!(service.fake.lock().unwrap().revoked.is_empty());
 }
 
@@ -526,14 +474,7 @@ async fn sessions_last_as_long_as_they_are_used() {
 #[tokio::test]
 async fn the_walks_from_before_get_their_owner() {
     let service = Service::new().await;
-    let walk = |detail: &Walks| {
-        detail
-            .walks
-            .iter()
-            .map(|w| w.id.clone())
-            .collect::<Vec<_>>()
-    };
-    service.add(BEARER, WALK, SIGN).await;
+    common::before(&service.store, ME).await;
     let mut tx = service.store.write().await.unwrap();
     for sql in ["UPDATE walks SET user_id = NULL", "DELETE FROM sessions"] {
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
@@ -554,14 +495,7 @@ async fn the_walks_from_before_get_their_owner() {
     assert_eq!(adopt().await.unwrap(), None);
     // She is invited without anyone doing anything, and can send at once.
     let session = service.sign_in().await;
-    let walks = service.walks(&session).await;
-    assert_eq!(walk(&walks), [WALK]);
-    let path = format!("/api/v1/walks/{WALK}");
-    let detail: WalkDetail = service
-        .call("GET", &path, &session, Vec::new())
-        .await
-        .json();
-    assert_eq!(detail.tickets.len(), 1);
+    assert_eq!(service.walks(&session).await, [WALK]);
 }
 
 #[tokio::test]
@@ -589,26 +523,21 @@ async fn sessions_without_signing_in_are_only_for_development() {
         assert_eq!(is_for_development, expected, "{public} {site:?}");
     }
     let service = Service::new().await;
-    service.add(BEARER, WALK, SIGN).await;
+    common::before(&service.store, ME).await;
     let mut db = pinhole::store::connect(service.store.dir()).await.unwrap();
     let vault = Vault::open(service.store.dir()).unwrap();
     // In a copy of real data, someone's own walks are there.
     let session = accounts::dev_session(&mut db, &vault, Some("Mapper"))
         .await
         .unwrap();
-    let walks = service.walks(&format!("Bearer {session}")).await;
-    assert!(walks.walks.len() == 1 && walks.account.unwrap().can_send);
+    let session = format!("Bearer {session}");
+    assert_eq!(service.walks(&session).await, [WALK]);
+    assert!(service.account(&session).await.can_send);
     assert!(
         accounts::dev_session(&mut db, &vault, Some("Nobody"))
             .await
             .is_err()
     );
     let session = accounts::dev_session(&mut db, &vault, None).await.unwrap();
-    assert!(
-        service
-            .walks(&format!("Bearer {session}"))
-            .await
-            .walks
-            .is_empty()
-    );
+    assert!(service.walks(&format!("Bearer {session}")).await.is_empty());
 }

@@ -2,7 +2,7 @@
 
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, Request, State},
+    extract::{FromRequestParts, Request, State},
     http::{StatusCode, header, request::Parts},
     middleware::Next,
     response::{Html, IntoResponse, Redirect, Response},
@@ -19,10 +19,7 @@ use crate::{
     accounts::Error,
     app::now,
     osm::login::form,
-    store::{
-        Tx, budgets,
-        users::{self, Thing},
-    },
+    store::{budgets, users},
 };
 
 /// Opens the app, which alone knows what to do with the rest of the address.
@@ -104,49 +101,6 @@ pub(crate) async fn guard(
     request.extensions_mut().insert(Viewer { id, token });
     Ok(next.run(request).await)
 }
-
-async fn own(
-    parts: &mut Parts,
-    context: &Shared,
-    thing: Thing,
-    missing: &str,
-) -> Result<String, Problem> {
-    let viewer = Viewer::from_request_parts(parts, context).await?;
-    let Path(id) = Path::<String>::from_request_parts(parts, context)
-        .await
-        .map_err(|_| Problem::not_found(missing))?;
-    let mut tx = context.store.read().await?;
-    if users::owns(&mut tx, &viewer.id, thing, &id).await? {
-        Ok(id)
-    } else {
-        Err(Problem::not_found(missing))
-    }
-}
-
-macro_rules! own {
-    ($($name:ident: $thing:expr, $missing:literal;)+) => {$(
-        /// The ID in the address, if it belongs to whoever is asking. For everyone else, there is
-        /// no such thing.
-        pub(crate) struct $name(pub String);
-
-        impl FromRequestParts<Shared> for $name {
-            type Rejection = Problem;
-
-            async fn from_request_parts(
-                parts: &mut Parts,
-                context: &Shared,
-            ) -> Result<Self, Problem> {
-                own(parts, context, $thing, $missing).await.map(Self)
-            }
-        }
-    )+};
-}
-
-own!(
-    OwnWalk: Thing::Walk, "no such walk";
-    OwnTicket: Thing::Ticket, "no such ticket";
-    OwnPhoto: Thing::Photo, "no such photo";
-);
 
 #[derive(Deserialize)]
 struct Start {
@@ -240,17 +194,17 @@ async fn finish(
 }
 
 /// What the app shows about whoever is asking.
-pub(crate) async fn view(
-    context: &Shared,
-    tx: &mut Tx,
-    viewer: &Viewer,
-) -> Result<json::Account, Problem> {
-    let user = users::get(tx, &viewer.id).await?;
+async fn account(
+    State(context): State<Shared>,
+    viewer: Viewer,
+) -> Result<Json<json::Account>, Problem> {
+    let mut tx = context.store.read().await?;
+    let user = users::get(&mut tx, &viewer.id).await?;
     let user = user.ok_or_else(not_signed_in)?;
-    let balance = budgets::balance(tx, user.osm_id, &context.budget).await?;
+    let balance = budgets::balance(&mut tx, user.osm_id, &context.budget, 0).await?;
     let left = balance.photos_left(&context.budget);
     let limit = context.budget.photos(balance.total);
-    Ok(json::Account {
+    Ok(Json(json::Account {
         profile_url: context.profile(&user.name),
         photos_read: limit.saturating_sub(left),
         photos_limit: limit,
@@ -258,15 +212,7 @@ pub(crate) async fn view(
         can_send: user.can_send,
         osm_id: user.osm_id,
         name: user.name,
-    })
-}
-
-async fn account(
-    State(context): State<Shared>,
-    viewer: Viewer,
-) -> Result<Json<json::Account>, Problem> {
-    let mut tx = context.store.read().await?;
-    Ok(Json(view(&context, &mut tx, &viewer).await?))
+    }))
 }
 
 async fn sign_out(State(context): State<Shared>, viewer: Viewer) -> Result<StatusCode, Problem> {

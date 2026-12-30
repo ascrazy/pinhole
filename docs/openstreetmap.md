@@ -1,43 +1,47 @@
 # OpenStreetMap's rules
 
-How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at their source on 2026-12-25. They can change at any time, so read them again before a public launch.
+How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at their source on 2026-12-25, and those about tiles and Overpass again on 2026-12-30. They can change at any time, so read them again before a public launch.
 
 **Must** is a requirement of a licence or a policy. **Should** is a recommendation of theirs. **Ours** is our own judgement, and no legal advice.
 
 ## Map tiles
 
-[Tile usage policy](https://operations.osmfoundation.org/policies/tiles/). The phone asks our server, which asks tile.openstreetmap.org and keeps a copy: a caching proxy in the policy's words.
+[Tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Since 2026-12-30, the phone asks tile.openstreetmap.org itself ([atlas.rs](../phone/src/atlas.rs)). Before, our server did it for all phones, which the policy generally does not recommend.
 
 | | Rule | How |
 | --- | --- | --- |
-| Must | A clear user agent, and for a proxy one with a contact | `pinhole/<version> (+<page>)` or `(contact: <address>)`, from `PINHOLE_CONTACT`. **Without it, this rule is not met**, and the log has a warning |
-| Must | Follow the caching headers | [tiles.rs](../src/tiles.rs). On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
+| Must | A user agent that names the app, and not that of a library | `Pinhole/<version> (Android; +<address of our server>)`. That page leads to the app and to its source |
+| Must | Follow the caching headers | Each tile is kept with [what they say](../core/src/tiles.rs), in the app's cache. On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
 | Must | Ask for old tiles with a condition | `If-None-Match` and `If-Modified-Since`. An unchanged tile is an empty answer instead of about 10 to 30 KB |
-| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. What the phone [gets ready](data-model.md#ready-without-a-connection) for reviewing without a connection has no tiles, so the map is then plain, with all its pins. The quiet map behind the place of a photo is fetched when the photo opens, usually one or two tiles |
+| Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. The quiet map behind the place of a photo is fetched when the photo opens, usually one or two tiles. Without a connection, there is only what was on the screen before |
 | Must | Attribution on the map, never covered | Bottom right, above everything else, and a link to the licence |
 | Must | No `Referer` from an app, no `no-cache` | Neither is sent |
-| Should | Be able to change the address without an app update | `tiles_url` on the server. The attribution is in the app |
-| Should | HTTP/2 | No. With one phone asking for one tile at a time, it would save nothing |
+| Should | Be able to change the address without an app update | `GET /servers` on our server has it, from `tiles_url` in the settings. The phone asks at most once a day. The attribution is in the app |
+| Should | HTTP/2 | No. With one tile at a time, it would save nothing |
 | Should | A link to "Report a map issue" | No. Whoever uses Pinhole can fix the map |
+| Should | A contact on the website | **Open:** the landing page only leads to the repository |
 
-After an error, the server is left alone for 2 seconds, or a minute if it refused, and longer each time up to an hour, or for as long as it asks. Old tiles are shown meanwhile. Two phones that want the same tile cause one request. The copies take at most 100 MB, because they share a small disk with the database.
+After an error, the server is left alone for 2 seconds, or a minute if it refused, and longer each time up to an hour, or for as long as it asks. Old tiles are shown meanwhile. The copies take at most 100 MB, and Android can delete them.
+
+**What changes for privacy:** OpenStreetMap now sees the address of a phone and which part of the map it shows. Our server does not see that any more.
 
 **The map behind the place of a photo only says "© OSM"** (ours). It is a pale strip of about 7,500 m² without room for more, and a tap on it opens the map that has the whole name and the link. The [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) make an exception for small thumbnails, and for pictures of less than 10,000 m² (read on 2026-12-29). The tile policy itself names no exception, so the strip has the short form.
 
-**Why a proxy, although the policy generally does not recommend one** (ours): OpenStreetMap does not learn the addresses of our users and where they look, several people share one copy, requests come from one place with a contact, and the provider can change without a new app. Against it: one more thing to run, all requests come from one address, which could be blocked for everyone at once, and our server sees where people look. It knows that from their photos anyway. If the phone asked directly, it would have to do everything in the table above itself.
-
 ## Places nearby
 
-[Overpass's guidelines](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) and the [instance's policy](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances).
+[Overpass's guidelines](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) and the [instance's policy](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances). The phone asks this server itself, too.
 
 | | Rule | How |
 | --- | --- | --- |
-| Must | The public server is for people who map. Not for apps that only use the data, or that are for more than mappers | Only used to prepare edits, and only by invited mappers |
-| Should | At most about 10,000 requests and 1 GB a day | One request at a time, only for photos that arrive. What is around a photo is read once in 12 hours |
+| Must | The public server is for people who map. Apps that only use the data are strongly discouraged, "as opposed to editing/maintaining OSM data" | Only used to prepare edits |
+| Should | No app "for more than just OSM mappers" that relies on the public server | **A grey area** (ours) since anyone can use Pinhole without an account. It is only of use to someone who maps, but nobody checks that. See [below](#before-a-public-launch) |
+| Should | At most about 10,000 requests and 1 GB a day | It counts by address, so each phone has its own. A phone makes one request at a time, only for photos that were added and not checked yet. What is around a photo is read once, and again after 12 hours only if an AI looks for a place |
 | Should | Declare how much time and memory a query needs | 60 seconds and 64 MB. The defaults are 180 seconds and 512 MB |
-| Ours | Say whom to contact | The same user agent as for tiles |
+| Ours | Say who asks | The same user agent as for tiles |
 
-The businesses of a busy place in Berlin were 390 KB. With all buildings and addresses, for the [address of a pin](data-model.md#the-address-of-a-pin), one place is 1.3 MB in Warsaw and 2.6 MB in Amsterdam, and a street of 600 metres there 4.6 MB (2026-12-29). Each photo that arrived late used to load the surroundings of the whole walk again. Now only what is new is loaded, and nothing for a door within about 30 metres.
+After an error, a phone waits for half a minute, and longer each time up to six hours, or for as long as the server asks. Phones on a mobile network can share one address, and then they share its limit.
+
+The businesses of a busy place in Berlin were 390 KB. With all buildings and addresses, for the [address of a pin](data-model.md#the-address-of-a-pin), one place is 1.3 MB in Warsaw and 2.6 MB in Amsterdam, and a street of 600 metres there 4.6 MB (2026-12-29). They come compressed, to about a fifth. For a photo that comes later, only what is new is loaded, and nothing for a door within about 30 metres.
 
 ## Edits
 
@@ -75,7 +79,7 @@ The newest 50 edits are one request, and so are 50 older ones when the list is s
 | | Rule | How |
 | --- | --- | --- |
 | Must | Credit OpenStreetMap, with a way to the licence | On each map (a [short form](#map-tiles) behind a place), on the account page and in the README, linked to the copyright page |
-| Must | Share a database made from the data under the same licence, if it is made public | It is not public. The server keeps places near photos and what was edited. Do not publish the database without that licence |
+| Must | Share a database made from the data under the same licence, if it is made public | It is not public. Each phone keeps places near its photos, and the server what was edited. Do not publish the database without that licence |
 | Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. |
 
 What the model reads comes from the mapper's own photo of a sign, not from another map. It is sent the names and tags of places nearby, which the licence allows.
@@ -83,7 +87,7 @@ What the model reads comes from the mapper's own photo of a sign, not from anoth
 ## Before a public launch
 
 - **Tiles:** another provider or our own, with its attribution in the app. The public server gives no guarantee, and can block us without notice.
-- **Overpass:** our own instance or a paid one. The public one must not be the backend of an app for everyone.
+- **Overpass:** our own instance, a paid one, or [OpenStreetMap France's](https://overpass.openstreetmap.fr/k/) with a key, which is meant for preparing edits. The public one must not be the backend of an app for everyone. `overpass_url` in the settings changes it for all phones within a day.
 - **Contact:** a public page and address that someone reads.
 - **Your edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
 - **Edits:** tell the community first, and watch what new mappers send. Consider one changeset for several places of a walk.

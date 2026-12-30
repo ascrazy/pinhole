@@ -1,15 +1,11 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
-use image::{DynamicImage, ImageEncoder, codecs::png::PngEncoder};
 use pinhole::{
-    app::{self, Added},
+    app, handover,
     store::{Store, users},
 };
-use pinhole_ai::photo::{describe, thumbnail};
-use pinhole_api::{Location, MimeType, NewPhoto, Taken};
+use pinhole_api::Location;
+use pinhole_core::edit::{ApprovedChange, Handover, Payload};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -40,80 +36,70 @@ pub(crate) async fn sign_in(store: &Store, id: &str, osm_id: i64, name: &str, se
     tx.commit().await.unwrap();
 }
 
-/// What a phone says about photo `n`.
-pub(crate) fn photo(n: usize, (lat, lon): (f64, f64)) -> NewPhoto {
-    NewPhoto {
-        sha256: format!("{n:064x}"),
-        mime_type: MimeType::Jpeg,
-        byte_size: 4_000_000,
-        width: 4000,
-        height: 3000,
-        location: Location { lat, lon },
-        captured_local: Some("2026-12-20T14:03:11".into()),
-        captured_offset: None,
-    }
-}
-
-/// What a phone says about a file, as the body of a request.
-pub(crate) fn described(file: &[u8]) -> String {
-    let at = Taken::of_photo(file).location().unwrap();
-    serde_json::to_string(&describe(file, at).unwrap()).unwrap()
-}
-
-/// Stores a picture as older versions of the app uploaded it.
-pub(crate) async fn upload(store: &Store, photo_id: &str, original: &[u8]) {
-    let small = thumbnail(original).unwrap_or_else(|_| vec![1; 9]);
+/// What the server had for a mapper before phones kept everything themselves. See `tests/data/before.sql`.
+pub(crate) async fn before(store: &Store, user_id: &str) {
+    let rows = include_str!("../data/before.sql").replace("the-user", user_id);
     let mut tx = store.write().await.unwrap();
-    sqlx::query("INSERT INTO photo_blobs (photo_id, original, thumbnail) VALUES (?1, ?2, ?3)")
-        .bind(photo_id)
-        .bind(original)
-        .bind(small)
+    let sql = format!("PRAGMA defer_foreign_keys = ON;\n{rows}");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(&mut *tx)
         .await
         .unwrap();
     tx.commit().await.unwrap();
 }
 
-/// Adds photo `n` to [`WALK`], creating the walk if needed.
-pub(crate) async fn add(store: &Store, n: usize, now: i64) -> Added {
-    app::put_walk(store, ME, WALK, None, now).await.unwrap();
-    app::add_photo(store, WALK, &photo(n, PLACE), now)
-        .await
-        .unwrap()
+/// A ticket in there, such as 103.
+pub(crate) fn ticket(n: u32) -> String {
+    format!("0193f0c2-0000-7000-8000-000000000{n}")
 }
 
-/// A picture that says that it was taken at [`PLACE`], more or less.
-pub(crate) fn png(picture: &DynamicImage) -> Vec<u8> {
-    let field = |tag, value| Field {
-        tag,
-        ifd_num: In::PRIMARY,
-        value,
+/// The edit of a new place with this number, as a phone hands it over.
+pub(crate) fn new_place(walk_id: &str, n: usize) -> Handover {
+    let change = |key: &str, value: String| ApprovedChange {
+        key: key.into(),
+        old: None,
+        new: Some(value),
     };
-    let degrees = |degrees: f64| {
-        let part = |num, denom| Rational { num, denom };
-        let all = [
-            part((degrees * 1e6) as u32, 1_000_000),
-            part(0, 1),
-            part(0, 1),
-        ];
-        Value::Rational(all.to_vec())
-    };
-    let letter = |letter: &[u8]| Value::Ascii(vec![letter.to_vec()]);
-    let fields = [
-        field(Tag::GPSLatitudeRef, letter(b"N")),
-        field(Tag::GPSLatitude, degrees(PLACE.0)),
-        field(Tag::GPSLongitudeRef, letter(b"E")),
-        field(Tag::GPSLongitude, degrees(PLACE.1)),
-    ];
-    let mut writer = Writer::new();
-    for field in &fields {
-        writer.push_field(field);
+    Handover {
+        walk_id: walk_id.into(),
+        ticket_id: format!("0193f0c2-0000-7000-8001-{n:012}"),
+        payload: Payload {
+            format: 1,
+            object: None,
+            version: None,
+            replaces: None,
+            location: Some(Location {
+                lat: PLACE.0,
+                lon: PLACE.1,
+            }),
+            changes: vec![
+                change("shop", "tea".into()),
+                change("name", format!("Tea {n}")),
+            ],
+        },
+        seen: None,
     }
-    let mut exif = Cursor::new(Vec::new());
-    writer.write(&mut exif, false).unwrap();
-    let mut png = Vec::new();
-    let mut encoder = PngEncoder::new(&mut png);
-    encoder.set_exif_metadata(exif.into_inner()).unwrap();
-    picture.write_with_encoder(encoder).unwrap();
-    png
+}
+
+/// Hands that over to be sent. Returns its ID.
+pub(crate) async fn hand_over(store: &Store, user_id: &str, walk_id: &str, n: usize) -> String {
+    let id = format!("0193f0c2-0000-7000-8002-{n:012}");
+    let edit = new_place(walk_id, n);
+    handover::take(store, user_id, &id, &edit, None, 1)
+        .await
+        .unwrap();
+    id
+}
+
+/// Stores pictures as older versions of the app uploaded them, one for each photo that is known.
+pub(crate) async fn upload_all(store: &Store, picture: &[u8]) {
+    let mut tx = store.write().await.unwrap();
+    sqlx::query(
+        "INSERT INTO photo_blobs (photo_id, original, thumbnail) SELECT id, ?1, ?1 FROM photos",
+    )
+    .bind(picture)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }

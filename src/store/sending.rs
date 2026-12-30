@@ -1,35 +1,11 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use pinhole_api::{EditSource, Location, ObjectId, ObjectType, Replaced};
-use serde::{Deserialize, Serialize};
+use pinhole_api::{EditSource, ObjectId, ObjectType};
+pub use pinhole_core::edit::{ApprovedChange, Payload};
 use sqlx::SqliteConnection;
 
-use super::{Text, from_json};
-use crate::osm::Uploaded;
-
-/// What the mapper approved for one ticket. It never changes afterwards.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Payload {
-    pub format: u32,
-    /// None for a new place.
-    pub object: Option<ObjectId>,
-    /// The object's version that the mapper saw.
-    pub version: Option<i64>,
-    /// The place that a new one replaces, as the mapper saw it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<Replaced>,
-    /// Where a new place goes.
-    pub location: Option<Location>,
-    pub changes: Vec<ApprovedChange>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ApprovedChange {
-    pub key: String,
-    pub old: Option<String>,
-    /// None removes the tag.
-    pub new: Option<String>,
-}
+use super::{Text, from_json, to_json};
+use crate::{osm::Uploaded, places::Element};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Approved {
@@ -85,18 +61,90 @@ pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<O
     row.map(approved).transpose()
 }
 
-/// Everything in a walk that is sent or will be.
-pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Approved>> {
-    let rows = sqlx::query_as!(
+/// How an edit gets on that a phone handed over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub ticket_id: String,
+    pub is_withdrawn: bool,
+    pub is_sent: bool,
+    /// The object on the map, if it is known.
+    pub object: Option<ObjectId>,
+    /// Why it is back or not sent yet.
+    pub problem: Option<String>,
+    /// The place as it was on the map at the end.
+    pub now: Option<Element>,
+}
+
+/// None if this user has not handed over anything with this ID.
+pub async fn progress(
+    db: &mut SqliteConnection,
+    user_id: &str,
+    approval_id: &str,
+) -> sqlx::Result<Option<Progress>> {
+    let row = sqlx::query!(
+        r#"SELECT t.id AS "ticket_id!", a.withdrawn_at, r.approval_id AS "sent?",
+                  r.osm_type AS "osm_type?: Text<ObjectType>", r.osm_id AS "osm_id?",
+                  e.why AS "why?", e.object_json AS "object_json?", t.send_problem
+           FROM approvals a JOIN tickets t ON t.id = a.ticket_id
+           JOIN walks w ON w.id = t.walk_id
+           LEFT JOIN results r ON r.approval_id = a.id
+           LEFT JOIN approval_ends e ON e.approval_id = a.id
+           WHERE a.id = ?2 AND w.user_id = ?1"#,
+        user_id,
+        approval_id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(|row| {
+        Ok(Progress {
+            ticket_id: row.ticket_id,
+            is_withdrawn: row.withdrawn_at.is_some(),
+            is_sent: row.sent.is_some(),
+            object: row
+                .osm_type
+                .zip(row.osm_id)
+                .map(|(Text(kind), id)| ObjectId { kind, id }),
+            problem: row.why.or(row.send_problem),
+            now: row.object_json.as_deref().map(from_json).transpose()?,
+        })
+    })
+    .transpose()
+}
+
+/// Writes down how a ticket's approval ends, for whoever handed it over. Without `why`, it was sent.
+pub async fn end(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+    why: Option<&str>,
+    now_there: Option<&Element>,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO approval_ends (approval_id, why, object_json, ended_at)
+         SELECT id, ?2, ?3, ?4 FROM approvals WHERE ticket_id = ?1 AND withdrawn_at IS NULL
+         ON CONFLICT DO NOTHING",
+        ticket_id,
+        why,
+        now_there.map(to_json).transpose()?,
+        now
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The approval of a ticket that counts, if there is one.
+pub async fn current(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Option<Approved>> {
+    let row = sqlx::query_as!(
         Row,
         "SELECT a.id AS approval_id, t.id AS ticket_id, t.walk_id, a.payload_json
          FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
-         WHERE t.walk_id = ?1 AND t.state IN ('ready', 'sent') ORDER BY a.approved_at, a.id",
-        walk_id
+         WHERE t.id = ?1",
+        ticket_id
     )
-    .fetch_all(db)
+    .fetch_optional(db)
     .await?;
-    rows.into_iter().map(approved).collect()
+    row.map(approved).transpose()
 }
 
 /// Starts a changeset for an approval. Nothing is uploaded yet.
@@ -246,21 +294,6 @@ pub async fn objects_of_walk(
     .await
 }
 
-/// Deletes what the mapper approved before for a ticket that came back.
-pub async fn forget(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "DELETE FROM sends
-         WHERE approval_id IN (SELECT id FROM approvals WHERE ticket_id = ?1)",
-        ticket_id
-    )
-    .execute(&mut *db)
-    .await?;
-    sqlx::query!("DELETE FROM approvals WHERE ticket_id = ?1", ticket_id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// Records that an approval is on the map. Without a changeset, it was there already.
 pub async fn add_result(
     db: &mut SqliteConnection,
@@ -282,4 +315,26 @@ pub async fn add_result(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Why the last edit of a ticket came back, and how its place is on the map, if it has no newer one.
+pub async fn unseen(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<(String, Option<Element>)>> {
+    let row = sqlx::query!(
+        r#"SELECT n.why AS "why!", n.object_json FROM edits e
+           JOIN approvals a ON a.edit_id = e.id AND a.withdrawn_at IS NOT NULL
+           JOIN approval_ends n ON n.approval_id = a.id
+           WHERE e.ticket_id = ?1 AND e.status = 'open' AND n.why IN ('changed', 'in_use')
+           ORDER BY a.approved_at DESC, a.id DESC LIMIT 1"#,
+        ticket_id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(|row| {
+        let now_there = row.object_json.as_deref().map(from_json).transpose()?;
+        Ok((row.why, now_there))
+    })
+    .transpose()
 }

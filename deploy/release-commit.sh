@@ -15,8 +15,8 @@ if [[ $app == *-* ]]; then
 fi
 manifest=$(git show "HEAD:$file" |
     sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$app\"/" \
-        -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"0.1.$app\"/")
-if [[ $manifest != *"android:versionCode=\"$app\""*"android:versionName=\"0.1.$app\""* ]]; then
+        -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"0.2.$app\"/")
+if [[ $manifest != *"android:versionCode=\"$app\""*"android:versionName=\"0.2.$app\""* ]]; then
     echo "Cannot find the version in $file." >&2
     exit 1
 fi
@@ -32,5 +32,5 @@ date=$(git log -1 --format=%cI)
 export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
 export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date
-git commit-tree --no-gpg-sign -p HEAD -m "Release 0.1.$(git rev-list --count HEAD)" \
-    -m "With version 0.1.$app of the app." "$(git write-tree)"
+git commit-tree --no-gpg-sign -p HEAD -m "Release 0.2.$(git rev-list --count HEAD)" \
+    -m "With version 0.2.$app of the app." "$(git write-tree)"

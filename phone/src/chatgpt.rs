@@ -538,6 +538,28 @@ impl ChatGpt {
         Ok((identity, tokens))
     }
 
+    /// The plan that someone connected before they signed in belongs to them now. One of theirs from before
+    /// is ended, and `tell` says whether OpenAI confirmed that.
+    pub fn move_to(self: &Arc<Self>, from: i64, to: i64, tell: impl FnOnce(bool) + Send + 'static) {
+        let Some(record) = self.load(from) else {
+            return;
+        };
+        if self.load(to).is_some_and(|known| known.tokens.is_some()) && record.tokens.is_some() {
+            self.disconnect(to, tell);
+        }
+        self.give_up();
+        let _turn = self.lock();
+        // A registration from before is the one that OpenAI wants to see again.
+        if record.tokens.is_some() || self.load(to).is_none() {
+            self.save(to, &record);
+        }
+        #[expect(clippy::let_underscore_must_use, reason = "it is only there twice")]
+        let _ = self
+            .credentials
+            .delete_account(SERVICE, &session::folder(from));
+        self.changes.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Stops using the mapper's plan at once. Then it asks OpenAI to end the sign-in, and tells whether that
     /// was confirmed. The registration stays, because OpenAI wants to see the same one again.
     pub fn disconnect(self: &Arc<Self>, osm_id: i64, tell: impl FnOnce(bool) + Send + 'static) {

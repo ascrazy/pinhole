@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ai_answers WHERE job_id = ?2 AND job_id IN (\n             SELECT j.id FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n             JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id\n             WHERE u.osm_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d71632b76efe69e8f72f2e13f7f98de207b27005887cfe3184afe03449ee05fd"
+}

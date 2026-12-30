@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT tp.ticket_id, p.id, p.sha256, p.width AS \"width: u32\",\n                p.height AS \"height: u32\", p.captured_local, p.captured_offset,\n                r.model AS \"read_by?\"\n         FROM tickets t\n         JOIN ticket_photos tp ON tp.ticket_id = t.id\n         JOIN photos p ON p.id = tp.photo_id\n         LEFT JOIN readings r ON r.id = tp.reading_id\n         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_photos",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "sha256",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "sha256"
+          }
+        }
+      },
+      {
+        "name": "width: u32",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "name": "height: u32",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "name": "captured_local",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "captured_local"
+          }
+        }
+      },
+      {
+        "name": "captured_offset",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "captured_offset"
+          }
+        }
+      },
+      {
+        "name": "read_by?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "readings",
+            "name": "model"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "234dd06956f69327d959d646910230f728d0814119251d13328ae1c2d1014e07"
+}

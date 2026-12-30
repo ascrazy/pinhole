@@ -12,6 +12,7 @@ use std::{
 };
 
 use pinhole_api::{Tags, TicketState, kinds};
+use pinhole_core::record::CHANGED;
 use serde_json::json;
 use tokio::{sync::Notify, time::sleep};
 
@@ -19,11 +20,10 @@ use crate::{
     accounts::Accounts,
     app::{new_id, now},
     osm::{Object, Osm, Uploaded, change_document, history::Changeset},
-    places::distance,
+    places::{Point, distance},
     remote::{RemoteError, Retry},
-    review,
     store::{
-        Store, places,
+        Store, Tx, edits, places,
         sending::{self, Approved, ApprovedChange, Unfinished},
         tickets::{self, Actor},
         users,
@@ -32,6 +32,10 @@ use crate::{
 
 /// How often to start over because someone else was faster.
 const ATTEMPTS: usize = 3;
+/// The place cannot be deleted, because it is a corner of something else.
+const IN_USE: &str = "in_use";
+/// OpenStreetMap does not accept the edit.
+const REJECTED: &str = "rejected";
 /// How far apart one place can be from itself, in metres, because OpenStreetMap rounds positions.
 const SAME: f64 = 0.5;
 /// OpenStreetMap accepts no longer comment.
@@ -176,7 +180,7 @@ impl Courier {
             let mut tx = self.store.write().await?;
             if error.is_final() {
                 // It would wait forever, and nothing of it is on the map.
-                review::refused(&mut tx, &ticket_id, now()).await?;
+                come_back(&mut tx, &ticket_id, REJECTED, None).await?;
                 tx.commit().await?;
                 continue;
             }
@@ -279,6 +283,39 @@ pub fn is_ours(made_with: &str) -> bool {
     NAMES.contains(&name)
 }
 
+/// Ends an approval, because `why`. Its phone hears of it, and makes a new edit. Until then, everything
+/// about the ticket stays as it is.
+async fn come_back(
+    tx: &mut Tx,
+    ticket_id: &str,
+    why: &'static str,
+    object: Option<&Object>,
+) -> sqlx::Result<()> {
+    let time = now();
+    let element = match object {
+        Some(object) => Some(object.element(position(tx, ticket_id).await?)),
+        None => None,
+    };
+    sending::end(tx, ticket_id, Some(why), element.as_ref(), time).await?;
+    edits::withdraw(tx, ticket_id, time).await?;
+    tickets::set_send_problem(tx, ticket_id, Some(why)).await?;
+    tickets::set_state(tx, ticket_id, TicketState::NeedsReview, time).await?;
+    let detail = json!({ "why": why });
+    tickets::add_event(tx, ticket_id, Actor::Worker, "came_back", &detail, time).await
+}
+
+/// Where the mapper saw the place. OpenStreetMap does not say where an outline is.
+async fn position(tx: &mut Tx, ticket_id: &str) -> sqlx::Result<Point> {
+    let snapshot = places::snapshot_of_ticket(tx, ticket_id).await?;
+    if let Some(position) = snapshot.and_then(|snapshot| snapshot.location) {
+        return Ok(position);
+    }
+    let ticket = tickets::get(tx, ticket_id).await?;
+    Ok(ticket
+        .and_then(|ticket| ticket.location)
+        .unwrap_or_default())
+}
+
 /// Sends one ticket, if it is ready.
 pub async fn send(store: &Store, osm: &Osm, ticket_id: &str) -> Result<Outcome, SendError> {
     let sender = Sender {
@@ -328,13 +365,13 @@ impl Sender<'_> {
         let object = match payload.object {
             None => {
                 let Some(place) = payload.location else {
-                    return Ok(Some(self.back(None, review::CHANGED).await?));
+                    return Ok(Some(self.back(None, CHANGED).await?));
                 };
                 if let Some(replaces) = &payload.replaces {
                     let found = self.osm.read(replaces.object).await?;
                     // Someone else may have updated or replaced it already.
                     if found.as_ref().map(|found| &found.tags) != Some(&replaces.tags) {
-                        return Ok(Some(self.back(found.as_ref(), review::CHANGED).await?));
+                        return Ok(Some(self.back(found.as_ref(), CHANGED).await?));
                     }
                     old = found;
                 }
@@ -342,14 +379,14 @@ impl Sender<'_> {
             }
             Some(name) => {
                 let Some(mut object) = self.osm.read(name).await? else {
-                    return Ok(Some(self.back(None, review::CHANGED).await?));
+                    return Ok(Some(self.back(None, CHANGED).await?));
                 };
                 let mut tags = object.tags.clone();
                 match apply(&mut tags, &payload.changes) {
                     Ok(true) => object.tags = tags,
                     Ok(false) => return Ok(Some(self.already_there(approved, &object).await?)),
                     Err(()) => {
-                        return Ok(Some(self.back(Some(&object), review::CHANGED).await?));
+                        return Ok(Some(self.back(Some(&object), CHANGED).await?));
                     }
                 }
                 object
@@ -486,12 +523,9 @@ impl Sender<'_> {
             version: object.version,
         });
         sending::add_result(&mut tx, &approved.approval_id, changeset_id, done, time).await?;
-        // The next photo may show the same place.
-        let snapshot = places::snapshot_of_ticket(&mut tx, self.ticket_id).await?;
-        let position = snapshot.and_then(|snapshot| snapshot.location);
-        let element = object.map(|object| object.element(position.unwrap_or_default()));
-        let gone = approved.payload.replaces.as_ref().map(|old| old.object);
-        places::update_areas(&mut tx, gone, element.as_ref()).await?;
+        let position = position(&mut tx, self.ticket_id).await?;
+        let element = object.map(|object| object.element(position));
+        sending::end(&mut tx, self.ticket_id, None, element.as_ref(), time).await?;
         if let Some(id) = changeset_id {
             sending::end_changeset(&mut tx, id, None, time).await?;
         }
@@ -510,7 +544,7 @@ impl Sender<'_> {
     /// Lets the mapper check a ticket again, against the object as it is now.
     async fn back(&self, object: Option<&Object>, why: &'static str) -> sqlx::Result<Outcome> {
         let mut tx = self.store.write().await?;
-        review::check_again(&mut tx, self.ticket_id, object, why, now()).await?;
+        come_back(&mut tx, self.ticket_id, why, object).await?;
         tx.commit().await?;
         Ok(Outcome::CheckAgain)
     }
@@ -571,7 +605,7 @@ impl Sender<'_> {
                 self.failed(&id, &error.detail).await?;
                 self.close(osm_id).await;
                 match error.status {
-                    Some(412) if old.is_some() => Ok(Some(self.back(None, review::IN_USE).await?)),
+                    Some(412) if old.is_some() => Ok(Some(self.back(None, IN_USE).await?)),
                     Some(404 | 409 | 410 | 412) => Ok(None),
                     _ => Err(error.into()),
                 }
