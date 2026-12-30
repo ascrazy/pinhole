@@ -7,7 +7,7 @@
 # a release, and Android installs the next release with a newer app over it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(phone ':!phone/gallery' ai api deploy/build-app.sh)
+parts=(phone ':!phone/gallery' ai api core deploy/build-app.sh)
 changed() { git log -1 --first-parent --abbrev=8 --format="$1" "$2" -- "${parts[@]}"; }
 
 head=$(git rev-parse HEAD)
