@@ -19,6 +19,7 @@ use pinhole::{
     app,
     config::Config,
     shrink,
+    store::photos,
 };
 use pinhole_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
@@ -710,6 +711,14 @@ async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
         api.call("GET", &path, "").await
     };
     let shown = image("large").await.body;
+    let count = async || {
+        let mut tx = api.context.store.read().await.unwrap();
+        photos::pictures(&mut tx).await.unwrap()
+    };
+    let all = count().await;
+    assert_eq!((all.photos, all.mappers), (2, 1));
+    assert_eq!((all.unread, all.to_check), (2, 0));
+    assert!(all.bytes as usize > SIGN.len());
     sent(&added.ticket_id).await;
     assert_eq!(
         shrink::all(&api.context.store, &mut HashSet::new())

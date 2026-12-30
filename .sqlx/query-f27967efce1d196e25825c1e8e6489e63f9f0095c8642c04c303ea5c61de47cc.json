@@ -1,0 +1,49 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(DISTINCT b.photo_id) AS photos,\n                  (SELECT coalesce(sum(length(original) + length(thumbnail)), 0)\n                   FROM photo_blobs) AS \"bytes!: i64\",\n                  count(DISTINCT w.user_id) AS mappers,\n                  count(DISTINCT b.photo_id) FILTER (WHERE t.state = 'working') AS unread,\n                  count(DISTINCT b.photo_id)\n                      FILTER (WHERE t.state IN ('needs_choice', 'needs_review')) AS to_check\n           FROM photo_blobs b LEFT JOIN ticket_photos tp ON tp.photo_id = b.photo_id\n           LEFT JOIN tickets t ON t.id = tp.ticket_id LEFT JOIN walks w ON w.id = t.walk_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "photos",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "bytes!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "mappers",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "unread",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "to_check",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f27967efce1d196e25825c1e8e6489e63f9f0095c8642c04c303ea5c61de47cc"
+}

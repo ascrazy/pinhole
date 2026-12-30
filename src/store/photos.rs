@@ -146,6 +146,34 @@ pub async fn image(
     }
 }
 
+/// What the server still has of what older versions of the app uploaded.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Pictures {
+    pub photos: i64,
+    pub bytes: i64,
+    pub mappers: i64,
+    /// Those that a mapper has not finished: not read yet, and still to be checked.
+    pub unread: i64,
+    pub to_check: i64,
+}
+
+pub async fn pictures(db: &mut SqliteConnection) -> sqlx::Result<Pictures> {
+    sqlx::query_as!(
+        Pictures,
+        r#"SELECT count(DISTINCT b.photo_id) AS photos,
+                  (SELECT coalesce(sum(length(original) + length(thumbnail)), 0)
+                   FROM photo_blobs) AS "bytes!: i64",
+                  count(DISTINCT w.user_id) AS mappers,
+                  count(DISTINCT b.photo_id) FILTER (WHERE t.state = 'working') AS unread,
+                  count(DISTINCT b.photo_id)
+                      FILTER (WHERE t.state IN ('needs_choice', 'needs_review')) AS to_check
+           FROM photo_blobs b LEFT JOIN ticket_photos tp ON tp.photo_id = b.photo_id
+           LEFT JOIN tickets t ON t.id = tp.ticket_id LEFT JOIN walks w ON w.id = t.walk_id"#
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// Photos whose original is still here, although everything on them is on the map.
 pub async fn to_shrink(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar!(
