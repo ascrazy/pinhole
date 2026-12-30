@@ -202,7 +202,7 @@ fn content(
         let photo = if has_picture {
             viewer(s, ui, ticket, &rows.about, pins, area, height)
         } else {
-            missing(&ui.theme, empty_height(height))
+            missing(&ui.theme, ticket, empty_height(height))
         };
         col().w_full().px(16.0).child(photo)
     };
@@ -284,11 +284,12 @@ fn is_blurred(s: &State, ticket: &Ticket) -> bool {
     })
 }
 
-/// In the place of a photo that this phone does not have.
-fn missing(t: &Theme, height: f32) -> El {
+/// In the place of a photo that this phone does not have. It says whose sign it was, because that is needed to
+/// find the place.
+fn missing(t: &Theme, ticket: &Ticket, height: f32) -> El {
+    let name = facts::name(&ticket.facts);
     col()
         .key("no-picture")
-        .label(NOT_HERE)
         .w_full()
         .min_h(height)
         .px(INSIDE)
@@ -298,6 +299,9 @@ fn missing(t: &Theme, height: f32) -> El {
         .radius(CARD_RADIUS)
         .fill(t.control_track)
         .child(no_picture(t, 34.0))
+        .children(
+            name.map(|name| centered(t, format!("The sign says “{name}”"), NAME).color(t.text)),
+        )
         .child(centered(t, NOT_HERE, BODY))
 }
 
@@ -496,8 +500,8 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     }
     if s.is_elsewhere(ticket) {
         let id = ticket.id.clone();
-        let words = "It is read on the phone that added it, while Pinhole is open there. If you don't have that \
-                     phone any more, add the photo again here, or remove this one.";
+        let words = "If another phone has it, it is read there while Pinhole is open. Otherwise, add the photo \
+                     again here, or remove this one.";
         return list
             .child(
                 text("This photo is not read yet")

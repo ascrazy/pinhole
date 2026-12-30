@@ -315,7 +315,10 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
         .fill(t.control_track);
     let photo = match s.thumbnails.get(&shot.sha256) {
         Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None if shot.is_missing => photo.center().child(no_picture(t, 30.0)),
+        None if shot.is_missing => {
+            let whole = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            photo.child(whole.center().child(no_picture(t, 30.0)))
+        }
         None => photo,
     };
     let photo = match shot.stage {

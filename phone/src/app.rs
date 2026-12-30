@@ -4760,7 +4760,7 @@ mod tests {
         tap(&mut rt, "ticket-t0");
         settle(&mut rt);
         let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("read on the phone that added it") && !heard.contains("Reading"));
+        assert!(heard.contains("If another phone has it") && !heard.contains("Reading"));
         assert!(rt.find("no-picture").is_some() && rt.find("viewer").is_none());
         // The other phone may be reading it right now, so this asks before.
         tap(&mut rt, "remove");

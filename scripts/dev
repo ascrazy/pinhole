@@ -162,7 +162,7 @@ shot() {
     [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
     if [ ! -d "$home/data" ]; then
         mkdir -p "$home/data/pinhole/user-1"
-        [ "${PHOTOS:-}" = none ] || cp -r "$state/photos" "$home/data/pinhole/user-1/"
+        [ "${PHOTOS:-}" = none ] || cp -R "$state/photos" "$home/data/pinhole/user-1/"
     fi
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none PINHOLE_SESSION="$(cat "$state/session")" \
