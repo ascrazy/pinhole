@@ -16,7 +16,7 @@ use rune_kit::{Kit, Spinner};
 
 use super::{
     account::{opener, refused},
-    anywhere, countdown, message_room_in, messages_about_photos,
+    anywhere, countdown, message_room, messages,
     new_photos::{self, Look, with_stage},
     photo::no_picture,
     selecting, waiting_page,
@@ -58,7 +58,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let panel = (has_batch && !is_selecting).then(|| {
         let stages = s.stages();
         let view = s.batch.view(&stages, s.copying());
-        if s.batch.is_done {
+        if s.is_batch_finished() && s.left_out.photos == 0 {
             new_photos::good_news(t, &view)
         } else {
             new_photos::panel(s, ui, &view, bars_width(ui))
@@ -66,7 +66,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     });
     let is_on_top = *s.pages.top() == Page::Home;
     // The panel says it itself.
-    let says_offline = has_batch && !s.batch.is_done;
+    let says_offline = has_batch && !s.is_batch_finished();
     let page = col()
         .w_full()
         .h_full()
@@ -85,43 +85,36 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .children(refused(s, t, true).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
         .child(content(s, ui));
-    let bars = col()
-        .pin(
-            Some(MARGIN),
-            None,
-            Some(if is_selecting {
-                MARGIN
-            } else {
-                MARGIN + ICON_BUTTON + GAP
-            }),
-            Some(MARGIN),
-        )
-        .gap(GAP)
-        .children((!is_selecting).then(|| messages_about_photos(s, ui, !says_offline)))
-        // Nobody could take "Publish" back later.
-        .children(countdown(s, ui, "home"))
-        .children(panel)
-        .children(is_selecting.then(|| selecting::bar(s, ui)));
-    let add = || {
-        el().pin(None, None, Some(MARGIN), Some(MARGIN)).child(
+    let countdown = countdown(s, ui, "home");
+    // Nothing is beside the button. What says what goes on takes its place, and messages are above it.
+    let add = (!is_selecting && !has_batch && countdown.is_none()).then(|| {
+        row().w_full().justify_end().child(
             icon_button(t, "add", &PLUS, "Add photos")
                 .transition(Transition::scale_anchor(0.6, Vec2::new(0.5, 0.5)))
                 .on_press(|_: &mut State, tx: &mut Tx| pick(tx)),
         )
-    };
+    });
+    let bars = col()
+        .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
+        .gap(GAP)
+        .children((!is_selecting).then(|| messages(s, ui, "home", !says_offline)))
+        // Nobody could take "Publish" back later.
+        .children(countdown)
+        .children(panel)
+        .children(is_selecting.then(|| selecting::bar(s, ui)))
+        .children(add);
     el().w_full()
         .h_full()
         .child(page)
         .child(bars)
-        .children((!is_selecting).then(add))
         .children(lists(s, ui))
         // Another page on top of this one asks itself.
         .children(is_on_top.then(|| anywhere(s, ui)).into_iter().flatten())
 }
 
-/// Width of what floats beside the button.
+/// Width of what floats.
 fn bars_width(ui: &Ui) -> f32 {
-    ui.width - 2.0 * MARGIN - ICON_BUTTON - GAP
+    ui.width - 2.0 * MARGIN
 }
 
 /// The end of every list, so that nothing that floats covers a photo for good.
@@ -131,10 +124,11 @@ fn room(s: &State, ui: &Ui) -> f32 {
     } else {
         0.0
     };
-    let bars = MARGIN + panel + message_room_in(ui, bars_width(ui));
-    // It is there all the time, so that nothing moves when the first photo is selected.
-    let selection = MARGIN + selecting::height(ui) + GAP;
-    bars.max(MARGIN + ICON_BUTTON + GAP).max(selection)
+    // The bar for selected photos counts all the time, so that nothing moves when the first one is selected.
+    let lowest = panel
+        .max(ICON_BUTTON + GAP)
+        .max(selecting::height(ui) + GAP);
+    MARGIN + lowest + message_room(ui)
 }
 
 /// The name of the open list, which leads to the others.

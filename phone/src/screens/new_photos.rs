@@ -2,17 +2,19 @@
 
 use pinhole_api::TicketState;
 use pinhole_design::{
-    BODY, CARD_RADIUS, NAME, Style, TextSize, Theme, floating, raised, shortened, soft,
+    BODY, CARD_RADIUS, NAME, SMALL, Style, TITLE, TextSize, Theme, button, drawer, floating,
+    icons::{ERROR, PLUS},
+    raised, shortened, soft,
 };
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Spinner};
 
 use super::{ai, rising};
 use crate::{
     ai::Ai,
-    app::{State, Ui},
+    app::{Ask, State, Ui, pick},
     batch::{Stage, View},
-    labels::count,
+    labels::{count, left_out},
     worker::is_used_up,
 };
 
@@ -36,6 +38,15 @@ const OFFER_SIDE: f32 = 14.0;
 const OFFER_TOP: f32 = 6.0;
 const OFFER_EDGE: f32 = 8.0;
 
+/// The line about photos that were left out.
+const LEFT_OUT: f32 = 40.0;
+const SIGN: f32 = 17.0;
+const LEFT_OUT_GAP: f32 = 8.0;
+const WHY: &str = "Why?";
+/// The button for more photos while others wait, and the space beside it.
+const MORE: f32 = 44.0;
+const MORE_EDGE: f32 = 9.0;
+
 /// How the state of a photo is drawn on it.
 pub(super) struct Look {
     /// Corners of the photo.
@@ -50,9 +61,13 @@ pub(super) struct Look {
 /// What the panel takes at the end of the list, which is `width` wide.
 pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
-    let grown = line_height(ui, width - 2.0 * INSIDE) - TextSize::NORMAL.line(BODY);
-    let room = PANEL + grown.max(0.0);
-    let offered = if s.may_offer() {
+    let words_width = words_width(s, width);
+    let grown = line_height(ui, words_width) - TextSize::NORMAL.line(BODY);
+    let mut room = PANEL + grown.max(0.0);
+    if s.left_out.photos > 0 {
+        room += left_out_height(s, ui, width);
+    }
+    let offered = if s.may_offer() && s.left_out.photos == 0 {
         offer_height(ui, width)
     } else {
         0.0
@@ -66,7 +81,7 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     } else {
         return room + offered;
     };
-    let more = size.height_of(&words, BODY, width - 2.0 * INSIDE);
+    let more = size.height_of(&words, BODY, words_width);
     // The panel has one or the other.
     room + (10.0 + more.min(resting_height(ui))).max(offered)
 }
@@ -87,12 +102,14 @@ fn line_height(ui: &Ui, width: f32) -> f32 {
 /// shows none.
 pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let t = &ui.theme;
+    let is_finished = s.is_batch_finished();
     let progress = col()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .px(INSIDE)
         .py(13.0)
         .gap(10.0)
-        .child(heading(s, ui, view, width - 2.0 * INSIDE))
+        .child(heading(s, ui, view, words_width(s, width)))
         .children(reason(s, view).map(|words| {
             let words = soft(t, words);
             let place = col().w_full().key("limit");
@@ -105,24 +122,114 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
                 .scroll(ScrollSpec::default())
                 .child(words)
         }))
-        .child(bar(t, view));
+        .children((view.total > 0).then(|| bar(t, view)));
+    // While they wait, which can take days, others can be added. The button for that is not on the page then.
+    let more = can_add_more(s).then(|| {
+        el().key("add-more")
+            .label("Add photos")
+            .size(MORE, MORE)
+            .mr(MORE_EDGE)
+            .radius(MORE / 2.0)
+            .center()
+            .fill(t.text)
+            .press_scale(0.94)
+            .child(icon(&PLUS, 20.0).color(t.bg))
+            .on_press(|_: &mut State, tx: &mut Tx| pick(tx))
+    });
     // Without this, a tap would reach the photo below. It is no button to those who cannot see it.
     let shield = el()
         .key("panel-shield")
         .a11y_hidden()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_press(|_: &mut State| {});
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if is_finished {
+                s.hide_good_news(tx);
+            }
+        });
     raised(t, col().key("panel").w_full().radius(CARD_RADIUS))
         .transition(rising())
         .child(shield)
-        .child(progress)
+        .child(row().w_full().items_center().child(progress).children(more))
+        .children((s.left_out.photos > 0).then(|| left_out_line(s, ui, width)))
         .children(offers(s, view).then(|| offer(t)))
 }
 
 /// Whether the panel offers to show the progress in a notification. Not while it has to say something
 /// more important.
 pub fn offers(s: &State, view: &View) -> bool {
-    s.may_offer() && reason(s, view).is_none()
+    s.may_offer() && s.left_out.photos == 0 && reason(s, view).is_none()
+}
+
+/// Whether all photos wait for something that can take long, so that nothing goes on.
+fn can_add_more(s: &State) -> bool {
+    let stages = s.stages();
+    let view = s.batch.view(&stages, s.copying());
+    let waits = s.offline.is_some() || waits_for_ai(s).is_some();
+    waits && is_at_rest(&view) && view.queued() > 0
+}
+
+/// What the words on a panel that is `width` wide have.
+fn words_width(s: &State, width: f32) -> f32 {
+    let more = if can_add_more(s) {
+        MORE + MORE_EDGE
+    } else {
+        0.0
+    };
+    width - 2.0 * INSIDE - more
+}
+
+fn left_out_words(s: &State) -> String {
+    format!("{} left out, without a location", s.left_out.photos)
+}
+
+fn left_out_height(s: &State, ui: &Ui, width: f32) -> f32 {
+    let size = ui.theme.size;
+    let why = size.width_of(WHY, SMALL);
+    let words = width - 2.0 * INSIDE - SIGN - why - 2.0 * LEFT_OUT_GAP;
+    let words = size.height_of(&left_out_words(s), SMALL, words);
+    LEFT_OUT.max(words + 12.0)
+}
+
+/// How many photos of this batch have no location. A tap says why that matters.
+fn left_out_line(s: &State, ui: &Ui, width: f32) -> El {
+    let t = &ui.theme;
+    let words = left_out_words(s);
+    row()
+        .key("left-out")
+        .label(format!("{words}. {WHY}"))
+        .w_full()
+        .h(left_out_height(s, ui, width))
+        .px(INSIDE)
+        .pb(6.0)
+        .gap(LEFT_OUT_GAP)
+        .items_center()
+        .press_scale(0.99)
+        .child(icon(&ERROR, SIGN).color(t.danger))
+        .child(
+            text(words)
+                .font(t.font(SMALL))
+                .color(t.text_secondary)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        )
+        .child(text(WHY).font(t.font(SMALL)).color(t.text))
+        .on_press(|s: &mut State| s.ask(Ask::LeftOut))
+}
+
+/// Why photos were left out, and what helps.
+pub(super) fn why_left_out(s: &State, ui: &Ui) -> Vec<El> {
+    let t = &ui.theme;
+    let (title, words) = left_out(s.left_out);
+    let head = text(title.clone()).font(t.font(TITLE)).color(t.text);
+    let content = vec![
+        head.w_full().wrap(),
+        soft(t, words),
+        button(t, "confirm", "OK")
+            .on_press(|s: &mut State, tx: &mut Tx| s.confirm(&Ask::LeftOut, tx)),
+    ];
+    let close = |s: &mut State, tx: &mut Tx| s.decline(tx);
+    drawer(t, "why-left-out", ui.bottom, &title, close, content)
 }
 
 /// Android's own question only comes after a tap on this.
@@ -178,7 +285,10 @@ fn offer_height(ui: &Ui, width: f32) -> f32 {
 
 /// What happens now.
 fn words(s: &State, view: &View) -> String {
-    if rests(s, view) {
+    if s.is_batch_finished() {
+        let tick = if view.total > view.failed { "✓ " } else { "" };
+        format!("{tick}{}", view.result())
+    } else if rests(s, view) {
         waiting(view.queued())
     } else {
         view.title(s.offline.is_some())

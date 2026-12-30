@@ -33,11 +33,11 @@ pub fn day_name(day: NaiveDate, today: NaiveDate) -> String {
 
 /// How many photos have no location, and what helps. The app only sees that it is missing, or that there
 /// are zeros instead, so it cannot be sure why.
-pub fn left_out(LeftOut { photos, blank }: LeftOut) -> String {
-    let (have, were) = if photos == 1 {
-        ("has", "it was")
+pub fn left_out(LeftOut { photos, blank }: LeftOut) -> (String, String) {
+    let (have, was) = if photos == 1 {
+        ("has", "this one was")
     } else {
-        ("have", "they were")
+        ("have", "these were")
     };
     let help = if blank > 0 {
         "Android hides it unless you include it in the photo picker. If the picker doesn't offer \
@@ -46,7 +46,10 @@ pub fn left_out(LeftOut { photos, blank }: LeftOut) -> String {
         "Check that your camera app saves it."
     };
     let photos = count(photos, "photo");
-    format!("{photos} {have} no location, so {were} left out. {help}")
+    (
+        format!("{photos} {have} no location"),
+        format!("Pinhole looks for a place where its photo was taken, so {was} left out. {help}"),
+    )
 }
 
 /// "1 photo", "2 photos".
@@ -76,10 +79,16 @@ mod tests {
         let words = |photos, blank| left_out(LeftOut { photos, blank });
         assert_eq!(
             words(1, 0),
-            "1 photo has no location, so it was left out. Check that your camera app saves it."
+            (
+                "1 photo has no location".into(),
+                "Pinhole looks for a place where its photo was taken, so this one was left out. \
+                 Check that your camera app saves it."
+                    .into()
+            )
         );
-        let hidden = words(3, 2);
-        assert!(hidden.starts_with("3 photos have no location, so they were left out. Android"));
+        let (title, hidden) = words(3, 2);
+        assert_eq!(title, "3 photos have no location");
+        assert!(hidden.contains("so these were left out. Android"));
         assert!(hidden.contains("photo picker"), "{hidden}");
     }
 }

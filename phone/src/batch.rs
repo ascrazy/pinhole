@@ -8,6 +8,8 @@ use crate::cells::Cell;
 
 /// How long the good news stays on the screen, in seconds.
 pub const GOOD_NEWS: f64 = 4.0;
+/// The same if photos were left out, which nobody expects.
+pub const MIXED_NEWS: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -105,7 +107,7 @@ impl Batch {
             self.is_done = !self.photos.is_empty();
             return;
         }
-        if self.is_done {
+        if self.is_done || self.photos.is_empty() {
             *self = Self::default();
         }
         self.photos.extend(pending);
@@ -186,6 +188,9 @@ impl View<'_> {
 
     /// The good news, once everything is finished.
     pub fn result(&self) -> String {
+        if self.total == 0 {
+            return "No photos added".into();
+        }
         let ready = crate::labels::count(self.total - self.failed, "photo");
         match self.failed {
             0 => format!("{ready} ready"),

@@ -104,6 +104,8 @@ pub enum Ask {
     Remove(String),
     /// All selected photos.
     RemoveSelected,
+    /// Only says why photos were left out.
+    LeftOut,
     /// Connecting a ChatGPT plan. True for another account than before.
     ConnectPlan(bool),
     DisconnectPlan,
@@ -299,7 +301,7 @@ pub struct State {
     /// Whether the reason is shown too.
     pub offline_details: bool,
     pub notice: Option<String>,
-    /// Photos without a location, since the mapper last tapped the message about them or added others.
+    /// Photos of this batch without a location, until the mapper has read why.
     pub left_out: LeftOut,
 }
 
@@ -507,6 +509,8 @@ impl State {
             }
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
             Ask::RemoveSelected => self.put_selected_away(&Act::Remove),
+            // Whoever has read it needs no line about it any more.
+            Ask::LeftOut => self.left_out = LeftOut::default(),
             Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
             Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
             Ask::SignIn(ticket_id) => self.sign_in(Some(ticket_id.clone())),
@@ -672,13 +676,24 @@ impl State {
 
     /// Whether there is something to say about photos on their way.
     pub fn has_batch(&self) -> bool {
-        !self.batch.is_empty() || self.copying() > 0
+        !self.batch.is_empty() || self.copying() > 0 || self.left_out.photos > 0
+    }
+
+    /// Whether all photos of a batch are ready or left out, and only that is left to say.
+    pub fn is_batch_finished(&self) -> bool {
+        self.batch.is_done
+            || (self.batch.is_empty() && self.copying() == 0 && self.left_out.photos > 0)
+    }
+
+    fn end_batch(&mut self) {
+        self.batch = Batch::default();
+        self.left_out = LeftOut::default();
     }
 
     /// The mapper has seen that their photos are ready.
     pub fn hide_good_news(&mut self, tx: &mut Tx) {
-        if self.batch.is_done {
-            self.batch = Batch::default();
+        if self.is_batch_finished() {
+            self.end_batch();
             tx.animated();
         }
     }
@@ -916,6 +931,7 @@ impl State {
             Some(Ask::Reader(id)) => !self.is_open(id),
             Some(Ask::Remove(id)) => !self.can_remove(id),
             Some(Ask::RemoveSelected) => !self.is_selecting(),
+            Some(Ask::LeftOut) => self.left_out.photos == 0,
             Some(
                 Ask::SignOut
                 | Ask::Delete
@@ -1126,9 +1142,9 @@ impl State {
         let changed = self.pages.poll(now);
         self.tidy_pages();
         self.shown.1.get_or_insert(now);
-        let is_over = self.batch.is_done && self.is_batch_over(now, tx);
+        let is_over = self.is_batch_finished() && self.is_batch_over(now, tx);
         if is_over {
-            self.batch = Batch::default();
+            self.end_batch();
         }
         let counted = self.count_down(now, tx);
         let told = self.missing.take_if(|(_, until)| now >= *until).is_some();
@@ -1140,7 +1156,17 @@ impl State {
 
     /// Whether the good news about photos was on the screen for long enough.
     fn is_batch_over(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let left = *self.batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
+        // Nobody sees it behind these, so it gets its time afterwards.
+        if self.is_selecting() || self.ask == Some(Ask::LeftOut) {
+            self.batch.shown_at = None;
+            return false;
+        }
+        let long = if self.left_out.photos > 0 {
+            batch::MIXED_NEWS
+        } else {
+            batch::GOOD_NEWS
+        };
+        let left = *self.batch.shown_at.get_or_insert(now) + long - now;
         if left > 0.0 {
             tx.wake_after(Duration::from_secs_f64(left));
         }
@@ -3040,19 +3066,20 @@ mod tests {
         };
         tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        // On the home screen, they are beside the button, which never moves.
+        // On the home screen, messages are above the button, and everything else takes its place.
         let button = place_of(&rt, "add");
         assert_eq!(below(&rt, "add", 844.0), MARGIN);
-        let is_beside = |rt: &Runtime<State>, key: &str| {
+        let replaces = |rt: &Runtime<State>, key: &str| {
             let [left, _, width, _] = place_of(rt, key);
             assert_eq!(below(rt, key, 844.0), MARGIN, "{key}");
-            assert!(left + width <= button[0] - 8.0, "{key}");
-            assert_eq!(place_of(rt, "add"), button, "{key}");
+            assert_eq!((left, width), (MARGIN, 390.0 - 2.0 * MARGIN), "{key}");
+            assert!(rt.find("add").is_none(), "{key}");
         };
-        is_beside(&rt, "home-offline");
+        let line = place_of(&rt, "home-offline");
+        assert!(line[1] + line[3] <= button[1] - 8.0);
         rt.update(|s, _| s.held = vec![held]);
         pass(&mut rt, 1.0);
-        is_beside(&rt, "home-undo-t2");
+        replaces(&rt, "home-undo-t2");
         rt.update(|s, _| s.held.clear());
         settle(&mut rt);
         tap(&mut rt, "account");
@@ -3068,7 +3095,7 @@ mod tests {
             s.picked.insert("w".into(), 1);
         });
         settle(&mut rt);
-        is_beside(&rt, "panel");
+        replaces(&rt, "panel");
         let news = News::Everything {
             walks: vec![],
             local: vec![local("w", 0)],
@@ -3082,7 +3109,7 @@ mod tests {
         for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
-        is_beside(&rt, "photos-ready");
+        replaces(&rt, "photos-ready");
     }
 
     #[test]
@@ -3816,10 +3843,11 @@ mod tests {
                 left + width
             };
             assert!(right(&rt, "lists") <= place_of(&rt, "account")[0]);
-            let add = place_of(&rt, "add");
             for key in ["panel", "home-notice"] {
-                assert!(right(&rt, key) <= add[0], "{key} at {scale}");
+                assert!(right(&rt, key) <= 360.0 - 16.0, "{key} at {scale}");
             }
+            let notice = place_of(&rt, "home-notice");
+            assert!(notice[1] + notice[3] <= place_of(&rt, "panel")[1]);
             let days = place_of(&rt, "ticket-t0");
             assert!(days[1] + days[3] < place_of(&rt, "home-notice")[1]);
             tap(&mut rt, "lists");
@@ -4237,34 +4265,86 @@ mod tests {
         assert_eq!(sent(&rt), [Act::Remove]);
     }
 
-    #[test]
-    fn photos_that_were_left_out_are_mentioned_until_the_mapper_has_seen_it() {
-        let mut rt = runtime();
-        tell(&mut rt, server(checkable()));
-        // Two new photos, of which nothing is left.
+    /// Picks two photos without a location, and as many others as are `left`.
+    fn pick_without_location(rt: &mut Runtime<State>, left: usize) {
         rt.update(|s, _| {
-            s.picked.insert("new".into(), 2);
+            s.picked.insert("new".into(), 2 + left);
         });
         for blank in [0, 1] {
-            tell(&mut rt, News::LeftOut(LeftOut { photos: 1, blank }));
+            tell(rt, News::LeftOut(LeftOut { photos: 1, blank }));
         }
-        let done = News::Everything {
+        let news = News::Everything {
             walks: vec![checkable()],
-            local: vec![],
+            local: (0..left).map(|n| local("new", n as u32)).collect(),
             added_to: Some("new".into()),
             is_partial: false,
         };
-        tell(&mut rt, done);
+        tell(rt, news);
+        pass(rt, 1.0);
+    }
+
+    #[test]
+    fn the_panel_says_which_photos_were_left_out_and_why() {
+        let mut rt = open_checkable();
+        pick_without_location(&mut rt, 2);
+        let [_, top, _, height] = place_of(&rt, "panel");
+        let line = place_of(&rt, "left-out");
+        assert!(line[1] >= top && line[1] + line[3] <= top + height);
+        assert_eq!(
+            heard(&rt, "left-out").label(),
+            Some("2 left out, without a location. Why?")
+        );
+        let open = |rt: &mut Runtime<State>| {
+            tap(rt, "left-out");
+            pass(rt, 1.0);
+            let heard = rt.accessibility_json().to_string();
+            assert!(heard.contains("2 photos have no location") && heard.contains("photo picker"));
+        };
+        // A tap beside it only closes it.
+        open(&mut rt);
+        rt.pointer_down(100.0, 100.0);
+        rt.pointer_up(100.0, 100.0);
+        pass(&mut rt, 1.0);
+        assert!(rt.state.ask.is_none() && rt.find("left-out").is_some());
+        open(&mut rt);
+        tap(&mut rt, "confirm");
+        pass(&mut rt, 1.0);
+        assert!(rt.find("left-out").is_none() && rt.find("panel").is_some());
+    }
+
+    #[test]
+    fn what_was_left_out_goes_away_with_the_panel() {
+        let mut rt = open_checkable();
+        pick_without_location(&mut rt, 0);
+        // There is nothing to read, but the mapper has to hear why.
+        assert!(rt.find("left-out").is_some() && rt.find("panel-bar").is_none());
+        assert!(rt.find("add").is_none());
+        // Its time does not run while it is being read, or behind a selection.
+        tap(&mut rt, "left-out");
+        pass(&mut rt, 12.0);
+        rt.update(|s, tx| s.decline(tx));
+        rt.update(|s, tx| s.hold_photo("t0", tx));
+        pass(&mut rt, 12.0);
+        rt.update(|s, _| s.selected.clear());
+        pass(&mut rt, 1.0);
+        assert!(rt.find("left-out").is_some());
+        pass(&mut rt, 10.0);
+        assert!(rt.find("panel").is_none() && rt.find("add").is_some());
+        assert_eq!(rt.state.left_out, LeftOut::default());
+    }
+
+    /// Without a connection, they can wait for days.
+    #[test]
+    fn more_photos_can_be_added_while_others_wait() {
+        let (mut rt, _) = open_with_new();
+        assert!(rt.find("add").is_none() && rt.find("add-more").is_none());
+        tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        let heard = rt.accessibility_json().to_string();
-        assert!(rt.find("panel").is_none() && heard.contains("2 photos have no"));
-        // Other news does not replace it.
-        tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
-        settle(&mut rt);
-        assert!(rt.find("home-notice").is_some());
-        tap(&mut rt, "home-left-out");
-        settle(&mut rt);
-        assert!(rt.find("home-left-out").is_none() && rt.find("home-notice").is_some());
+        let [left, top, width, height] = place_of(&rt, "panel");
+        let more = place_of(&rt, "add-more");
+        assert!(more[0] >= left && more[0] + more[2] <= left + width);
+        assert!(more[1] >= top && more[1] + more[3] <= top + height);
+        assert!(rt.find("add").is_none());
     }
 
     fn change(key: &str, value: &str, decision: Decision) -> Change {
