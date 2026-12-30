@@ -3505,9 +3505,9 @@ mod tests {
         assert_eq!(keys(&rt)[5..], ["more-photos"], "one walk is not here yet");
 
         // The next photo can be from another walk.
-        tap(&mut rt, "ticket-morning0");
+        tap(&mut rt, "ticket-evening0");
         settle(&mut rt);
-        for next in ["morning1", "evening0", "evening1", "old0", "old1"] {
+        for next in ["evening1", "morning0", "morning1", "old0", "old1"] {
             tap(&mut rt, "done");
             settle(&mut rt);
             assert_eq!(on(&rt), next);

@@ -63,7 +63,7 @@ The pages only show edits. Reverting one may come later.
 
 ## The home screen
 
-It shows the photos of all walks as a grid, with a title for each day. The newest day comes first, and each day goes from morning to evening, so that checking follows the walk. "Publish" goes through the inbox in the same order, also from one walk to the next.
+It shows the photos of all walks as a grid, with a title for each day. The newest photo comes first, also within a day, so that what was just added is at the top. "Publish" goes through the inbox in the same order, also from one walk to the next.
 
 The app opens with the **inbox**. Its title is a button that opens the menu with all lists, each with its number:
 

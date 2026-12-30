@@ -47,12 +47,11 @@ impl Tab {
     }
 }
 
-/// The order of every list, by when a photo was taken: the newest day comes first, and each day goes
-/// from morning to evening, like the walk. Photos without a time come last.
-pub fn rank(captured_local: Option<&str>) -> (bool, Reverse<&str>, &str) {
+/// The order of every list, by when a photo was taken: the newest comes first, also within a day.
+/// Photos without a time come last.
+pub fn rank(captured_local: Option<&str>) -> (bool, Reverse<&str>) {
     let time = captured_local.unwrap_or_default();
-    let day = time.split('T').next().unwrap_or_default();
-    (captured_local.is_none(), Reverse(day), time)
+    (captured_local.is_none(), Reverse(time))
 }
 
 /// When the photo of a ticket was taken.
@@ -61,7 +60,7 @@ pub fn captured(ticket: &Ticket) -> Option<&str> {
 }
 
 /// Sorts tickets of any walks by [`rank`].
-pub fn sort_by_day(tickets: &mut [&Ticket]) {
+pub fn sort_newest_first(tickets: &mut [&Ticket]) {
     // Photos of the same second never change places, not even when they get their tickets.
     fn place(ticket: &Ticket) -> impl Ord + '_ {
         let photo = ticket.photos.first();
@@ -1001,18 +1000,18 @@ pub mod tests {
     }
 
     #[test]
-    fn the_newest_day_comes_first_and_goes_from_morning_to_evening() {
+    fn the_newest_photo_comes_first_also_within_a_day() {
         let photo = |id: &str, time| taken(ticket(id, TicketState::NeedsReview), time);
         let all = [
             photo("old", Some("2026-12-24T09:00:00")),
             photo("unknown", None),
-            photo("evening", Some("2026-12-25T19:00:00")),
             photo("morning", Some("2026-12-25T08:00:00")),
+            photo("evening", Some("2026-12-25T19:00:00")),
         ];
         let mut sorted: Vec<_> = all.iter().collect();
-        sort_by_day(&mut sorted);
+        sort_newest_first(&mut sorted);
         let ids: Vec<_> = sorted.iter().map(|ticket| ticket.id.as_str()).collect();
-        assert_eq!(ids, ["morning", "evening", "old", "unknown"]);
+        assert_eq!(ids, ["evening", "morning", "old", "unknown"]);
     }
 
     #[test]
