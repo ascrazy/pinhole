@@ -1,56 +1,69 @@
-//! Who is signed in on this phone. The session is kept in the system's safe place for secrets.
+//! Signing in with OpenStreetMap, and the session with our server that Pinhole AI needs. See docs/publishing.md.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use pinhole_api::SignedIn;
+use pinhole_core::osm::login::{Login, challenge};
 use rune::credentials::{CredentialError, Credentials};
-use sha2::{Digest, Sha256};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+pub use crate::osm::BACK;
+use crate::{osm::Wire, owner::Owner};
 
 const SERVICE: &str = "me.ascrazy.pinhole";
 const ACCOUNT: &str = "session";
-/// The address that opens the app after signing in. AndroidManifest.xml has it as well.
-const BACK: &str = "me.ascrazy.pinhole://signed-in?";
+/// How long someone can take on OpenStreetMap's page before the app stops counting on it.
+const LONGEST: Duration = Duration::from_secs(10 * 60);
 
 /// Why signing in did not work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
     Denied,
     Expired,
-    /// With their name on OpenStreetMap.
-    NotInvited(String),
     Failed(String),
+    /// They can publish, but not use Pinhole AI. With their name on OpenStreetMap.
+    NotInvited(String),
+    /// The same, because our server did not answer.
+    NoPinhole,
 }
 
-/// What the browser says when it opens the app again: a code, or what went wrong.
-pub fn read_link(link: &str) -> Option<Result<String, Trouble>> {
-    let query = link.strip_prefix(BACK)?;
+/// What the browser says when it opens the app again.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Return {
+    pub state: String,
+    /// The code, or what went wrong.
+    pub code: Result<String, Trouble>,
+}
+
+pub fn read_link(link: &str) -> Option<Return> {
+    let query = link.strip_prefix(BACK)?.trim_start_matches('/');
+    let query = query.strip_prefix('?')?;
     let get = |wanted: &str| {
         let mut fields = query.split('&').filter_map(|field| field.split_once('='));
-        fields
-            .find(|(name, _)| *name == wanted)
-            .and_then(|(_, value)| decode(value))
+        let found = fields.find(|(name, _)| *name == wanted);
+        found.and_then(|(_, value)| decode(&value.replace('+', " ")))
     };
-    if let Some(code) = get("code") {
-        return Some(Ok(code));
-    }
-    let trouble = match get("problem")?.as_str() {
-        "denied" => Trouble::Denied,
-        "expired" => Trouble::Expired,
-        "not_invited" => Trouble::NotInvited(get("name").unwrap_or_default()),
-        _ => Trouble::Failed("the server could not finish it".into()),
+    let code = match (get("code"), get("error")) {
+        (Some(code), None) => Ok(code),
+        (_, Some(error)) if error == "access_denied" => Err(Trouble::Denied),
+        (_, Some(error)) => Err(Trouble::Failed(get("error_description").unwrap_or(error))),
+        (None, None) => return None,
     };
-    Some(Err(trouble))
+    Some(Return {
+        state: get("state")?,
+        code,
+    })
 }
 
-/// The session in a link for development, such as `me.ascrazy.pinhole://signed-in?session=...`. Only
+/// The session in a link for development, such as `me.ascrazy.pinhole://openstreetmap?session=...`. Only
 /// apps for a server without HTTPS know it, and never those that are published.
 pub fn read_dev_link(server: &str, link: &str) -> Option<String> {
-    let session = link.strip_prefix(BACK)?.strip_prefix("session=")?;
+    let session = link.strip_prefix(BACK)?.strip_prefix("?session=")?;
     server.starts_with("http://").then(|| session.to_owned())
 }
 
@@ -69,34 +82,62 @@ pub(crate) fn decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Proves that the app that ends a sign-in is the one that started it. Android may stop the app
-/// while the browser is open, so it is a file.
-#[derive(Clone)]
-pub struct Proof(PathBuf);
+/// 244 random bits.
+fn secret() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
 
-impl Proof {
-    pub fn new(files: &Path) -> Self {
-        Self(files.join("signing-in"))
-    }
+/// Someone who is signing in. Android may stop the app while the browser is open, so it is a file. Only the app that
+/// started a sign-in can end it, because nobody else knows what is in there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempt {
+    /// Comes back with the browser, so nobody else can make this app sign in.
+    pub state: String,
+    pub verifier: String,
+    /// Its hash is in the note that says who they are, so nobody else can use that.
+    pub secret: String,
+    /// Whether they want to use Pinhole AI, so that our server has to know who they are.
+    pub for_pinhole: bool,
+    /// The ticket from which they signed in.
+    pub ticket_id: Option<String>,
+}
 
-    /// Makes a new secret, and returns its challenge.
-    pub fn start(&self) -> std::io::Result<String> {
-        let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        fs::write(&self.0, &secret)?;
-        Ok(BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(secret)))
+fn attempt_file(files: &Path) -> PathBuf {
+    files.join("signing-in")
+}
+
+impl Attempt {
+    pub fn start(files: &Path, for_pinhole: bool, ticket_id: Option<String>) -> io::Result<Self> {
+        let attempt = Self {
+            state: secret(),
+            verifier: secret(),
+            secret: secret(),
+            for_pinhole,
+            ticket_id,
+        };
+        fs::create_dir_all(files)?;
+        fs::write(attempt_file(files), serde_json::to_vec(&attempt)?)?;
+        Ok(attempt)
     }
 
     /// None if this app is not signing in at all.
-    pub fn secret(&self) -> Option<String> {
-        fs::read_to_string(&self.0).ok()
+    pub fn load(files: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(attempt_file(files)).ok()?).ok()
     }
 
-    pub fn end(&self) {
+    /// Whether someone is probably still in the browser.
+    pub fn is_running(files: &Path) -> bool {
+        let started = fs::metadata(attempt_file(files)).and_then(|file| file.modified());
+        started.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < LONGEST))
+    }
+
+    pub fn end(files: &Path) {
         #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(attempt_file(files));
+    }
+
+    pub fn page(&self, login: &Login<Wire>) -> String {
+        login.page(&self.state, &self.verifier, &challenge(&self.secret))
     }
 }
 
@@ -105,14 +146,35 @@ pub fn folder(osm_id: i64) -> String {
     format!("user-{osm_id}")
 }
 
+/// For development, where the browser cannot open the app: who is signed in from the start. `PINHOLE_SESSION` is
+/// a session from `pinhole dev-session`, and `PINHOLE_PERMIT` a token for a stand-in.
+#[cfg(not(target_os = "android"))]
+pub fn developer() -> Option<Owner> {
+    let is_set = |name| std::env::var_os(name).is_some();
+    (is_set("PINHOLE_SESSION") || is_set("PINHOLE_PERMIT")).then(|| Owner {
+        osm_id: 1,
+        name: "Developer".into(),
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn developer() -> Option<Owner> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn is_developer(osm_id: i64) -> bool {
+    developer().is_some_and(|developer| developer.osm_id == osm_id)
+}
+
+/// The session with our server, if there is one.
 pub fn load(credentials: &Credentials) -> Result<Option<SignedIn>, CredentialError> {
-    // For development, where the browser cannot open the app: `pinhole dev-session`.
     #[cfg(not(target_os = "android"))]
-    if let Ok(token) = std::env::var("PINHOLE_SESSION") {
+    if let (Some(owner), Ok(token)) = (developer(), std::env::var("PINHOLE_SESSION")) {
         return Ok(Some(SignedIn {
             token,
-            osm_id: 1,
-            name: "Developer".into(),
+            osm_id: owner.osm_id,
+            name: owner.name,
         }));
     }
     let found = credentials.read(SERVICE)?;
@@ -136,12 +198,12 @@ mod tests {
 
     #[test]
     fn only_development_has_sessions_in_links() {
-        let link = format!("{BACK}session=abc");
+        let link = format!("{BACK}?session=abc");
         let local = read_dev_link("http://10.0.2.2:8799", &link);
         assert_eq!(local.as_deref(), Some("abc"));
         assert_eq!(read_dev_link("https://pinhole.example", &link), None);
         assert_eq!(
-            read_dev_link("http://10.0.2.2", &format!("{BACK}code=x")),
+            read_dev_link("http://10.0.2.2", &format!("{BACK}?code=x")),
             None
         );
     }
@@ -149,14 +211,40 @@ mod tests {
     #[test]
     fn links_from_the_browser_are_understood() {
         let read = |rest: &str| read_link(&format!("{BACK}{rest}"));
-        assert_eq!(read("code=abc"), Some(Ok("abc".into())));
-        assert_eq!(read("problem=denied"), Some(Err(Trouble::Denied)));
-        let tom = Trouble::NotInvited("Tom & Żaba".into());
-        let link = "problem=not_invited&name=Tom%20%26%20%C5%BBaba";
-        assert_eq!(read(link), Some(Err(tom)));
-        assert_eq!(read("x=1"), None);
-        assert_eq!(read_link("https://example.org/?code=abc"), None);
+        let back = |code| {
+            let state = "s".into();
+            Some(Return { state, code })
+        };
+        assert_eq!(read("?code=a%20b&state=s"), back(Ok("a b".into())));
+        assert_eq!(read("/?code=ab&state=s"), back(Ok("ab".into())));
+        let denied = "?error=access_denied&error_description=No&state=s";
+        assert_eq!(read(denied), back(Err(Trouble::Denied)));
+        let scope = "?error=invalid_scope&error_description=The+scope+is+%C5%BBle&state=s";
+        let words = Trouble::Failed("The scope is Żle".into());
+        assert_eq!(read(scope), back(Err(words)));
+        // Without it, it can be from anybody.
+        assert_eq!(read("?code=ab"), None);
+        assert_eq!(read("?x=1&state=s"), None);
+        assert_eq!(read_link("https://example.org/?code=abc&state=s"), None);
         assert_eq!(decode("%C5"), None);
         assert_eq!(decode("%4"), None);
+    }
+
+    #[test]
+    fn a_sign_in_survives_the_end_of_the_app() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(Attempt::load(folder.path()), None);
+        // What an older app left is of no use any more.
+        fs::write(attempt_file(folder.path()), "0123abc").unwrap();
+        assert_eq!(Attempt::load(folder.path()), None);
+        let ticket = Some("t".to_owned());
+        let attempt = Attempt::start(folder.path(), true, ticket).unwrap();
+        assert_eq!(Attempt::load(folder.path()), Some(attempt.clone()));
+        Attempt::end(folder.path());
+        assert_eq!(Attempt::load(folder.path()), None);
+        // Neither secret is in the address, which Android's log shows.
+        let page = attempt.page(&crate::osm::Site::of_this_app().login());
+        assert!(!page.contains(&attempt.verifier) && !page.contains(&attempt.secret));
+        assert!(page.contains(&attempt.state) && page.contains(&challenge(&attempt.secret)));
     }
 }

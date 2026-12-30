@@ -1,6 +1,6 @@
 //! What Android has to know to let reading go on while another app is on the screen. Without a job that says
 //! so, it soon stops an app that nobody sees. `Work.kt` starts and ends that job, and asks here how far the
-//! photos are.
+//! photos are, and whether something has to be sent to OpenStreetMap.
 
 use std::{
     sync::{
@@ -25,12 +25,20 @@ pub struct Progress {
     pub done: u16,
     /// Whether nothing has worked for a while.
     pub stuck: bool,
+    /// Places that the mapper has published, and that are not on the map yet.
+    pub sending: u16,
+    /// Whether sending them does not work now.
+    pub cannot_send: bool,
 }
 
 impl Progress {
     /// As one number, because that is simple to pass to Kotlin. `Work.kt` takes it apart.
     pub fn packed(self) -> i64 {
-        i64::from(self.left) | i64::from(self.done) << 16 | i64::from(self.stuck) << 32
+        i64::from(self.left)
+            | i64::from(self.done) << 16
+            | i64::from(self.stuck) << 32
+            | i64::from(self.sending) << 33
+            | i64::from(self.cannot_send) << 49
     }
 }
 
@@ -64,9 +72,25 @@ pub struct Transfer {
     /// Whether Android stops this app soon after it leaves the screen, as before version 14.
     only_in_front: AtomicBool,
     changed: Condvar,
+    /// Who is told that sending may work again.
+    sender: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Transfer {
+    /// `sender` tries to send at once whatever there is.
+    pub fn on_send_again(&self, sender: impl Fn() + Send + 'static) {
+        let mut known = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        *known = Some(Box::new(sender));
+    }
+
+    pub fn send_again(&self) {
+        self.sending_works();
+        let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sender) = sender.as_ref() {
+            sender();
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -137,6 +161,25 @@ impl Transfer {
         });
     }
 
+    /// How many places have to be sent, with those that the mapper can still take back.
+    pub fn sends(&self, places: usize) {
+        self.change(|inner| {
+            inner.now.sending = u16::try_from(places).unwrap_or(u16::MAX);
+            if places == 0 {
+                inner.now.cannot_send = false;
+            }
+        });
+    }
+
+    pub fn sending_works(&self) {
+        self.change(|inner| inner.now.cannot_send = false);
+    }
+
+    /// It is tried again, but that can take long. The phone need not stay awake for it.
+    pub fn sending_fails(&self) {
+        self.change(|inner| inner.now.cannot_send = true);
+    }
+
     /// Nobody works any more.
     pub fn end(&self) {
         self.change(|inner| *inner = Inner::default());
@@ -175,6 +218,23 @@ mod kotlin {
         seen: i64,
     ) -> i64 {
         OURS.next(seen)
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_me_ascrazy_pinhole_Work_now(
+        _env: *mut c_void,
+        _this: *mut c_void,
+    ) -> i64 {
+        OURS.now().packed()
+    }
+
+    /// Android has started the job that sends, for example because there is a network again.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_me_ascrazy_pinhole_Work_sendAgain(
+        _env: *mut c_void,
+        _this: *mut c_void,
+    ) {
+        OURS.send_again();
     }
 
     /// This Android has no such jobs.
@@ -242,6 +302,21 @@ mod tests {
         assert!(!transfer.lock().now.stuck);
         transfer.end();
         assert_eq!(transfer.lock().now.packed(), 0);
+    }
+
+    #[test]
+    fn what_has_to_be_sent_is_counted_by_itself() {
+        let transfer = Transfer::default();
+        transfer.sends(2);
+        transfer.sending_fails();
+        // `Work.kt` takes it apart in the same way.
+        let packed = transfer.now().packed();
+        assert_eq!((packed & 0xffff, packed >> 33 & 0xffff), (0, 2));
+        assert_eq!(packed >> 49 & 1, 1);
+        transfer.waits(3);
+        assert_eq!(transfer.now().packed() >> 33 & 0xffff, 2);
+        transfer.sends(0);
+        assert_eq!(transfer.now().packed(), 3);
     }
 
     #[test]

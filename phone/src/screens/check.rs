@@ -5,7 +5,10 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
-use pinhole_core::rules::hours::{as_on_sign, is_valid};
+use pinhole_core::{
+    rules::hours::{as_on_sign, is_valid},
+    words,
+};
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
     PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
@@ -1080,6 +1083,21 @@ fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
                 s.notice = Some(format!("No browser could open {url}"));
             }
         }));
+    }
+    if ticket.state == TicketState::Ready {
+        // Only the mapper can change that.
+        return match ticket.problem.as_deref() {
+            Some(words::NOT_CONNECTED) => {
+                let id = ticket.id.clone();
+                let sign_in = quiet("sign-in-to-send", "Sign in with OpenStreetMap");
+                Some(sign_in.on_press(move |s: &mut State| s.sign_in(Some(id.clone()))))
+            }
+            Some(words::BLOCKED) => {
+                let look = quiet("why-blocked", "Open OpenStreetMap");
+                Some(look.on_press(|s: &mut State, tx: &mut Tx| s.browse(super::WEBSITE, tx)))
+            }
+            _ => None,
+        };
     }
     if ticket.state != TicketState::Skipped {
         return None;

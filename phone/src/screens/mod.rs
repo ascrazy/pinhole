@@ -35,6 +35,7 @@ pub const OFFLINE: &str = "No connection";
 const MESSAGE_GAP: f32 = 8.0;
 
 /// Who made the map, and under which licence.
+const WEBSITE: &str = "https://www.openstreetmap.org";
 const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
 /// What went wrong with a ticket.
@@ -69,15 +70,19 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
     };
     let asked = match question {
         Ask::NotInvited(name) => Confirmation {
-            title: "Publishing needs an invitation",
+            title: "Pinhole AI needs an invitation",
             words: format!(
-                "Hi, {name}. For now, only invited mappers can publish and use Pinhole AI. Everything else works, \
-                 and what you have done stays on this phone."
+                "Hi, {name}. For now, only invited mappers can use Pinhole AI. Everything else works, and you can \
+                 publish."
             ),
-            confirm: "Use another account",
+            confirm: match s.plan.plan {
+                None => "Use ChatGPT instead",
+                Some(_) => "Use another account",
+            },
             cancel: "OK",
             effect: Effect::Plain,
         },
+        Ask::JoinPinhole(_) => ai::join_question(s.is_signed_in),
         Ask::ConnectPlan(_) => ai::connect_question(),
         _ => return Vec::new(),
     };

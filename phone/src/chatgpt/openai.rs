@@ -15,8 +15,8 @@ use ureq::{
     http::{Response, StatusCode},
 };
 
-use super::identity::Keys;
 use crate::provider::{Trouble, Why};
+use pinhole_core::identity::Keys;
 
 const AUTH: &str = "https://auth.openai.com";
 const API: &str = "https://api.openai.com/v1";

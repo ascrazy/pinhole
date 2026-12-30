@@ -1,9 +1,9 @@
-//! Everything that needs our server, except for the AI: it gets once what the server had before, hands over
-//! finished edits, and finds out how they end. See docs/local-first.md.
+//! Everything that needs our server, except for the AI: it gets once what the server had before, asks how much of
+//! the AI is left, and finds out how those edits end that the server had accepted before phones sent them
+//! themselves. Whoever has none of these and does not use Pinhole AI never causes a request. See
+//! docs/publishing.md.
 
 use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -13,29 +13,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pinhole_api::{Account, SignedIn, TicketState};
+use pinhole_api::{Account, SignedIn};
 use pinhole_core::{
-    edit::{Fate, Handover},
-    record::{CHANGED, Record, Sending},
+    edit::{Fate, Published, RETURNED},
+    record::{Record, SentBy},
+    send::REJECTED,
 };
 
 use crate::{
-    cache,
     connection::{Connection, Service},
-    edits::{Answer, Wish},
     local::{self, Local, now_ms},
     photos::Photos,
+    publisher::{came_back, is_there},
     server::{Error, Refusal, Server},
-    session,
     worker::{Home, News, Nudge, Tell},
 };
 
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
-/// How often to ask how an edit gets on while the app is on the screen.
+/// How often to ask how the server's edits get on while the app is on the screen.
 const WHILE_BUSY: Duration = Duration::from_secs(2);
 /// The server tries again to send what it could not, but not all the time.
 const WHILE_STUCK: Duration = Duration::from_secs(15);
+/// The server is sending it.
+const WITH_SERVER: &str = "with_server";
 
 enum Order {
     Look,
@@ -55,25 +56,25 @@ struct Shared {
     is_over: AtomicBool,
     is_visible: AtomicBool,
     is_imported: AtomicBool,
+    /// An edit is this phone's to send now.
+    has_returned: AtomicBool,
     verdict: Mutex<Option<Verdict>>,
 }
 
 pub struct Courier {
     orders: Sender<Order>,
     shared: Arc<Shared>,
-    wishes: Sender<Vec<Wish>>,
 }
 
 struct Desk {
     local: Arc<Local>,
     server: Server,
+    has_session: bool,
     photos: Photos,
     connection: Arc<Connection>,
     nudge: Nudge,
     tell: Tell,
     shared: Arc<Shared>,
-    /// Edits that the server has, as far as this app knows since it was started.
-    handed: HashSet<String>,
     has_account: bool,
 }
 
@@ -118,7 +119,7 @@ impl From<local::Error> for Trouble {
 }
 
 impl Courier {
-    /// The threads end soon after this is dropped. Without a session, there is nothing to do for them.
+    /// The thread ends soon after this is dropped.
     pub fn start(
         home: &Home,
         session: Option<&SignedIn>,
@@ -127,41 +128,29 @@ impl Courier {
         nudge: &Nudge,
     ) -> Self {
         let (orders, inbox) = channel();
-        let (wishes, wanted) = channel();
         let shared = Arc::<Shared>::default();
         shared.is_visible.store(true, Ordering::Relaxed);
-        if let Some(session) = session {
-            let server = || Server::new(&home.address, Some(&session.token));
-            let desk = Desk {
-                local: Arc::clone(local),
-                server: server(),
-                photos: photos.clone(),
-                connection: Arc::clone(&home.connection),
-                nudge: Arc::clone(nudge),
-                tell: Arc::clone(&home.tell),
-                shared: Arc::clone(&shared),
-                handed: HashSet::new(),
-                has_account: false,
-            };
-            thread::spawn(move || desk.run(&inbox));
-            let (server, tell, over) = (server(), Arc::clone(&home.tell), Arc::clone(&shared));
-            let file = edits_file(&home.cache, session.osm_id);
-            thread::spawn(move || read_edits(&server, &wanted, &file, &tell, &over));
-        }
-        Self {
-            orders,
-            shared,
-            wishes,
-        }
+        let desk = Desk {
+            local: Arc::clone(local),
+            server: Server::new(&home.address, session.map(|session| session.token.as_str())),
+            has_session: session.is_some(),
+            photos: photos.clone(),
+            connection: Arc::clone(&home.connection),
+            nudge: Arc::clone(nudge),
+            tell: Arc::clone(&home.tell),
+            shared: Arc::clone(&shared),
+            has_account: false,
+        };
+        thread::spawn(move || desk.run(&inbox));
+        Self { orders, shared }
     }
 
     fn order(&self, order: Order) {
-        #[expect(clippy::let_underscore_must_use, reason = "nobody is signed in")]
+        #[expect(clippy::let_underscore_must_use, reason = "the session is over")]
         let _ = self.orders.send(order);
     }
 
-    /// There is probably something to hand over.
-    pub fn look(&self) {
+    fn look(&self) {
         self.order(Order::Look);
     }
 
@@ -177,18 +166,17 @@ impl Courier {
         self.shared.is_imported.load(Ordering::Relaxed)
     }
 
+    /// Whether there is something for the publisher that the server does not send. Says so once.
+    pub fn has_returned(&self) -> bool {
+        self.shared.has_returned.swap(false, Ordering::Relaxed)
+    }
+
     pub fn verdict(&self) -> Option<Verdict> {
         *self
             .shared
             .verdict
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// All that the pages about the mapper's edits want now, most urgent first.
-    pub fn want_edits(&self, wishes: Vec<Wish>) {
-        #[expect(clippy::let_underscore_must_use, reason = "nobody is signed in")]
-        let _ = self.wishes.send(wishes);
     }
 }
 
@@ -262,6 +250,28 @@ impl Desk {
 
     /// Does all there is, and says when to look again.
     fn look(&mut self) -> Result<Option<Duration>, Trouble> {
+        if self.has_session {
+            self.catch_up()?;
+        }
+        let theirs = self.local.each(|record| {
+            let sending = record.on_its_way()?;
+            (sending.by == SentBy::Server).then(|| (sending.id.clone(), record.clone()))
+        });
+        let (mut waits, mut is_stuck) = (false, false);
+        for (id, record) in theirs {
+            if let Some(problem) = self.ask(&id, &record)? {
+                waits = true;
+                is_stuck |= problem != WITH_SERVER;
+            }
+        }
+        let is_visible = self.shared.is_visible.load(Ordering::Relaxed);
+        let pause = if is_stuck { WHILE_STUCK } else { WHILE_BUSY };
+        // The server sends it, whether anybody asks or not.
+        Ok((waits && is_visible).then_some(pause))
+    }
+
+    /// Gets what the server knows about the mapper.
+    fn catch_up(&mut self) -> Result<(), Trouble> {
         if !self.shared.is_imported.load(Ordering::Relaxed) {
             if !self.local.is_imported()? {
                 let export = self.server.export()?;
@@ -275,97 +285,56 @@ impl Desk {
             self.has_account = true;
             (self.tell)(News::Account(account));
         }
-        let mut ready = self.local.each(|record| {
-            (record.state == TicketState::Ready && record.sending.is_some()).then(|| record.clone())
-        });
-        ready.sort_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)));
-        let (mut waits, mut is_stuck) = (false, false);
-        for record in ready {
-            if let Some(problem) = self.send(&record)? {
-                waits = true;
-                is_stuck |= problem.is_some();
-            }
+        if !self.local.knows_changesets()? {
+            self.local.add_changesets(&self.server.changesets()?)?;
+            self.local.set_knows_changesets()?;
         }
-        let is_visible = self.shared.is_visible.load(Ordering::Relaxed);
-        let pause = if is_stuck { WHILE_STUCK } else { WHILE_BUSY };
-        // The server sends it, whether anybody asks or not.
-        Ok((waits && is_visible).then_some(pause))
+        Ok(())
     }
 
-    /// Hands an edit over, or asks how it gets on. None once that is over, and otherwise its problem.
-    fn send(&mut self, record: &Record) -> Result<Option<Option<String>>, Trouble> {
-        let Some(Sending { id, payload }) = &record.sending else {
-            return Ok(None);
-        };
-        let answer = if self.handed.contains(id) {
-            match self.server.fate(id) {
-                // The server went back to an older copy of its database.
-                Err(refusal) if refusal.code == "no_handover" => {
-                    self.handed.remove(id);
-                    return Ok(Some(None));
-                }
-                answer => answer,
-            }
-        } else {
-            let edit = Handover {
-                walk_id: record.walk_id.clone(),
-                ticket_id: record.id.clone(),
-                payload: payload.clone(),
-                seen: record.object.clone(),
-            };
-            self.server.publish(id, &edit)
-        };
+    /// Asks how an edit gets on that the server may have. None once that is over, and otherwise its problem.
+    fn ask(&self, id: &str, record: &Record) -> Result<Option<String>, Trouble> {
         let now = now_ms();
-        let is_it = |record: &Record| {
-            record
-                .sending
-                .as_ref()
-                .is_some_and(|sending| sending.id == *id)
-        };
-        // What the map says now comes first. If the app is stopped in between, the server is asked again.
-        match answer {
+        match self.server.fate(id) {
             Ok(Fate::Waiting { problem }) => {
-                self.handed.insert(id.clone());
-                let code = problem.clone();
-                self.change(record, |record| record.waits(code.as_deref()))?;
-                return Ok(Some(problem));
+                let code = problem.unwrap_or_else(|| WITH_SERVER.into());
+                self.change(record, |record| record.waits(Some(&code)))?;
+                return Ok(Some(code));
             }
             Ok(Fate::Sent {
-                url, now: there, ..
+                url,
+                now: there,
+                changeset,
+                ..
             }) => {
-                let gone = payload.replaces.as_ref().map(|old| old.object);
-                self.local.change_areas(gone, there.as_ref())?;
-                self.change(record, |record| record.sent(url, now))?;
-                // Nobody reads it any more, so the large copy is enough.
-                for photo in &record.photos {
-                    self.photos.was_read(&photo.sha256);
-                }
+                let ticket_id = record.id.clone();
+                let published = changeset.map(|changeset| Published {
+                    changeset,
+                    ticket_id,
+                });
+                self.local.add_changesets(published.as_slice())?;
+                is_there(&self.local, &self.photos, record, url, there.as_ref())?;
             }
-            Ok(Fate::Back { why, .. }) if why == "rejected" => {
+            Ok(Fate::Back { why, .. }) if why == RETURNED => self.take_back(record)?,
+            Ok(Fate::Back { why, .. }) if why == REJECTED => {
                 self.change(record, |record| record.refused(&why, now))?;
             }
             Ok(Fate::Back { why, now: there }) => {
-                let seen = record.object.as_ref().map(|object| object.object);
-                let gone = seen.filter(|_| there.is_none() && why == CHANGED);
-                self.local.change_areas(gone, there.as_ref())?;
-                self.change(record, |record| {
-                    if is_it(record) {
-                        record.check_again(there.as_ref(), &why, now);
-                    }
-                })?;
+                came_back(&self.local, record, &why, there.as_ref())?;
             }
-            Err(refusal) if matches!(refusal.status, 0 | 401 | 408 | 426 | 429 | 500..) => {
-                return Err(refusal.into());
-            }
-            Err(refusal) => {
-                let why = match refusal.code.as_str() {
-                    "sent_elsewhere" => "sent_elsewhere",
-                    _ => "rejected",
-                };
-                self.change(record, |record| record.refused(why, now))?;
-            }
+            // It never arrived, and the server does not accept any more.
+            Err(refusal) if refusal.code == "no_handover" => self.take_back(record)?,
+            // Nobody knows, so nobody may send it.
+            Err(refusal) => return Err(refusal.into()),
         }
+        (self.nudge)();
         Ok(None)
+    }
+
+    fn take_back(&self, record: &Record) -> Result<(), Trouble> {
+        self.change(record, Record::send_from_here)?;
+        self.shared.has_returned.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     fn change(&self, record: &Record, step: impl FnOnce(&mut Record)) -> Result<(), Trouble> {
@@ -379,76 +348,5 @@ impl Desk {
             _ => {}
         }
         Ok(())
-    }
-}
-
-/// Where the newest edits of a mapper are, to show them at once the next time.
-pub fn edits_file(cache: &Path, osm_id: i64) -> PathBuf {
-    cache.join(session::folder(osm_id)).join("edits.json")
-}
-
-/// Reads what the mapper has changed on the map, for the pages about that.
-fn read_edits(
-    server: &Server,
-    wanted: &Receiver<Vec<Wish>>,
-    file: &Path,
-    tell: &Tell,
-    shared: &Shared,
-) {
-    let mut wishes = Vec::new();
-    let mut pause = FIRST_PAUSE;
-    loop {
-        // The newest list replaces the others.
-        let news = if wishes.is_empty() {
-            wanted.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            wanted.recv_timeout(Duration::ZERO)
-        };
-        match news {
-            Ok(new) => {
-                wishes = new;
-                continue;
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {}
-        }
-        let wish: Wish = wishes[0].clone();
-        let answer = match &wish {
-            Wish::Newest => told(server.edits(None)).map(Answer::Edits),
-            Wish::Before(time) => told(server.edits(Some(time))).map(Answer::Edits),
-            Wish::Detail(id) => told(server.edit(*id).map(Box::new)).map(Answer::Detail),
-        };
-        if shared.is_over.load(Ordering::Relaxed) {
-            return;
-        }
-        match answer {
-            Ok(answer) => {
-                wishes.remove(0);
-                pause = FIRST_PAUSE;
-                if let (Wish::Newest, Answer::Edits(Ok(edits))) = (&wish, &answer) {
-                    cache::write_json(file, edits);
-                }
-                tell(News::Edits(wish, answer));
-            }
-            // The other thread notices the end of a session as well.
-            Err(Error::SignedOut | Error::TooOld) => return,
-            Err(_) => {
-                match wanted.recv_timeout(pause) {
-                    Ok(new) => wishes = new,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                    Err(RecvTimeoutError::Timeout) => {}
-                }
-                pause = (pause * 2).min(LONGEST_PAUSE);
-            }
-        }
-    }
-}
-
-/// An answer that the mapper has to hear of, also if it is a refusal. Everything else is an error, after which
-/// it is tried again.
-fn told<T>(answer: Result<T, Error>) -> Result<Result<T, String>, Error> {
-    match answer {
-        Err(error) if error.is_general() => Err(error),
-        answer => Ok(answer.map_err(|error| error.to_string())),
     }
 }

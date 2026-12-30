@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Backend, Phone, png, until};
+use common::{Backend, Phone, osm::Cut, permit_of, png, until};
 use pinhole::store::{self, users};
 use pinhole_ai::chatgpt::READS;
 use pinhole_api::{
@@ -21,7 +21,7 @@ use pinhole_phone::{
     edits::{Answer, Wish},
     outbox::{Outbox, new_id},
     owner::GUEST,
-    session::{self, Trouble},
+    session::Trouble,
     worker::{Command, LeftOut, News},
 };
 use rune::{FileHandle, credentials::Credentials};
@@ -74,29 +74,6 @@ fn until_mapped(phone: &Phone, ticket: &Ticket) {
     });
 }
 
-/// Does what the browser does, up to the address that opens the app.
-fn sign_in(phone: &Phone, backend: &Backend, ticket_id: Option<&str>) -> String {
-    phone.send(Command::SignIn(ticket_id.map(str::to_owned)));
-    let page = phone.hears("the page", |news| match news {
-        News::Browse(page) => Some(page),
-        _ => None,
-    });
-    let agent = ureq::Agent::config_builder().max_redirects(0).build();
-    let agent: ureq::Agent = agent.into();
-    let reply = agent.get(&page).call().unwrap();
-    let next = reply.headers()["location"].to_str().unwrap().to_owned();
-    let state = next.split_once("state=").unwrap().1;
-    let state = state.split('&').next().unwrap();
-    let callback = format!(
-        "http://{}/auth/callback?code=x&state={state}",
-        backend.address
-    );
-    let mut reply = agent.get(callback).call().unwrap();
-    let page = reply.body_mut().read_to_string().unwrap();
-    let link = page.split_once("<a href=\"").unwrap().1;
-    link.split_once('"').unwrap().0.replace("&amp;", "&")
-}
-
 fn invite(backend: &Backend, name: &str) {
     backend.runtime.block_on(async {
         let folder = backend.folder.path().join("server");
@@ -105,6 +82,7 @@ fn invite(backend: &Backend, name: &str) {
     });
 }
 
+/// Whose photos these are, and whether this phone can publish for them.
 fn belongs_to(phone: &Phone, osm_id: i64, is_signed_in: bool) {
     phone.hears("the owner", |news| match news {
         News::Owner {
@@ -116,9 +94,22 @@ fn belongs_to(phone: &Phone, osm_id: i64, is_signed_in: bool) {
     });
 }
 
+/// Our server is not there at all, from the first start up to the published place.
 #[test]
-fn a_new_mapper_does_everything_by_hand_and_signs_in_to_publish() {
+fn a_new_mapper_publishes_without_our_server() {
     let backend = Backend::start(1.0);
+    backend.world.change(|world| world.is_offline = true);
+    // The app has addresses of its own for the map, which only a published app can reach.
+    fs::create_dir_all(backend.files("phone")).unwrap();
+    let servers = serde_json::json!({
+        "servers": { "overpass_url": backend.overpass, "tiles_url": backend.overpass },
+        "read_at": { "secs_since_epoch": 0, "nanos_since_epoch": 0 },
+    });
+    fs::write(
+        backend.files("phone").join("servers.json"),
+        servers.to_string(),
+    )
+    .unwrap();
     let credentials = Credentials::memory();
     let phone = backend.open("phone", credentials.clone());
     belongs_to(&phone, GUEST, false);
@@ -136,33 +127,18 @@ fn a_new_mapper_does_everything_by_hand_and_signs_in_to_publish() {
     phone.send(Command::Act(second));
     let ready = phone.until("hours", |all| value(&all[0], "opening_hours").is_some());
     assert_eq!(ready[0].pending(), 0);
-    // Our server has heard nothing of all that, except for the question where the map is.
-    let paths = backend.world.get(|world| world.paths.clone());
-    assert!(
-        paths.iter().all(|path| path == "/api/v1/servers"),
-        "{paths:?}"
-    );
 
-    // Android closes the app while the browser is open, and the mapper is not invited.
-    let link = sign_in(&phone, &backend, Some(&ticket.id));
+    // Android closes the app while the browser is open.
+    let link = phone.browse(&backend.osm, Command::SignIn(Some(ticket.id.clone())));
     phone.stop();
     let phone = backend.open("phone", credentials.clone());
     phone.send(Command::Return(link));
-    let trouble = phone.hears("the refusal", |news| match news {
-        News::NotSignedIn(trouble) => Some(trouble),
-        _ => None,
-    });
-    assert_eq!(trouble, Trouble::NotInvited("Anna".into()));
-    phone.until("everything", |all| {
-        all.len() == 1 && value(&all[0], "opening_hours").is_some()
-    });
-
-    invite(&backend, "Anna");
-    let link = sign_in(&phone, &backend, Some(&ticket.id));
-    phone.send(Command::Return(link));
     let took_over = phone.hears("Anna", |news| match news {
         News::Owner {
-            owner, took_over, ..
+            owner,
+            took_over,
+            is_signed_in: true,
+            has_pinhole: false,
         } => (owner.name == "Anna").then_some(took_over),
         _ => None,
     });
@@ -175,15 +151,137 @@ fn a_new_mapper_does_everything_by_hand_and_signs_in_to_publish() {
     let ticket = phone.until_one(TicketState::NeedsReview);
     phone.act(&ticket, Act::Done);
     let sent = phone.until_one(TicketState::Sent);
-    assert!(sent.map_url.unwrap().ends_with("/node/5"));
-    let uploads = backend.world.get(|world| world.uploads.clone());
-    assert!(uploads.len() == 1 && uploads[0].contains("Mo-Fr 09:00-17:00"));
-    // Nobody asked for an AI.
+    assert!(sent.map_url.unwrap().ends_with("/osm/node/5"));
+    {
+        let osm = backend.osm.lock();
+        assert_eq!((osm.uploads(), osm.changesets[0].uid), (1, 42));
+        let bakery = &osm.objects["node/5"];
+        assert_eq!(bakery["tags"]["opening_hours"], "Mo-Fr 09:00-17:00");
+    }
+    until("closed", || !backend.osm.lock().changesets[0].is_open);
+    // Nobody asked for an AI, or told our server anything. It was only asked where the map is.
     assert_eq!(
         (backend.world.questions(), backend.openai.asked(READS)),
         (0, 0)
     );
+    let paths = backend.world.get(|world| world.paths.clone());
+    let is_map = |path: &String| path == "/api/v1/servers";
+    assert!(paths.iter().all(is_map), "{paths:?}");
     assert!(!backend.files("phone").join("user-0").exists());
+
+    // "Your edits" works as well, and leads back to the photo.
+    phone.send(Command::Edits(vec![Wish::Newest]));
+    let edits = phone.hears("the edits", |news| match news {
+        News::Edits(Wish::Newest, Answer::Edits(Ok(edits))) => Some(edits.edits),
+        _ => None,
+    });
+    let source = edits[0].source.as_ref().unwrap();
+    assert!(edits.len() == 1 && edits[0].by_pinhole && source.ticket_id == ticket.id);
+    phone.send(Command::Edits(vec![Wish::Detail(edits[0].id)]));
+    let detail = phone.hears("the edit", |news| match news {
+        News::Edits(_, Answer::Detail(detail)) => detail.ok(),
+        _ => None,
+    });
+    assert!(detail.edit.source.is_some());
+    let change = &detail.objects[0].changes[0];
+    assert_eq!((change.key.as_str(), &change.old), ("opening_hours", &None));
+}
+
+#[test]
+fn saying_no_changes_nothing_and_nobody_else_can_sign_in() {
+    let backend = Backend::start(1.0);
+    let credentials = Credentials::memory();
+    let phone = backend.open("phone", credentials.clone());
+    let trouble = |phone: &Phone, link: String| {
+        phone.send(Command::Return(link));
+        phone.hears("the trouble", |news| match news {
+            News::NotSignedIn(trouble) => Some(trouble),
+            _ => None,
+        })
+    };
+    phone.send(Command::SignIn(None));
+    let page = phone.hears("the page", |news| match news {
+        News::Browse(page) => Some(page),
+        _ => None,
+    });
+    let denied = common::osm::OpenStreetMap::deny(&page);
+    assert_eq!(trouble(&phone, denied.clone()), Trouble::Denied);
+    // The same link again, and one that somebody else made up.
+    assert_eq!(trouble(&phone, denied), Trouble::Expired);
+    let link = phone.browse(&backend.osm, Command::SignIn(None));
+    let (start, _) = link.split_once("&state=").unwrap();
+    let forged = format!("{start}&state=guessed");
+    assert_eq!(trouble(&phone, forged), Trouble::Expired);
+    assert_eq!(permit_of(&credentials, 42), None);
+    // The real one still works after that, but only once.
+    phone.send(Command::Return(link.clone()));
+    belongs_to(&phone, 42, true);
+    assert_eq!(trouble(&phone, link), Trouble::Expired);
+    assert!(permit_of(&credentials, 42).is_some());
+}
+
+#[test]
+fn pinhole_ai_needs_an_invitation_and_publishing_does_not() {
+    let backend = Backend::start(1.0);
+    let credentials = Credentials::memory();
+    let phone = backend.open("phone", credentials.clone());
+    phone.add(0..1);
+    phone.until_one(TicketState::NeedsChoice);
+    let owner = |phone: &Phone, signed_in, pinhole| {
+        phone.hears("the owner", |news| match news {
+            News::Owner {
+                owner,
+                is_signed_in,
+                has_pinhole,
+                ..
+            } => ((is_signed_in, has_pinhole) == (signed_in, pinhole)).then_some(owner.osm_id),
+            _ => None,
+        })
+    };
+    let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
+    phone.send(Command::Return(link));
+    assert_eq!(owner(&phone, true, false), 42);
+    let trouble = phone.hears("the refusal", |news| match news {
+        News::NotSignedIn(trouble) => Some(trouble),
+        _ => None,
+    });
+    assert_eq!(trouble, Trouble::NotInvited("Anna".into()));
+
+    // Later, she is invited. The server only gets the note, and neither a code nor the token.
+    invite(&backend, "Anna");
+    phone.send(Command::ChooseAi(Choice {
+        is_pinhole_on: true,
+        first: Ai::Pinhole,
+    }));
+    let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
+    phone.send(Command::Return(link));
+    assert_eq!(owner(&phone, true, true), 42);
+    let ticket = phone.until_ready(1).remove(0);
+    assert_eq!(backend.world.questions(), 1);
+    let tokens =
+        backend.number("SELECT count(*) FROM users WHERE osm_id = 42 AND osm_token IS NULL");
+    assert_eq!(tokens, 1);
+    phone.act(&ticket, Act::Done);
+    phone.until_one(TicketState::Sent);
+
+    // Without the invitation, only Pinhole AI ends.
+    backend.runtime.block_on(async {
+        let folder = backend.folder.path().join("server");
+        let mut db = store::connect(&folder).await.unwrap();
+        assert!(users::uninvite(&mut db, "Anna").await.unwrap());
+    });
+    phone.send(Command::Visible(true));
+    assert_eq!(owner(&phone, true, false), 42);
+    phone.until_one(TicketState::Sent);
+    // If our server is away, she still is signed in, and hears what does not work.
+    backend.world.change(|world| world.is_offline = true);
+    let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
+    phone.send(Command::Return(link));
+    let trouble = phone.hears("the trouble", |news| match news {
+        News::NotSignedIn(trouble) => Some(trouble),
+        _ => None,
+    });
+    assert_eq!(trouble, Trouble::NoPinhole);
 }
 
 #[test]
@@ -193,11 +291,19 @@ fn everything_up_to_publishing_works_without_a_connection() {
     phone.hears("the account", |news| {
         matches!(news, News::Account(_)).then_some(())
     });
-    backend.world.change(|world| {
-        world.is_offline = true;
-        world.map = 503;
-        world.ai = 503;
-    });
+    let offline = |is: bool| {
+        backend.world.change(|world| {
+            world.is_offline = is;
+            world.map = 503;
+            world.ai = 503;
+        });
+        if is {
+            backend.osm.cut_at(0, Cut::Before);
+        } else {
+            backend.osm.mend();
+        }
+    };
+    offline(true);
     phone.send(Command::ChooseAi(Choice {
         is_pinhole_on: false,
         first: Ai::Pinhole,
@@ -229,7 +335,8 @@ fn everything_up_to_publishing_works_without_a_connection() {
         matches!(news, News::Offline(Some(_))).then_some(())
     });
     assert_eq!(backend.world.uploads(), 0);
-    backend.world.change(|world| world.is_offline = false);
+    offline(false);
+    phone.send(Command::Visible(true));
     phone.hears("a connection", |news| {
         matches!(news, News::Offline(None)).then_some(())
     });
@@ -280,9 +387,8 @@ fn an_ai_reads_what_nobody_has_touched_and_overwrites_nothing() {
     );
 
     // The plan belongs to whoever signs in, and stays.
-    backend.world.change(|world| world.who = (1, "Developer"));
-    let link = sign_in(&phone, &backend, None);
-    phone.send(Command::Return(link));
+    backend.osm.lock().who = (1, "Developer".into());
+    phone.sign_in(&backend.osm);
     belongs_to(&phone, 1, true);
     assert!(phone.chatgpt.plan(1).is_some() && phone.chatgpt.plan(GUEST).is_none());
     phone.add(3..4);
@@ -298,14 +404,12 @@ fn an_ai_reads_what_nobody_has_touched_and_overwrites_nothing() {
 #[test]
 fn everyone_has_their_own_photos() {
     let backend = Backend::start(1.0);
-    invite(&backend, "Anna");
     let credentials = Credentials::memory();
     let phone = backend.open("phone", credentials.clone());
     phone.add(0..1);
     phone.until_one(TicketState::NeedsChoice);
     let come_in = |phone: &Phone, osm_id| {
-        let link = sign_in(phone, &backend, None);
-        phone.send(Command::Return(link));
+        phone.sign_in(&backend.osm);
         belongs_to(phone, osm_id, true);
     };
     come_in(&phone, 42);
@@ -317,19 +421,22 @@ fn everyone_has_their_own_photos() {
     phone.send(Command::SignOut);
     belongs_to(&phone, GUEST, false);
     phone.until("nothing", <[Ticket]>::is_empty);
-    assert!(session::load(&credentials).unwrap().is_none());
+    assert_eq!(permit_of(&credentials, 42), None);
+    until("the token is given back", || {
+        backend.osm.lock().revoked == 1
+    });
     phone.stop();
     let phone = backend.open("phone", credentials.clone());
     belongs_to(&phone, GUEST, false);
     phone.add(2..3);
     phone.until("one of a guest", |all| all.len() == 1);
     // What was added without an account goes to whoever signs in.
-    backend.world.change(|world| world.who = (1, "Developer"));
+    backend.osm.lock().who = (1, "Developer".into());
     come_in(&phone, 1);
     phone.until("only that one", |all| all.len() == 1);
     phone.send(Command::SignOut);
     belongs_to(&phone, GUEST, false);
-    backend.world.change(|world| world.who = (42, "Anna"));
+    backend.osm.lock().who = (42, "Anna".into());
     come_in(&phone, 42);
     phone.until("hers again", |all| all.len() == 2);
 
@@ -340,72 +447,6 @@ fn everyone_has_their_own_photos() {
     assert!(backend.files("phone").join("user-1/pinhole.db").exists());
     come_in(&phone, 42);
     phone.until("nothing", <[Ticket]>::is_empty);
-}
-
-#[test]
-fn a_session_that_ended_takes_nothing_away() {
-    let backend = Backend::start(1.0);
-    let credentials = Credentials::memory();
-    let phone = backend.phone_with("phone", credentials.clone());
-    phone.add(0..1);
-    let ticket = phone.until_ready(1).remove(0);
-    backend.runtime.block_on(async {
-        let folder = backend.folder.path().join("server");
-        let mut db = store::connect(&folder).await.unwrap();
-        assert!(users::uninvite(&mut db, "Developer").await.unwrap());
-    });
-    phone.send(Command::Visible(true));
-    belongs_to(&phone, 1, false);
-    let same = phone.until_ready(1).remove(0);
-    assert_eq!(same.id, ticket.id);
-    // It is still hers after a restart, and she can go on.
-    phone.stop();
-    let phone = backend.open("phone", credentials);
-    belongs_to(&phone, 1, false);
-    let ticket = phone.until_ready(1).remove(0);
-    phone.act(&ticket, write("website", "https://b.example"));
-    let ticket = phone.until("a website", |all| value(&all[0], "website").is_some());
-    phone.act(&ticket[0], Act::Done);
-    let waits = phone.until_one(TicketState::Ready);
-    assert!(waits.problem_is_error && waits.problem.unwrap().contains("Sign in"));
-
-    invite(&backend, "Developer");
-    backend.world.change(|world| world.who = (1, "Developer"));
-    let link = sign_in(&phone, &backend, None);
-    phone.send(Command::Return(link));
-    phone.until_one(TicketState::Sent);
-    assert_eq!(backend.world.uploads(), 1);
-}
-
-#[test]
-fn an_edit_is_published_once_whatever_happens_to_the_connection() {
-    let backend = Backend::start(1.0);
-    let world = &backend.world;
-    let phone = backend.phone("phone");
-    phone.add(0..1);
-    let ticket = phone.until_ready(1).remove(0);
-    phone.act(&ticket, new_place(Some("shop=bakery")));
-    let ticket = phone.until("a new place", |all| {
-        all[0].place.as_ref().unwrap().object.is_none()
-    });
-    phone.act(&ticket[0], write("name", "Bakkerij Twee"));
-    let ticket = phone.until("a name", |all| all[0].pending() == 0);
-    // The server gets it, and no answer comes back.
-    world.change(|world| world.loses_answers = true);
-    phone.act(&ticket[0], Act::Done);
-    until("published", || world.uploads() == 1);
-    std::thread::sleep(Duration::from_millis(1500));
-    phone.stop();
-    // Not after a restart either.
-    let phone = backend.phone("phone");
-    phone.until_one(TicketState::Ready);
-    std::thread::sleep(Duration::from_millis(1500));
-    world.change(|world| world.loses_answers = false);
-    let sent = phone.until_one(TicketState::Sent);
-    assert!(sent.map_url.unwrap().ends_with("/node/1001"));
-    assert_eq!(world.uploads(), 1);
-    let approvals = backend.number("SELECT count(*) FROM approvals");
-    assert_eq!(approvals, 1);
 }
 
 #[test]
@@ -426,8 +467,10 @@ fn what_changed_on_the_map_comes_back_to_the_phone() {
     // Somebody else gives it a website and another name in the meantime.
     phone.act(&ticket[0], write("name", "Bakkerij Een"));
     let ticket = phone.until("a name", |all| value(&all[0], "name").is_some());
-    let theirs = serde_json::json!({ "shop": "bakery", "name": "Bakker", "website": "b.example" });
-    world.change(|world| world.bakery = (2, theirs));
+    backend.osm.lock().change("node/5", |bakery| {
+        bakery["tags"]["name"] = "Bakker".into();
+        bakery["tags"]["website"] = "b.example".into();
+    });
     phone.act(&ticket[0], Act::Done);
     let back = phone.until("it is back", |all| {
         all[0].state == TicketState::NeedsReview && all[0].problem.is_some()
@@ -443,11 +486,11 @@ fn what_changed_on_the_map_comes_back_to_the_phone() {
     assert_eq!(value(&back[0], "name"), Some("Bakkerij Een"));
     phone.act(&back[0], Act::Done);
     phone.until_one(TicketState::Sent);
-    let uploads = world.get(|world| world.uploads.clone());
-    assert!(
-        uploads.len() == 1
-            && uploads[0].contains("Bakkerij Een")
-            && uploads[0].contains("b.example")
+    let there = backend.osm.lock().objects["node/5"]["tags"].clone();
+    assert_eq!(world.uploads(), 1);
+    assert_eq!(
+        (&there["name"], &there["website"]),
+        (&"Bakkerij Een".into(), &"b.example".into())
     );
     assert_eq!(world.get(|world| world.maps), maps);
 
@@ -458,9 +501,10 @@ fn what_changed_on_the_map_comes_back_to_the_phone() {
         all.iter().filter(is_new).count() == 1
     });
     let ticket = ticket.iter().find(is_new).unwrap();
-    world.change(|world| world.osm = 400);
-    phone.act(ticket, Act::Done);
     let id = ticket.id.clone();
+    let first = phone.act(ticket, write("level", "1"));
+    backend.osm.lock().upload_status = Some(400);
+    phone.send(Command::Act(phone.decided(ticket, Act::Done, Some(&first))));
     let back = phone.until("a refusal", |all| {
         all.iter()
             .any(|one| one.id == id && one.problem_is_error && is_new(&one))
@@ -607,7 +651,6 @@ fn an_app_that_is_ended_all_the_time_finishes_and_pays_once() {
             == 3
     });
     assert_eq!(world.uploads(), 3);
-    assert_eq!(backend.number("SELECT count(*) FROM approvals"), 3);
 }
 
 #[test]

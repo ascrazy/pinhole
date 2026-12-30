@@ -10,6 +10,7 @@ use super::{ai, back, message_room, messages};
 use crate::{
     app::{Ask, Me, State, Ui},
     labels::count,
+    osm::Site,
 };
 
 /// Opens the account from the home screen. Without one, it is where signing in and the AIs are.
@@ -30,42 +31,23 @@ pub fn opener(s: &State, t: &Theme) -> Option<El> {
     )
 }
 
-/// Says that the session is over, or that OpenStreetMap does not accept the account any more. Everything up to
-/// publishing still works, so without a place that waits for it, the page about the account says it.
+/// Says that this phone may not edit for the mapper: they have not signed in since phones publish by themselves, or
+/// OpenStreetMap does not accept that any more. Everything up to publishing still works, so without a place that
+/// waits for it, only the page about the account says it.
 pub fn refused(s: &State, t: &Theme, only_if_needed: bool) -> Option<El> {
-    if !matches!(s.me, Me::In(_)) {
+    if !matches!(s.me, Me::In(_)) || s.is_signed_in {
         return None;
     }
-    let is_refused = s.account.as_ref().is_some_and(|account| !account.can_send);
-    if s.is_signed_in && !is_refused {
-        return None;
-    }
-    let waiting = s.not_sent();
-    let (title, words) = match waiting {
-        0 if only_if_needed && !is_refused => return None,
-        n if !s.is_signed_in => (
-            match n {
-                0 => "You are signed out".to_owned(),
-                1 => "1 place is waiting".to_owned(),
-                n => format!("{n} places are waiting"),
-            },
-            "Your sign-in has ended. Everything is still here. Sign in again to publish.",
-        ),
-        0 => (
-            "Please sign in again".to_owned(),
-            "OpenStreetMap no longer lets Pinhole edit for you.",
-        ),
-        n => (
-            format!(
-                "{} {} waiting",
-                count(n, "place"),
-                if n == 1 { "is" } else { "are" }
-            ),
-            "OpenStreetMap no longer lets Pinhole edit for you. Sign in again to send them.",
-        ),
+    let title = match s.needs_sign_in() {
+        0 if only_if_needed => return None,
+        0 => "Sign in to publish".to_owned(),
+        1 => "1 place is waiting".to_owned(),
+        n => format!("{n} places are waiting"),
     };
-    let again =
-        button(t, "sign-in-again", "Sign in again").min_h(t.size.high(COMPACT_HEIGHT, NAME));
+    let words = "This phone sends your edits to OpenStreetMap itself, and needs your permission for that. \
+                 Everything you did is still here.";
+    let again = button(t, "sign-in-again", "Sign in with OpenStreetMap")
+        .min_h(t.size.high(COMPACT_HEIGHT, NAME));
     let strip = el()
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(5.0)
@@ -91,6 +73,15 @@ pub fn refused(s: &State, t: &Theme, only_if_needed: bool) -> Option<El> {
     )
 }
 
+/// Our server has an account only for those who use Pinhole AI.
+fn delete_words(s: &State) -> &'static str {
+    if s.has_pinhole {
+        "Delete my photos and Pinhole AI account"
+    } else {
+        "Delete my photos and places"
+    }
+}
+
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let Me::In(name) = &s.me else {
@@ -110,33 +101,28 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .max_w_full()
                 .truncate(),
         );
-    let profile = s
-        .account
-        .as_ref()
-        .and_then(|account| account.profile_url.clone());
-    let head = head.children(profile.map(|address| {
-        el().key("profile")
-            .label("Profile on OpenStreetMap")
-            .max_w_full()
-            .min_h(t.size.high(40.0, BODY))
-            .px(14.0)
-            .center()
-            .child(
-                text("Profile on OpenStreetMap")
-                    .font(t.font(BODY))
-                    .color(t.action_text)
-                    .align(Align::Center)
-                    .shrink()
-                    .min_w(0.0)
-                    .wrap(),
-            )
-            .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
-    }));
+    let address = Site::of_this_app().profile(name);
+    let profile = el()
+        .key("profile")
+        .label("Profile on OpenStreetMap")
+        .max_w_full()
+        .min_h(t.size.high(40.0, BODY))
+        .px(14.0)
+        .center()
+        .child(
+            text("Profile on OpenStreetMap")
+                .font(t.font(BODY))
+                .color(t.action_text)
+                .align(Align::Center)
+                .shrink()
+                .min_w(0.0)
+                .wrap(),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx));
+    let head = head.child(profile);
     let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
-    let edits = s.is_signed_in.then(|| {
-        link_row(t, "open-edits", "Your edits", None, words)
-            .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx))
-    });
+    let edits = link_row(t, "open-edits", "Your edits", None, words)
+        .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
     let action = |key: &str, words: &str, color: Color| {
         row()
             .key(key.to_owned())
@@ -157,18 +143,11 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     };
     let ways_out = card()
         .child(action("sign-out", "Sign out", t.text).on_press(|s: &mut State| s.ask(Ask::SignOut)))
-        .children(
-            s.is_signed_in
-                .then(|| el().w_full().h(1.0).fill(t.control_track)),
-        )
-        .children(s.is_signed_in.then(|| {
-            action(
-                "delete-account",
-                "Delete my account and photos",
-                t.danger_text,
-            )
-            .on_press(|s: &mut State| s.ask(Ask::Delete))
-        }));
+        .child(el().w_full().h(1.0).fill(t.control_track))
+        .child(
+            action("delete-account", delete_words(s), t.danger_text)
+                .on_press(|s: &mut State| s.ask(Ask::Delete)),
+        );
     let page = col()
         .w_full()
         .h_full()
@@ -187,7 +166,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .scroll(ScrollSpec::default())
                 .child(head)
                 .children(refused(s, t, false))
-                .children(edits)
+                .child(edits)
                 .children(ai::blocks(s, ui))
                 .child(ways_out)
                 .child(small(
@@ -238,8 +217,7 @@ fn without(s: &State, ui: &Ui) -> El {
         .child(
             button(t, "sign-in", "Sign in with OpenStreetMap")
                 .on_press(|s: &mut State| s.sign_in(None)),
-        )
-        .child(small(t, "By invitation for now."));
+        );
     let page = col()
         .w_full()
         .h_full()
@@ -303,9 +281,10 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
                  else sees them until then."
             );
             let waiting = s.not_sent();
-            if waiting > 0 && s.offline.is_some() {
+            if waiting > 0 {
                 let are = if waiting == 1 { "is" } else { "are" };
-                words = format!("{} {are} not sent yet. {words}", count(waiting, "place"));
+                let waiting = count(waiting, "place");
+                words = format!("{waiting} {are} not sent yet, and will wait until then. {words}");
             }
             if s.plan.plan.is_some() {
                 words += " ChatGPT is disconnected.";
@@ -318,15 +297,23 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
                 effect: Effect::Plain,
             }
         }
-        Ask::Delete => Confirmation {
-            title: "Delete everything?",
-            words: "All your photos and places are deleted from Pinhole, also those that you have not checked yet, and \
-                    your account. This cannot be undone. Your gallery keeps its photos, and OpenStreetMap your edits."
-                .to_owned(),
-            confirm: "Delete my account and photos",
-            cancel: "Keep my account",
-            effect: Effect::Destroy,
-        },
+        Ask::Delete => {
+            let account = match s.has_pinhole {
+                true => ", and your account for Pinhole AI",
+                false => "",
+            };
+            Confirmation {
+                title: "Delete everything?",
+                words: format!(
+                    "All your photos and places are deleted from Pinhole, also those that you have not checked or \
+                     sent yet{account}. This cannot be undone. Your gallery keeps its photos, and OpenStreetMap \
+                     your edits."
+                ),
+                confirm: delete_words(s),
+                cancel: "Keep everything",
+                effect: Effect::Destroy,
+            }
+        }
         Ask::DisconnectPlan => ai::disconnect_question(s.ai.is_pinhole_on),
         _ => return super::anywhere(s, ui),
     };

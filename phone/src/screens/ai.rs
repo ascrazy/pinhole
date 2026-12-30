@@ -188,10 +188,10 @@ fn budget_words(left: u32) -> (String, &'static str) {
 fn pinhole(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let is_on = s.ai.is_pinhole_on;
-    if !s.is_signed_in {
+    if !s.has_pinhole {
         // The switch would promise something that needs more than a tap.
         let sign_in = text("Sign in").font(t.font(BODY)).color(t.action_text);
-        let words = "Needs an account, by invitation";
+        let words = "By invitation for now";
         let row = heading(s, t, Ai::Pinhole, words, Some(sign_in))
             .key("pinhole-sign-in")
             .label("Sign in to use Pinhole AI")
@@ -345,6 +345,26 @@ pub(super) fn connect_question() -> Confirmation<'static> {
     }
 }
 
+/// What has to be clear before our server hears who the mapper is.
+pub(super) fn join_question(is_signed_in: bool) -> Confirmation<'static> {
+    let asks = if is_signed_in {
+        "OpenStreetMap asks you once more, because that server has to know who you are. It cannot edit in your name."
+    } else {
+        "You sign in with OpenStreetMap, because that server has to know who you are. It cannot edit in your name. \
+         Only this phone can, when you publish."
+    };
+    Confirmation {
+        title: "Use Pinhole AI?",
+        words: format!(
+            "It is by invitation for now, and has a small budget. Photos that are not read yet go through Pinhole's \
+             server to an AI. {asks}"
+        ),
+        confirm: "Continue with OpenStreetMap",
+        cancel: "Not now",
+        effect: Effect::Plain,
+    }
+}
+
 /// Which AI should read a photo that the mapper checks by hand. Both lead to more than a tap can promise.
 pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
     let t = &ui.theme;
@@ -373,10 +393,10 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
             )
             .on_press(move |s: &mut State| s.read_with(ai, &id))
     };
-    let ours = if s.is_signed_in {
+    let ours = if s.has_pinhole {
         "From Pinhole, with a small budget"
     } else {
-        "From Pinhole. Needs an account, by invitation"
+        "From Pinhole, by invitation for now"
     };
     let words = "An AI finds the place, and suggests what to change. What you entered yourself stays. It also reads \
                  your other photos that you have not touched yet.";

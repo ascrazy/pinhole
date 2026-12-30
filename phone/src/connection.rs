@@ -16,6 +16,8 @@ pub enum Service {
     Pinhole,
     /// Where the map comes from.
     Atlas,
+    /// Where edits go.
+    OpenStreetMap,
 }
 
 #[derive(Default)]
