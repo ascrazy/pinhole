@@ -1612,11 +1612,16 @@ dependencies = [
 name = "pinhole-core"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
  "chrono",
  "opening-hours-syntax",
  "pinhole-api",
+ "roxmltree",
  "serde",
  "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

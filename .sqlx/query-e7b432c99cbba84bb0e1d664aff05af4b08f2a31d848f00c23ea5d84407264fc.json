@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, osm_id, name, osm_token IS NOT NULL AS \"can_send: bool\"\n           FROM users WHERE id = ?1",
+  "query": "SELECT id, osm_id, name FROM users WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -35,12 +35,6 @@
             "name": "name"
           }
         }
-      },
-      {
-        "name": "can_send: bool",
-        "ordinal": 3,
-        "type_info": "Integer",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -49,9 +43,8 @@
     "nullable": [
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "80bcf7c3a564fe0419481855c465a1714752b81c998e79f68d324943a52540cb"
+  "hash": "e7b432c99cbba84bb0e1d664aff05af4b08f2a31d848f00c23ea5d84407264fc"
 }

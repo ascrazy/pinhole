@@ -3,11 +3,9 @@
 use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
-use pinhole_api::{
-    Account, EditDetail, Edits, FinishSignIn, GENERATION, GENERATION_HEADER, Problem, SignedIn,
-};
+use pinhole_api::{Account, GENERATION, GENERATION_HEADER, Introduce, Problem, SignedIn};
 use pinhole_core::{
-    edit::{AiOffer, Export, Fate, Handover, Servers},
+    edit::{AiOffer, Export, Fate, Published, Servers},
     record::Work,
 };
 use serde::de::DeserializeOwned;
@@ -59,6 +57,15 @@ const fn is_this_computer(address: &str) -> bool {
     true
 }
 
+/// Where the stand-in of `scripts/dev` for everything else is: at the next port after the backend.
+pub fn stand_in() -> String {
+    let port = ADDRESS.rsplit(':').next();
+    let port = port
+        .and_then(|port| port.parse::<u16>().ok())
+        .unwrap_or(8700);
+    format!("http://127.0.0.1:{}", port.wrapping_add(1))
+}
+
 /// Where a newer app is.
 pub fn download_page() -> String {
     format!("{}/app/", ADDRESS.trim_end_matches('/'))
@@ -79,19 +86,10 @@ pub enum Error {
     Refused(String),
 }
 
-impl Error {
-    /// Whether it is not about this request, so that others would fail as well.
-    pub fn is_general(&self) -> bool {
-        matches!(self, Self::Unavailable(_) | Self::SignedOut | Self::TooOld)
-    }
-}
-
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct Server {
     agent: Agent,
-    /// Without the path of the API.
-    root: String,
     address: String,
 }
 
@@ -131,30 +129,21 @@ impl Server {
             .timeout_global(Some(timeout))
             .build()
             .into();
-        let root = address.trim_end_matches('/').to_owned();
-        Self {
-            agent,
-            address: format!("{root}/api/v1"),
-            root,
-        }
+        let address = format!("{}/api/v1", address.trim_end_matches('/'));
+        Self { agent, address }
     }
 
-    /// The page on which signing in starts, for the browser.
-    pub fn sign_in_page(&self, challenge: &str) -> String {
-        format!("{}/auth/start?challenge={challenge}", self.root)
-    }
-
-    /// Exchanges the code from the browser for a session.
-    pub fn finish_sign_in(&self, code: &str, verifier: &str) -> Result<SignedIn> {
-        let body = serde_json::to_vec(&FinishSignIn {
-            code: code.to_owned(),
-            verifier: verifier.to_owned(),
+    /// Tells the server who the mapper is, with the note that OpenStreetMap has signed, and gets a session.
+    pub fn introduce(&self, id_token: &str, secret: &str) -> Told<SignedIn> {
+        let body = serde_json::to_vec(&Introduce {
+            id_token: id_token.to_owned(),
+            secret: secret.to_owned(),
         });
         let request = self
             .agent
-            .post(format!("{}/auth/session", self.root))
+            .post(format!("{}/session", self.address))
             .header("content-type", "application/json");
-        json(request.send(body.map_err(unreadable)?))
+        parsed(&told(request.send(body.map_err(Refusal::unreachable)?))?.1)
     }
 
     pub fn sign_out(&self) -> Result<()> {
@@ -174,25 +163,6 @@ impl Server {
                 .call(),
         )
         .map(drop)
-    }
-
-    /// The mapper's edits on OpenStreetMap: the newest ones, or those from before a time.
-    pub fn edits(&self, before: Option<&str>) -> Result<Edits> {
-        let before = before.map_or_else(String::new, |time| format!("?before={time}"));
-        json(
-            self.agent
-                .get(format!("{}/edits{before}", self.address))
-                .call(),
-        )
-    }
-
-    /// What one of them changed.
-    pub fn edit(&self, id: i64) -> Result<EditDetail> {
-        json(
-            self.agent
-                .get(format!("{}/edits/{id}", self.address))
-                .call(),
-        )
     }
 }
 
@@ -292,17 +262,17 @@ impl Server {
         told(self.agent.delete(url).call()).map(drop)
     }
 
-    /// Hands a finished edit over. Repeating that changes nothing, and says how it gets on.
-    pub fn publish(&self, id: &str, edit: &Handover) -> Told<Fate> {
-        let body = serde_json::to_vec(edit).map_err(Refusal::unreachable)?;
-        let request = self
-            .agent
-            .put(format!("{}/publish/{id}", self.address))
-            .header("content-type", "application/json");
-        parsed(&told(request.send(body))?.1)
+    /// Which of the mapper's edits on OpenStreetMap the server has sent, and what they are from.
+    pub fn changesets(&self) -> Result<Vec<Published>> {
+        json(
+            self.agent
+                .get(format!("{}/changesets", self.address))
+                .call(),
+        )
     }
 
-    /// How an edit gets on that was handed over.
+    /// How an edit gets on that was handed over before phones sent them themselves. Needs no session, because
+    /// nobody else knows its ID.
     pub fn fate(&self, id: &str) -> Told<Fate> {
         let url = format!("{}/publish/{id}", self.address);
         parsed(&told(self.agent.get(url).call())?.1)
@@ -364,10 +334,6 @@ fn bytes(response: std::result::Result<Response<Body>, ureq::Error>) -> Result<V
         return Ok(body);
     }
     let detail = match serde_json::from_slice::<Problem>(&body) {
-        // Our server works, but OpenStreetMap does not. Nothing else has to wait for that.
-        Ok(problem) if problem.code == "edits_unavailable" => {
-            return Err(Error::Refused(problem.detail));
-        }
         Ok(problem) => problem.detail,
         Err(_) => format!("the server answered {status}"),
     };

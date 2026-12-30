@@ -18,7 +18,10 @@ use std::{
 use pinhole_api::{
     Account, Cover, Edits, Outcome, Places, SignedIn, Taken, Ticket, TicketState, Walk, WalkDetail,
 };
-use pinhole_core::record::Record;
+use pinhole_core::{
+    osm::login::{Mapper, Tokens},
+    record::{Record, SentBy},
+};
 use rune::{FileHandle, credentials::Credentials};
 
 use crate::{
@@ -29,18 +32,21 @@ use crate::{
     cache,
     card_map::Quiet,
     chatgpt::{self, ChatGpt},
-    connection::{Connection, SOON},
-    courier::{self, Courier, Verdict},
+    connection::{Connection, SOON, Service},
+    courier::{Courier, Verdict},
     decisions::{Act, Decided, Decisions},
     edits::{Answer, Wish},
     local::{self, Local, now_ms},
     map::{Piece, TileId},
+    osm::{Site, browse_alone, done},
     outbox::{Outbox, Waiting, new_id},
     owner::{self, GUEST, Owner},
+    permits::Permits,
     photos::{Here, Photos},
+    publisher::{self, Publisher},
     reading::Reading,
-    server::{Error, Server},
-    session::{self, Proof, Trouble, read_dev_link, read_link},
+    server::{Error, Refusal, Server},
+    session::{self, Attempt, Trouble, read_dev_link, read_link},
     thumbnails,
 };
 
@@ -81,8 +87,10 @@ pub enum Command {
     Read(String),
     /// Whether the app is on the screen.
     Visible(bool),
-    /// Sign in, and then come back to this ticket if there is one.
+    /// Sign in to publish, and then come back to this ticket if there is one.
     SignIn(Option<String>),
+    /// The same, and tell our server who it is, for Pinhole AI.
+    JoinPinhole(Option<String>),
     /// The browser opened the app with this address.
     Return(String),
     SignOut,
@@ -98,6 +106,8 @@ pub enum Command {
     TryPlanAgain,
     /// Which AIs to use, and in which order.
     ChooseAi(Choice),
+    /// Android says that there may be a connection again.
+    SendAgain,
     /// Another thread has something new.
     Nudge,
     /// The app is closing.
@@ -149,7 +159,7 @@ pub enum News {
         /// Whether what the server had before is still missing.
         is_partial: bool,
     },
-    /// What our server says about whoever is signed in.
+    /// What our server says about whoever uses Pinhole AI.
     Account(Account),
     /// These are not added, and not kept either.
     LeftOut(LeftOut),
@@ -195,11 +205,14 @@ pub enum News {
     /// Whose photos and places these are.
     Owner {
         owner: Owner,
+        /// Whether this phone can edit in their name.
         is_signed_in: bool,
+        /// Whether our server knows them, for Pinhole AI.
+        has_pinhole: bool,
         /// Whether everything that was on the screen belongs to them now.
         took_over: bool,
     },
-    /// Signing in did not work.
+    /// Signing in did not work, or not for everything.
     NotSignedIn(Trouble),
     /// The ticket from which the mapper signed in.
     GoOn(String),
@@ -224,6 +237,9 @@ pub struct Home {
     /// Where Android learns that there is something to do.
     pub transfer: Arc<Transfer>,
     pub chatgpt: Arc<ChatGpt>,
+    /// Where the mapper edits.
+    pub osm: Site,
+    pub permits: Arc<Permits>,
     pub atlas: Arc<Atlas>,
     pub connection: Arc<Connection>,
 }
@@ -233,11 +249,16 @@ pub struct Worker {
     nudge: Nudge,
     painter: Painter,
     owner: Owner,
+    /// With our server, for Pinhole AI.
     session: Option<SignedIn>,
+    /// Whether this phone can edit in the mapper's name.
+    is_signed_in: bool,
     /// Whether only an update of the app helps. Nothing happens until then.
     too_old: bool,
-    /// The code from the browser, until there is a session for it.
+    /// The code from the browser, until it is clear whose it is.
     code: Option<String>,
+    /// What OpenStreetMap gave for it. A code works only once.
+    tokens: Option<Tokens>,
     code_at: Option<Instant>,
     local: Arc<Local>,
     outbox: Outbox,
@@ -253,6 +274,9 @@ pub struct Worker {
     asked: HashSet<String>,
     reading: Reading,
     courier: Courier,
+    publisher: Publisher,
+    /// "Publish" that the mapper can still take back.
+    held: HashSet<String>,
     decisions: Decisions,
     /// Decisions to carry out, in this order. All of them are saved.
     acts: VecDeque<Decided>,
@@ -283,11 +307,6 @@ fn knows_publishing(files: &Path) -> PathBuf {
 /// The same for the offer to show the progress in a notification, once that is over.
 fn was_offered(files: &Path) -> PathBuf {
     files.join("was-offered-progress")
-}
-
-/// The ticket from which the mapper signed in. Android may stop the app while the browser is open.
-fn goes_on_at(files: &Path) -> PathBuf {
-    files.join("signing-in-at")
 }
 
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for anything else.
@@ -400,10 +419,14 @@ impl Worker {
         let local = open(&home, owner.osm_id)?;
         let photos = Photos::new(&home.files.join(&own), &home.cache.join(&own));
         let who = session.as_ref();
+        let permit = home.permits.of(owner.osm_id);
+        let is_signed_in = permit.is_some();
         Some(Self {
             adding: Adding::start(&local, &photos, &nudge),
             reading: Reading::start(&home, who, owner.osm_id, &local, &photos, &nudge),
             courier: Courier::start(&home, who, &local, &photos, &nudge),
+            publisher: Publisher::start(&home, owner.osm_id, permit, &local, &photos, &nudge),
+            held: HashSet::new(),
             outbox: Outbox::new(home.files.join(&own).join("outbox")),
             decisions: Decisions::new(&home.files, owner.osm_id),
             ai: Choice::load(&home.files, owner.osm_id),
@@ -413,8 +436,10 @@ impl Worker {
             painter,
             owner,
             session,
+            is_signed_in,
             too_old: false,
             code: None,
+            tokens: None,
             code_at: None,
             waiting: VecDeque::new(),
             add_pause: FIRST_PAUSE,
@@ -454,6 +479,11 @@ impl Worker {
             #[expect(clippy::let_underscore_must_use, reason = "the app is closing")]
             let _ = nudges.send(Command::Nudge);
         });
+        let again = saved.clone();
+        transfer.on_send_again(move || {
+            #[expect(clippy::let_underscore_must_use, reason = "the app is closing")]
+            let _ = again.send(Command::SendAgain);
+        });
         let worker = thread::spawn(move || Self::start(home, nudge, &next));
         keep(&files, &cache, commands, &saved, &tell, &transfer);
         #[expect(clippy::let_underscore_must_use, reason = "it has ended already")]
@@ -474,15 +504,19 @@ impl Worker {
             None
         });
         let mut owner = Owner::load(&home.files);
-        if let Some(session) = &session {
-            // From before owners were written down, or cut off while signing in.
-            owner = Owner {
-                osm_id: session.osm_id,
-                name: session.name.clone(),
-            };
+        // From before owners were written down, or cut off while signing in.
+        let someone = session.as_ref().map(|session| Owner {
+            osm_id: session.osm_id,
+            name: session.name.clone(),
+        });
+        if let Some(someone) = someone.or_else(session::developer) {
+            owner = someone;
             owner.save(&home.files);
+        }
+        if !owner.is_guest() {
             finish_moving(&home, owner.osm_id);
         }
+        home.permits.end_all();
         let painter = Painter::start(Arc::clone(&home.atlas), &home.cache, Arc::clone(&home.tell));
         let tell = Arc::clone(&home.tell);
         let Some(mut worker) = Self::new(home, nudge, painter, owner, session) else {
@@ -498,7 +532,8 @@ impl Worker {
     fn enter(&mut self, took_over: bool) {
         (self.home.tell)(News::Owner {
             owner: self.owner.clone(),
-            is_signed_in: self.session.is_some(),
+            is_signed_in: self.is_signed_in,
+            has_pinhole: self.session.is_some(),
             took_over,
         });
         (self.home.tell)(News::Ai(self.ai));
@@ -536,16 +571,17 @@ impl Worker {
         }
     }
 
-    /// Goes on with someone else, or without an account.
+    /// Goes on with someone else, without an account, or with other permissions.
     fn change_owner(&mut self, owner: Owner, session: Option<SignedIn>) {
         let took_over = self.owner.is_guest() && !owner.is_guest();
         self.home.chatgpt.give_up();
         self.home.transfer.reads(0);
+        self.home.transfer.sends(0);
         self.home.connection.forget();
         // From here on, no other thread can change anything there.
         self.local.close();
         owner.save(&self.home.files);
-        if session.is_some() {
+        if !owner.is_guest() {
             finish_moving(&self.home, owner.osm_id);
         }
         let new = Self::new(
@@ -560,11 +596,13 @@ impl Worker {
             session,
         );
         let deleted = self.deleted;
+        let held = std::mem::take(&mut self.held);
         match new {
             Some(new) => *self = new,
             None => return self.wait_for_update(),
         }
         self.deleted = deleted;
+        self.held = held;
         self.enter(took_over);
     }
 
@@ -575,25 +613,57 @@ impl Worker {
         (self.home.tell)(News::TooOld);
     }
 
-    /// The session has ended by itself. Everything is still here.
-    fn signed_out(&mut self) {
+    /// The session with our server has ended by itself. Everything is still here, and so is the permission to
+    /// publish.
+    fn left_pinhole(&mut self) {
         session::forget(&self.home.credentials);
         self.change_owner(self.owner.clone(), None);
     }
 
-    fn proof(&self) -> Proof {
-        Proof::new(&self.home.files)
+    /// OpenStreetMap does not accept the mapper's token any more. Everything is still here.
+    fn refused(&mut self) {
+        let osm_id = self.owner.osm_id;
+        if let Some(token) = self.home.permits.of(osm_id) {
+            self.home.permits.is_over(osm_id, &token);
+        }
+        self.change_owner(self.owner.clone(), self.session.clone());
     }
 
-    fn sign_in(&self, ticket_id: Option<&str>) {
-        cache::write(
-            &goes_on_at(&self.home.files),
-            ticket_id.unwrap_or_default().as_bytes(),
-        );
-        let server = Server::new(&self.home.address, None);
-        match self.proof().start() {
-            Ok(challenge) => (self.home.tell)(News::Browse(server.sign_in_page(&challenge))),
+    fn sign_in(&mut self, for_pinhole: bool, ticket_id: Option<String>) {
+        match Attempt::start(&self.home.files, for_pinhole, ticket_id) {
+            Ok(attempt) => {
+                self.home.permits.settle();
+                let page = attempt.page(&self.home.osm.login());
+                match browse_alone(&page) {
+                    Some(link) => self.returned(&link),
+                    None => (self.home.tell)(News::Browse(page)),
+                }
+            }
             Err(error) => self.notice(format!("cannot start signing in: {error}")),
+        }
+    }
+
+    /// The browser opened the app.
+    fn returned(&mut self, link: &str) {
+        if let Some(session) = read_dev_link(&self.home.address, link) {
+            return self.use_dev_session(&session);
+        }
+        let attempt = Attempt::load(&self.home.files);
+        let back = read_link(link);
+        match (attempt, back) {
+            (Some(attempt), Some(back)) if attempt.state == back.state => match back.code {
+                Ok(code) => {
+                    self.code = Some(code);
+                    self.tokens = None;
+                    self.code_at = None;
+                }
+                Err(trouble) => {
+                    Attempt::end(&self.home.files);
+                    self.not_signed_in(trouble);
+                }
+            },
+            // Nobody else can make this app sign in, or end a sign-in.
+            _ => self.not_signed_in(Trouble::Expired),
         }
     }
 
@@ -601,11 +671,19 @@ impl Worker {
     fn use_dev_session(&mut self, token: &str) {
         let answer = Server::new(&self.home.address, Some(token)).account();
         match answer {
-            Ok(account) => self.signed_in(SignedIn {
-                token: token.to_owned(),
-                osm_id: account.osm_id,
-                name: account.name,
-            }),
+            Ok(account) => {
+                let mapper = Mapper {
+                    id: account.osm_id,
+                    name: account.name.clone(),
+                };
+                let session = SignedIn {
+                    token: token.to_owned(),
+                    osm_id: account.osm_id,
+                    name: account.name,
+                };
+                // The stand-in takes any token.
+                self.signed_in(mapper, "fake", Some(session), None);
+            }
             Err(_) => self.not_signed_in(Trouble::Failed("the session is not valid".into())),
         }
     }
@@ -614,48 +692,131 @@ impl Worker {
         (self.home.tell)(News::NotSignedIn(trouble));
     }
 
-    /// Exchanges the code from the browser for a session.
+    /// Exchanges the code from the browser for a permission to edit, and finds out whose it is.
     fn finish_sign_in(&mut self, code: &str) {
-        let secret = self.proof().secret().unwrap_or_default();
-        let answer = Server::for_signing_in(&self.home.address).finish_sign_in(code, &secret);
-        if let Err(error @ Error::Unavailable(_)) = &answer {
-            // It is still valid for a while.
-            self.code_at = Some(Instant::now() + FIRST_PAUSE);
-            self.home.connection.fails(
-                crate::connection::Service::Pinhole,
-                Instant::now(),
-                &error.to_string(),
-            );
-            return;
+        let Some(attempt) = Attempt::load(&self.home.files) else {
+            self.code = None;
+            return self.not_signed_in(Trouble::Expired);
+        };
+        let start = Instant::now();
+        let login = self.home.osm.login();
+        let tokens = match &self.tokens {
+            Some(tokens) => Ok(tokens.clone()),
+            None => done(login.tokens(code, &attempt.verifier)),
+        };
+        let found = tokens.and_then(|tokens| {
+            self.tokens = Some(tokens.clone());
+            let mapper = done(login.owner(&tokens.access))?;
+            Ok((tokens, mapper))
+        });
+        let (tokens, mapper) = match found {
+            // The code is still valid for some minutes.
+            Err(error) if error.status.is_none_or(|status| status >= 500) => {
+                self.code_at = Some(Instant::now() + FIRST_PAUSE);
+                let connection = &self.home.connection;
+                return connection.fails(Service::OpenStreetMap, start, &error.detail);
+            }
+            found => {
+                self.code = None;
+                self.tokens = None;
+                match found {
+                    Ok(found) => found,
+                    Err(_) => {
+                        Attempt::end(&self.home.files);
+                        return self.not_signed_in(Trouble::Expired);
+                    }
+                }
+            }
+        };
+        self.home.connection.works(Service::OpenStreetMap);
+        // Whoever only publishes is none of our server's business, unless it still has something of theirs.
+        let mut trouble = None;
+        let mut session = None;
+        let mut is_too_old = false;
+        if attempt.for_pinhole || self.left_some_with_the_server(mapper.id) {
+            match self.introduce(tokens.id_token.as_deref(), &attempt.secret) {
+                Ok(new) => session = Some(new),
+                Err(refusal) if refusal.status == 426 => is_too_old = true,
+                Err(refusal) if refusal.code == "not_invited" => {
+                    trouble = Some(Trouble::NotInvited(mapper.name.clone()));
+                }
+                Err(_) => trouble = Some(Trouble::NoPinhole),
+            }
         }
-        self.code = None;
-        self.proof().end();
-        match answer {
-            Ok(session) => self.signed_in(session),
-            Err(Error::TooOld) => self.wait_for_update(),
-            Err(_) => self.not_signed_in(Trouble::Expired),
+        Attempt::end(&self.home.files);
+        self.signed_in(mapper, &tokens.access, session, attempt.ticket_id);
+        if is_too_old {
+            return self.wait_for_update();
+        }
+        // Someone who only wanted to publish can.
+        if let Some(trouble) = trouble.filter(|_| attempt.for_pinhole) {
+            self.not_signed_in(trouble);
         }
     }
 
-    fn signed_in(&mut self, session: SignedIn) {
-        self.end_session();
-        // The plan of someone who does not use this phone any more has no business on it.
-        if !self.owner.is_guest() && self.owner.osm_id != session.osm_id {
-            self.disconnect_plan(self.owner.osm_id);
+    /// Whether this mapper was here before phones kept everything, and what the server had was never fetched.
+    fn left_some_with_the_server(&self, osm_id: i64) -> bool {
+        if osm_id == self.owner.osm_id {
+            return self.session.is_none() && self.local.may_miss_some().unwrap_or(false);
         }
-        if let Err(error) = session::save(&self.home.credentials, &session) {
+        let folder = self.home.files.join(session::folder(osm_id));
+        folder.exists()
+            && Local::open(&folder).is_ok_and(|own| own.may_miss_some().unwrap_or(false))
+    }
+
+    /// Tells our server who the mapper is.
+    fn introduce(&self, id_token: Option<&str>, secret: &str) -> Result<SignedIn, Refusal> {
+        // Without one, the server refuses.
+        let id_token = id_token.unwrap_or_default();
+        let server = Server::for_signing_in(&self.home.address);
+        let mut answer = server.introduce(id_token, secret);
+        if answer.as_ref().is_err_and(|error| error.status == 0) {
+            // A server that nobody has used for a while needs a moment to wake up. The note is only valid for two
+            // minutes, so later is too late.
+            thread::sleep(FIRST_PAUSE);
+            answer = server.introduce(id_token, secret);
+        }
+        answer
+    }
+
+    /// Someone has signed in. `session` is a new one with our server, if they want to use Pinhole AI.
+    fn signed_in(
+        &mut self,
+        mapper: Mapper,
+        token: &str,
+        session: Option<SignedIn>,
+        ticket_id: Option<String>,
+    ) {
+        let is_same = self.owner.osm_id == mapper.id;
+        if !is_same || session.is_some() {
+            self.end_session();
+        }
+        if !self.owner.is_guest() && !is_same {
+            // Someone who does not use this phone any more has no business on it.
+            self.disconnect_plan(self.owner.osm_id);
+            self.home.permits.give_back(self.owner.osm_id);
+            session::forget(&self.home.credentials);
+        }
+        let mut unsaved = self.home.permits.save(mapper.id, token);
+        if let Some(session) = &session {
+            unsaved = unsaved.and(session::save(&self.home.credentials, session));
+        }
+        if let Err(error) = unsaved {
             self.notice(format!("You have to sign in again next time: {error}"));
         }
+        let is_new = !self.home.files.join(session::folder(mapper.id)).exists();
+        let session = session.or_else(|| self.session.take());
         let owner = Owner {
-            osm_id: session.osm_id,
-            name: session.name.clone(),
+            osm_id: mapper.id,
+            name: mapper.name,
         };
-        self.change_owner(owner, Some(session));
-        let file = goes_on_at(&self.home.files);
-        let ticket_id = fs::read_to_string(&file).unwrap_or_default();
-        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = fs::remove_file(file);
-        if self.local.record(&ticket_id).is_some() {
+        self.change_owner(owner, session);
+        if is_new && let Err(error) = self.local.set_new_here() {
+            self.notice(error.to_string());
+        }
+        // What was to end before may have waited for this.
+        self.home.permits.end_all();
+        if let Some(ticket_id) = ticket_id.filter(|id| self.local.record(id).is_some()) {
             (self.home.tell)(News::GoOn(ticket_id));
         }
     }
@@ -677,31 +838,37 @@ impl Worker {
 
     fn sign_out(&mut self) {
         self.disconnect_plan(self.owner.osm_id);
+        self.home.permits.give_back(self.owner.osm_id);
         self.end_session();
         session::forget(&self.home.credentials);
         self.change_owner(Owner::default(), None);
     }
 
+    /// Deletes everything of the mapper from this phone, and from our server if it knows them.
     fn delete_account(&mut self) {
-        let Some(session) = &self.session else { return };
-        let osm_id = session.osm_id;
-        match Server::new(&self.home.address, Some(&session.token)).delete_account() {
-            Ok(()) => {
-                self.home.chatgpt.forget(osm_id);
-                self.deleted = Some(osm_id);
-                self.session = None;
-                session::forget(&self.home.credentials);
-                self.change_owner(Owner::default(), None);
-                for folder in [&self.home.files, &self.home.cache] {
-                    #[expect(
-                        clippy::let_underscore_must_use,
-                        reason = "there may be none, and the account is gone"
-                    )]
-                    let _ = fs::remove_dir_all(folder.join(session::folder(osm_id)));
-                }
+        let osm_id = self.owner.osm_id;
+        if self.owner.is_guest() {
+            return;
+        }
+        if let Some(session) = &self.session {
+            match Server::new(&self.home.address, Some(&session.token)).delete_account() {
+                Ok(()) => {}
+                Err(Error::SignedOut) => return self.left_pinhole(),
+                Err(error) => return self.notice(format!("Nothing was deleted: {error}")),
             }
-            Err(Error::SignedOut) => self.signed_out(),
-            Err(error) => self.notice(format!("Nothing was deleted: {error}")),
+        }
+        self.home.chatgpt.forget(osm_id);
+        self.home.permits.give_back(osm_id);
+        self.deleted = Some(osm_id);
+        self.session = None;
+        session::forget(&self.home.credentials);
+        self.change_owner(Owner::default(), None);
+        for folder in [&self.home.files, &self.home.cache] {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "there may be none, and the account is gone"
+            )]
+            let _ = fs::remove_dir_all(folder.join(session::folder(osm_id)));
         }
     }
 
@@ -759,6 +926,7 @@ impl Worker {
             self.look_after_plan();
             self.look_after_new_photos();
             self.carry_out();
+            self.count_what_is_sent();
             self.look_after_connection();
             let command = match self.wait() {
                 Some(wait) => match commands.recv_timeout(wait) {
@@ -819,10 +987,16 @@ impl Worker {
 
     /// Another thread has changed something.
     fn nudged(&mut self) {
+        if self.is_signed_in && self.publisher.is_refused() {
+            return self.refused();
+        }
         match self.courier.verdict() {
-            Some(Verdict::SignedOut) if self.session.is_some() => return self.signed_out(),
+            Some(Verdict::SignedOut) if self.session.is_some() => return self.left_pinhole(),
             Some(Verdict::TooOld) if !self.too_old => return self.wait_for_update(),
             _ => {}
+        }
+        if self.courier.has_returned() {
+            self.publisher.look();
         }
         for walk_id in self.reading.mapped() {
             let is_there = |id: &&String| {
@@ -877,23 +1051,9 @@ impl Worker {
 
     fn obey(&mut self, command: Command) {
         match command {
-            Command::SignIn(ticket_id) => self.sign_in(ticket_id.as_deref()),
-            Command::Return(link) if read_dev_link(&self.home.address, &link).is_some() => {
-                self.use_dev_session(&read_dev_link(&self.home.address, &link).unwrap_or_default());
-            }
-            // Nobody else can make this app sign in.
-            Command::Return(link) if self.proof().secret().is_some() => match read_link(&link) {
-                Some(Ok(code)) => {
-                    self.code = Some(code);
-                    self.code_at = None;
-                }
-                Some(Err(trouble)) => {
-                    self.proof().end();
-                    self.not_signed_in(trouble);
-                }
-                None => {}
-            },
-            Command::Return(_) => self.not_signed_in(Trouble::Expired),
+            Command::SignIn(ticket_id) => self.sign_in(false, ticket_id),
+            Command::JoinPinhole(ticket_id) => self.sign_in(true, ticket_id),
+            Command::Return(link) => self.returned(&link),
             Command::SignOut => self.sign_out(),
             Command::DeleteAccount => self.delete_account(),
             Command::ConnectPlan { another } => self.connect_plan(another),
@@ -919,14 +1079,21 @@ impl Worker {
                     thumbnails::enlarge(sha256, &self.outbox, &self.photos, &self.home.tell);
                 }
             }
-            Command::Act(decided) | Command::Release(decided) => self.decide(decided),
+            Command::Act(decided) | Command::Release(decided) => {
+                self.held.remove(&decided.id);
+                self.decide(decided);
+            }
             Command::Hold(decided) => {
+                self.held.insert(decided.id.clone());
                 if decided.osm_id != self.owner.osm_id {
                     self.take_home(decided);
                 }
             }
             Command::KnowsPublishing | Command::EndOffer => {}
-            Command::TakeBack(decided) => self.acts.retain(|known| known.id != decided.id),
+            Command::TakeBack(decided) => {
+                self.held.remove(&decided.id);
+                self.acts.retain(|known| known.id != decided.id);
+            }
             Command::Places(ticket_id) => {
                 self.around.insert(ticket_id.clone());
                 self.show_places(&ticket_id);
@@ -939,7 +1106,7 @@ impl Worker {
                 {
                     (self.home.tell)(News::RememberedEdits(edits));
                 }
-                self.courier.want_edits(wishes);
+                self.publisher.want_edits(wishes);
             }
             Command::Read(ticket_id) => {
                 let retry = |record: &mut Record| record.retry(new_id(), now_ms());
@@ -953,7 +1120,12 @@ impl Worker {
             Command::Visible(visible) => {
                 self.reading.set_visible(visible);
                 self.courier.set_visible(visible);
+                if visible {
+                    self.publisher.look();
+                    self.home.permits.end_all();
+                }
             }
+            Command::SendAgain => self.publisher.look(),
             Command::Nudge | Command::End => {}
         }
         self.add_at = None;
@@ -964,7 +1136,7 @@ impl Worker {
     /// this mapper's.
     fn take_home(&mut self, decided: Decided) -> Option<Decided> {
         let old = Decisions::new(&self.home.files, decided.osm_id);
-        if decided.osm_id != GUEST || self.session.is_none() {
+        if decided.osm_id != GUEST || self.owner.is_guest() {
             if self.deleted == Some(decided.osm_id) {
                 old.delete();
             }
@@ -1074,7 +1246,8 @@ impl Worker {
 
     fn view(&self, record: &Record) -> Ticket {
         let mut ticket = record.view(self.has_ai(), self.reading.is_doing(&record.id));
-        if ticket.state == TicketState::Ready && self.session.is_none() {
+        let by = record.on_its_way().map(|sending| sending.by);
+        if by == Some(SentBy::Phone) && !self.is_signed_in {
             ticket.problem = Some(pinhole_core::words::NOT_CONNECTED.into());
             ticket.problem_is_error = true;
         }
@@ -1152,7 +1325,21 @@ impl Worker {
     /// Whether the server may have tickets that are not here yet. Without a session, they come once the mapper
     /// signs in again.
     fn may_still_come(&self) -> bool {
-        !self.owner.is_guest() && !self.local.is_imported().unwrap_or(false)
+        !self.owner.is_guest() && self.local.may_miss_some().unwrap_or(true)
+    }
+
+    /// Tells Android how many places are on their way, so that they go out even if the mapper leaves the app now.
+    fn count_what_is_sent(&self) {
+        let publishes = |act: &&Decided| act.act == Act::Done;
+        let decided = self.held.len() + self.acts.iter().filter(publishes).count();
+        let is_ours = |record: &Record| {
+            let sending = record.on_its_way()?;
+            (sending.by == SentBy::Phone).then_some(())
+        };
+        let ready = self.local.each(is_ours).len();
+        let can_send = self.is_signed_in && !self.too_old;
+        let all = if can_send { decided + ready } else { 0 };
+        self.home.transfer.sends(all);
     }
 
     fn act(&mut self, decided: &Decided) -> local::Result<()> {
@@ -1197,7 +1384,7 @@ impl Worker {
             Ok((record, _)) => {
                 self.forget(decided);
                 if decided.act == Act::Done {
-                    self.courier.look();
+                    self.publisher.look();
                 }
                 let ticket = Box::new(self.view(&record));
                 (self.home.tell)(News::Saved(ticket));
@@ -1273,7 +1460,7 @@ impl Worker {
     }
 
     fn remembered_edits(&self) -> Option<Edits> {
-        let file = courier::edits_file(&self.home.cache, self.owner.osm_id);
+        let file = publisher::edits_file(&self.home.cache, self.owner.osm_id);
         serde_json::from_slice(&fs::read(file).ok()?).ok()
     }
 

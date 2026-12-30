@@ -15,7 +15,7 @@ use pinhole_api::{
     PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
-use pinhole_core::record::check;
+use pinhole_core::{record::check, words};
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image, ImageCache,
@@ -36,8 +36,10 @@ use crate::{
     edits::Log,
     map::{Piece, Tile, TileId, View},
     notifications,
+    osm::Site,
     outbox::new_id,
     owner::{GUEST, Owner},
+    permits::Permits,
     photos::Here,
     question::{self, Now},
     review::{
@@ -87,7 +89,7 @@ pub enum Me {
     Unknown,
     /// Someone without an account.
     Guest,
-    /// By their name on OpenStreetMap. Their session can be over.
+    /// By their name on OpenStreetMap. They may have to sign in again.
     In(String),
 }
 
@@ -105,14 +107,16 @@ pub enum Ask {
     DisconnectPlan,
     /// Publishing this ticket needs an account.
     SignIn(String),
-    /// Whoever signed in is not invited, by their name.
+    /// Using Pinhole AI, for which our server has to know who the mapper is. With the ticket from which they came.
+    JoinPinhole(Option<String>),
+    /// Whoever signed in is not invited to use Pinhole AI, by their name.
     NotInvited(String),
     /// Which AI should read the photo of this ticket.
     Reader(String),
 }
 
 const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
-/// Until the app has a session.
+/// Until the app knows who it is.
 const SIGNING_IN: &str = "Signing in…";
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
@@ -124,7 +128,7 @@ const TIME_TO_UNDO: f64 = 5.0;
 /// How long the bar stays afterwards. A tap that comes a little late must not hit what is below it.
 const TOO_LATE: f64 = 1.0;
 
-/// A photo that the mapper is done with a moment ago. The server hears of it when no time is left.
+/// A photo that the mapper is done with a moment ago. It is sent when no time is left.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     /// Saved already, in case the app is closed.
@@ -170,7 +174,10 @@ pub enum Look {
 pub struct State {
     pub me: Me,
     /// Without this, nothing can be published, and our own AI cannot be asked.
+    /// Whether this phone can edit in the mapper's name.
     pub is_signed_in: bool,
+    /// Whether our server knows them, so that they can use Pinhole AI.
+    pub has_pinhole: bool,
     /// Their number on OpenStreetMap, to whom all decisions belong. A guest has 0.
     pub(crate) osm_id: i64,
     /// None until the server has answered.
@@ -305,6 +312,7 @@ impl State {
         Self {
             me: Me::Unknown,
             is_signed_in: false,
+            has_pinhole: false,
             osm_id: GUEST,
             account: None,
             plan: chatgpt::View::default(),
@@ -397,7 +405,7 @@ impl State {
         };
     }
 
-    /// Opens OpenStreetMap's page. Afterwards, the app is where it was, or at this ticket if Android has closed
+    /// Opens OpenStreetMap's page, to publish. Afterwards, the app is where it was, or at this ticket if Android has closed
     /// it in between.
     pub fn sign_in(&mut self, ticket_id: Option<String>) {
         self.notice = None;
@@ -445,6 +453,15 @@ impl State {
         left.count() + self.copying()
     }
 
+    /// How many of them wait until the mapper signs in.
+    pub fn needs_sign_in(&self) -> usize {
+        let is_it = |ticket: &&Ticket| {
+            ticket.state == TicketState::Ready
+                && ticket.problem.as_deref() == Some(words::NOT_CONNECTED)
+        };
+        self.all_tickets().filter(is_it).count()
+    }
+
     /// How many places the mapper is done with that are not on the map yet.
     pub fn not_sent(&self) -> usize {
         let is_ready = |ticket: &&Ticket| ticket.state == TicketState::Ready;
@@ -486,6 +503,14 @@ impl State {
             Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
             Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
             Ask::SignIn(ticket_id) => self.sign_in(Some(ticket_id.clone())),
+            Ask::JoinPinhole(ticket_id) => {
+                self.choose_ai(Choice {
+                    is_pinhole_on: true,
+                    ..self.ai
+                });
+                self.send(Command::JoinPinhole(ticket_id.clone()));
+            }
+            Ask::NotInvited(_) if self.plan.plan.is_none() => self.ask(Ask::ConnectPlan(false)),
             Ask::NotInvited(_) => {
                 // The browser would choose the same account again.
                 self.notice = Some("Log out on openstreetmap.org, then sign in here again".into());
@@ -523,7 +548,7 @@ impl State {
 
     /// The AI that does everything now, if there is one.
     pub fn used_ai(&self) -> Option<Ai> {
-        self.ai.used(self.is_signed_in, self.plan.plan.is_some())
+        self.ai.used(self.has_pinhole, self.plan.plan.is_some())
     }
 
     /// Lets an AI read a photo that the mapper has begun to check by hand. Without one, they choose first.
@@ -547,15 +572,15 @@ impl State {
         }
     }
 
-    /// Turns our own AI on. Without an account, the mapper has to sign in for it.
+    /// Turns our own AI on. If our server does not know the mapper, they hear first what that means.
     pub fn use_pinhole(&mut self, ticket_id: Option<String>) {
+        if !self.has_pinhole {
+            return self.ask(Ask::JoinPinhole(ticket_id));
+        }
         self.choose_ai(Choice {
             is_pinhole_on: true,
             ..self.ai
         });
-        if !self.is_signed_in {
-            self.sign_in(ticket_id);
-        }
     }
 
     /// Shows a choice at once. The worker saves it.
@@ -886,6 +911,7 @@ impl State {
                 | Ask::Delete
                 | Ask::ConnectPlan(_)
                 | Ask::DisconnectPlan
+                | Ask::JoinPinhole(_)
                 | Ask::NotInvited(_),
             )
             | None => false,
@@ -2110,8 +2136,12 @@ impl State {
             News::Owner {
                 owner,
                 is_signed_in,
+                has_pinhole,
                 took_over,
-            } => self.belongs_to(owner, is_signed_in, took_over),
+            } => {
+                self.belongs_to(owner, has_pinhole, took_over);
+                self.is_signed_in = is_signed_in;
+            }
             News::NotSignedIn(trouble) => self.not_signed_in(trouble),
             News::Unsent(unsent) => {
                 let removed = unsent.iter().filter(|decided| decided.act == Act::Remove);
@@ -2125,7 +2155,7 @@ impl State {
     }
 
     /// Whose photos these are now. If they are the same as before, everything on the screen stays.
-    fn belongs_to(&mut self, owner: Owner, is_signed_in: bool, took_over: bool) {
+    fn belongs_to(&mut self, owner: Owner, has_pinhole: bool, took_over: bool) {
         let me = if owner.is_guest() {
             Me::Guest
         } else {
@@ -2134,7 +2164,7 @@ impl State {
         let is_same = self.me != Me::Unknown && self.osm_id == owner.osm_id;
         if is_same || took_over {
             self.me = me;
-            self.account = self.account.take().filter(|_| is_same && is_signed_in);
+            self.account = self.account.take().filter(|_| is_same && has_pinhole);
             self.notice.take_if(|notice| notice == SIGNING_IN);
             let held = self.held.iter_mut().chain(&mut self.undoing);
             for decided in held.map(|held| &mut held.done).chain(&mut self.unsent) {
@@ -2144,7 +2174,7 @@ impl State {
             self.start_over(me);
         }
         self.osm_id = owner.osm_id;
-        self.is_signed_in = is_signed_in;
+        self.has_pinhole = has_pinhole;
     }
 
     fn not_signed_in(&mut self, trouble: Trouble) {
@@ -2156,6 +2186,10 @@ impl State {
             Trouble::Denied => Some("You did not allow it, so you are not signed in".into()),
             Trouble::Expired => Some("Signing in took too long. Please try again".into()),
             Trouble::Failed(why) => Some(format!("Signing in did not work: {why}")),
+            Trouble::NoPinhole => Some(
+                "You are signed in, but Pinhole AI cannot be reached now. Please try again later"
+                    .into(),
+            ),
         };
     }
 
@@ -2367,7 +2401,10 @@ pub fn start() {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
             let credentials = Credentials::system();
+            let osm = Site::of_this_app();
             let home = Home {
+                permits: Arc::new(Permits::new(osm.clone(), credentials.clone(), &files)),
+                osm,
                 address: server::ADDRESS.into(),
                 atlas: Arc::new(Atlas::new(server::ADDRESS, &files)),
                 connection: Arc::default(),
@@ -2428,6 +2465,7 @@ mod tests {
                 name: name.into(),
             },
             is_signed_in,
+            has_pinhole: is_signed_in,
             took_over,
         }
     }
@@ -2455,6 +2493,7 @@ mod tests {
         state.me = Me::In("anna".into());
         state.osm_id = 4;
         state.is_signed_in = true;
+        state.has_pinhole = true;
         state.knows_publishing = true;
         state
     }
@@ -2596,15 +2635,13 @@ mod tests {
         assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
     }
 
-    fn account(photos_left: u32, can_send: bool) -> Account {
+    fn account(photos_left: u32) -> Account {
         Account {
             osm_id: 42,
             name: "anna".into(),
-            profile_url: Some("https://osm.example/user/anna".into()),
             photos_read: 100 - photos_left,
             photos_limit: 100,
             photos_left: Some(photos_left),
-            can_send,
         }
     }
 
@@ -2641,8 +2678,8 @@ mod tests {
         let all = commands(&rt);
         assert!(matches!(all.last(), Some(Command::SignIn(Some(id))) if id == "t2"));
 
-        // They come back without an invitation. Nothing is lost, and they hear why.
-        rt.update(|s, _| s.returned("me.ascrazy.pinhole://signed-in?problem=not_invited"));
+        // They come back. If they wanted Pinhole AI, they may hear that it needs an invitation.
+        rt.update(|s, _| s.returned("me.ascrazy.pinhole://openstreetmap?code=a&state=b"));
         settle(&mut rt);
         assert!(rt.find("photo-notice").is_some());
         tell(
@@ -2658,6 +2695,7 @@ mod tests {
             Trouble::Denied,
             Trouble::Expired,
             Trouble::Failed("x".into()),
+            Trouble::NoPinhole,
         ] {
             rt.state.notice = None;
             tell(&mut rt, News::NotSignedIn(trouble));
@@ -2691,7 +2729,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_that_ended_leaves_everything_where_it_is() {
+    fn without_a_permission_everything_stays_where_it_is() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t2");
         settle(&mut rt);
@@ -2709,14 +2747,41 @@ mod tests {
         assert!(rt.find("refused").is_none());
         tap(&mut rt, "account");
         settle(&mut rt);
-        assert!(rt.find("refused").is_some() && rt.find("open-edits").is_none());
+        // Everyone can read their edits.
+        assert!(rt.find("refused").is_some() && rt.find("open-edits").is_some());
         tap(&mut rt, "account-back");
         settle(&mut rt);
         let mut waiting = checkable();
         waiting.tickets[2].state = TicketState::Ready;
+        // One that our server still sends needs nothing from the mapper.
+        waiting.tickets[2].problem = Some("Pinhole's server is sending it.".into());
+        tell(&mut rt, server(waiting.clone()));
+        settle(&mut rt);
+        assert!(rt.find("refused").is_none());
+        waiting.tickets[2].problem = Some(words::NOT_CONNECTED.into());
+        waiting.tickets[2].problem_is_error = true;
         tell(&mut rt, server(waiting));
         settle(&mut rt);
         assert!(rt.find("refused").is_some());
+        commands(&rt);
+        tap(&mut rt, "sign-in-again");
+        assert!(matches!(commands(&rt)[..], [Command::SignIn(None)]));
+    }
+
+    #[test]
+    fn a_blocked_account_leads_to_the_website_and_not_to_signing_in() {
+        let mut rt = open_checkable();
+        let mut blocked = checkable();
+        blocked.tickets[2].state = TicketState::Ready;
+        blocked.tickets[2].problem = Some(words::BLOCKED.into());
+        blocked.tickets[2].problem_is_error = true;
+        tell(&mut rt, server(blocked));
+        settle(&mut rt);
+        assert!(rt.find("refused").is_none());
+        switch(&mut rt, 1);
+        tap(&mut rt, "ticket-t2");
+        settle(&mut rt);
+        assert!(rt.find("why-blocked").is_some() && rt.find("sign-in-to-send").is_none());
     }
 
     #[test]
@@ -2738,11 +2803,15 @@ mod tests {
         commands(&rt);
         tap(&mut rt, "sign-in");
         assert!(matches!(commands(&rt)[..], [Command::SignIn(None)]));
-        // Our own AI needs an account.
+        // Our own AI has to know who they are, and says so first.
         tap(&mut rt, "pinhole-sign-in");
+        settle(&mut rt);
+        assert!(commands(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
         let all = commands(&rt);
         let turns_on = |command: &Command| matches!(command, Command::ChooseAi(choice) if choice.is_pinhole_on);
-        assert!(turns_on(&all[0]) && matches!(all[1], Command::SignIn(None)));
+        assert!(turns_on(&all[0]) && matches!(all[1], Command::JoinPinhole(None)));
         assert_eq!(rt.state.used_ai(), None, "not before they are signed in");
         // A plan does not.
         tap(&mut rt, "plan-connect");
@@ -3131,27 +3200,25 @@ mod tests {
         let mut walk = checkable();
         walk.tickets[2].state = TicketState::Ready;
         tell(&mut rt, server(walk));
-        tell(&mut rt, News::Account(account(42, true)));
+        tell(&mut rt, News::Account(account(42)));
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
         assert!(rt.find("budget").is_some() && rt.find("refused").is_none());
-        tell(&mut rt, News::Offline(Some("no route".into())));
         tap(&mut rt, "sign-out");
         settle(&mut rt);
         assert!(!commands(&rt).iter().any(is_out));
         // They exist nowhere else.
         let heard = rt.accessibility_json().to_string();
-        assert!(
-            heard.contains("1 place is not sent yet. Your photos and places stay on this phone")
-        );
+        assert!(heard.contains(
+            "1 place is not sent yet. It waits until you sign in again. Your photos and places"
+        ));
         tap(&mut rt, "cancel");
         settle(&mut rt);
         assert!(rt.find("ask").is_none());
         assert!(!commands(&rt).iter().any(is_out));
 
         // Also if nothing is left behind.
-        tell(&mut rt, News::Offline(None));
         tell(&mut rt, everything(vec![], vec![]));
         settle(&mut rt);
         tap(&mut rt, "sign-out");
@@ -3196,21 +3263,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_account_can_sign_in_again() {
-        let mut rt = runtime();
-        let mut server_says = |can_send| {
-            tell(&mut rt, server(checkable()));
-            tell(&mut rt, News::Account(account(1, can_send)));
-            settle(&mut rt);
-            rt.find("refused").is_some()
-        };
-        assert!(!server_says(true) && server_says(false));
-        tap(&mut rt, "sign-in-again");
-        let all = commands(&rt);
-        assert!(matches!(all.last(), Some(Command::SignIn(None))));
-    }
-
-    #[test]
     fn the_panel_explains_that_the_budget_is_used_up() {
         let mut rt = runtime();
         let server_says = |account, rt: &mut Runtime<State>| {
@@ -3218,13 +3270,13 @@ mod tests {
             tell(rt, News::Account(account));
             settle(rt);
         };
-        server_says(account(1, true), &mut rt);
+        server_says(account(1), &mut rt);
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
-        server_says(account(0, true), &mut rt);
+        server_says(account(0), &mut rt);
         assert!(rt.find("limit").is_some());
         // A server from before there were budgets.
-        let mut old = account(0, true);
+        let mut old = account(0);
         old.photos_left = None;
         server_says(old, &mut rt);
         assert!(rt.find("limit").is_none());
@@ -3246,7 +3298,7 @@ mod tests {
     fn open_account() -> Runtime<State> {
         let mut rt = runtime();
         tell(&mut rt, everything(vec![], vec![]));
-        tell(&mut rt, News::Account(account(5, true)));
+        tell(&mut rt, News::Account(account(5)));
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
@@ -3354,7 +3406,7 @@ mod tests {
         tell(&mut rt, first(Ai::ChatGpt));
         tell(&mut rt, server(detail));
         // Our budget is used up, but nobody uses it.
-        tell(&mut rt, News::Account(account(0, true)));
+        tell(&mut rt, News::Account(account(0)));
         settle(&mut rt);
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
@@ -3468,14 +3520,14 @@ mod tests {
         // Something is more important. The offer waits, also if these photos are ready before it.
         let mut rt = runtime();
         (rt.state.may_offer, rt.state.can_ask) = (true, true);
-        rt.state.account = Some(account(0, true));
+        rt.state.account = Some(account(0));
         tell(&mut rt, server(detail("a", 2)));
         settle(&mut rt);
         assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
         tell(&mut rt, server(read(detail("a", 2))));
         settle(&mut rt);
         assert_eq!(offers_ended(&rt), 0);
-        rt.state.account = Some(account(5, true));
+        rt.state.account = Some(account(5));
         tell(&mut rt, server(detail("b", 2)));
         settle(&mut rt);
         assert!(rt.find("offer").is_some());
@@ -3698,7 +3750,7 @@ mod tests {
     fn long_words_on_the_panel_can_be_scrolled() {
         let mut rt = runtime_of((360.0, 640.0));
         rt.set_system_text_scale(2.0);
-        rt.state.account = Some(account(0, true));
+        rt.state.account = Some(account(0));
         tell(&mut rt, server(detail("a", 2)));
         settle(&mut rt);
         let [left, top, width, height] = place_of(&rt, "limit");

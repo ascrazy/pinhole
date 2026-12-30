@@ -1,22 +1,11 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"ticket_id!\", a.withdrawn_at, r.approval_id AS \"sent?\",\n                  r.osm_type AS \"osm_type?: Text<ObjectType>\", r.osm_id AS \"osm_id?\",\n                  e.why AS \"why?\", e.object_json AS \"object_json?\", t.send_problem\n           FROM approvals a JOIN tickets t ON t.id = a.ticket_id\n           JOIN walks w ON w.id = t.walk_id\n           LEFT JOIN results r ON r.approval_id = a.id\n           LEFT JOIN approval_ends e ON e.approval_id = a.id\n           WHERE a.id = ?2 AND w.user_id = ?1",
+  "query": "SELECT a.withdrawn_at, r.approval_id AS \"sent?\",\n                  r.osm_type AS \"osm_type?: Text<ObjectType>\", r.osm_id AS \"osm_id?\",\n                  c.osm_id AS \"changeset?\",\n                  e.why AS \"why?\", e.object_json AS \"object_json?\", t.send_problem\n           FROM approvals a JOIN tickets t ON t.id = a.ticket_id\n           LEFT JOIN results r ON r.approval_id = a.id\n           LEFT JOIN changesets c ON c.id = r.changeset_id\n           LEFT JOIN approval_ends e ON e.approval_id = a.id\n           WHERE a.id = ?1",
   "describe": {
     "columns": [
       {
-        "name": "ticket_id!",
-        "ordinal": 0,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "tickets",
-            "name": "id"
-          }
-        }
-      },
-      {
         "name": "withdrawn_at",
-        "ordinal": 1,
+        "ordinal": 0,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,7 +16,7 @@
       },
       {
         "name": "sent?",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "osm_type?: Text<ObjectType>",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,11 +38,22 @@
       },
       {
         "name": "osm_id?",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "results",
+            "name": "osm_id"
+          }
+        }
+      },
+      {
+        "name": "changeset?",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changesets",
             "name": "osm_id"
           }
         }
@@ -93,10 +93,10 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
-      false,
+      true,
       true,
       true,
       true,
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "77afad1cafc76cd0a49e5cbcc3c4bc4f4dd91bc6e7fbddade91000374b6074ce"
+  "hash": "16876ff5b661342d07513f12521aec8a44d33b83c1cbb487d3194d4e5706e8bd"
 }

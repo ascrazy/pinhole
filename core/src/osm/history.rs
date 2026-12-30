@@ -1,16 +1,13 @@
 //! Who changed what on the map. All of it is public, so reading it needs no token.
 
-use std::time::Duration;
-
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use pinhole_api::{ObjectId, ObjectType, Tags};
 use serde::{Deserialize, de::DeserializeOwned};
-use tokio::sync::Semaphore;
 
 use super::{Changed, Elements, Object, api, xml};
 use crate::{
     places::Point,
-    remote::{self, RemoteError},
+    remote::{RemoteError, Request, Web},
 };
 
 /// How many changesets to ask for. OpenStreetMap gives at most 100 at once.
@@ -20,12 +17,11 @@ const METRE: f64 = 0.000_01;
 /// How many old versions fit into one address.
 const VERSIONS: usize = 300;
 
-pub struct History {
-    client: reqwest::Client,
+/// Whoever has one asks one question at a time. OpenStreetMap allows two at once: one for sending places, and
+/// one for showing the mapper's edits.
+pub struct History<W> {
+    web: W,
     api: String,
-    /// One request at a time, whoever asks. OpenStreetMap allows two, and the other one is for
-    /// sending places, which has a history of its own.
-    turn: Semaphore,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -68,23 +64,18 @@ fn seconds(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-impl History {
-    pub fn new(site: &str) -> reqwest::Result<Self> {
-        let client = remote::osm_client(Duration::from_secs(30))?;
-        Ok(Self::with(client, api(site.trim_end_matches('/'))))
+impl<W: Web> History<W> {
+    pub fn new(site: &str, web: W) -> Self {
+        Self::with(web, api(site.trim_end_matches('/')))
     }
 
-    pub(super) fn with(client: reqwest::Client, api: String) -> Self {
-        Self {
-            client,
-            turn: Semaphore::new(1),
-            api,
-        }
+    pub(super) fn with(web: W, api: String) -> Self {
+        Self { web, api }
     }
 
     async fn get(&self, path: &str) -> Result<Vec<u8>, RemoteError> {
-        let _turn = self.turn.acquire().await;
-        remote::bytes(self.client.get(format!("{}/{path}", self.api))).await
+        let url = format!("{}/{path}", self.api);
+        self.web.send(Request::get(url)).await
     }
 
     async fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, RemoteError> {

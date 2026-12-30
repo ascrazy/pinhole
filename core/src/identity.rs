@@ -1,4 +1,5 @@
-//! Whose plan it is. OpenAI says that in a signed ID token.
+//! Who someone is, as another service says it in a signed ID token of OpenID Connect: OpenAI about a ChatGPT plan,
+//! and OpenStreetMap about a mapper.
 
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -7,9 +8,9 @@ use serde::{Deserialize, de::DeserializeOwned};
 /// For clocks that differ a little, in seconds.
 const TOLERANCE: i64 = 60;
 
-/// The public keys that OpenAI signs with.
+/// The public keys that a service signs with.
 #[derive(Deserialize)]
-pub(super) struct Keys {
+pub struct Keys {
     keys: Vec<Key>,
 }
 
@@ -42,17 +43,19 @@ struct Claims {
     nonce: Option<String>,
     sub: String,
     email: Option<String>,
+    preferred_username: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Identity {
-    /// It never changes, in contrast to the address.
+pub struct Identity {
+    /// It never changes, in contrast to the address and the name.
     pub subject: String,
-    pub email: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
 }
 
 /// What an ID token has to be for.
-pub(super) struct Expected<'a> {
+pub struct Expected<'a> {
     pub issuer: &'a str,
     pub client_id: &'a str,
     pub nonce: &'a str,
@@ -64,8 +67,8 @@ fn part<T: DeserializeOwned>(text: &str) -> Option<T> {
     serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(text).ok()?).ok()
 }
 
-/// None if the token is not from OpenAI, or not for this sign-in.
-pub(super) fn verify(token: &str, keys: &Keys, expected: &Expected<'_>) -> Option<Identity> {
+/// None if the token is not from this service, or not for this sign-in.
+pub fn verify(token: &str, keys: &Keys, expected: &Expected<'_>) -> Option<Identity> {
     let (signed, signature) = token.rsplit_once('.')?;
     let (header, claims) = signed.split_once('.')?;
     let Header { alg, kid } = part(header)?;
@@ -91,10 +94,9 @@ pub(super) fn verify(token: &str, keys: &Keys, expected: &Expected<'_>) -> Optio
         && claims.iss == expected.issuer
         && claims.nonce.as_deref() == Some(expected.nonce)
         && claims.exp > expected.now - TOLERANCE;
-    is_valid.then(|| Identity {
-        email: claims
-            .email
-            .unwrap_or_else(|| "your ChatGPT account".into()),
+    is_valid.then_some(Identity {
+        email: claims.email,
+        name: claims.preferred_username,
         subject: claims.sub,
     })
 }
@@ -150,8 +152,8 @@ mod tests {
         let token = sign(&key, &header, &good);
         let identity = check(&token).unwrap();
         assert_eq!(
-            (identity.subject.as_str(), identity.email.as_str()),
-            ("s", "a@b.example")
+            (identity.subject.as_str(), identity.email.as_deref()),
+            ("s", Some("a@b.example"))
         );
         for (field, value) in [
             ("iss", json!("https://evil.example")),

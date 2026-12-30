@@ -4,6 +4,10 @@
 
 #[path = "../../../examples/world/openai.rs"]
 pub(crate) mod openai;
+#[path = "../../../examples/world/osm.rs"]
+pub(crate) mod osm;
+#[path = "../../../examples/world/signer.rs"]
+pub(crate) mod signer;
 
 use std::{
     cell::{Cell, RefCell},
@@ -28,6 +32,7 @@ use axum::{
 use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use openai::OpenAi;
+use osm::OpenStreetMap;
 use pinhole::{
     api::{self, Context},
     config::Config,
@@ -42,7 +47,9 @@ use pinhole_phone::{
     background::Transfer,
     chatgpt::{ChatGpt, Stop},
     decisions::{Act, Decided},
+    osm::Site,
     outbox::new_id,
+    permits::Permits,
     session,
     worker::{Command, Home, News, Worker},
 };
@@ -78,9 +85,9 @@ pub(crate) fn png(shade: u8) -> Vec<u8> {
     bytes
 }
 
-/// The AI, the map server, OpenStreetMap, and what is between the phone and the backend.
+/// The AI, the map server, and what is between the phone and the backend.
 #[derive(Clone)]
-pub(crate) struct World(pub(crate) Arc<Mutex<Inner>>);
+pub(crate) struct World(pub(crate) Arc<Mutex<Inner>>, pub(crate) Arc<OpenStreetMap>);
 
 pub(crate) struct Inner {
     pub(crate) ai: u16,
@@ -96,13 +103,6 @@ pub(crate) struct Inner {
     /// How the map server answers, and how often it was asked.
     pub(crate) map: u16,
     pub(crate) maps: usize,
-    /// Who is signed in on OpenStreetMap in the browser.
-    pub(crate) who: (i64, &'static str),
-    /// The bakery's version and tags on OpenStreetMap.
-    pub(crate) bakery: (i64, serde_json::Value),
-    pub(crate) osm: u16,
-    /// Everything that was published.
-    pub(crate) uploads: Vec<String>,
 }
 
 pub(crate) const PLACE: &str = r#"{"result":{"usage":{"input_tokens":9000},"answers":{
@@ -134,8 +134,8 @@ fn sign() -> String {
 }
 
 impl World {
-    pub(crate) fn new() -> Self {
-        Self(Arc::new(Mutex::new(Inner {
+    pub(crate) fn new(osm: Arc<OpenStreetMap>) -> Self {
+        let inner = Mutex::new(Inner {
             ai: 200,
             slowness: Duration::ZERO,
             questions: 0,
@@ -144,14 +144,8 @@ impl World {
             paths: Vec::new(),
             map: 200,
             maps: 0,
-            who: (42, "Anna"),
-            bakery: (
-                1,
-                serde_json::json!({ "shop": "bakery", "name": "Bakkerij" }),
-            ),
-            osm: 200,
-            uploads: Vec::new(),
-        })))
+        });
+        Self(Arc::new(inner), osm)
     }
 
     pub(crate) fn change(&self, change: impl FnOnce(&mut Inner)) {
@@ -163,7 +157,7 @@ impl World {
     }
 
     pub(crate) fn uploads(&self) -> usize {
-        self.get(|world| world.uploads.len())
+        self.1.lock().uploads()
     }
 
     pub(crate) fn questions(&self) -> usize {
@@ -172,14 +166,11 @@ impl World {
 
     async fn outside(self, request: Request) -> Response {
         let path = request.uri().path().to_owned();
-        let body = to_bytes(request.into_body(), usize::MAX).await.unwrap();
-        if let Some(path) = path.strip_prefix("/osm") {
-            return self.osm(path, &String::from_utf8_lossy(&body));
-        }
+        drop(to_bytes(request.into_body(), usize::MAX).await.unwrap());
         if path.ends_with("/map") {
             let mut inner = self.0.lock().unwrap();
             inner.maps += 1;
-            let shop = inner.node();
+            let shop = self.1.lock().objects["node/5"].clone();
             let status = StatusCode::from_u16(inner.map).unwrap();
             let answer = serde_json::json!({ "elements": [shop] }).to_string();
             return (status, answer).into_response();
@@ -194,49 +185,6 @@ impl World {
         };
         tokio::time::sleep(slowness).await;
         (StatusCode::from_u16(status).unwrap(), sign()).into_response()
-    }
-
-    /// As much of OpenStreetMap as one bakery and new places need.
-    fn osm(&self, path: &str, body: &str) -> Response {
-        let mut inner = self.0.lock().unwrap();
-        if inner.osm != 200 {
-            return StatusCode::from_u16(inner.osm).unwrap().into_response();
-        }
-        let json = |value: serde_json::Value| value.to_string().into_response();
-        match path {
-            "/oauth2/token" => json(serde_json::json!({ "access_token": "t0ken" })),
-            "/api/0.6/user/details.json" => {
-                let (id, name) = inner.who;
-                json(serde_json::json!({ "user": { "id": id, "display_name": name } }))
-            }
-            "/api/0.6/node/5.json" => json(serde_json::json!({ "elements": [inner.node()] })),
-            "/api/0.6/changesets.json" => json(serde_json::json!({ "changesets": [] })),
-            "/api/0.6/changeset/create" => (inner.uploads.len() + 1).to_string().into_response(),
-            _ if path.ends_with("/upload") => {
-                inner.uploads.push(body.to_owned());
-                let n = inner.uploads.len();
-                let node = if body.contains("<create>") {
-                    format!(
-                        "<node old_id=\"-1\" new_id=\"{}\" new_version=\"1\"/>",
-                        1000 + n
-                    )
-                } else {
-                    let document = roxmltree::Document::parse(body).unwrap();
-                    let tags = document.descendants().filter_map(|tag| {
-                        Some((
-                            tag.attribute("k")?.to_owned(),
-                            tag.attribute("v")?.to_owned(),
-                        ))
-                    });
-                    inner.bakery.1 = serde_json::json!(tags.collect::<BTreeMap<_, _>>());
-                    inner.bakery.0 += 1;
-                    let version = inner.bakery.0;
-                    format!("<node old_id=\"5\" new_id=\"5\" new_version=\"{version}\"/>")
-                };
-                format!("<diffResult version=\"0.6\">{node}</diffResult>").into_response()
-            }
-            _ => ().into_response(),
-        }
     }
 
     async fn between(self, request: Request, next: Next) -> Response {
@@ -260,14 +208,6 @@ impl World {
     }
 }
 
-impl Inner {
-    fn node(&self) -> serde_json::Value {
-        let (version, tags) = &self.bakery;
-        serde_json::json!({ "type": "node", "id": 5, "version": version, "lat": 52.5, "lon": 52.5,
-                            "tags": tags })
-    }
-}
-
 pub(crate) struct Backend {
     pub(crate) runtime: tokio::runtime::Runtime,
     pub(crate) address: SocketAddr,
@@ -277,6 +217,9 @@ pub(crate) struct Backend {
     /// Tells the backend that there is something to send.
     pub(crate) wake: Arc<tokio::sync::Notify>,
     pub(crate) openai: Arc<OpenAi>,
+    pub(crate) osm: Arc<OpenStreetMap>,
+    /// Where the stand-in for the map server is.
+    pub(crate) overpass: String,
     /// Where the stand-in for OpenAI is.
     pub(crate) openai_address: String,
 }
@@ -285,7 +228,6 @@ impl Backend {
     /// The budget of everyone, in dollars.
     pub(crate) fn start(dollars: f64) -> Self {
         let folder = TempDir::new().unwrap();
-        let world = World::new();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -297,10 +239,17 @@ impl Backend {
             (listener, address)
         };
         let ((outside, out), (inside, address)) = (bind(), bind());
+        let osm = OpenStreetMap::new(&format!("http://{out}/osm"), (42, "Anna"));
+        osm.lock().put(serde_json::json!({
+            "type": "node", "id": 5, "version": 1, "lat": 52.5, "lon": 52.5,
+            "tags": { "shop": "bakery", "name": "Bakkerij" },
+        }));
+        let world = World::new(Arc::clone(&osm));
         let other = world.clone();
         let openai = OpenAi::new(Plan);
         let services = axum::Router::new()
             .nest("/openai", openai::routes(&openai))
+            .nest("/osm", osm::routes(&osm))
             .fallback(move |request| other.clone().outside(request))
             .layer(axum::extract::DefaultBodyLimit::disable());
         let config = Config {
@@ -308,7 +257,6 @@ impl Backend {
             tiles_url: format!("http://{out}/tiles/{{z}}/{{x}}/{{y}}"),
             osm_url: Some(format!("http://{out}/osm")),
             osm_client_id: Some("client".into()),
-            public_url: Some(format!("http://{address}")),
             ai_budget_per_user: dollars,
             ..Config::default()
         };
@@ -352,6 +300,8 @@ impl Backend {
             store,
             wake,
             openai,
+            osm,
+            overpass: format!("http://{out}/map"),
             openai_address: format!("http://{out}/openai"),
         }
     }
@@ -414,6 +364,7 @@ impl Backend {
             name: "Developer".into(),
         };
         session::save(&credentials, &session).unwrap();
+        permit(&credentials, 1, "fake");
         self.open(name, credentials)
     }
 
@@ -430,7 +381,14 @@ impl Backend {
         let chatgpt = ChatGpt::new(Some(&self.openai_address), credentials.clone());
         let chatgpt = Arc::new(chatgpt);
         let address = format!("http://{}", self.address);
+        let site = Site {
+            url: self.osm.site.clone(),
+            client_id: "client".into(),
+        };
+        let permits = Permits::new(site.clone(), credentials.clone(), &storage.join("files"));
         let home = Home {
+            osm: site,
+            permits: Arc::new(permits),
             atlas: Arc::new(Atlas::new(&address, &storage.join("files"))),
             connection: Arc::default(),
             chatgpt: Arc::clone(&chatgpt),
@@ -453,6 +411,22 @@ impl Backend {
             osm_id: Cell::new(1),
         }
     }
+}
+
+/// Someone has signed in on a phone with these credentials.
+pub(crate) fn permit(credentials: &Credentials, osm_id: i64, token: &str) {
+    let account = session::folder(osm_id);
+    let service = "me.ascrazy.pinhole.openstreetmap";
+    credentials
+        .write_account(service, &account, token.as_bytes())
+        .unwrap();
+}
+
+/// The token that a phone has for someone.
+pub(crate) fn permit_of(credentials: &Credentials, osm_id: i64) -> Option<String> {
+    let service = "me.ascrazy.pinhole.openstreetmap";
+    let found = credentials.read_account(service, &session::folder(osm_id));
+    Some(String::from_utf8(found.unwrap()?.secret().to_vec()).unwrap())
 }
 
 /// As after connecting a plan.
@@ -572,6 +546,22 @@ impl Phone {
         let decided = self.decided(ticket, act, None);
         self.send(Command::Act(decided.clone()));
         decided
+    }
+
+    /// Opens the page for signing in, and does what the browser does there. Returns the address that opens the app.
+    pub(crate) fn browse(&self, osm: &OpenStreetMap, command: Command) -> String {
+        self.send(command);
+        let page = self.hears("the page", |news| match news {
+            News::Browse(page) => Some(page),
+            _ => None,
+        });
+        osm.allow(&page)
+    }
+
+    /// Signs in to publish, as whoever is signed in in the browser.
+    pub(crate) fn sign_in(&self, osm: &OpenStreetMap) {
+        let link = self.browse(osm, Command::SignIn(None));
+        self.send(Command::Return(link));
     }
 
     /// As when Android ends the app: what is only in memory is gone.

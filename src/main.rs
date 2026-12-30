@@ -192,7 +192,7 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
         tracing::warn!("no other device can connect until allowed_clients lists it");
     }
     if !config.moved && !context.accounts.is_set_up() {
-        tracing::warn!("nobody can sign in: set osm_url, osm_client_id and public_url");
+        tracing::warn!("nobody can use the AI: set osm_url and osm_client_id");
     }
     if !config.moved && pinhole::remote::contact().is_none() {
         tracing::warn!(
@@ -276,8 +276,6 @@ async fn start_work(
             pause: send::PAUSE,
         };
         tasks.spawn(courier.run());
-        let accounts = Arc::clone(&context.accounts);
-        tasks.spawn(accounts.adopt_soon(site.clone(), Arc::clone(&context.send)));
     }
     tasks.spawn(forget::run(Arc::clone(store)));
     Ok(tasks)

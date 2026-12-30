@@ -6,7 +6,7 @@ public = true
 app_dir = "/app"
 stop_when_unused_for_minutes = 5
 osm_url = "https://www.openstreetmap.org"
-# An OAuth 2 application registered there, with <public_url>/auth/callback as a redirect URI. This is
-# no secret.
+# The OAuth 2 application registered there, with which people sign in on their phones. phone/src/osm.rs has
+# the same ID, and the README says what it needs. This is no secret.
 osm_client_id = "ugHFBvqABJYSV-Sj7eFpGZ4OUaJMGgLNPTq3VojmScE"
-# upload.sh adds public_url.
+# upload.sh adds public_url, which nothing uses any more.

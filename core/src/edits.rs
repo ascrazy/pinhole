@@ -13,7 +13,7 @@ use crate::{
         history::{Changeset, History, Page},
     },
     places::distance,
-    remote::RemoteError,
+    remote::{RemoteError, Web},
     rules::hours,
     send,
 };
@@ -42,7 +42,7 @@ const FIRST: [&str; 11] = [
 
 /// The edits of an account, newest first.
 pub async fn page(
-    history: &History,
+    history: &History<impl Web>,
     site: &str,
     user: i64,
     before: Option<chrono::DateTime<chrono::Utc>>,
@@ -59,7 +59,7 @@ pub async fn page(
 
 /// One edit and what it changed. None if this account has no such edit.
 pub async fn detail(
-    history: &History,
+    history: &History<impl Web>,
     site: &str,
     user: i64,
     id: i64,

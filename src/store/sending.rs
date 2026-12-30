@@ -1,6 +1,7 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use pinhole_api::{EditSource, ObjectId, ObjectType};
+use pinhole_api::{ObjectId, ObjectType};
+use pinhole_core::edit::Published;
 pub use pinhole_core::edit::{ApprovedChange, Payload};
 use sqlx::SqliteConnection;
 
@@ -47,6 +48,20 @@ pub async fn waiting(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Str
     .await
 }
 
+/// Every ticket that is done but that the server cannot send, because it has no permission of its owner any more.
+pub async fn stranded(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"SELECT t.id
+         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
+         WHERE t.state = 'ready' AND (u.osm_token IS NULL
+               OR NOT EXISTS (SELECT 1 FROM invites i WHERE i.osm_id = u.osm_id))
+         ORDER BY a.approved_at, a.id"#,
+    )
+    .fetch_all(db)
+    .await
+}
+
 /// What to send for a ticket, if it is done and not sent yet.
 pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Option<Approved>> {
     let row = sqlx::query_as!(
@@ -64,46 +79,46 @@ pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<O
 /// How an edit gets on that a phone handed over.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
-    pub ticket_id: String,
     pub is_withdrawn: bool,
     pub is_sent: bool,
     /// The object on the map, if it is known.
     pub object: Option<ObjectId>,
+    /// OpenStreetMap's number for the edit.
+    pub changeset: Option<i64>,
     /// Why it is back or not sent yet.
     pub problem: Option<String>,
     /// The place as it was on the map at the end.
     pub now: Option<Element>,
 }
 
-/// None if this user has not handed over anything with this ID.
+/// None if nobody has handed over anything with this ID.
 pub async fn progress(
     db: &mut SqliteConnection,
-    user_id: &str,
     approval_id: &str,
 ) -> sqlx::Result<Option<Progress>> {
     let row = sqlx::query!(
-        r#"SELECT t.id AS "ticket_id!", a.withdrawn_at, r.approval_id AS "sent?",
+        r#"SELECT a.withdrawn_at, r.approval_id AS "sent?",
                   r.osm_type AS "osm_type?: Text<ObjectType>", r.osm_id AS "osm_id?",
+                  c.osm_id AS "changeset?",
                   e.why AS "why?", e.object_json AS "object_json?", t.send_problem
            FROM approvals a JOIN tickets t ON t.id = a.ticket_id
-           JOIN walks w ON w.id = t.walk_id
            LEFT JOIN results r ON r.approval_id = a.id
+           LEFT JOIN changesets c ON c.id = r.changeset_id
            LEFT JOIN approval_ends e ON e.approval_id = a.id
-           WHERE a.id = ?2 AND w.user_id = ?1"#,
-        user_id,
+           WHERE a.id = ?1"#,
         approval_id
     )
     .fetch_optional(db)
     .await?;
     row.map(|row| {
         Ok(Progress {
-            ticket_id: row.ticket_id,
             is_withdrawn: row.withdrawn_at.is_some(),
             is_sent: row.sent.is_some(),
             object: row
                 .osm_type
                 .zip(row.osm_id)
                 .map(|(Text(kind), id)| ObjectId { kind, id }),
+            changeset: row.changeset,
             problem: row.why.or(row.send_problem),
             now: row.object_json.as_deref().map(from_json).transpose()?,
         })
@@ -242,31 +257,20 @@ pub async fn is_known(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<bo
     .await
 }
 
-/// Where someone's edits came from, by the numbers of OpenStreetMap's changesets. Those that are not
-/// from here are left out.
-pub async fn sources(
-    db: &mut SqliteConnection,
-    user_id: &str,
-    osm_ids: &[i64],
-) -> sqlx::Result<Vec<(i64, EditSource)>> {
-    let osm_ids = serde_json::json!(osm_ids).to_string();
+/// All edits on OpenStreetMap that the server has sent for someone, and the tickets that they are from.
+pub async fn published(db: &mut SqliteConnection, user_id: &str) -> sqlx::Result<Vec<Published>> {
     sqlx::query!(
-        r#"SELECT c.osm_id AS "osm_id!", t.id AS "ticket_id!", t.walk_id AS "walk_id!"
+        r#"SELECT c.osm_id AS "osm_id!", a.ticket_id
          FROM walks w
-         JOIN changesets c ON c.walk_id = w.id
+         JOIN changesets c ON c.walk_id = w.id AND c.osm_id IS NOT NULL
          JOIN results r ON r.changeset_id = c.id
          JOIN approvals a ON a.id = r.approval_id
-         JOIN tickets t ON t.id = a.ticket_id
-         WHERE w.user_id = ?1 AND c.osm_id IN (SELECT value FROM json_each(?2))"#,
-        user_id,
-        osm_ids
+         WHERE w.user_id = ?1 ORDER BY c.osm_id"#,
+        user_id
     )
-    .map(|row| {
-        let source = EditSource {
-            walk_id: row.walk_id,
-            ticket_id: row.ticket_id,
-        };
-        (row.osm_id, source)
+    .map(|row| Published {
+        changeset: row.osm_id,
+        ticket_id: row.ticket_id,
     })
     .fetch_all(db)
     .await

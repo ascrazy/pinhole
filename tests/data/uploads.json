@@ -1,0 +1,3345 @@
+{
+  "cases": [
+    {
+      "about": "hours",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the opening hours of Tea, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Tea",
+            "opening_hours": "Mo 10:00-17:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 4
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9ce3-77cb-afd7-080855feeeca",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9ce3-77cb-afd7-08065b0a8ce8",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p1",
+            "quote": "Tea",
+            "temporary": false,
+            "text": "Tea"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9ce3-77cb-afd7-08077ca51327",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p1",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9ce3-77cb-afd7-080855feeeca",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p1",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9ce3-77cb-afd7-08047fa0c91f",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/1",
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 3
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p1",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/1",
+          "replaces": null
+        },
+        "revision": 3,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"1\" version=\"3\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Tea\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"phone\" v=\"+48 1\"/><tag k=\"shop\" v=\"tea\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "a building",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the opening hours of Lira, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 6
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d0a-755d-b3ad-dd0c8e94f963",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d0a-755d-b3ad-dd0a0d586269",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p2",
+            "quote": "Lira",
+            "temporary": false,
+            "text": "Lira"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d0a-755d-b3ad-dd0b8721097c",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p2",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9d0a-755d-b3ad-dd0c8e94f963",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p2",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9d0a-755d-b3ad-dd08a2e1eb55",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "way/2",
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "version": 5
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p2",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "way/2",
+          "replaces": null
+        },
+        "revision": 3,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><way id=\"2\" version=\"5\" changeset=\"1\"><nd ref=\"7\"/><nd ref=\"8\"/><nd ref=\"9\"/><nd ref=\"7\"/><tag k=\"building\" v=\"yes\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Lira\"/><tag k=\"note\" v=\"a &quot;b&quot; &amp; &lt;c&gt;\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"books\"/></way></modify></osmChange>"
+    },
+    {
+      "about": "a relation",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the opening hours of Park, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "nodes": [
+            9,
+            4
+          ],
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Park",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 3
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d30-77c0-993e-b5104b46173d",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d30-77c0-993e-b50e7a9feb8b",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p3",
+            "quote": "Park",
+            "temporary": false,
+            "text": "Park"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d30-77c0-993e-b50f0f1f4c63",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p3",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9d30-77c0-993e-b5104b46173d",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p3",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9d30-77c0-993e-b50c226effc5",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "relation/3",
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "version": 2
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p3",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "relation/3",
+          "replaces": null
+        },
+        "revision": 3,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><relation id=\"3\" version=\"2\" changeset=\"1\"><member type=\"way\" ref=\"9\" role=\"outer\"/><member type=\"node\" ref=\"4\" role=\"\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Park\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/><tag k=\"type\" v=\"multipolygon\"/></relation></modify></osmChange>"
+    },
+    {
+      "about": "another name",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the name, opening hours, website, email address and phone number of New &amp; &quot;Nice&quot;, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "New & \"Nice\"",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 13
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d55-714c-a004-c8dc83b972eb",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": "Old",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "New & \"Nice\"",
+              "value": "New & \"Nice\""
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d55-714c-a004-c8de0874f07c",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": "Mo-Fr 08:00-16:00",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "contact:website",
+              "new_hours": null,
+              "old": "https://old.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "email",
+              "new_hours": null,
+              "old": "a@b.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "phone",
+              "new_hours": null,
+              "old": "+48 1",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d55-714c-a004-c8dc83b972eb",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p4",
+            "quote": "New & \"Nice\"",
+            "temporary": false,
+            "text": "New & \"Nice\""
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d55-714c-a004-c8ddad2a5431",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p4",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9d55-714c-a004-c8de0874f07c",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p4",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9d55-714c-a004-c8dad518fdf0",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/4",
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 12
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p4",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/4",
+          "replaces": null
+        },
+        "revision": 7,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"4\" version=\"12\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"addr:street\" v=\"Long\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"New &amp; &quot;Nice&quot;\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "another name, old details kept",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the name, opening hours and website of New, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "email": "a@b.example",
+            "name": "New",
+            "opening_hours": "Mo 10:00-17:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 13
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d79-711e-b1e0-ad987b837a4b",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": "Old",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "New",
+              "value": "New"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9d79-711e-b1e0-ad9a821218d5",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": "Mo-Fr 08:00-16:00",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "contact:website",
+              "new_hours": null,
+              "old": "https://old.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "rejected",
+              "fact_id": null,
+              "issues": [],
+              "key": "email",
+              "new_hours": null,
+              "old": "a@b.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "rejected",
+              "fact_id": null,
+              "issues": [],
+              "key": "phone",
+              "new_hours": null,
+              "old": "+48 1",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d79-711e-b1e0-ad987b837a4b",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p5",
+            "quote": "New",
+            "temporary": false,
+            "text": "New"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9d79-711e-b1e0-ad99a0aa3d9b",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p5",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9d79-711e-b1e0-ad9a821218d5",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p5",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9d79-711e-b1e0-ad968b78ec6a",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/4",
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 12
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p5",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/4",
+          "replaces": null
+        },
+        "revision": 7,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"4\" version=\"12\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"addr:street\" v=\"Long\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"email\" v=\"a@b.example\"/><tag k=\"name\" v=\"New\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"phone\" v=\"+48 1\"/><tag k=\"shop\" v=\"tea\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "the name stays",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Confirm that Old is still there\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 13
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "rejected",
+              "fact_id": "01a2c7fe-9da3-7573-905e-9be3c2282141",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": "Old",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "New",
+              "value": "New"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "rejected",
+              "fact_id": "01a2c7fe-9da3-7573-905e-9be5a5d6a4b3",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": "Mo-Fr 08:00-16:00",
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "rejected",
+              "fact_id": null,
+              "issues": [],
+              "key": "contact:website",
+              "new_hours": null,
+              "old": "https://old.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "rejected",
+              "fact_id": null,
+              "issues": [],
+              "key": "email",
+              "new_hours": null,
+              "old": "a@b.example",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "remove",
+              "decision": "rejected",
+              "fact_id": null,
+              "issues": [],
+              "key": "phone",
+              "new_hours": null,
+              "old": "+48 1",
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": null,
+              "value": null
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": "2025-01-01",
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9da3-7573-905e-9be3c2282141",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p6",
+            "quote": "New",
+            "temporary": false,
+            "text": "New"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9da3-7573-905e-9be4764bbd81",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p6",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9da3-7573-905e-9be5a5d6a4b3",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p6",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9da3-7573-905e-9be118e5b690",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/4",
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 12
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p6",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/4",
+          "replaces": null
+        },
+        "revision": 4,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"4\" version=\"12\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"addr:street\" v=\"Long\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"contact:website\" v=\"https://old.example\"/><tag k=\"email\" v=\"a@b.example\"/><tag k=\"name\" v=\"Old\"/><tag k=\"opening_hours\" v=\"Mo-Fr 08:00-16:00\"/><tag k=\"phone\" v=\"+48 1\"/><tag k=\"shop\" v=\"tea\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "only a date",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Confirm that Right is still there\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 2
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9dcf-75f7-b9eb-1927fb2407db",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p7",
+            "quote": "Right",
+            "temporary": false,
+            "text": "Right"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9dcf-75f7-b9eb-1928e66c927e",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p7",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9dcf-75f7-b9eb-192945e23e43",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p7",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9dcf-75f7-b9eb-1925ac2b8881",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/5",
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "version": 1
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p7",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/5",
+          "replaces": null
+        },
+        "revision": 2,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 2,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"5\" version=\"1\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Right\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "written by hand",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Update the opening hours, details, phone number and website of Tea, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "level": "2",
+            "name": "Tea",
+            "opening_hours": "Mo 10:00-17:00",
+            "phone": "+48 22",
+            "shop": "tea",
+            "website": "https://Żaba.example/?a=1&b='2'"
+          },
+          "type": "node",
+          "version": 4
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": false,
+          "values": {
+            "level": "2",
+            "phone": "+48 22",
+            "website": "https://Żaba.example/?a=1&b='2'"
+          }
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9df9-7544-ab68-8a5b585ab2de",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "level",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "user",
+              "suggested": "2",
+              "value": "2"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "phone",
+              "new_hours": null,
+              "old": "+48 1",
+              "old_hours": null,
+              "optional": false,
+              "source": "user",
+              "suggested": "+48 22",
+              "value": "+48 22"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "website",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "user",
+              "suggested": "https://Żaba.example/?a=1&b='2'",
+              "value": "https://Żaba.example/?a=1&b='2'"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9df9-7544-ab68-8a5988f2e6d6",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p8",
+            "quote": "Tea",
+            "temporary": false,
+            "text": "Tea"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9df9-7544-ab68-8a5a836309c8",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p8",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9df9-7544-ab68-8a5b585ab2de",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p8",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9df9-7544-ab68-8a57bc3e5f11",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/1",
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 3
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p8",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "same",
+          "by_app": false,
+          "kind": null,
+          "location": null,
+          "object": "node/1",
+          "replaces": null
+        },
+        "revision": 6,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><modify><node id=\"1\" version=\"3\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"level\" v=\"2\"/><tag k=\"name\" v=\"Tea\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"phone\" v=\"+48 22\"/><tag k=\"shop\" v=\"tea\"/><tag k=\"website\" v=\"https://Żaba.example/?a=1&amp;b=&apos;2&apos;\"/></node></modify></osmChange>"
+    },
+    {
+      "about": "a new place",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Add Coffee, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/1005": {
+          "id": 1005,
+          "lat": 52.5,
+          "lon": 21.5,
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Coffee",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": true,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e25-702c-b94a-d131086568e3",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Coffee",
+              "value": "Coffee"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [
+                "kind_guess"
+              ],
+              "key": "shop",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": "tea",
+              "value": "tea"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e25-702c-b94a-d1332a352ed2",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e25-702c-b94a-d131086568e3",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p9",
+            "quote": "Coffee",
+            "temporary": false,
+            "text": "Coffee"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e25-702c-b94a-d132216dd003",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p9",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9e25-702c-b94a-d1332a352ed2",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p9",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9e25-702c-b94a-d12fecdf5b78",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": null,
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p9",
+            "read_by": "m",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "new",
+          "by_app": false,
+          "kind": "shop=tea",
+          "location": [
+            52.5,
+            21.5
+          ],
+          "object": null,
+          "replaces": null
+        },
+        "revision": 4,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><create><node id=\"-1\" version=\"0\" changeset=\"1\" lat=\"52.5000000\" lon=\"21.5000000\"><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Coffee\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/></node></create></osmChange>"
+    },
+    {
+      "about": "a new place with details",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Add Café &lt;1&gt;, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/1005": {
+          "id": 1005,
+          "lat": 52.5,
+          "lon": 21.5,
+          "tags": {
+            "addr:street": "Długa",
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "level": "-1",
+            "name": "Café <1>",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "node/4": {
+          "id": 4,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 12
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": true,
+          "values": {
+            "addr:street": "Długa",
+            "level": "-1"
+          }
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e4c-70d8-a6e8-dc48c5a45fe5",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Café <1>",
+              "value": "Café <1>"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [
+                "kind_guess"
+              ],
+              "key": "shop",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": "tea",
+              "value": "tea"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e4c-70d8-a6e8-dc4a1ef4a316",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "addr:street",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "user",
+              "suggested": "Długa",
+              "value": "Długa"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "level",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "user",
+              "suggested": "-1",
+              "value": "-1"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e4c-70d8-a6e8-dc48c5a45fe5",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p10",
+            "quote": "Café <1>",
+            "temporary": false,
+            "text": "Café <1>"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e4c-70d8-a6e8-dc4913948516",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p10",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9e4c-70d8-a6e8-dc4a1ef4a316",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p10",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9e4c-70d8-a6e8-dc46bd6bfdf9",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": null,
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p10",
+            "read_by": "m",
+            "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "new",
+          "by_app": false,
+          "kind": "shop=tea",
+          "location": [
+            52.5,
+            21.5
+          ],
+          "object": null,
+          "replaces": null
+        },
+        "revision": 6,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><create><node id=\"-1\" version=\"0\" changeset=\"1\" lat=\"52.5000000\" lon=\"21.5000000\"><tag k=\"addr:street\" v=\"Długa\"/><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"level\" v=\"-1\"/><tag k=\"name\" v=\"Café &lt;1&gt;\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/></node></create></osmChange>"
+    },
+    {
+      "about": "in place of another",
+      "changeset": "<osm><changeset><tag k=\"comment\" v=\"Replace Old with Coffee, as on its sign\"/><tag k=\"created_by\" v=\"Pinhole VERSION\"/><tag k=\"source\" v=\"survey\"/></changeset></osm>",
+      "map": {
+        "node/1": {
+          "id": 1,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Tea",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 3
+        },
+        "node/1005": {
+          "id": 1005,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "check_date": "2026-12-20",
+            "check_date:opening_hours": "2026-12-20",
+            "name": "Coffee",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "node/5": {
+          "id": 5,
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "tags": {
+            "name": "Right",
+            "opening_hours": "Mo 10:00-17:00",
+            "shop": "tea"
+          },
+          "type": "node",
+          "version": 1
+        },
+        "relation/3": {
+          "id": 3,
+          "members": [
+            {
+              "ref": 9,
+              "role": "outer",
+              "type": "way"
+            },
+            {
+              "ref": 4,
+              "role": "",
+              "type": "node"
+            }
+          ],
+          "tags": {
+            "name": "Park",
+            "shop": "tea",
+            "type": "multipolygon"
+          },
+          "type": "relation",
+          "version": 2
+        },
+        "way/2": {
+          "id": 2,
+          "nodes": [
+            7,
+            8,
+            9,
+            7
+          ],
+          "tags": {
+            "building": "yes",
+            "name": "Lira",
+            "note": "a \"b\" & <c>",
+            "shop": "books"
+          },
+          "type": "way",
+          "version": 5
+        }
+      },
+      "record": {
+        "by_hand": {
+          "kind": true,
+          "values": {}
+        },
+        "changes": [
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e72-72d9-98e0-2750876244b1",
+              "issues": [],
+              "key": "name",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Coffee",
+              "value": "Coffee"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [
+                "kind_guess"
+              ],
+              "key": "shop",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "place_answer",
+              "suggested": "tea",
+              "value": "tea"
+            }
+          },
+          {
+            "by_user": true,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": "01a2c7fe-9e72-72d9-98e0-2752abf28747",
+              "issues": [],
+              "key": "opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "fact",
+              "suggested": "Mo 10:00-17:00",
+              "value": "Mo 10:00-17:00"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          },
+          {
+            "by_user": false,
+            "change": {
+              "action": "set",
+              "decision": "accepted",
+              "fact_id": null,
+              "issues": [],
+              "key": "check_date:opening_hours",
+              "new_hours": null,
+              "old": null,
+              "old_hours": null,
+              "optional": false,
+              "source": "check_date",
+              "suggested": "2026-12-20",
+              "value": "2026-12-20"
+            }
+          }
+        ],
+        "facts": [
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e72-72d9-98e0-2750876244b1",
+            "kind": "name",
+            "owner": "business",
+            "photo_id": "p11",
+            "quote": "Coffee",
+            "temporary": false,
+            "text": "Coffee"
+          },
+          {
+            "area": null,
+            "certain": true,
+            "days_guessed": false,
+            "hours": null,
+            "id": "01a2c7fe-9e72-72d9-98e0-275175d0b503",
+            "kind": "category",
+            "owner": "business",
+            "photo_id": "p11",
+            "quote": null,
+            "temporary": false,
+            "text": "tea"
+          },
+          {
+            "area": {
+              "h": 0.2,
+              "w": 0.4,
+              "x": 0.1,
+              "y": 0.2
+            },
+            "certain": true,
+            "days_guessed": false,
+            "hours": [
+              {
+                "closed": false,
+                "days": [
+                  "Mo"
+                ],
+                "intervals": [
+                  {
+                    "close": "17:00",
+                    "open": "10:00"
+                  }
+                ]
+              }
+            ],
+            "id": "01a2c7fe-9e72-72d9-98e0-2752abf28747",
+            "kind": "hours",
+            "owner": "business",
+            "photo_id": "p11",
+            "quote": "x",
+            "temporary": false,
+            "text": null
+          }
+        ],
+        "handled": [],
+        "id": "01a2c7fe-9e72-72d9-98e0-274e57b88d93",
+        "location": [
+          52.3702,
+          4.8952
+        ],
+        "map_url": null,
+        "object": {
+          "lat": 52.3702,
+          "lon": 4.8952,
+          "object": "node/4",
+          "tags": {
+            "addr:street": "Long",
+            "check_date": "2025-01-01",
+            "check_date:opening_hours": "2025-01-01",
+            "contact:website": "https://old.example",
+            "email": "a@b.example",
+            "name": "Old",
+            "opening_hours": "Mo-Fr 08:00-16:00",
+            "phone": "+48 1",
+            "shop": "tea"
+          },
+          "version": 12
+        },
+        "photos": [
+          {
+            "captured_local": "2026-12-20T14:03:11",
+            "captured_offset": null,
+            "height": 3000,
+            "id": "p11",
+            "read_by": "m",
+            "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+            "width": 4000
+          }
+        ],
+        "place": {
+          "answer": "new",
+          "by_app": false,
+          "kind": "shop=tea",
+          "location": [
+            52.3702,
+            4.8952
+          ],
+          "object": null,
+          "replaces": "node/4"
+        },
+        "revision": 4,
+        "rules": 3,
+        "search": null,
+        "send_problem": null,
+        "sending": null,
+        "state": "needs_review",
+        "task": null,
+        "updated_at": 3,
+        "walk_id": "0193f0c2-0000-7000-8000-000000000001"
+      },
+      "upload": "<osmChange version=\"0.6\" generator=\"Pinhole\"><create><node id=\"-1\" version=\"0\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"><tag k=\"check_date\" v=\"2026-12-20\"/><tag k=\"check_date:opening_hours\" v=\"2026-12-20\"/><tag k=\"name\" v=\"Coffee\"/><tag k=\"opening_hours\" v=\"Mo 10:00-17:00\"/><tag k=\"shop\" v=\"tea\"/></node></create><delete><node id=\"4\" version=\"12\" changeset=\"1\" lat=\"52.3702000\" lon=\"4.8952000\"></node></delete></osmChange>"
+    }
+  ],
+  "objects": [
+    {
+      "id": 1,
+      "lat": 52.3702,
+      "lon": 4.8952,
+      "tags": {
+        "name": "Tea",
+        "phone": "+48 1",
+        "shop": "tea"
+      },
+      "type": "node",
+      "version": 3
+    },
+    {
+      "id": 2,
+      "nodes": [
+        7,
+        8,
+        9,
+        7
+      ],
+      "tags": {
+        "building": "yes",
+        "name": "Lira",
+        "note": "a \"b\" & <c>",
+        "shop": "books"
+      },
+      "type": "way",
+      "version": 5
+    },
+    {
+      "id": 3,
+      "members": [
+        {
+          "ref": 9,
+          "role": "outer",
+          "type": "way"
+        },
+        {
+          "ref": 4,
+          "role": "",
+          "type": "node"
+        }
+      ],
+      "tags": {
+        "name": "Park",
+        "shop": "tea",
+        "type": "multipolygon"
+      },
+      "type": "relation",
+      "version": 2
+    },
+    {
+      "id": 4,
+      "lat": 52.3702,
+      "lon": 4.8952,
+      "tags": {
+        "addr:street": "Long",
+        "check_date": "2025-01-01",
+        "check_date:opening_hours": "2025-01-01",
+        "contact:website": "https://old.example",
+        "email": "a@b.example",
+        "name": "Old",
+        "opening_hours": "Mo-Fr 08:00-16:00",
+        "phone": "+48 1",
+        "shop": "tea"
+      },
+      "type": "node",
+      "version": 12
+    },
+    {
+      "id": 5,
+      "lat": 52.3702,
+      "lon": 4.8952,
+      "tags": {
+        "name": "Right",
+        "opening_hours": "Mo 10:00-17:00",
+        "shop": "tea"
+      },
+      "type": "node",
+      "version": 1
+    }
+  ]
+}

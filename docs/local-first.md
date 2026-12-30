@@ -1,11 +1,11 @@
 # Without an account
 
-How everything between adding a photo and "Publish" moves onto the phone, so that people can use Pinhole up to there without an account. This is step 2 of 4:
+How Pinhole works without an account of its own, in four steps:
 
 1. Photos stay on the phone. Done.
-2. **Finding the place, comparing it with the map, the to-do list and all decisions move to the phone.**
-3. Signing in with OpenStreetMap and publishing move there as well.
-4. The server is only Pinhole AI.
+2. Finding the place, comparing it with the map, the to-do list and all decisions move to the phone. Done, and what this page is about.
+3. Signing in with OpenStreetMap and publishing move there as well. Done: [publishing.md](publishing.md).
+4. The server is only Pinhole AI. What is left is to [remove what it no longer needs](publishing.md#what-goes-later).
 
 ## Who does what afterwards
 
@@ -14,7 +14,7 @@ How everything between adding a photo and "Publish" moves onto the phone, so tha
 | Photos, tickets, facts, places, decisions and progress | Accounts and invitations |
 | Asks Overpass and the tile server itself | Says which servers those are |
 | Asks ChatGPT itself, or Pinhole AI | Pinhole AI: passes questions on, and charges the budget |
-| Makes the finished edit | Sends it to OpenStreetMap, exactly once |
+| Signs in with OpenStreetMap, makes the finished edit and sends it, exactly once | Finishes what it got before phones did that |
 
 ## The parts
 
@@ -26,17 +26,17 @@ How everything between adding a photo and "Publish" moves onto the phone, so tha
 
 ## Owners
 
-Everything on the phone belongs to an **owner**: a mapper, by their number on OpenStreetMap, or nobody yet (number 0, a "guest"). The session is something else, and only Publish, Pinhole AI and "Your edits" need one.
+Everything on the phone belongs to an **owner**: a mapper, by their number on OpenStreetMap, or nobody yet (number 0, a "guest"). Two other things are separate from that: the permission to edit in their name, which only Publish needs, and the session with our server, which only Pinhole AI needs.
 
 | What happens | Whose data is shown | What moves |
 | --- | --- | --- |
 | First start | The guest's | |
 | Signing in | The mapper's | Everything of the guest goes to them, with their ChatGPT plan |
 | Signing out | The guest's, which is empty | Nothing. It is there again when the same mapper signs in |
-| The session ends by itself, or the invitation is taken back | Still the mapper's. Publish asks to sign in | Nothing |
+| OpenStreetMap does not accept the permission any more | Still the mapper's. Publish asks to sign in | Nothing |
+| The session with our server ends, or the invitation is taken back | Still the mapper's. Only Pinhole AI asks to sign in | Nothing |
 | Someone else signs in after that | Theirs | Nothing. Only what a guest added moves |
-| Not invited | The guest's | Nothing |
-| Deleting the account | The guest's | The mapper's folder is deleted |
+| Deleting everything | The guest's | The mapper's folder is deleted, and what our server has if it knows them |
 
 **Moving in** can be cut off at any moment. If the mapper has no folder on this phone, the guest's folder gets the new name, in one step. Otherwise, pictures go first, then all rows in one transaction, then the empty folder is deleted, and each start finishes what is left. If both have the same photo, the ticket that is further along stays, and the newer one if both are equally far.
 
@@ -65,14 +65,7 @@ Checking the question, reserving, charging and the limits stay as they are. The 
 
 ## Publishing
 
-1. "Publish" makes the finished edit, with an ID, in the same transaction that locks the ticket.
-2. `PUT /publish/{id}` hands it over. The server stores it once. Repeating it only returns how it is doing.
-3. The server sends it as before. All its protection against sending twice stays, because it is the same code.
-4. `GET /publish/{id}` says how it ended: sent, or back and why, with the object as it is on the map now. The phone takes that into its ticket.
-
-An edit can only be published twice if two IDs are made for it. That needs the ticket to be open again, and only the server's "back" does that. It comes after the server is certain that nothing arrived. A ticket that this account has published from another phone is refused.
-
-The server learns what is published: the object, the changed tags, and the position of a new place. It does not get the photo, its hash, or anything else on the sign.
+"Publish" makes the finished edit, with an ID, in the same transaction that locks the ticket. Then the phone sends it. [How, and why never twice](publishing.md).
 
 ## What exists already
 
@@ -80,7 +73,7 @@ The server learns what is published: the object, the changed tags, and the posit
 
 - Photos that wait in the outbox are added as before, now without a connection.
 - Decisions that wait for a connection are applied after the import. The export says which of them the server has carried out already, so a lost answer does no harm.
-- What is on its way keeps its ID, so the phone asks how it ended. It never hands it over a second time.
+- What is on its way keeps its ID, so the phone [asks how it ended](publishing.md#who-sends-it).
 - A second phone gets the same once. From then on, each phone goes its own way.
 
 The server's rows stay. Deleting them would be a pull request of its own.
@@ -109,8 +102,7 @@ So **both addresses can be changed without an update of the app**: `GET /servers
 | The app is killed between two steps | Every step is one transaction, or can be repeated. Tests stop after each |
 | The disk is full | The change is refused, and the app says so. The file of a decision stays |
 | The database is damaged | It is set aside, not deleted, and the app says so. Photos stay |
-| The answer to handing over is lost | The same ID is handed over again |
-| The server goes back to an older copy of its database | It does not know the ID any more, and the phone hands it over again. For new places, the server looks on the map first, and existing ones have versions |
+| The connection ends while something is published | [Nothing is sent twice](publishing.md#never-twice-never-lost) |
 | An app from before the update | It is told to update. What it saved is taken over |
 | Many phones behind one address of a mobile network | Overpass counts them as one and may refuse. The phone waits, longer each time |
 | Someone changes the clock | Only how long the map around a walk counts as new depends on it |

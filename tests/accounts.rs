@@ -1,7 +1,9 @@
-//! Signing in through a fake OpenStreetMap, and keeping people's things apart.
+//! Letting people in with a note that a fake OpenStreetMap has signed, and keeping their things apart.
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "../examples/world/signer.rs"]
+mod signer;
 
 use std::{
     collections::HashMap,
@@ -14,8 +16,7 @@ use axum::{
     Form, Json, Router,
     body::Body,
     extract::{ConnectInfo, State},
-    http::{HeaderMap, Request, StatusCode},
-    response::{IntoResponse, Response},
+    http::Request,
     routing::{get, post},
 };
 use common::{BEARER, ME, WALK};
@@ -32,43 +33,29 @@ use pinhole::{
 use pinhole_api::{Account, Problem, SignedIn};
 use pinhole_core::edit::Export;
 use serde_json::{Value, json};
+use signer::Signer;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 const SECRET: &str = "the-app-alone-knows-this";
-const APP: &str = "me.ascrazy.pinhole://signed-in?";
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Who is signed in on the fake site, and which tokens were given back.
-#[derive(Default)]
 struct World {
     mapper: (i64, &'static str),
-    /// By code: the challenge and the way back, as in the address of the page.
-    pages: HashMap<String, HashMap<String, String>>,
+    signer: Signer,
+    /// How often someone asked for its keys.
+    asked: usize,
     revoked: Vec<String>,
 }
 
 type Fake = Arc<Mutex<World>>;
 
-async fn token(State(fake): State<Fake>, Form(form): Form<HashMap<String, String>>) -> Response {
+async fn keys(State(fake): State<Fake>) -> Json<Value> {
     let mut world = fake.lock().unwrap();
-    let Some(page) = world.pages.remove(&form["code"]) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    assert_eq!(form["client_id"], "client");
-    assert_eq!(form["redirect_uri"], page["redirect_uri"]);
-    assert_eq!(challenge(&form["code_verifier"]), page["code_challenge"]);
-    let token = format!("token-of-{}", world.mapper.0);
-    Json(json!({ "access_token": token, "token_type": "Bearer" })).into_response()
-}
-
-async fn details(State(fake): State<Fake>, headers: HeaderMap) -> Response {
-    let (id, name) = fake.lock().unwrap().mapper;
-    if headers["authorization"] != format!("Bearer token-of-{id}") {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    Json(json!({ "version": "0.6", "user": { "id": id, "display_name": name } })).into_response()
+    world.asked += 1;
+    Json(world.signer.keys())
 }
 
 async fn revoke(
@@ -88,25 +75,17 @@ struct Service {
     config: Config,
 }
 
-/// The parameters of an address, without decoding.
-fn query(address: &str) -> HashMap<String, String> {
-    let (_, query) = address.split_once('?').unwrap();
-    let pairs = query.split('&').filter_map(|pair| pair.split_once('='));
-    pairs
-        .map(|(name, value)| {
-            let value = value.replace("%3A", ":").replace("%2F", "/");
-            (name.to_owned(), value.replace("%20", " "))
-        })
-        .collect()
-}
-
 impl Service {
     async fn new() -> Self {
-        let fake = Fake::default();
+        let fake = Arc::new(Mutex::new(World {
+            mapper: (0, ""),
+            signer: Signer::new(),
+            asked: 0,
+            revoked: Vec::new(),
+        }));
         let routes = Router::new()
-            .route("/oauth2/token", post(token))
+            .route("/oauth2/discovery/keys", get(keys))
             .route("/oauth2/revoke", post(revoke))
-            .route("/api/0.6/user/details.json", get(details))
             .with_state(Arc::clone(&fake));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
@@ -116,7 +95,6 @@ impl Service {
         let config = Config {
             osm_url: Some(site.clone()),
             osm_client_id: Some("client".into()),
-            public_url: Some("https://pinhole.example/".into()),
             ..Config::default()
         };
         let context = Context::new(Arc::clone(&store), &config).unwrap();
@@ -146,7 +124,6 @@ impl Service {
         let (parts, body) = response.into_parts();
         Reply {
             status: parts.status.as_u16(),
-            headers: parts.headers,
             body: body.collect().await.unwrap().to_bytes().to_vec(),
         }
     }
@@ -165,34 +142,42 @@ impl Service {
         assert!(!users::invite(&mut db, name, 1).await.unwrap());
     }
 
-    /// Opens OpenStreetMap's page as the app would, and returns its parameters.
-    async fn start(&self) -> HashMap<String, String> {
-        let path = format!("/auth/start?challenge={}", challenge(SECRET));
-        let reply = self.get(&path).await;
-        assert_eq!(reply.status, 303);
-        let page = reply.headers["location"].to_str().unwrap().to_owned();
-        assert!(page.starts_with(&format!("{}/oauth2/authorize?", self.site)));
-        query(&page)
+    /// What OpenStreetMap says about whoever is signed in there, to an app with this secret.
+    fn note(&self) -> Value {
+        let (id, name) = self.fake.lock().unwrap().mapper;
+        let now = app::now() / 1000;
+        json!({ "iss": self.site, "sub": id.to_string(), "aud": "client", "iat": now,
+                "exp": now + 120, "nonce": challenge(SECRET), "preferred_username": name })
     }
 
-    /// Allows access there, and returns what the app gets.
-    async fn allow(&self) -> HashMap<String, String> {
-        let page = self.start().await;
-        let path = format!("/auth/callback?code=c0de&state={}", page["state"]);
-        self.fake.lock().unwrap().pages.insert("c0de".into(), page);
-        self.get(&path).await.way_back()
+    fn sign(&self, note: &Value) -> String {
+        self.fake.lock().unwrap().signer.sign(note)
     }
 
-    async fn finish(&self, code: &str, verifier: &str) -> Reply {
-        let body = json!({ "code": code, "verifier": verifier }).to_string();
-        self.call("POST", "/auth/session", "", body.into()).await
+    async fn introduce(&self, id_token: &str, secret: &str) -> Reply {
+        let body = json!({ "id_token": id_token, "secret": secret }).to_string();
+        self.call("POST", "/api/v1/session", "", body.into()).await
     }
 
-    /// Signs in, and returns the header for requests.
+    /// Someone comes in, and gets the header for requests.
     async fn sign_in(&self) -> String {
-        let back = self.allow().await;
-        let session: SignedIn = self.finish(&back["code"], SECRET).await.json();
+        let note = self.sign(&self.note());
+        let session: SignedIn = self.introduce(&note, SECRET).await.json();
         format!("Bearer {}", session.token)
+    }
+
+    /// They had given the server a permission, before phones kept it.
+    async fn had_permission(&self, osm_id: i64) {
+        let mut tx = self.store.write().await.unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM users WHERE osm_id = ?1")
+            .bind(osm_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let vault = Vault::open(self.store.dir()).unwrap();
+        let sealed = vault.seal(&id, &format!("token-of-{osm_id}")).unwrap();
+        users::set_token(&mut tx, &id, &sealed).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn account(&self, bearer: &str) -> Account {
@@ -221,7 +206,6 @@ impl Service {
 
 struct Reply {
     status: u16,
-    headers: HeaderMap,
     body: Vec<u8>,
 }
 
@@ -239,52 +223,28 @@ impl Reply {
     fn problem(&self) -> (u16, String) {
         (self.status, self.json::<Problem>().code)
     }
-
-    /// The parameters of the address that opens the app.
-    fn way_back(&self) -> HashMap<String, String> {
-        let page = String::from_utf8(self.body.clone()).unwrap();
-        let (_, rest) = page.split_once("<a href=\"").unwrap();
-        let address = rest.split_once('"').unwrap().0.replace("&amp;", "&");
-        assert!(address.starts_with(APP), "{address}");
-        assert_eq!(self.headers["cache-control"], "no-store");
-        query(&address)
-    }
 }
 
 #[tokio::test]
-async fn an_invited_mapper_signs_in() {
+async fn an_invited_mapper_comes_in_without_giving_a_permission() {
     let service = Service::new().await;
     service.invite("anna B").await;
     service.mapper(42, "Anna B");
-    let page = service.start().await;
-    assert_eq!(
-        page["redirect_uri"],
-        "https://pinhole.example/auth/callback"
-    );
-    assert_eq!(page["scope"], "read_prefs write_api");
-    assert_eq!(page["client_id"], "client");
-
-    let back = service.allow().await;
-    // Another app may see the code, but it does not know the secret. Trying uses the code up.
-    let stolen = service.finish(&back["code"], "a guess").await;
+    let note = service.sign(&service.note());
+    // Another app may see the note, but it does not know the secret.
+    let stolen = service.introduce(&note, "a guess").await;
     assert_eq!(stolen.problem(), (400, "sign_in_expired".into()));
-    let late = service.finish(&back["code"], SECRET).await;
-    assert_eq!(late.problem(), (400, "sign_in_expired".into()));
-
-    let back = service.allow().await;
-    let session: SignedIn = service.finish(&back["code"], SECRET).await.json();
+    let session: SignedIn = service.introduce(&note, SECRET).await.json();
     assert_eq!((session.osm_id, session.name.as_str()), (42, "Anna B"));
     let account = service.account(&format!("Bearer {}", session.token)).await;
-    assert!(account.can_send);
     assert_eq!((account.photos_read, account.photos_limit), (0, 10));
     assert_eq!(account.photos_left, Some(10));
-    let profile = format!("{}/user/Anna%20B", service.site);
-    assert_eq!(account.profile_url, Some(profile));
+    assert_eq!(service.count("users WHERE osm_token IS NOT NULL").await, 0);
 
     // Nothing that opens a door is readable in the database.
     let mut file = fs::read(service.dir.path().join("data/pinhole.db")).unwrap();
     file.extend(fs::read(service.dir.path().join("data/pinhole.db-wal")).unwrap());
-    for secret in [session.token.as_str(), "token-of-42", back["code"].as_str()] {
+    for secret in [session.token.as_str(), SECRET, note.as_str()] {
         let found = file
             .windows(secret.len())
             .any(|part| part == secret.as_bytes());
@@ -293,31 +253,54 @@ async fn an_invited_mapper_signs_in() {
 }
 
 #[tokio::test]
+async fn only_a_fresh_note_from_openstreetmap_for_this_app_counts() {
+    let service = Service::new().await;
+    service.invite("Anna").await;
+    service.mapper(42, "Anna");
+    let now = app::now() / 1000;
+    for (field, value) in [
+        ("iss", json!("https://evil.example")),
+        ("aud", json!("another-app")),
+        ("exp", json!(now - 100)),
+        ("nonce", json!(challenge("another"))),
+    ] {
+        let mut note = service.note();
+        note[field] = value;
+        let reply = service.introduce(&service.sign(&note), SECRET).await;
+        assert_eq!(reply.problem(), (400, "sign_in_expired".into()), "{field}");
+    }
+    let forged = Signer::new().sign(&service.note());
+    let reply = service.introduce(&forged, SECRET).await;
+    assert_eq!(reply.problem().0, 400);
+    // Whoever tries that does not make us ask for the keys each time.
+    assert_eq!(service.fake.lock().unwrap().asked, 1);
+    service.sign_in().await;
+    assert_eq!(service.fake.lock().unwrap().asked, 1);
+}
+
+#[tokio::test]
 async fn others_stay_outside() {
     let service = Service::new().await;
     service.mapper(43, "tom/maps");
-    let back = service.allow().await;
-    assert_eq!(back["problem"], "not_invited");
-    assert_eq!(back["name"], "tom/maps");
-    assert_eq!(service.fake.lock().unwrap().revoked, ["token-of-43"]);
+    let note = service.sign(&service.note());
+    let reply = service.introduce(&note, SECRET).await;
+    assert_eq!(reply.problem(), (403, "not_invited".into()));
     assert_eq!(service.count("users").await, 1);
-
-    // A sign-in works once, and saying no is fine.
-    let state = &service.start().await["state"];
-    let path = format!("/auth/callback?error=access_denied&state={state}");
-    assert_eq!(service.get(&path).await.way_back()["problem"], "denied");
-    assert_eq!(service.get(&path).await.way_back()["problem"], "expired");
-    let unknown = service.get("/auth/callback?code=x&state=y").await;
-    assert_eq!(unknown.way_back()["problem"], "expired");
-    let start = service.get("/auth/start?challenge=%3Cscript%3E").await;
-    assert_eq!(start.problem().0, 400);
-
     for bearer in ["", "Bearer nope", "Basic my-session"] {
-        for path in ["/export", "/account", "/ai", "/publish/x"] {
+        for path in ["/export", "/account", "/ai", "/changesets"] {
             let path = format!("/api/v1{path}");
             let reply = service.call("GET", &path, bearer, Vec::new()).await;
             assert_eq!(reply.problem(), (401, "sign_in_needed".into()), "{path}");
         }
+    }
+    // What there was before phones published themselves is gone.
+    for (method, path) in [
+        ("GET", "/auth/start"),
+        ("GET", "/auth/callback"),
+        ("GET", "/api/v1/edits"),
+    ] {
+        let reply = service.call(method, path, BEARER, Vec::new()).await;
+        assert_eq!(reply.problem().0, 404, "{path}");
     }
 }
 
@@ -331,7 +314,9 @@ async fn an_invitation_belongs_to_the_account_and_not_to_the_name() {
     service.mapper(42, "Anna B");
     service.sign_in().await;
     service.mapper(99, "Anna");
-    assert_eq!(service.allow().await["problem"], "not_invited");
+    let note = service.sign(&service.note());
+    let reply = service.introduce(&note, SECRET).await;
+    assert_eq!(reply.problem(), (403, "not_invited".into()));
 
     // Without an invitation, a session ends at once.
     service.walks(&anna).await;
@@ -354,20 +339,17 @@ async fn nobody_reaches_the_things_of_others() {
     let sent = common::hand_over(&service.store, ME, WALK, 1).await;
     assert_eq!(service.walks(BEARER).await, [WALK]);
     assert!(service.walks(&anna).await.is_empty());
+    // Whoever knows the ID of an edit is the phone that made it. Nobody can hand over another one.
     let path = format!("/api/v1/publish/{sent}");
-    let body = serde_json::to_vec(&common::new_place(WALK, 2)).unwrap();
-    for (method, body) in [("GET", Vec::new()), ("PUT", body)] {
-        let reply = service.call(method, &path, &anna, body).await;
-        assert_eq!(reply.problem().0, 404, "{method}");
-    }
-    let mine = service.call("GET", &path, BEARER, Vec::new()).await;
-    assert_eq!(mine.status, 200);
+    assert_eq!(service.get(&path).await.status, 200);
+    let unknown = format!("/api/v1/publish/{}", common::ticket(300));
+    let reply = service.get(&unknown).await;
+    assert_eq!(reply.problem(), (404, "no_handover".into()));
+    let reply = service.call("PUT", &path, BEARER, b"{}".to_vec()).await;
+    assert_eq!(reply.problem().0, 405);
 
     // Deleting hers leaves mine alone.
-    const HERS: &str = "0193f0c2-0000-7000-8000-000000000009";
-    let path = format!("/api/v1/publish/{}", common::ticket(300));
-    let hers = serde_json::to_vec(&common::new_place(HERS, 3)).unwrap();
-    assert_eq!(service.call("PUT", &path, &anna, hers).await.status, 200);
+    service.had_permission(42).await;
     let gone = service
         .call("DELETE", "/api/v1/account", &anna, Vec::new())
         .await;
@@ -450,9 +432,7 @@ async fn signing_out_ends_only_this_session() {
         .call("GET", "/api/v1/account", &phone, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
-    // Both use the same token of OpenStreetMap, so it is not given back.
-    assert!(service.account(&tablet).await.can_send);
-    assert!(service.fake.lock().unwrap().revoked.is_empty());
+    assert_eq!(service.account(&tablet).await.osm_id, 42);
 }
 
 #[tokio::test]
@@ -469,33 +449,6 @@ async fn sessions_last_as_long_as_they_are_used() {
     assert_eq!(user(170).await.as_deref(), Some(ME));
     assert_eq!(user(340).await.as_deref(), Some(ME));
     assert_eq!(user(530).await, None);
-}
-
-#[tokio::test]
-async fn the_walks_from_before_get_their_owner() {
-    let service = Service::new().await;
-    common::before(&service.store, ME).await;
-    let mut tx = service.store.write().await.unwrap();
-    for sql in ["UPDATE walks SET user_id = NULL", "DELETE FROM sessions"] {
-        sqlx::query(sql).execute(&mut *tx).await.unwrap();
-    }
-    tx.commit().await.unwrap();
-    let accounts = Accounts::new(Arc::clone(&service.store), &service.config).unwrap();
-    let adopt = async || accounts.adopt(&service.site, 5).await;
-    assert_eq!(adopt().await.unwrap(), None);
-
-    let file = service.store.dir().join("osm-token");
-    service.mapper(42, "Anna");
-    // While nobody knows whose they are, nothing changes.
-    fs::write(&file, "wrong").unwrap();
-    assert!(adopt().await.is_err() && file.exists());
-    fs::write(&file, "token-of-42\n").unwrap();
-    assert_eq!(adopt().await.unwrap(), Some(("Anna".into(), 1)));
-    assert!(!file.exists());
-    assert_eq!(adopt().await.unwrap(), None);
-    // She is invited without anyone doing anything, and can send at once.
-    let session = service.sign_in().await;
-    assert_eq!(service.walks(&session).await, [WALK]);
 }
 
 #[tokio::test]
@@ -532,7 +485,7 @@ async fn sessions_without_signing_in_are_only_for_development() {
         .unwrap();
     let session = format!("Bearer {session}");
     assert_eq!(service.walks(&session).await, [WALK]);
-    assert!(service.account(&session).await.can_send);
+    assert_eq!(service.account(&session).await.osm_id, 7);
     assert!(
         accounts::dev_session(&mut db, &vault, Some("Nobody"))
             .await

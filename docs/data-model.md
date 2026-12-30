@@ -1,6 +1,6 @@
 # Data model
 
-For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and the server only has accounts, budgets and what is published. The first part is about that. The second one is about the server's older tables.
+For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and since the same day, they [publish themselves](publishing.md). The server only has accounts and budgets, and finishes what it got before. The first part is about that. The second one is about the server's older tables.
 
 ## On the phone
 
@@ -11,6 +11,7 @@ One SQLite file for each owner, `<files>/user-<number>/pinhole.db` ([local.rs](.
 | `walks` | Photos that were added together. They share what surrounds them on the map. The app does not show walks |
 | `tickets` | One business on one photo, as a document with everything about it: [`Record`](../core/src/record.rs) |
 | `areas` | What is around the photos of a walk: businesses, houses and addresses, compressed. It is deleted once nothing of the walk is left to check |
+| `changesets` | Which edits on OpenStreetMap are from here, and from which ticket |
 | `notes` | Whether the server's data was taken over |
 
 - **Durable:** each change is one transaction, which is on the disk (`synchronous = FULL`) before the app goes on.
@@ -22,7 +23,7 @@ What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures
 
 ## The server's tables
 
-The [migrations](../migrations) have the whole schema. An edit that a phone hands over becomes a walk, a ticket and an approval here, without a photo, facts or a reading. The tables for those are from before, and nothing is added to them any more. They are only read for `GET /export`, for a phone that has not fetched them yet. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
+The [migrations](../migrations) have the whole schema. Except for accounts and budgets, nothing is added any more. The rest is only read for `GET /export`, for a phone that has not fetched it yet, and to finish edits that phones handed over before they sent them themselves. Such an edit is a walk, a ticket and an approval, without a photo, facts or a reading. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
 
 ```text
 walk ─── ticket ─┬─ photos ── readings ── facts
@@ -57,9 +58,9 @@ Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rule
 | --- | --- |
 | `invites` | Who may come in: by name at first, and by number from the first sign-in on |
 | `sessions` | One per phone, as a hash. Over after 180 days without use, or at once when the invitation is taken back |
-| `logins`, `login_codes` | People who are signing in right now |
+| `logins`, `login_codes` | Not used any more. People who were signing in through the server |
 
-The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted. If OpenStreetMap refuses it, it is deleted, and that user's places wait until they sign in again.
+The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted, and from before phones published themselves. If OpenStreetMap refuses it, it is deleted, and that user's places [go back to their phone](publishing.md#who-sends-it).
 
 ## Budgets for the AI
 
@@ -96,7 +97,7 @@ The first two tables use OpenStreetMap's number of the mapper and refer to nothi
 | `working` | Still reading or, without an AI, Choose the place | An AI reads the photo and finds its place, and the app takes the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
-| `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
+| `ready` | Sending, or Not sent yet | The phone sends it. If OSM refuses it or the map has changed, it goes back to review |
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
@@ -291,19 +292,19 @@ The request in step 1 above also gets all buildings and addresses. So the addres
 
 ## Sending
 
-The phone makes the finished edit, with an ID, and [hands it over](local-first.md#publishing). The backend sends each by itself, one after the other, in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The approvals are the queue, so nothing gets lost when the service stops.
+The phone makes the finished edit, with an ID, and sends it, one place after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The code is [send.rs](../core/src/send.rs), which the server uses as well for what it got before. [Why nothing is sent twice](publishing.md) is a page of its own.
 
-`changesets` has one row per attempt, `sends` says which approval it was for, and `results` says what is on the map now. `approval_ends` says how each ended: that it was sent, or why it is back, and what the map says about the place now. The phone asks for that every two seconds while the app is on the screen, and every 15 if there is trouble.
+`sending` in the ticket's document is the frozen edit, with the number of the changeset it was uploaded into, as long as nobody knows how that ended. The ticket is the queue, so nothing gets lost when the app stops. On the server, `changesets` has one row per attempt, `sends` says which approval it was for, `results` what is on the map now, and `approval_ends` how each ended.
 
 - A new place can replace an old one, which is then deleted in the same upload. The approval keeps the old one's tags as the mapper saw them. If they are different by now, or if the old one is gone, the mapper chooses again. The same happens if OpenStreetMap refuses, because the point is a corner of a building (`in_use`).
 - What was sent goes into what the phone knows around all its walks, so the next photo sees the map as it is.
 - Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept. What the mapper wrote themselves is kept as well.
 - Check dates never conflict. The later one stays.
 - If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused by the phone if the walk has added it before.
-- OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then OpenStreetMap says how many changes it has. The ticket is not sent again until that is known. An empty download alone proves nothing: downloads come from a copy of OpenStreetMap's database, which can be a little behind.
-- The database can know less than it should, after a crash or after going back to an older copy. A second change of an existing place does no harm, because its version is checked. A new place would be on the map twice. So before adding one, the app asks for the mapper's changesets that it made itself but does not know. It closes those that are still open, and looks for the same tags at the same position in those from there. If it finds them, the place counts as sent.
+- OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the phone [finds out](publishing.md#the-steps) before it sends anything again.
+- The phone can know less than it should, for example after the app was installed again. A second change of an existing place does no harm, because its version is checked. A new place would be on the map twice. So before adding one, the app asks for the mapper's changesets that it made itself but does not know. It closes those that are still open, and looks for the same tags at the same position in those from there. If it finds them, the place counts as sent.
 - If someone changes an object between reading and uploading, it is read again, up to three times.
-- If the service does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap refuses the account, that user's places wait until they sign in again. If it refuses one place, its ticket goes back to `needs_review`, and the others still go out.
+- If the service does not work, the app waits, for longer each time up to 10 minutes, and tries again. If OpenStreetMap does not accept the permission any more, the places wait until the mapper signs in again. If it refuses one place, its ticket goes back to `needs_review`, and the others still go out.
 - A ticket that is `ready` or `sent` can be neither reopened nor deleted, so nothing changes while it is on its way.
 
 ## Open questions
