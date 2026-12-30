@@ -48,14 +48,11 @@ tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 # There is no limit for everyone together here: set a spend cap in Cloudflare AI Gateway.
 ai_budget_per_user = 0.0125
 
-# Where people sign in, and where checked places are sent. Without all three settings, nobody can sign
-# in. Register an application on that site as described in the README, with the redirect URI
-# <public_url>/auth/callback. Then let people in with `pinhole invite <name>`.
-# For tests, use "https://master.apis.dev.openstreetmap.org" and another data folder. That site has
-# its own accounts, and its map does not know your places.
+# Who may use the AI. OpenStreetMap says who someone is, and the phone app shows that. Without both
+# settings, nobody can use it. The client ID is that of the app: see the README. Then let people in with
+# `pinhole invite <name>`.
 # osm_url = "https://www.openstreetmap.org"
 # osm_client_id = "..."
-# public_url = "https://my-server.example.ts.net"
 
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/pinhole/app.

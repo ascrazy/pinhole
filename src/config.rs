@@ -41,11 +41,11 @@ pub struct Config {
     /// What each OpenStreetMap account can spend on the AI, in dollars. It does not renew, and nothing
     /// is given back after a photo or the account is deleted. `pinhole give` adds to it.
     pub ai_budget_per_user: f64,
-    /// The OpenStreetMap site to which checked places can be sent. Without it, nothing is sent.
+    /// The OpenStreetMap site that says who someone is, and to which places are sent from before phones did that.
     pub osm_url: Option<String>,
-    /// The application registered on that site, with which people sign in.
+    /// The application registered on that site, with which people sign in on their phones.
     pub osm_client_id: Option<String>,
-    /// Where browsers reach this service, such as `https://my-server.example.ts.net`.
+    /// Not used any more. The scripts that deploy this service still set it.
     pub public_url: Option<String>,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,

@@ -17,7 +17,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the app reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them, and each place that is done goes to OpenStreetMap right away. [All of that happens on the phone](docs/local-first.md), and needs no account until something is published. Without an AI, you say what is on each sign yourself.
+Add the photos from a walk, and the app reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them, and each place that is done goes to OpenStreetMap right away. [All of that happens on the phone](docs/local-first.md), which also [publishes itself](docs/publishing.md). An account at OpenStreetMap is only needed for that. Without an AI, you say what is on each sign yourself.
 
 ## Setup
 
@@ -114,6 +114,8 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev ai unpaid` lets the stand-in refuse as with a reached spend cap, and `slow`, `down` and `well` do what they say. So waiting and stopping in the middle can be tried.
 
+`scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone whom our server does not know (`ACCOUNT=osm`), or who has not signed in since phones publish themselves (`ACCOUNT=before`).
+
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot home.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
 The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.
@@ -126,14 +128,14 @@ For development, `pinhole dev-session` prints a session of a made-up mapper. `de
 
 ```sh
 PINHOLE_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
-adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://signed-in?session=<session>" # for a phone or emulator
+adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://openstreetmap?session=<session>" # for a phone or emulator
 ```
 
 The second one only works in an app that was built for an address with `http://`, so never in the published one.
 
 ## Run it for real
 
-The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses them also has to [sign in](#accounts).
+The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses the AI through them also has to [sign in](#accounts).
 
 1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
 2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, only mappers with a ChatGPT plan can have their photos read.
@@ -168,10 +170,10 @@ Only this script, the one for Fly.io and [releases](#releases) build an app for 
 
 ### Accounts
 
-To publish or to use Pinhole AI, people sign in with their OpenStreetMap account, and only those you invite get in. What they finish is sent in their name. Without the three settings below, nobody can sign in.
+People sign in with their OpenStreetMap account on the phone, which publishes in their name without this service. Only Pinhole AI needs an account here, and only those you invite get one. The service learns who they are, and [cannot do anything in their name](docs/publishing.md#pinhole-ai). Without the two settings below, nobody can use the AI.
 
-1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://pinhole.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
-2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, `osm_client_id` to the application's client ID, and `public_url` to the address that phones use, without a slash at the end.
+1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *sign in using OpenStreetMap*, *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
+2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, and `osm_client_id` to the same client ID.
 3. Run `deploy/install.sh`.
 4. Invite people by the name on their OpenStreetMap profile. This works while the service runs, with the same `--config` as below for backups:
 
@@ -181,9 +183,7 @@ pinhole invites
 pinhole uninvite "Some Mapper"   # signs them out; everything about their photos stays
 ```
 
-Without an invitation, everything works except for publishing and Pinhole AI. An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
-
-**Updating from a version without accounts:** if the data folder has an `osm-token`, the service asks OpenStreetMap whose it is, invites that mapper and gives them all existing walks. The file is then deleted. A backup is made before the schema changes. Publish the new phone app as well: the old one cannot sign in.
+Without an invitation, everything works except for Pinhole AI. An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
 
 #### What the AI may cost
 
@@ -198,21 +198,19 @@ Every request that costs something counts, whatever happens to the photo or the 
 
 **The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. Each app asks again every five minutes while it is open.
 
-OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
-
-To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
+The database still has the encrypted OpenStreetMap tokens of those who signed in before phones published themselves. The service only uses them to [finish what it got before](docs/publishing.md#who-sends-it). The key is `token-key` in the data folder and not part of backups. Deleting an account in the app does not reach into backups.
 
 Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
 ### Whom OpenStreetMap can contact
 
-The service publishes to OpenStreetMap and reads from it. Whoever runs that wants to know [whom to contact](https://operations.osmfoundation.org/policies/api/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap then gets it with every request, and nobody else does. The phones get the map and the places themselves, and say which app they are and the address of your service instead. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
+The service and the app ask OpenStreetMap. Whoever runs that wants to know [whom to contact](https://operations.osmfoundation.org/policies/api/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap then gets it with every request, and nobody else does. The phones get the map and the places themselves, and say which app they are and the address of your service instead. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
 
 ### On Fly.io
 
-Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The OAuth application needs the redirect URI `https://<app>.fly.dev/auth/callback`, and its client ID is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The client ID of [the OAuth application](#accounts) is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
 
-To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) and `osm-token` to `/data/pinhole` on the app's disk, as `pinhole.db` and `osm-token`. At home, `moved = true` keeps offering the phone app.
+To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) to `/data/pinhole` on the app's disk, as `pinhole.db`. At home, `moved = true` keeps offering the phone app.
 
 Once per app:
 
@@ -240,8 +238,7 @@ flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml pictures"
 #### An address of your own
 
 1. `flyctl certs add pinhole.example.org --app <app>` shows which DNS records it needs. Add them, also `_acme-challenge` and `_fly-ownership`, with which the certificate can be renewed behind a proxy. `flyctl certs check` says when it is ready.
-2. Add `https://pinhole.example.org/auth/callback` to the redirect URIs of the OAuth application, or nobody can sign in.
-3. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Only then merge a change to `deploy/build-app.sh`, which says why.
+2. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Only then merge a change to `deploy/build-app.sh`, which says why.
 
 The address from Fly.io keeps working, also for older versions of the app.
 
