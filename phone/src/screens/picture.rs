@@ -57,12 +57,8 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
         )
 }
 
-/// Width over height. Of a new photo, the small copy has to say it.
+/// Width over height.
 fn shape(s: &State, sha256: &str) -> f32 {
-    let known = s.photo(sha256).map(|photo| (photo.width, photo.height));
-    if let Some((width, height)) = known {
-        return width as f32 / height as f32;
-    }
-    let size = s.thumbnails.get(sha256).and_then(|image| image.size());
-    size.map_or(USUAL, |[width, height]| width as f32 / height as f32)
+    let photo = s.photo(sha256);
+    photo.map_or(USUAL, |photo| photo.width as f32 / photo.height as f32)
 }

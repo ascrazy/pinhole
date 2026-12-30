@@ -8,7 +8,9 @@ use rune_kit::{Kit, Spinner};
 
 use crate::{
     icons::{ERROR, NEXT, PLUS, TICK, WARNING},
-    sizes::{BUTTON_HEIGHT, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE},
+    sizes::{
+        BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE,
+    },
     text_size::{Style, TextSize},
     theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
 };
@@ -511,7 +513,7 @@ pub fn message(t: &Theme, key: &str, words: impl Into<String>, dot: Option<Color
         .py(MESSAGE_TOP)
         .gap(MESSAGE_GAP)
         .items_center()
-        .radius(20.0);
+        .radius(CARD_RADIUS);
     raised(t, card).children(dot).child(
         text(words)
             .font(t.font(SMALL))
