@@ -18,6 +18,7 @@ import android.os.Looper
 import kotlin.concurrent.thread
 
 private const val JOB = 1
+private const val SEND_JOB = 2
 private const val NOTIFICATION = 1
 private const val CHANNEL = "uploads"
 
@@ -29,6 +30,10 @@ internal class Progress(packed: Long) {
     val left = (packed and 0xffff).toInt()
     val done = (packed shr 16 and 0xffff).toInt()
     val isStuck = packed shr 32 and 1 == 1L
+
+    /** Places that are published and not on the map yet. */
+    val sending = (packed shr 33 and 0xffff).toInt()
+    val cannotSend = packed shr 49 and 1 == 1L
     val isDone = left == 0
 }
 
@@ -36,6 +41,9 @@ internal class Progress(packed: Long) {
  * Keeps a job running while there are photos to read, so that Android lets the app go on
  * when another one is on the screen. Rust does the work. Android only allows such a job from version
  * 14 on; before that, the work goes on when the app is opened again.
+ *
+ * Another, short one does the same for places that the mapper has published. It works on all versions, and
+ * needs no notification.
  *
  * Everything but the waiting happens on the main thread.
  */
@@ -51,18 +59,28 @@ internal object Work {
     private var isPlanned = false
     private var isVisible = false
 
+    /** The same for the job that sends. */
+    private var sendJob: SendJob? = null
+    private var isSendPlanned = false
+
     /** Waits until something has changed since [seen]. */
     private external fun next(seen: Long): Long
 
+    /** The same, without waiting. */
+    private external fun now(): Long
+
     /** Forgets earlier failures. */
     private external fun hope()
+
+    /** Sends what is published, without waiting for the next try. */
+    private external fun sendAgain()
 
     /** This Android has no such jobs, so the app says that it has to stay open. */
     private external fun onlyInFront()
 
     /** Rust has to be loaded. */
     fun watch(context: Context) {
-        if (Build.VERSION.SDK_INT < 34) return onlyInFront()
+        if (Build.VERSION.SDK_INT < 34) onlyInFront()
         if (isWatching) return
         isWatching = true
         val app = context.applicationContext
@@ -84,8 +102,11 @@ internal object Work {
         plan(context)
     }
 
-    fun disappears() {
+    fun disappears(context: Context) {
         isVisible = false
+        // The app is stopped soon, and what was tapped a moment ago is not in the news yet.
+        progress = Progress(now())
+        planToSend(context.applicationContext)
     }
 
     /** Android has dropped the notification for as long as it was not allowed to show any. */
@@ -95,12 +116,56 @@ internal object Work {
 
     private fun hear(context: Context, news: Progress) {
         progress = news
+        hearOfSending(context)
         val running = job ?: return plan(context)
         when {
             news.isDone -> end(running, again = false)
             news.isStuck -> end(running, again = true)
             else -> running.show(news)
         }
+    }
+
+    private fun hearOfSending(context: Context) {
+        val running = sendJob ?: return planToSend(context)
+        if (progress.sending > 0 && !progress.cannotSend) return
+        sendJob = null
+        // With a rest that gets longer each time, and once there is a network.
+        isSendPlanned = progress.sending > 0
+        running.end(isSendPlanned)
+    }
+
+    /** As long as the app is on the screen, it needs no job. */
+    private fun planToSend(context: Context) {
+        if (isVisible || isSendPlanned || sendJob != null || progress.sending == 0) return
+        val info = { isUrgent: Boolean ->
+            JobInfo.Builder(SEND_JOB, ComponentName(context, SendJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .apply { if (isUrgent && Build.VERSION.SDK_INT >= 31) setExpedited(true) }
+                .build()
+        }
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        // Android allows only so many urgent ones a day.
+        isSendPlanned = listOf(true, false).any {
+            scheduler.schedule(info(it)) == JobScheduler.RESULT_SUCCESS
+        }
+    }
+
+    /** False if there is nothing to send, or if Android has closed the app in the meantime. */
+    fun startsToSend(started: SendJob): Boolean {
+        isSendPlanned = false
+        if (!isWatching) return false
+        progress = Progress(now())
+        if (progress.sending == 0) return false
+        sendJob = started
+        sendAgain()
+        return true
+    }
+
+    /** Android stops the job, for example without a network. True to get it back later. */
+    fun stopsToSend(): Boolean {
+        sendJob = null
+        isSendPlanned = progress.sending > 0
+        return isSendPlanned
     }
 
     private fun end(running: WorkJob, again: Boolean) {
@@ -136,6 +201,23 @@ internal object Work {
         isPlanned = !progress.isDone
         return isPlanned
     }
+}
+
+/**
+ * Lets the app send what the mapper has published right before they left it. If Android has closed the app by
+ * then, that goes on when it is opened again.
+ */
+class SendJob : JobService() {
+    private var parameters: JobParameters? = null
+
+    override fun onStartJob(parameters: JobParameters): Boolean {
+        this.parameters = parameters
+        return Work.startsToSend(this)
+    }
+
+    override fun onStopJob(parameters: JobParameters): Boolean = Work.stopsToSend()
+
+    fun end(again: Boolean) = jobFinished(parameters, again)
 }
 
 @TargetApi(34)

@@ -31,8 +31,8 @@ class PinholeActivity : RuneActivity() {
     }
 
     override fun onStop() {
-        Work.disappears()
         super.onStop()
+        Work.disappears(this)
     }
 
     /** The only thing that this app asks Android for are notifications. */
