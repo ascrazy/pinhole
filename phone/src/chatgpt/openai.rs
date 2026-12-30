@@ -15,12 +15,13 @@ use ureq::{
     http::{Response, StatusCode},
 };
 
+use super::identity::Keys;
 use crate::provider::{Trouble, Why};
 
 const AUTH: &str = "https://auth.openai.com";
 const API: &str = "https://api.openai.com/v1";
 /// What access is for. The same for a stand-in.
-const RESOURCE: &str = API;
+pub(super) const RESOURCE: &str = API;
 
 /// The access, and what is needed to renew it.
 #[derive(Deserialize)]
@@ -30,6 +31,12 @@ pub(super) struct NewTokens {
     /// In seconds.
     #[serde(default = "an_hour")]
     pub expires_in: i64,
+    /// Whose access it is. Only after signing in.
+    #[serde(default)]
+    pub id_token: String,
+    /// What the mapper allowed.
+    #[serde(default)]
+    pub scope: String,
 }
 
 fn an_hour() -> i64 {
@@ -146,6 +153,57 @@ impl OpenAi {
             ("refresh_token", refresh),
             ("resource", RESOURCE),
         ])
+    }
+
+    /// Exchanges what the browser brought back.
+    pub(super) fn exchange(
+        &self,
+        client_id: &str,
+        code: &str,
+        verifier: &str,
+        redirect: &str,
+    ) -> Result<NewTokens, Failure> {
+        self.tokens(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect),
+            ("resource", RESOURCE),
+        ])
+    }
+
+    /// The keys with which OpenAI signs whose access it is.
+    pub(super) fn keys(&self) -> Result<Keys, Failure> {
+        let url = format!("{}/.well-known/jwks.json", self.auth);
+        let response = self.agent.get(url).call();
+        let mut response = response.map_err(|error| Failure::Unreachable(kind(&error)))?;
+        let body = response.body_mut().read_to_vec();
+        let body = body.map_err(|error| Failure::Unreachable(kind(&error)))?;
+        serde_json::from_slice(&body)
+            .map_err(|_| Failure::Down(Why::new("unavailable", "unexpected keys")))
+    }
+
+    /// Ends the sign-in. False if OpenAI has not confirmed that.
+    pub(super) fn revoke(&self, client_id: &str, refresh: &str) -> bool {
+        let form = [
+            ("token", refresh),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", client_id),
+        ];
+        let url = format!("{}/api/accounts/oauth/revoke", self.auth);
+        let response = self
+            .agent
+            .post(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .send_form(form);
+        response.is_ok_and(|response| response.status() == StatusCode::OK)
+    }
+
+    pub(super) fn auth(&self) -> &str {
+        &self.auth
     }
 
     fn tokens(&self, form: &[(&str, &str)]) -> Result<NewTokens, Failure> {

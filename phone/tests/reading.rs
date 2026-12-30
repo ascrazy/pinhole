@@ -36,7 +36,7 @@ use pinhole_ai::chatgpt::{FINDS, READS};
 use pinhole_api::{ReadingState, SignedIn, Ticket, TicketState};
 use pinhole_phone::{
     background::Transfer,
-    chatgpt::{ChatGpt, Stop},
+    chatgpt::{ChatGpt, Plan as Connected, Stop, View, sign_in::Problem},
     outbox::new_id,
     session,
     worker::{Command, Home, News, Worker},
@@ -246,16 +246,10 @@ impl Backend {
 
     /// Lets the mapper use their own plan, and connects it on a phone with these credentials.
     fn connect(&self, credentials: &Credentials) {
-        self.runtime.block_on(async {
-            let mut db = store::connect(&self.folder.path().join("server"))
-                .await
-                .unwrap();
-            let is_done = users::allow_chatgpt(&mut db, "Developer", true).await;
-            assert!(is_done.unwrap());
-        });
+        allow(self, true);
         // What the app saves. It has to understand this after each update.
         let record = serde_json::json!({
-            "client_id": "client", "subject": "someone", "email": "mapper@example.org",
+            "client_id": "client", "subject": "someone", "email": "someone@example.org",
             "tokens": { "access": "outdated", "refresh": self.openai.invite(), "until": 0 },
             "stop": null,
         });
@@ -673,28 +667,156 @@ fn each_trouble_with_a_plan_is_told_apart() {
 
 #[test]
 fn a_photo_can_fail_without_the_plan() {
-    let backend = Backend::start(1.0);
-    let credentials = Credentials::memory();
-    backend.connect(&credentials);
-    let openai = &backend.openai;
-    openai.lock().mood = Mood::Refuses;
-    let phone = backend.phone_with("phone", credentials);
-    phone.add(&new_id(), 0..1);
-    let refused = phone.until("refusal", |tickets| tickets.iter().any(|t| t.stuck));
-    assert!(refused[0].problem.as_deref().unwrap().contains("refused"));
-    for mood in [Mood::BreaksOff, Mood::Down] {
-        openai.lock().mood = mood;
-        phone.add(&new_id(), 1..2);
+    for (mood, is_final, words) in [
+        (Mood::Refuses, true, "refused"),
+        (Mood::BreaksOff, false, "did not answer"),
+        (Mood::Down, false, "did not answer"),
+    ] {
+        let backend = Backend::start(1.0);
+        let credentials = Credentials::memory();
+        backend.connect(&credentials);
+        backend.openai.lock().mood = mood;
+        let phone = backend.phone_with("phone", credentials);
+        phone.add(&new_id(), 0..1);
         let failed = phone.until("failure", |tickets| {
-            tickets
-                .iter()
-                .any(|ticket| ticket.problem.is_some() && !ticket.stuck)
+            tickets.iter().any(|ticket| ticket.problem.is_some())
         });
         let problem = failed[0].problem.as_deref().unwrap();
-        assert!(problem.contains("did not answer"), "{problem}");
-        phone.send(Command::Show(None));
+        assert!(problem.contains(words), "{mood:?}: {problem}");
+        assert_eq!(failed[0].stuck, is_final, "{mood:?}");
+        assert_eq!((phone.stop_of_plan(), backend.spent()), (None, 0));
     }
-    assert_eq!((phone.stop_of_plan(), backend.spent()), (None, 0));
+}
+
+/// Signs in to ChatGPT in the browser, and waits until the app shows how that went.
+fn sign_in(phone: &Phone, another: bool, answer: &str) -> View {
+    phone.send(Command::ConnectPlan { another });
+    let page = loop {
+        if let News::Browse(page) = phone.news.recv_timeout(Duration::from_secs(20)).unwrap() {
+            break page;
+        }
+    };
+    // The way back leads to the app, and says how it went.
+    let mut end = ureq::get(format!("{page}&allow={answer}")).call().unwrap();
+    let end = end.body_mut().read_to_string().unwrap();
+    assert!(end.contains("me.ascrazy.pinhole://chatgpt"), "{end}");
+    loop {
+        if let News::Plan(view) = phone.news.recv_timeout(Duration::from_secs(20)).unwrap()
+            && !view.is_connecting
+        {
+            return view;
+        }
+    }
+}
+
+fn allow(backend: &Backend, is_allowed: bool) {
+    backend.runtime.block_on(async {
+        let data = backend.folder.path().join("server");
+        let mut db = store::connect(&data).await.unwrap();
+        let is_done = users::allow_chatgpt(&mut db, "Developer", is_allowed).await;
+        assert!(is_done.unwrap());
+    });
+}
+
+#[test]
+fn photos_that_waited_for_the_budget_go_on_with_a_plan() {
+    let backend = Backend::start(0.0);
+    allow(&backend, true);
+    let credentials = Credentials::memory();
+    let phone = backend.phone_with("phone", credentials.clone());
+    let walk = new_id();
+    phone.add(&walk, 0..2);
+    phone.until("waiting photos", |tickets| {
+        let waits = |ticket: &Ticket| ticket.reading == ReadingState::Waiting;
+        tickets.len() == 2 && tickets.iter().all(waits)
+    });
+    let view = sign_in(&phone, false, "yes");
+    let plan = Connected {
+        email: "someone@example.org".into(),
+        stop: None,
+        is_unreachable: false,
+    };
+    assert_eq!((view.plan.as_ref(), view.problem), (Some(&plan), None));
+    phone.until_ready(2);
+    assert_eq!(
+        (backend.world.questions(), backend.openai.asked(READS)),
+        (0, 2)
+    );
+
+    // Signing out of Pinhole ends it, and nobody else on this phone can use it.
+    phone.send(Command::SignOut);
+    until("revoked", || backend.openai.lock().revoked == 1);
+    assert_eq!(phone.chatgpt.plan(1), None);
+    let view = phone.chatgpt.view(1);
+    assert_eq!(view.before.as_deref(), Some("someone@example.org"));
+    assert_eq!(phone.chatgpt.view(2), View::default());
+}
+
+#[test]
+fn a_sign_in_that_does_not_work_says_why() {
+    let backend = Backend::start(1.0);
+    allow(&backend, true);
+    let phone = backend.phone("phone");
+    let view = sign_in(&phone, false, "no");
+    assert_eq!((view.plan, view.problem), (None, Some(Problem::Denied)));
+    backend.openai.lock().allows_plan = false;
+    let view = sign_in(&phone, false, "yes");
+    assert_eq!(
+        (view.plan, view.problem),
+        (None, Some(Problem::WithoutPlan))
+    );
+    backend.openai.lock().allows_plan = true;
+    assert!(sign_in(&phone, false, "yes").plan.is_some());
+
+    // The browser is signed in to another account now.
+    phone.send(Command::DisconnectPlan);
+    until("disconnected", || phone.chatgpt.plan(1).is_none());
+    backend.openai.lock().subject = "another";
+    let view = sign_in(&phone, false, "yes");
+    assert_eq!(
+        (view.plan, view.problem),
+        (None, Some(Problem::OtherAccount))
+    );
+    let view = sign_in(&phone, true, "yes");
+    assert_eq!(view.plan.unwrap().email, "another@example.org");
+
+    // Without the browser.
+    phone.send(Command::DisconnectPlan);
+    phone.send(Command::ConnectPlan { another: false });
+    until("connecting", || phone.chatgpt.is_connecting());
+    phone.send(Command::GiveUpPlan);
+    until("given up", || !phone.chatgpt.view(1).is_connecting);
+    assert_eq!(phone.chatgpt.view(1).problem, None);
+}
+
+#[test]
+fn a_plan_ends_with_the_account_and_with_the_permission() {
+    let backend = Backend::start(1.0);
+    allow(&backend, true);
+    let credentials = Credentials::memory();
+    let phone = backend.phone_with("phone", credentials.clone());
+    assert!(sign_in(&phone, false, "yes").plan.is_some());
+    allow(&backend, false);
+    phone.send(Command::Visible(true));
+    until("taken back", || phone.chatgpt.plan(1).is_none());
+    // Our own AI goes on, and the app says so.
+    let told = std::iter::from_fn(|| phone.news.recv_timeout(Duration::from_secs(5)).ok());
+    let is_told = |news: News| matches!(news, News::Notice(words) if words.contains("budget"));
+    assert!({ told }.any(is_told));
+    phone.add(&new_id(), 0..1);
+    phone.until_ready(1);
+    assert_eq!(
+        (backend.world.questions(), backend.openai.asked(READS)),
+        (1, 0)
+    );
+
+    allow(&backend, true);
+    assert!(sign_in(&phone, false, "yes").plan.is_some());
+    phone.send(Command::DeleteAccount);
+    until("forgotten", || phone.chatgpt.view(1) == View::default());
+    let left = credentials.read_account("me.ascrazy.pinhole.chatgpt", "user-1");
+    assert!(left.unwrap().is_none());
+    until("revoked", || backend.openai.lock().revoked == 2);
 }
 
 #[test]

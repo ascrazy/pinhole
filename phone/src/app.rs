@@ -26,7 +26,7 @@ use crate::{
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
-    chatgpt::ChatGpt,
+    chatgpt::{self, ChatGpt},
     decisions::Decided,
     details::{Fate, Line, lines},
     edits::Log,
@@ -97,6 +97,9 @@ pub enum Ask {
     Publish(String),
     /// With the ticket.
     Remove(String),
+    /// Connecting a ChatGPT plan. True for another account than before.
+    ConnectPlan(bool),
+    DisconnectPlan,
 }
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
@@ -157,6 +160,8 @@ pub struct State {
     pub(crate) osm_id: i64,
     /// None until the server has answered.
     pub account: Option<Account>,
+    /// Their own ChatGPT plan.
+    pub plan: chatgpt::View,
     pub ask: Option<Ask>,
     /// Whether someone on this phone has confirmed what publishing means.
     knows_publishing: bool,
@@ -278,6 +283,7 @@ impl State {
             me: Me::Unknown,
             osm_id: 0,
             account: None,
+            plan: chatgpt::View::default(),
             ask: None,
             knows_publishing: false,
             is_too_old: false,
@@ -368,6 +374,10 @@ impl State {
 
     /// The browser opened the app.
     fn returned(&mut self, link: &str) {
+        // It only had to come to the front. The browser has told the rest to `chatgpt::sign_in`.
+        if link.starts_with(chatgpt::sign_in::BACK) {
+            return;
+        }
         if matches!(self.me, Me::Out(_)) {
             self.me = Me::Arriving;
         }
@@ -442,6 +452,8 @@ impl State {
                 self.finish(ticket_id, Act::Done, tx);
             }
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
+            Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
+            Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
         }
     }
 
@@ -482,7 +494,21 @@ impl State {
     /// Every photo and how far it has come, in the order they were taken.
     pub fn stages(&self) -> Vec<(Cell, Stage)> {
         let photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
-        batch::stages(cells(photos, &self.local), self.all_tickets())
+        let mut stages = batch::stages(cells(photos, &self.local), self.all_tickets());
+        // Its place is not looked for either while the plan cannot be used.
+        if self
+            .plan
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.stop.is_some())
+        {
+            for (_, stage) in &mut stages {
+                if *stage == Stage::FindingPlace {
+                    *stage = Stage::Queued;
+                }
+            }
+        }
+        stages
     }
 
     /// Follows the photos on their way.
@@ -746,7 +772,9 @@ impl State {
         let is_over = match &self.ask {
             Some(Ask::Publish(id)) => !self.can_publish(id),
             Some(Ask::Remove(id)) => !self.can_remove(id),
-            Some(Ask::SignOut | Ask::Delete) | None => false,
+            Some(Ask::SignOut | Ask::Delete | Ask::ConnectPlan(_) | Ask::DisconnectPlan) | None => {
+                false
+            }
         };
         if is_over {
             self.ask = None;
@@ -1917,6 +1945,7 @@ impl State {
             News::Offline(why) => self.offline = why,
             News::LeftOut(more) => self.left_out.add(more),
             News::Notice(text) => self.notice = Some(text),
+            News::Plan(plan) => self.plan = plan,
             News::KnowsPublishing => self.knows_publishing = true,
             News::TooOld => self.is_too_old = true,
             News::SignedIn { name, osm_id } => {
@@ -2185,6 +2214,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::chatgpt::{Plan, Stop};
     use crate::edits::{
         Answer, Wish,
         tests::{detail as edit_detail, page as edits_page},
@@ -2729,6 +2759,125 @@ mod tests {
         old.photos_left = None;
         server_says(old, &mut rt);
         assert!(rt.find("limit").is_none());
+    }
+
+    fn plan(stop: Option<Stop>) -> News {
+        News::Plan(chatgpt::View {
+            plan: Some(Plan {
+                email: "anna@example.org".into(),
+                stop,
+                is_unreachable: false,
+            }),
+            ..chatgpt::View::default()
+        })
+    }
+
+    #[test]
+    fn a_plan_is_only_offered_to_those_who_may_use_it() {
+        let mut rt = runtime();
+        let mut account = account(5, true);
+        let server = |account: &Account| News::Server {
+            account: Some(account.clone()),
+            walks: vec![walk("a", 3)],
+            details: vec![],
+            local: vec![],
+        };
+        tell(&mut rt, server(&account));
+        settle(&mut rt);
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        assert!(rt.find("budget").is_some() && rt.find("plan").is_none());
+        account.may_use_chatgpt = Some(true);
+        tell(&mut rt, server(&account));
+        settle(&mut rt);
+        commands(&rt);
+        // It says first what that means.
+        tap(&mut rt, "plan-connect");
+        settle(&mut rt);
+        assert!(rt.find("ask").is_some() && commands(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        let connect = commands(&rt);
+        assert!(matches!(
+            connect[..],
+            [Command::ConnectPlan { another: false }]
+        ));
+
+        let waiting = chatgpt::View {
+            is_connecting: true,
+            ..chatgpt::View::default()
+        };
+        tell(&mut rt, News::Plan(waiting));
+        settle(&mut rt);
+        assert!(rt.find("plan-connect").is_none());
+        tap(&mut rt, "plan-give-up");
+        assert!(matches!(commands(&rt)[..], [Command::GiveUpPlan]));
+        // The browser opens the app again, which is no answer to anything else.
+        rt.update(|s, _| s.returned(chatgpt::sign_in::BACK));
+        assert!(commands(&rt).is_empty());
+
+        tell(&mut rt, plan(None));
+        settle(&mut rt);
+        assert!(rt.find("budget").is_none() && rt.find("budget-rests").is_some());
+        assert!(rt.find("plan-stop").is_none());
+        tap(&mut rt, "plan-usage");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains("chatgpt.com/settings/usage"), "{asked}");
+        tap(&mut rt, "plan-disconnect");
+        settle(&mut rt);
+        assert!(commands(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        assert!(matches!(commands(&rt)[..], [Command::DisconnectPlan]));
+
+        tell(&mut rt, plan(Some(Stop::Ended)));
+        settle(&mut rt);
+        assert!(rt.find("plan-stop").is_some() && rt.find("plan-connect").is_some());
+        tell(&mut rt, plan(Some(Stop::NotAllowed)));
+        settle(&mut rt);
+        tap(&mut rt, "plan-try-again");
+        assert!(matches!(commands(&rt)[..], [Command::TryPlanAgain]));
+
+        // The next one on this phone sees nothing of it.
+        tell(&mut rt, News::SignedOut(None));
+        assert_eq!(rt.state.plan, chatgpt::View::default());
+    }
+
+    #[test]
+    fn the_panel_says_what_is_wrong_with_the_plan() {
+        let mut rt = runtime();
+        // Our budget is used up, but nobody uses it.
+        let mut account = account(0, true);
+        account.may_use_chatgpt = Some(true);
+        let mut detail = detail("a", 2);
+        for ticket in &mut detail.tickets {
+            ticket.reading = ReadingState::Waiting;
+        }
+        // The plan stopped between a photo and its place.
+        detail.tickets[1].reading = ReadingState::Done;
+        tell(&mut rt, plan(None));
+        let news = News::Server {
+            account: Some(account),
+            walks: vec![walk("a", 2)],
+            details: vec![detail],
+            local: vec![],
+        };
+        tell(&mut rt, news);
+        settle(&mut rt);
+        settle(&mut rt);
+        assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
+        let limit = Stop::Limit {
+            until: None,
+            again_at: 0,
+        };
+        for stop in [limit, Stop::Ended, Stop::NotAllowed, Stop::Unsupported] {
+            tell(&mut rt, plan(Some(stop)));
+            settle(&mut rt);
+            assert!(rt.find("limit").is_some(), "{stop:?}");
+        }
+        // Without a plan, it is the budget again.
+        tell(&mut rt, News::Plan(chatgpt::View::default()));
+        settle(&mut rt);
+        assert!(rt.find("uploads").is_some());
     }
 
     #[test]

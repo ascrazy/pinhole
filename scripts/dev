@@ -178,7 +178,7 @@ shot() {
     [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
     mkdir -p "$home"
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
-        XDG_CACHE_HOME="$home/cache" PINHOLE_SESSION="$(cat "$state/session")" \
+        XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none PINHOLE_SESSION="$(cat "$state/session")" \
         "$root/phone/target/debug/pinhole-phone" --realtime --theme "${THEME:-light}" --size 411x880 \
         "${script[@]}" --at "${3:-5}" --snap "$out" 2>"$state/shot.log" ||
         fail "$(tail -5 "$state/shot.log")"

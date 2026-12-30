@@ -37,6 +37,12 @@ OpenAI calls it [ChatGPT plan usage](https://developers.openai.com/siwc/token-sh
 - **OpenAI's words are not passed on**, because they can name the account. Our server logs what a phone tells it, so that gets only the status and OpenAI's code.
 - **Access lasts an hour.** The phone renews it, one thread at a time, because each renewal ends the secret before it.
 
+**Connecting** happens on the page about the mapper. The app first says what it will send by itself, also in the background, because the terms ask for an express consent to that. Then it opens OpenAI's page in the browser, which [comes back](../phone/src/chatgpt/sign_in.rs) to a port of 127.0.0.1. The first sign-in also registers the app for this mapper, and later ones use the same registration. While the browser is in front, a [foreground service](../phone/android/src/SignIn.kt) keeps the app awake. Without it, Android freezes the app, and the browser waits without end.
+
+**Disconnecting,** signing out of Pinhole and deleting the account end the access here and at OpenAI. The first two keep the registration and the address of the account for the next time. If whoever runs the server takes the permission back, the app disconnects as well, and says so.
+
+**A connection is only for one phone.** On another one, the same mapper uses their AI budget until they connect their plan there, too.
+
 | What OpenAI says | What the phone does |
 | --- | --- |
 | The limit is reached: the plan's, or the one for this app | Everything waits. It tries one photo when OpenAI says that there is more or, if it does not say, after 15 minutes |

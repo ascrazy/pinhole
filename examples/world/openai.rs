@@ -8,16 +8,26 @@ use std::{
     time::Duration,
 };
 
+use aws_lc_rs::{
+    rand::SystemRandom,
+    rsa::KeySize,
+    signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair},
+};
 use axum::{
     Form, Json, Router,
     body::Bytes,
+    extract::Query,
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::post,
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
 };
-use base64::{Engine, prelude::BASE64_STANDARD};
+use base64::{
+    Engine,
+    prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -53,6 +63,8 @@ pub(crate) trait Models: Send + Sync + 'static {
 pub(crate) struct OpenAi {
     inner: Mutex<Inner>,
     models: Box<dyn Models>,
+    /// Signs who someone is.
+    key: RsaKeyPair,
 }
 
 pub(crate) struct Inner {
@@ -65,6 +77,14 @@ pub(crate) struct Inner {
     /// How often each model was asked and gave an answer that counts.
     pub asked: HashMap<String, usize>,
     pub renewed: usize,
+    /// Codes that were given to browsers, with what they are for.
+    codes: HashMap<String, HashMap<String, String>>,
+    /// Whose accounts the browser is signed in to.
+    pub subject: &'static str,
+    /// Whether they let the app use their plan.
+    pub allows_plan: bool,
+    /// How many sign-ins an app ended.
+    pub revoked: usize,
 }
 
 type Shared = Arc<OpenAi>;
@@ -88,8 +108,13 @@ impl OpenAi {
                 refresh: HashSet::new(),
                 asked: HashMap::new(),
                 renewed: 0,
+                codes: HashMap::new(),
+                subject: "someone",
+                allows_plan: true,
+                revoked: 0,
             }),
             models: Box::new(models),
+            key: RsaKeyPair::generate(KeySize::Rsa2048).unwrap(),
         })
     }
 
@@ -135,6 +160,9 @@ impl OpenAi {
             // Each one works once.
             inner.mood != Mood::Ended && inner.refresh.remove(get("refresh_token"))
         };
+        if get("grant_type") == "authorization_code" {
+            return self.exchange(form);
+        }
         if get("grant_type") != "refresh_token" || !is_known {
             return (
                 StatusCode::BAD_REQUEST,
@@ -144,6 +172,123 @@ impl OpenAi {
         }
         self.lock().renewed += 1;
         Json(self.give_access()).into_response()
+    }
+
+    /// The page that asks for permission. With `allow=yes`, nobody has to tap.
+    fn authorize(&self, ask: &HashMap<String, String>, address: &str) -> Response {
+        let get = |name: &str| ask.get(name).map(String::as_str).unwrap_or_default();
+        let redirect = get("redirect_uri");
+        let is_right = redirect.starts_with("http://127.0.0.1:")
+            && redirect.ends_with("/auth/callback")
+            && get("ext_agent_host_id").starts_with("urn:uuid:")
+            && get("code_challenge_method") == "S256"
+            && get("scope").contains("offline_access")
+            && !get("nonce").is_empty();
+        if !is_right {
+            return (StatusCode::BAD_REQUEST, "This is not a sign-in").into_response();
+        }
+        let state = get("state");
+        let no = format!("{redirect}?error=access_denied&state={state}");
+        if get("allow") == "no" {
+            return Redirect::to(&no).into_response();
+        }
+        let mut ask = ask.clone();
+        let is_new = get("client_id") == "dynamic_agent_client";
+        if is_new {
+            ask.insert("client_id".into(), format!("oaiapp_{}", secret()));
+        }
+        let code = secret();
+        let mut yes = format!("{redirect}?code={code}&state={state}");
+        if is_new {
+            yes += &format!("&client_id={}", ask["client_id"]);
+        }
+        ask.insert("issuer".into(), address.into());
+        let is_quick = get("allow") == "yes";
+        self.lock().codes.insert(code, ask);
+        if is_quick {
+            return Redirect::to(&yes).into_response();
+        }
+        Html(format!(
+            "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
+             <h1>Not OpenAI</h1><p>Let Pinhole use your ChatGPT plan?</p>\
+             <p><a style='font-size:2rem' href='{yes}'>Continue</a></p>\
+             <p><a style='font-size:2rem' href='{no}'>Cancel</a></p>"
+        ))
+        .into_response()
+    }
+
+    fn exchange(&self, form: &HashMap<String, String>) -> Response {
+        let code = form.get("code").cloned().unwrap_or_default();
+        let ask = self.lock().codes.remove(&code);
+        let challenge = |verifier: &String| BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
+        let fits = |ask: &HashMap<String, String>| {
+            form.get("code_verifier").map(challenge).as_ref() == ask.get("code_challenge")
+                && form.get("redirect_uri") == ask.get("redirect_uri")
+                && form.get("client_id") == ask.get("client_id")
+        };
+        let Some(ask) = ask.filter(fits) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_grant" })),
+            )
+                .into_response();
+        };
+        let (subject, allows_plan) = {
+            let inner = self.lock();
+            (inner.subject, inner.allows_plan)
+        };
+        let scopes = ask["scope"].split(' ');
+        let scopes = scopes.filter(|scope| allows_plan || !scope.starts_with("chatgpt."));
+        let mut tokens = self.give_access();
+        tokens["scope"] = json!(scopes.collect::<Vec<_>>().join(" "));
+        tokens["id_token"] = json!(self.sign(&json!({
+            "iss": ask["issuer"], "aud": [ask["client_id"]], "exp": 9_999_999_999_i64,
+            "nonce": ask["nonce"], "sub": subject, "email": format!("{subject}@example.org"),
+        })));
+        Json(tokens).into_response()
+    }
+
+    fn sign(&self, claims: &Value) -> String {
+        let part = |value: &Value| BASE64_URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!(
+            "{}.{}",
+            part(&json!({ "alg": "RS256", "kid": "k" })),
+            part(claims)
+        );
+        let mut signature = vec![0; self.key.public_modulus_len()];
+        let random = SystemRandom::new();
+        self.key
+            .sign(
+                &RSA_PKCS1_SHA256,
+                &random,
+                signed.as_bytes(),
+                &mut signature,
+            )
+            .unwrap();
+        format!("{signed}.{}", BASE64_URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    fn keys(&self) -> Value {
+        // Two whole numbers after each other, of which the first always has 2048 bits here.
+        let public = self.key.public_key().as_ref();
+        let (n, e) = (&public[9..265], &public[267..]);
+        let number = |bytes: &[u8]| BASE64_URL_SAFE_NO_PAD.encode(bytes);
+        json!({ "keys": [{ "kty": "RSA", "alg": "RS256", "kid": "k", "n": number(n),
+                           "e": number(e) }] })
+    }
+
+    fn revoke(&self, form: &HashMap<String, String>) -> StatusCode {
+        let mut inner = self.lock();
+        if inner.mood == Mood::Down {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
+        if inner
+            .refresh
+            .remove(form.get("token").map(String::as_str).unwrap_or_default())
+        {
+            inner.revoked += 1;
+        }
+        StatusCode::OK
     }
 
     async fn respond(&self, headers: HeaderMap, body: Bytes) -> Response {
@@ -280,8 +425,25 @@ fn is_strict(schema: &Value) -> bool {
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>(openai: &Shared) -> Router<S> {
-    let (tokens, responses) = (Arc::clone(openai), Arc::clone(openai));
+    let [tokens, responses, authorize, keys, revoke] = [(); 5].map(|()| Arc::clone(openai));
     Router::new()
+        .route(
+            "/api/accounts/authorize",
+            get(
+                async move |Query(ask): Query<HashMap<String, String>>, headers: HeaderMap| {
+                    let host = headers[header::HOST].to_str().unwrap();
+                    authorize.authorize(&ask, &format!("http://{host}/openai"))
+                },
+            ),
+        )
+        .route(
+            "/.well-known/jwks.json",
+            get(async move || Json(keys.keys())),
+        )
+        .route(
+            "/api/accounts/oauth/revoke",
+            post(async move |Form(form): Form<HashMap<String, String>>| revoke.revoke(&form)),
+        )
         .route(
             "/api/accounts/oauth/token",
             post(async move |Form(form): Form<HashMap<String, String>>| tokens.tokens(&form)),

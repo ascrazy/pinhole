@@ -9,7 +9,7 @@ use pinhole_design::{
 use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{back, countdown, message_room, messages_about_photos, photo::expand, rising};
+use super::{back, countdown, message_room, messages_about_photos, photo::expand, plan, rising};
 use crate::{
     app::{State, Ui},
     batch::{Stage, View},
@@ -30,6 +30,9 @@ const SIGN_GAP: f32 = 6.0;
 const LONGEST: &str = "No connection, 88 of 88 uploaded";
 const USED_UP: &str = "Your AI budget is used up. These photos stay here, and are read once whoever \
                        runs this server gives you more.";
+/// The same for those who can help themselves.
+const USED_UP_BUT: &str = "Your AI budget is used up. These photos stay here. To have them read now, \
+                           connect your ChatGPT plan on the page about your account.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 /// A photo on the page.
@@ -153,16 +156,16 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
     let grown = line_height(ui, width_inside(width)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
-    let words = if s.account.as_ref().is_some_and(is_used_up) {
-        USED_UP
+    let words = if let Some(words) = waits_for_ai(s) {
+        words
     } else if let Some(problem) = trouble(s) {
-        problem
+        problem.into()
     } else if s.only_in_front {
-        KEEP_OPEN
+        KEEP_OPEN.into()
     } else {
         return room;
     };
-    let more = size.height_of(words, BODY, width - 2.0 * INSIDE);
+    let more = size.height_of(&words, BODY, width - 2.0 * INSIDE);
     room + 10.0 + more.min(resting_height(ui))
 }
 
@@ -286,15 +289,29 @@ fn bar(t: &Theme, view: &View) -> El {
 }
 
 /// Why the photos are not read, or what they need for it.
-fn reason<'a>(s: &'a State, view: &View) -> Option<&'a str> {
+fn reason(s: &State, view: &View) -> Option<String> {
     if rests(s, view) {
-        return Some(USED_UP);
+        return waits_for_ai(s);
     }
     let is_waiting = is_all_there(view) && view.queued() > 0;
     let keep_open = s.only_in_front && view.finished < view.total;
     trouble(s)
         .filter(|_| is_waiting)
         .or(keep_open.then_some(KEEP_OPEN))
+        .map(str::to_owned)
+}
+
+/// Why no AI can read photos for this mapper right now.
+fn waits_for_ai(s: &State) -> Option<String> {
+    if let Some(plan) = &s.plan.plan {
+        return plan::why(plan);
+    }
+    let account = s.account.as_ref().filter(|account| is_used_up(account))?;
+    Some(if account.may_use_chatgpt == Some(true) {
+        USED_UP_BUT.into()
+    } else {
+        USED_UP.into()
+    })
 }
 
 /// What went wrong with a photo that will be tried again.
@@ -315,9 +332,9 @@ fn resting_height(ui: &Ui) -> f32 {
     (0.2 * ui.height).max(2.5 * ui.theme.size.line(BODY))
 }
 
-/// Whether the photos wait for nothing but more budget.
+/// Whether the photos wait for nothing but the AI.
 fn rests(s: &State, view: &View) -> bool {
-    s.account.as_ref().is_some_and(is_used_up) && is_all_there(view) && view.queued() > 0
+    waits_for_ai(s).is_some() && is_all_there(view) && view.queued() > 0
 }
 
 fn waiting(photos: usize) -> String {

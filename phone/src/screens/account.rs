@@ -9,7 +9,7 @@ use pinhole_design::{
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, message_room, messages};
+use super::{back, message_room, messages, plan};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
@@ -262,36 +262,47 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
     let edits = link_row(t, "open-edits", "Your edits", None, words)
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
-    let budget = s.account.as_ref().and_then(|account| {
-        let left = account.photos_left?;
-        let share = left as f32 / account.photos_limit.max(1) as f32;
-        let (words, about) = budget_words(left);
-        let bar = el()
-            .w_full()
-            .h(8.0)
-            .radius(4.0)
-            .clip_rounded(4.0)
-            .fill(t.control_track)
-            .child(
-                el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share.min(1.0)), Some(0.0))
-                    .fill(t.text),
-            );
-        let card = card()
-            .key("budget")
-            .padding(14.0)
-            .gap(10.0)
-            .child(
-                breaking(t, row())
-                    .w_full()
-                    .justify_between()
-                    .items_center()
-                    .child(text("AI budget").font(t.font(NAME)).color(t.text))
-                    .child(text(words).font(t.font(BODY)).color(t.text_secondary)),
-            )
-            .child(bar)
-            .child(small(t, about));
-        Some(card)
-    });
+    let is_connected = s.plan.plan.is_some();
+    // What is used comes first.
+    let (used, offered) = if is_connected {
+        (plan::card(s, ui), None)
+    } else {
+        (None, plan::card(s, ui))
+    };
+    let budget = s
+        .account
+        .as_ref()
+        .filter(|_| !is_connected)
+        .and_then(|account| {
+            let left = account.photos_left?;
+            let share = left as f32 / account.photos_limit.max(1) as f32;
+            let (words, about) = budget_words(left);
+            let bar = el()
+                .w_full()
+                .h(8.0)
+                .radius(4.0)
+                .clip_rounded(4.0)
+                .fill(t.control_track)
+                .child(
+                    el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share.min(1.0)), Some(0.0))
+                        .fill(t.text),
+                );
+            let card = card()
+                .key("budget")
+                .padding(14.0)
+                .gap(10.0)
+                .child(
+                    breaking(t, row())
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(text("AI budget").font(t.font(NAME)).color(t.text))
+                        .child(text(words).font(t.font(BODY)).color(t.text_secondary)),
+                )
+                .child(bar)
+                .child(small(t, about));
+            Some(card)
+        });
     let action = |key: &str, words: &str, color: Color| {
         row()
             .key(key.to_owned())
@@ -340,7 +351,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(head)
                 .children(refused(s, t))
                 .child(edits)
+                .children(used)
+                .children(is_connected.then(|| plan::budget_rests(t)))
                 .children(budget)
+                .children(offered)
                 .child(ways_out)
                 .child(small(
                     t,
@@ -394,7 +408,7 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             let decisions = (decided > 0)
                 .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
             let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
-            let words = if left + decided == 0 {
+            let mut words = if left + decided == 0 {
                 format!("Your walks and photos are here again when you sign in as {name}.")
             } else {
                 format!(
@@ -403,6 +417,9 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
                     decisions.unwrap_or_default(),
                 )
             };
+            if s.plan.plan.is_some() {
+                words += " ChatGPT is disconnected.";
+            }
             Confirmation {
                 title: "Sign out?",
                 words,
@@ -420,6 +437,8 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             cancel: "Keep my account",
             effect: Effect::Destroy,
         },
+        Ask::ConnectPlan(_) => plan::connect_question(),
+        Ask::DisconnectPlan => plan::disconnect_question(),
         // The page of the photo asks these.
         Ask::Publish(_) | Ask::Remove(_) => return Vec::new(),
     };

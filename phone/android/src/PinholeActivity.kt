@@ -56,6 +56,7 @@ class PinholeActivity : RuneActivity() {
         if (intent.action != Intent.ACTION_VIEW || intent.scheme !in listOf("https", "http")) {
             return super.startActivity(intent, options)
         }
+        SignIn.leaves(this)
         // The names are those of androidx.browser's CustomTabsIntent. The session has to be there,
         // even without one.
         intent.putExtras(Bundle().apply { putBinder("$TABS.SESSION", null) })

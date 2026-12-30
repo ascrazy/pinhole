@@ -9,6 +9,7 @@ pub mod locked;
 pub mod map;
 pub mod photo;
 pub mod picture;
+mod plan;
 mod summary;
 pub mod uploads;
 
