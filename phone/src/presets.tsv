@@ -1,0 +1,592 @@
+# Types of places from @openstreetmap/id-tagging-schema 7.4.0: tags, name, other words.
+# Made by scripts/update-presets.py. Do not edit.
+#
+# ## ISC License
+#
+# Copyright (c) iD Contributors
+#
+# Permission to use, copy, modify, and/or distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+# REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+# AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+# INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+# LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+# OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+# PERFORMANCE OF THIS SOFTWARE.
+amenity=animal_boarding	Animal Boarding Facility	boarding, cat, cattery, dog, horse, kennel, kitten, pet, pet boarding, pet care, pet hotel, puppy, reptile
+amenity=animal_breeding	Animal Breeding Facility	breeding, bull, cat, cow, dog, horse, husbandry, kitten, livestock, pet breeding, puppy, reptile
+amenity=animal_shelter	Animal Shelter	adoption, aspca, cat, dog, horse, kitten, pet care, pet rescue, pound, puppy, raptor, reptile, rescue, spca
+amenity=arts_centre	Arts Centre	community arts, cultural center, performance venue, theater space, theatre space, arts center
+amenity=baking_oven	Baking Oven	bakehouse, beehive oven, bread, clay oven, horno, masonry oven, pizza oven, tabun oven
+amenity=bank	Bank	check, deposit, financial, fund, investment, repository, reserve, safe, savings, stock, treasury, trust, vault, credit union
+amenity=bar	Bar	beer, bier, booze, cocktails, dive, drink, pub, tavern
+amenity=bar lgbtq=primary	LGBTQ+ Bar	gay bar, lesbian bar, lgb bar, lgbt bar, lgbtq bar
+amenity=bicycle_wash	Bicycle Wash	bicycle, bicycle cleaning, bike, bike wash, cycle rinse station, cycle wash, cycling
+amenity=biergarten	Biergarten	beer, beer garden, bier, booze
+amenity=binoculars	Mounted Binoculars	observation viewer, optical ranger, sight, spotting scope, spyglass, telescope, tower viewer, viewfinder, viewing stand
+amenity=boat_rental	Boat Rental	boat hire, boat livery, canoe, dinghy, houseboat, jetski, kayak, motorboat, pedalboat, rowboat, sailboat, stand up paddleboard, stand-up paddleboard, standup paddleboard, sup, yacht
+amenity=boat_storage	Boat Storage	boat garage, boat shed, boathouse, dry dock, marina
+amenity=bureau_de_change	Currency Exchange	foreign exchange, money changer, bureau de change
+amenity=cafe	Cafe	bistro, coffee, espresso, latte, tea
+amenity=cafe cuisine=bubble_tea	Bubble Tea Cafe	boba, boba drink, bubble milk tea, pearl milk tea, pearl tea, taiwanese tea drink, tapioca
+amenity=cafe cuisine=coffee_shop	Coffee shop	americano, brew, cafe, caffe, caffè, café, cappuccino, cocoa, drip, espresso, hot drinks, latte, macchiato, tea, coffeehouse
+amenity=cafe cuisine=tea	Teahouse	black tea, green tea, hot drinks, oolong tea, tea, tea drink, tea house, tea room, tearoom, white tea, yellow tea
+amenity=car_pooling	Car Pooling Station	car sharing, carpooling, lift sharing, ride sharing
+amenity=car_rental	Car Rental	hire, vehicle
+amenity=car_wash	Car Wash	auto wash, car cleaning, wash bay
+amenity=casino	Casino	blackjack, craps, gambling, poker, roulette, slot machines
+amenity=childcare	Nursery / Childcare	daycare, orphanage, playgroup
+amenity=cinema	Cinema	drive-in, film, flick, imax, movie, multiplex, picture, screen, show, theater
+amenity=clinic	Clinic	medical, urgentcare
+amenity=clinic healthcare=clinic healthcare:speciality=abortion	Abortion Clinic	women's healthcare
+amenity=clinic healthcare=clinic healthcare:speciality=fertility	Fertility Clinic	egg, fertility, ovulation, reproductive, sperm
+amenity=community_centre	Community Centre	event, hall, community center
+amenity=community_centre community_centre=club_home	Club Home	
+amenity=community_centre community_centre=community_hall	Community Hall	community center
+amenity=community_centre community_centre=cultural_centre	Cultural Centre	cultural centre
+amenity=community_centre community_centre=family_centre	Family Centre	family centre
+amenity=community_centre community_centre=parish_hall	Parish Hall	parish center
+amenity=community_centre community_centre=village_hall	Village Hall	village community center
+amenity=community_centre community_centre=youth_centre	Youth Centre	youth club, youth center
+amenity=community_centre lgbtq=primary	LGBTQ+ Community Centre	lgb event, lgb hall, lgbt event, lgbt hall, lgbtq event, lgbtq hall, lgbtq+ community center
+amenity=conference_centre	Convention Centre	auditorium, exhibition, exposition, lecture, conference center, convention center
+amenity=courthouse	Courthouse	judicial, justice, law court
+amenity=crematorium	Crematorium	cemetery, funeral
+amenity=dentist	Dentist	dental, teeth, tooth
+amenity=dive_centre	Dive Centre	diving, scuba, dive center
+amenity=doctors	Doctor	general practitioner, medic, medical doctor, physician
+amenity=doctors healthcare:speciality=allergology	Allergologist	allergy, asthma
+amenity=doctors healthcare:speciality=cardiology	Cardiologist	cardiac surgeon, cardiology, cardiovascular system, coronary artery, heart
+amenity=doctors healthcare:speciality=child_psychiatry	Child and Adolescent Psychiatrist	adolescent psychiatry, child psychiatry, pediatric psychiatry, pediatric psychiatrist
+amenity=doctors healthcare:speciality=dermatology	Dermatologist	dermatology, hair, nails, skin
+amenity=doctors healthcare:speciality=gastroenterology	Gastroenterologist	bowels, digestion, digestive system, esophagus, food pipe, gallstone, gastroenterology, gastrointestinal tract, gullet, intestines, large intestine, liver, oesophagus, small intestine, stomach
+amenity=doctors healthcare:speciality=general	General Practitioner	family doctor, family physician, family practitioner, gp, primary care physician
+amenity=doctors healthcare:speciality=gynaecology	Obstetrician / Gynecologist	egg, gynaecologist, gynaecology, gynecology, ob/gyn, obgyn, obstetrics, ovulation, reproductive, woman's doctor, women's doctor, gynecologist, obstetrician
+amenity=doctors healthcare:speciality=haematology	Haematologist	anemia, blood, bone marrow, haematology, leukemia, lymphoma, hematologist
+amenity=doctors healthcare:speciality=internal	Internist	internal general practitioner, internal medicine, physician
+amenity=doctors healthcare:speciality=nephrology	Nephrologist	kidney, kidney medicine, kidneys, nephrology, renal
+amenity=doctors healthcare:speciality=neurology	Neurologist	brain, nerves, nervous system, neurology, neurosurgery
+amenity=doctors healthcare:speciality=neurosurgery	Neurosurgeon	brain, neurological surgery
+amenity=doctors healthcare:speciality=oncology	Oncologist	cancer, chemotherapy, oncology, tumor
+amenity=doctors healthcare:speciality=ophthalmology	Ophthalmologist	eye, eyes, glasses, ocular, ophthalmology
+amenity=doctors healthcare:speciality=orthopaedics	Orthopaedic Surgeon	orthopedic surgery, orthopedics, orthopaedics, orthopedic surgeon
+amenity=doctors healthcare:speciality=otolaryngology	Otolaryngologist	ear, ent, head and neck surgery, nose, ohns, orl, orl–h&n, otorhinolaryngology, skull, throat, otorhinolaryngologist
+amenity=doctors healthcare:speciality=paediatrics	Paediatrician	adolescents, children, infants, paediatrics, pediatrician
+amenity=doctors healthcare:speciality=pathology	Pathologist	anatomic pathology, anatomical pathology, autopsy, pathology
+amenity=doctors healthcare:speciality=plastic_surgery	Plastic Surgeon	aesthetic surgery, cosmetic surgery, craniofacial surgery, plastic surgery, reconstructive surgery
+amenity=doctors healthcare:speciality=proctology	Colorectal Surgeon	assman, colorectal surgery, proctology
+amenity=doctors healthcare:speciality=psychiatry	Psychiatrist	psychiatry, psychology, psychotherapy
+amenity=doctors healthcare:speciality=pulmonology	Pulmonologist	asthma, chest medicine, lung, lungs, pneumology, pneumonia, pneumonologist, pneumonology, pulmonology, respiratory medicine, respiratory tract, respirology, pneumologist, respiratory physician, respirologist
+amenity=doctors healthcare:speciality=radiology	Radiologist	computed tomography, ct, magnetic resonance imaging, medical ultrasonography, medical ultrasound, mri, radiology, sonography, ultrasonography, roentgenologist
+amenity=doctors healthcare:speciality=rheumatology	Rheumatologist	lupus, oteoporosis, rheuma, rheumatology
+amenity=doctors healthcare:speciality=surgery	General Surgeon	surgery
+amenity=doctors healthcare:speciality=trauma	Trauma Surgeon	surgery, trauma surgery
+amenity=doctors healthcare:speciality=urology	Urologist	adrenal glands, bladder, epididymis, kidney, penis, prostate, reproductive, scrotum, testicles, testis, ureters, urethra, urinary, urology
+amenity=dog_toilet	Dog Toilet	dog excrement, dog excrete, dog poo area, dog relief area, dog urinate, dog urine
+amenity=dojo	Dojo / Martial Arts Academy	dojang, martial arts
+amenity=dressing_room	Changing Room	changeroom, dressing room, fitting room, locker room
+amenity=driver_training	Driver Training Grounds	driving school, driving safety center
+amenity=events_venue	Events Venue	banquet hall, baptism, bar mitzvah, bat mitzvah, birthdays, celebrations, conferences, confirmation, conventions, event hall, meetings, parties, party, quinceañera, reunions, weddings
+amenity=exhibition_centre	Exposition Centre	convention center, expo, fair, trade exhibition, trade fair, trade show, tradeshow, exhibition center, exposition center
+amenity=fast_food	Fast Food	drive thru, drive-through, food truck, restaurant, takeaway, takeout
+amenity=fast_food cuisine=bagel	Bagel Fast Food	breakfast, lox
+amenity=fast_food cuisine=burger	Burger Fast Food	breakfast, dine, dining, dinner, drive-in, eat, french fries, grill, lunch, table
+amenity=fast_food cuisine=chicken	Chicken Fast Food	breakfast, canteen, dine, dining, dinner, drive-in, eat, fried chicken, grill, lunch, table
+amenity=fast_food cuisine=chinese	Chinese Fast Food	dim sum
+amenity=fast_food cuisine=donut	Doughnut Fast Food	breakfast, brunch, cafe, canteen, coffee, dine, diner, dining, donut, doughnut, eat, lunch, table, donut fast food
+amenity=fast_food cuisine=fish_and_chips	Fish & Chips Fast Food	breakfast, cafe, café, dine, dining, dinner, drive-in, eat, fish and chips, french fries, grill, lunch, table
+amenity=fast_food cuisine=hot_dog	Hot Dog Fast Food	ballpark, frank, frankfurter, hotdog stand, sandwich, sausage, wiener
+amenity=fast_food cuisine=indian	Indian Fast Food	breakfast, chaat, dinner, dosa, eat, lassi, lunch, momos, paneer tikka, pani puri, pav bhaji, samosa, vada pav
+amenity=fast_food cuisine=juice	Juice Fast Food	beverages, cafe, café, fruit drinks, juice bar, shakes, smoothies
+amenity=fast_food cuisine=kebab	Kebab Fast Food	bar, breakfast, cafe, café, canteen, dine, dining, dinner, doner kebab, drive-in, döner kebab, eat, grill, lunch, table
+amenity=fast_food cuisine=mexican	Mexican Fast Food	breakfast, burritos, dine, dining, dinner, drive-in, eat, enchiladas, fajitas, grill, lunch, nachos, quesadillas, salsa, table, tacos, tamales, tortillas
+amenity=fast_food cuisine=pizza	Pizza Fast Food	deep dish, dine, dining, dinner, drive-in, eat, lunch, slice, table, thin crust
+amenity=fast_food cuisine=sandwich	Sandwich Fast Food	breakfast, cafe, café, deli, deli sandwich, dine, dining, dinner, drive-in, eat, grill, lunch, meat, table
+amenity=fast_food cuisine=sushi	Sushi Fast Food	breakfast, canteen, dine, dining, dinner, drive thru, drive-in, drive-through, eat, food truck, lunch, restaurant, table, takeaway, takeout
+amenity=fast_food cuisine=wings	Chicken Wings Fast Food	chicken, dine, dining, dinner, eat, lunch, table
+amenity=fast_food fast_food=cafeteria	Cafeteria	canteen, dining hall, lunchroom, refectory
+amenity=fire_station	Fire Station	fire brigade, fire department, fire fighters, firehouse, fire house, fire hall
+amenity=food_court	Food Court	fast food, food, food hall, food plaza, restaurant
+amenity=fuel	Petrol Station	gas, fuel, propane, diesel, lng, cng, biodiesel, gasoline, petrol, gas station
+amenity=funeral_hall	Funeral Service Hall	funeral ceremony, funeral hall
+amenity=gambling	Gambling Hall	betting, bingo, blackjack, casino, craps, gamble, gambling, keno, lottery, pachinko, poker, roulette, slot machines, slots
+amenity=give_box	Free Box	donations, free table, freebox, give shelf, givebox, library, share shelf, give box
+amenity=grave_yard	Graveyard	burial ground, cemetary, cemetery, churchyard, columbarium, grave yard, mausoleum, tomb
+amenity=hookah_lounge	Hookah Lounge	flavored tobacco, nargile, shisha, waterpipe
+amenity=hospital	Hospital Grounds	clinic, doctor, emergency room, health, infirmary, institution, sanatorium, sanitarium, sick, surgery, ward
+amenity=ice_cream	Ice Cream Shop	froyo, frozen, gelato, sherbet, sorbet, sundae, yogurt
+amenity=ice_cream cuisine=frozen_yogurt	Frozen Yoghurt Shop	frogurt, froyo, frozen yoghurt, ice cream, yoghurt, yogurt, frozen yogurt shop
+amenity=internet_cafe	Internet Cafe	cafe, coffee, cybercafe, lanhouse, net, taxiphone, teleboutique
+amenity=karaoke_box	Karaoke Box	karaoke club, karaoke room, karaoke television, ktv, sing along
+amenity=kitchen	Communal Kitchen	cooking, public kitchen, shared kitchen
+amenity=kneipp_water_cure	Kneipp Facility	foot bath, hydrotherapy, kneipp cure, kneipp hydrotherapy, kneippism, kneipp water cure
+amenity=lavoir	Lavoir	clothing, laundry, washing
+amenity=library	Library	book, public library, reading
+amenity=library_dropoff	Book Return Drop Box	book drop-off, book return, library book return, library drop-off, library return
+amenity=love_hotel	Love Hotel	romantic hotel, short stay hotel
+amenity=luggage_locker	Luggage Locker	baggage, bags, locker, lockers, luggage, storage, travel
+amenity=marketplace	Marketplace	bazaar
+amenity=monastery	Monastery Grounds	abbey, basilica, bethel, cathedral, chancel, chantry, chapel, church, fold, house of god, house of prayer, house of worship, minster, mission, monastery, mosque, oratory, parish, sacellum, sanctuary, shrine, synagogue, tabernacle, temple
+amenity=money_transfer	Money Transfer Station	bill, cable, cash to cash, check, currency, exchange, finance, money order, person to person, wire transfer
+amenity=mortuary	Morgue	crematorium, funeral home, memorial home, mortuary, undertaker
+amenity=motorcycle_rental	Motorcycle Rental	chopper, cruiser, dirt bike, hog, minibike, moped, motor scooter, motorbike, sidecar, sportbike
+amenity=nightclub	Nightclub	club, dance club, dancing, disco, discotheque, night club
+amenity=nightclub lgbtq=primary	LGBTQ+ Nightclub	gay nightclub, lesbian nightclub, lgb nightclub, lgbt nightclub, lgbtq nightclub
+amenity=parcel_locker	Parcel Locker	automated postal box, dropoff, locker, mail, package, package locker, packstation, parcel, pickup
+amenity=payment_centre	Payment Centre	bill pay, cash, check, currency, finance, money, tax pay, payment center
+amenity=payment_terminal	Payment Terminal	atm, bill pay, card, cash, ekiosk, finance, interactive kiosk, money transfer, payment kiosk, phone pay, tax pay
+amenity=pharmacy	Pharmacy Counter	apothecary, chemist, dispensary, drug store, drugstore, medicine, prescription
+amenity=place_of_worship	Place of Worship	abbey, basilica, bethel, cathedral, chancel, chantry, chapel, church, fold, house of god, house of prayer, house of worship, minster, mission, mosque, oratory, parish, religion, religious, sacellum, sanctuary, shrine, synagogue, tabernacle, temple
+amenity=place_of_worship religion=buddhist	Buddhist Temple	dojo, monastery, pagoda, religion, religious, stupa, temple, vihara, zendo
+amenity=place_of_worship religion=christian	Christian Church	abbey, anglican, baptist, basilica, bethel, cathedral, chancel, chantry, chapel, christian, episcopal, evangelical, fold, house of god, house of prayer, house of worship, latter day saints, lds, lutheran, methodist, minster, mission, mormon, nondenominational, oratory, orthodox, parish, pentecostal, presbyterian, protestant, reformed, religion, religious, roman catholic, sacellum, sanctuary, seventh day adventist, shrine, tabernacle, temple
+amenity=place_of_worship religion=christian denomination=jehovahs_witness	Kingdom Hall of Jehovah's Witnesses	christian, church, house of god, house of prayer, house of worship, religion, religious
+amenity=place_of_worship religion=christian denomination=la_luz_del_mundo	La Luz del Mundo Temple	christian, church, house of god, house of prayer, house of worship, religion, religious, the light of the world church
+amenity=place_of_worship religion=christian denomination=quaker	Quaker Friends Meeting House	christian, church, house of god, house of prayer, house of worship, religion, religious
+amenity=place_of_worship religion=hindu	Hindu Temple	alayam, devasthana, kovil, kshetram, mandir, religion, religious, shrine, temple
+amenity=place_of_worship religion=jewish	Jewish Synagogue	jewish, religion, religious
+amenity=place_of_worship religion=multifaith	Multifaith Place of Worship	ecumenic
+amenity=place_of_worship religion=muslim	Muslim Mosque	islam, islamic center, masjid, muslim, religion, religious
+amenity=place_of_worship religion=shinto	Shinto Shrine	kami, religion, religious, torii
+amenity=place_of_worship religion=sikh	Sikh Temple	gurudwara, religion, religious, temple
+amenity=place_of_worship religion=taoist	Taoist Temple	daoist, monastery, religion, religious, temple
+amenity=planetarium	Planetarium	astronomy, museum, observatory
+amenity=police	Police	badge, constable, constabulary, cop, detective, enforcement, fed, law, officer, patrol
+amenity=polling_station	Permanent Polling Place	ballot box, ballot drop, democracy, elections, polling place, vote, voting booth, voting machine
+amenity=post_depot	Post Sorting Office	mail processing and distribution center, post depot
+amenity=post_office	Post Office	letter, mail, package, parcel, postal service, shipping
+amenity=prison	Prison Grounds	cell, correctional facility, detention center, jail
+amenity=pub	Pub	alcohol, bar, beer, bier, booze, dive, drink, tavern
+amenity=pub lgbtq=primary	LGBTQ+ Pub	gay pub, lesbian pub, lgb pub, lgbt pub, lgbtq pub
+amenity=pub microbrewery=yes	Brewpub	alcohol, beer, bier, booze, craft brewery, dive, drink, microbrewery, small batch brewery
+amenity=pub theme=irish	Irish Pub	irish bar
+amenity=public_bath	Public Bath	foot bath, hot springs, onsen
+amenity=ranger_station	Warden Station	backcountry office, permit center, permit centre, visitor center, visitor centre, warden center, warden centre, warden office, ranger station
+amenity=refugee_site	Refugee Camp	displaced people, evacuees, migrants, ngo, refugee site
+amenity=research_institute	Research Institute Grounds	applied research, experimentation, r & d, r and d, r&d, research and development, research institution, research laboratory, research labs
+amenity=restaurant	Restaurant	bar, brasserie, breakfast, cafe, café, canteen, coffee, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=american	American Restaurant	bar, breakfast, cafe, café, canteen, coffee, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=asian	Asian Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=barbecue	Barbecue Restaurant	bar, bbq, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table, barbeque restaurant
+amenity=restaurant cuisine=chinese	Chinese Restaurant	bar, breakfast, cafe, café, canteen, dim sum, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=french	French Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=georgian	Georgian Restaurant	bar, breakfast, dine, dining, dinner, drive-in, eat, lunch, table
+amenity=restaurant cuisine=german	German Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=greek	Greek Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, gyros, lunch, olives, pitas, table
+amenity=restaurant cuisine=hotpot	Hot Pot Restaurant	beijing, budae jjigae, canton, chhnang pleurng, china, fondue, guangdong, hotpot, jeongol, jjigae, kimchi jjigae, lau, mu kratha, nabemono, peking, shabu shabu, sichaun, sin jum, sukiyaki, teochew, teoswa, yao hon
+amenity=restaurant cuisine=indian	Indian Restaurant	bar, biryani, breakfast, butter chicken, chaat, curry, dal makhni, dine, dining, dinner, dosa, eat, garlic naan, grill, lassi, lunch, paneer tikka, roti, samosa, thali
+amenity=restaurant cuisine=italian	Italian Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, pasta, pizza, table
+amenity=restaurant cuisine=japanese	Japanese Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=korean	Korean Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=mexican	Mexican Restaurant	bar, breakfast, burritos, dine, dining, dinner, drive-in, eat, enchiladas, fajitas, grill, lunch, nachos, quesadillas, salsa, table, tacos, tamales, tortillas
+amenity=restaurant cuisine=noodle	Noodle Restaurant	bar, breakfast, cafe, café, canteen, cellophane noodles, dine, dining, dinner, drive-in, eat, grill, lunch, rice noodles, soba noodles, soup, table
+amenity=restaurant cuisine=pizza	Pizza Restaurant	bar, deep dish, dine, dining, dinner, drive-in, eat, lunch, slice, table, thin crust, pizzeria
+amenity=restaurant cuisine=ramen	Ramen Restaurant	japanese, noodles, ramen-ten, ramen-ya, soup, ramen shop
+amenity=restaurant cuisine=seafood	Seafood Restaurant	bar, breakfast, cafe, café, clams, crab, crustaceans, dine, dining, dinner, drive-in, eat, fish, grill, lobsters, lunch, molluscs, octopus, oysters, shellfish, shrimp, squid, table
+amenity=restaurant cuisine=spanish	Spanish Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=steak_house	Steakhouse	bar, beef, breakfast, cafe, café, canteen, chop house, dine, dining, dinner, drive-in, eat, grill, lunch, steak house, table
+amenity=restaurant cuisine=sushi	Sushi Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=thai	Thai Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=turkish	Turkish Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=restaurant cuisine=ukrainian	Ukrainian Restaurant	bar, breakfast, dine, dining, dinner, drive-in, eat, lunch, table
+amenity=restaurant cuisine=vietnamese	Vietnamese Restaurant	bar, breakfast, cafe, café, canteen, dine, dining, dinner, drive-in, eat, grill, lunch, table
+amenity=sanitary_dump_station	RV Toilet Disposal	camper, cdp, chemical toilet, ctdp, dump station, elsan, motor home, sanitary
+amenity=shower	Shower	rain closet
+amenity=social_centre	Social Centre	community center, community hall, event, fraternal, fraternity, hall, organization, professional, society, sorority, union, vetern, social center
+amenity=social_facility	Social Facility	community, group home, halfway house, nonprofit, social services
+amenity=social_facility social_facility=ambulatory_care	Ambulatory Care	
+amenity=social_facility social_facility=assisted_living social_facility:for=senior	Senior Assisted Living Facility	assisted living, care home, elderly, living, old, retired, retirement, retirement home, senior
+amenity=social_facility social_facility=day_care	Social Services Day Care / Day Centre	social services day care / day center
+amenity=social_facility social_facility=food_bank	Food Bank	food pantry, soup kitchen
+amenity=social_facility social_facility=group_home social_facility:for=senior	Retirement Home	assisted living, care home, elderly, living, old, retired, retirement, senior, elderly group home
+amenity=social_facility social_facility=nursing_home social_facility:for=senior	Nursing Home	assisted living, elderly, living, nursing, old, retired, retirement, retirement home, senior
+amenity=social_facility social_facility=shelter social_facility:for=homeless	Homeless Shelter	displaced, houseless, unhoused
+amenity=stripclub	Strip club	18+, adult, cabaret, gentlemen, lap dance, porn, sex, strip, striptease
+amenity=studio	Studio	radio, recording, television, tv studio
+amenity=studio studio=audio	Recording Studio	audio mixing, audio production, audio recording, audio studio
+amenity=studio studio=radio	Radio Station	am radio, fm radio, radio broadcast, radio studio
+amenity=studio studio=television	Television Station	television broadcast, television studio, tv broadcast, tv station, tv studio
+amenity=studio studio=video	Film Studio	movie production, movie studio, video production, video recording, video studio
+amenity=swingerclub	Swinger Club	18+, adult, lifestyle club, porn, sex, strip, swinger
+amenity=theatre	Theatre	musical, performance, play, theater
+amenity=theatre theatre:type=amphi	Amphitheatre	ampi, greek, open air, outdoor, amphitheater
+amenity=townhall	Town Hall	city, courthouse, government, municipal, village
+amenity=townhall townhall:type=city	City Hall	council, courthouse, government, mayor, municipality
+amenity=toy_library	Toy Library	game, toy
+amenity=traffic_park	Traffic Park	bicycle safety center, bicycle safety centre, children's traffic park, learn to ride center, learn to ride centre, traffic garden, traffic playground
+amenity=trolley_bay	Trolley Bay	carriage return, cart return, shopping cart, cart corral
+amenity=vacuum_cleaner	Car Hoover Service	car vacuum cleaner, car wash, carvac, suction, vacuum cleaning station
+amenity=vehicle_inspection	Vehicle Inspection	car inspection, mot test, mot centre
+amenity=veterinary	Veterinary	animal hospital, pet clinic, pet doctor, veterinarian
+amenity=veterinary_pharmacy	Veterinary Pharmacy	animal medication, pet clinic, pet doctor, pet meds, pet pharmacy, pet prescriptions, vet pharmacy, veterinarian, veterinary compounding, veterinary supplies, animal pharmacy
+amenity=waste_transfer_station	Waste Transfer Station	dump, garbage, recycling, rubbish, scrap, trash
+craft=agricultural_engines	Agricultural Engines Mechanic	combines, farm equipment, harvesters, tractors
+craft=basket_maker	Basket Maker	
+craft=beekeeper	Beekeeper	
+craft=blacksmith	Blacksmith	
+craft=boatbuilder	Boat Builder	
+craft=bookbinder	Bookbinder	book repair
+craft=brewery	Craft Brewery	alcohol, beer, beverage, bier, booze, cider
+craft=carpenter	Carpenter	woodworker
+craft=carpet_layer	Carpet Layer	
+craft=caterer	Caterer	
+craft=chimney_sweeper	Chimney Sweeper	
+craft=cleaning	Cleaner	cleaning service
+craft=clockmaker	Clockmaker	
+craft=confectionery	Confectioner	candy, sweet, candy maker
+craft=distillery	Distillery	alcohol, beverage, booze, bourbon, brandy, gin, hooch, liquor, mezcal, moonshine, rum, scotch, spirits, still, tequila, vodka, whiskey, whisky
+craft=dressmaker	Dressmaker	seamstress
+craft=electrician	Electrician	power, wire
+craft=electronics_repair	Electronics Repair Shop	
+craft=floorer	Floorer	
+craft=gardener	Gardener	grounds keeper, landscaper
+craft=glaziery	Glaziery	glass, stained-glass, window
+craft=handicraft	Handicraft Workspace	
+craft=hvac	HVAC Workplace	air conditioning, heating, ventilation
+craft=insulation	Insulator	
+craft=joiner	Joiner	furniture
+craft=key_cutter	Key Cutter	key duplication
+craft=metal_construction	Metalworker	
+craft=painter	Painter	
+craft=parquet_layer	Parquet Layer	
+craft=photographer	Photographer	
+craft=photographic_laboratory	Photographic Laboratory	film
+craft=plasterer	Plasterer	
+craft=plumber	Plumber	pipe, plumbing
+craft=pottery	Pottery Maker	ceramic, kiln, pot, vase
+craft=rigger	Rigger	
+craft=roofer	Roofer	
+craft=saddler	Saddler	
+craft=sailmaker	Sailmaker	
+craft=sawmill	Sawmill	lumber
+craft=scaffolder	Scaffolder	
+craft=sculptor	Sculptor	sculpter
+craft=shoemaker	Shoemaker	cobbler
+craft=signmaker	Signmaker	
+craft=stonemason	Stonemason	masonry
+craft=tiler	Tiler	
+craft=tinsmith	Tinsmith	
+craft=upholsterer	Upholsterer	
+craft=watchmaker	Watchmaker	
+craft=window_construction	Window Construction	glass
+craft=winery	Winery	
+healthcare=alternative	Alternative Medicine	anthroposophical, applied kinesiology, aromatherapy, herbalism, hydrotherapy, hypnosis, reflexology, traditional, unani
+healthcare=alternative healthcare:speciality=acupuncture	Acupuncture Practitioner	acupuncturist
+healthcare=alternative healthcare:speciality=ayurveda	Ayurveda Practitioner	traditional indian medicine
+healthcare=alternative healthcare:speciality=chiropractic	Chiropractor	back, pain, spine
+healthcare=alternative healthcare:speciality=homeopathy	Homeopath	homeopathy practitioner
+healthcare=alternative healthcare:speciality=naturopathy	Naturopath	naturopathy practitioner
+healthcare=alternative healthcare:speciality=osteopathy	Osteopath	osteopathy practitioner
+healthcare=alternative healthcare:speciality=traditional_chinese_medicine	Traditional Chinese Medicine Practitioner	die da, dit da, reiki, shiatsu, tcm, tui na
+healthcare=audiologist	Audiologist	ear, hearing, sound
+healthcare=birthing_centre	Birthing Centre	baby, childbirth, delivery, labor, labour, midwive, pregnancy, pregnant, birthing center
+healthcare=blood_donation	Blood Donation Centre	apheresis, blood bank, blood donation, blood transfusion, plasmapheresis, plateletpheresis, stem cell donation, blood donation center
+healthcare=counselling	Counselling Centre	sex therapist, counseling center
+healthcare=dentist healthcare:speciality=orthodontics	Orthodontist	braces, dentistry, dentofacial orthopedics, headgear, jaw alignment, teeth, tooth
+healthcare=dialysis	Dialysis Centre	dialysis clinic, kidney dialysis, dialysis center
+healthcare=hospice	Hospice	illness, terminal
+healthcare=laboratory	Medical Laboratory	blood check, diagnostic, medical lab
+healthcare=midwife	Midwife	baby, childbirth, delivery, labor, labour, maternity, pregnancy, pregnant, women's healthcare
+healthcare=occupational_therapist	Occupational Therapist	therapist, therapy
+healthcare=optometrist	Optometrist	eye, glasses, lasik, lenses, vision
+healthcare=physiotherapist	Physiotherapist	physical, therapist, therapy, physical therapist
+healthcare=podiatrist	Podiatrist	ankle, feet, foot, leg, legs, nails, podiatry, chiropodist, podiatric surgeon
+healthcare=psychotherapist	Psychotherapist	anxiety, counselor, depression, mental health, mind, psychology, psychotherapy, suicide, therapist, therapy, clinical psychologist
+healthcare=rehabilitation	Rehabilitation Facility	rehab, therapist, therapy
+healthcare=sample_collection	Sample Collection Facility	blood sample collection, diagnostic, laboratory, medical, urine sample collection
+healthcare=speech_therapist	Speech Therapist	speech, therapist, therapy, voice
+leisure=adult_gaming_centre	Adult Gaming Centre	gambling, slot machine, adult gaming center
+leisure=amusement_arcade	Amusement Arcade	driving simulators, pay-to-play games, pinball machines, video games
+leisure=bandstand	Bandstand	
+leisure=bathing_place	Bathing Place	bathing, dipping, ladder, pier, swimming, swimming hole, water
+leisure=beach_resort	Beach Resort	
+leisure=bird_hide	Bird Hide	machan, ornithology
+leisure=bowling_alley	Bowling Alley	bowling center
+leisure=common	Common	open space
+leisure=dance	Dance Hall	ballet, ballet studio, ballroom, dance studio, jive, swing, tango, waltz
+leisure=disc_golf_course	Disc Golf Course	disk golf, flying disc golf, frisbee golf, frolf, ultimate
+leisure=escape_game	Escape Room	escape game, escape the room, puzzle room, quest room
+leisure=firepit	Fire Pit	bonfire, campfire, fire circle, fire hole, fire place, fire ring, firepit, fireplace, firering
+leisure=fishing	Fishing Spot	angler
+leisure=fitness_centre	Gym / Fitness Centre	gym, health, leisure, pilates, studio, gym / fitness center
+leisure=fitness_centre sport=yoga	Yoga Studio	asanas, meditation, modern yoga, studio
+leisure=golf_course	Golf Course	links
+leisure=hackerspace	Hackerspace	hacklab, hackspace, makerspace
+leisure=horse_riding	Horse Riding Centre	equestrian center, equestrian facility, horse farm, horse park, horse ranch, horse riding, horse riding center, horse riding facility, riding facility, riding stables, stables, horseback riding center
+leisure=hot_tub	Hot Tub	jacuzzi, spa
+leisure=ice_rink	Ice Rink	curling, hockey, skating
+leisure=indoor_play	Indoor Play Centre	ball pit, children's play center, indoor playground, indoor play center
+leisure=marina	Marina	boats, docks, harbor, harbour, moorings, yachts
+leisure=miniature_golf	Miniature Golf	crazy golf, mini golf, putt-putt
+leisure=nature_reserve	Nature Reserve	protected, wildlife
+leisure=resort	Resort	recreation center, sanatorium, ski and snowboard resort, vacation resort, winter sports resort
+leisure=sauna	Sauna	
+leisure=slipway	Slipway	boat landing, boat launch, boat ramp
+leisure=sports_centre	Sports Centre / Complex	athletic center, athletic centre, recreation center, recreation centre, sports centre, sports complex, sports center / complex
+leisure=sports_centre sport=climbing	Climbing Gym	abseiling, artificial climbing wall, belaying, bouldering, indoor rock wall, rappeling, rock climbing facility, rock gym, ropes
+leisure=sports_centre sport=climbing_adventure	Adventure Park	obstacle course, rope climbing, ropes course, zip line
+leisure=sports_centre sport=horse_racing	Horse Racecourse	equestrian race course, gallop, horse race, horse race betting, horse racing, horseracing, race course, racecourse, hippodrome, horse race course
+leisure=sports_centre sport=karting	Go Kart Facility	go cart, kart racing, karting
+leisure=sports_centre sport=shooting	Shooting Range Facility	firing range, gun practice, gun range, shooting club, shooting gallery, shooting practice, target practice
+leisure=sports_centre sport=swimming	Swimming Pool Facility	dive, water
+leisure=sports_hall	Gymnasium	athletic courts, gym, sports hall, sports venue
+leisure=stadium	Stadium	
+leisure=summer_camp	Summer Camp	children, holidays, leisure, vacations, youth
+leisure=trampoline_park	Trampoline Park	bounce, jump, spring
+leisure=water_park	Water Park	dive, pool, swim
+office=accountant	Accountant Office	accountancy, accounting firm, bookkeeper
+office=adoption_agency	Adoption Agency	children
+office=advertising_agency	Advertising Agency	ad, ad agency, advert agency, advertising, marketing
+office=architect	Architect Office	architecture, landscape design
+office=association	Nonprofit Organisation Office	association, non-profit, nonprofit, organization, society, nonprofit organization office
+office=charity	Charity Office	charitable organization
+office=company	Corporate Office	corporation, office park
+office=consulting	Consultancy Office	consulting firm office
+office=coworking	Coworking Space	coworking, office
+office=diplomatic	Diplomatic Office	consulate, diplomatic mission, embassy, foreign mission, high commission, legation, liaison, permanent mission
+office=diplomatic diplomatic=consulate	Consulate	consular post, passports, visas
+office=diplomatic diplomatic=embassy	Embassy	consulate, diplomatic mission, foreign mission, high commission, permanent mission
+office=diplomatic diplomatic=liaison	Liaison Office	diplomatic mission
+office=educational_institution	Educational Institution	school
+office=employment_agency	Employment Agency	job
+office=energy_supplier	Energy Supplier Office	electricity, energy company, energy utility, gas utility
+office=engineer	Engineering Office	civil engineer, electrical engineer, engineer, engineering firm, mechanical engineer, structural engineer, technical engineer
+office=estate_agent	Estate Agent	real estate, real estate agent, real estate office
+office=financial	Financial Office	bank
+office=financial_advisor	Financial Advisor	401k, inheritance, retirement, savings, stocks, wealth management
+office=forestry	Forestry Office	forest, ranger
+office=foundation	Foundation Office	nonprofit
+office=government	Government Office	official, public office
+office=government government=prosecutor	Public Prosecutor's Office	attorney general, district attorney, prosecution
+office=government government=register_office	Register Office	birth, certificate, clerk, death, marriage
+office=government government=tax	Tax and Revenue Office	fiscal authorities, revenue office, tax office
+office=graphic_design	Graphic Design Office	art, design, illustrate, technology, visual
+office=guide	Tour Guide Office	dive guide, mountain guide, tour guide
+office=insurance	Insurance Office	actuary, insurer, risk management
+office=it	Information Technology Office	computer, information, it office, software, technology
+office=lawyer	Law Office	advocate, attorney, barrister, counsellor, counselor, defender, lawyer, legal, prosecutor, solicitor
+office=moving_company	Moving Company Office	movers, relocation
+office=newspaper	Newspaper Office	newsroom
+office=ngo	NGO Office	ngo, non government, non-government, organisation, organization
+office=notary	Notary Office	clerk, deeds, estate, signature, wills
+office=political_party	Political Party Office	activist, candidate, election
+office=private_investigator	Private Investigator Office	pi, private detective, private eye
+office=property_management	Property Management / Leasing Office	property rental
+office=quango	Quasi-NGO Office	ngo, non government, non-government, organisation, organization, quasi autonomous, quasi-autonomous
+office=religion	Religious Office	rector, vicar
+office=research	Research Office	r and d, r&d, research and development, research lab, rnd
+office=security	Security Office	mall cop, protective agent, safety office, security agent, security guard, security inspector, security officer, watchman, watchmen
+office=surveyor	Surveyor Office	surveying
+office=tax_advisor	Tax Advisor Office	tax, tax consultant
+office=telecommunication	Telecom Office	communication, internet service provider, isp, network, telephone, voice
+office=therapist	Therapist Office	therapy
+office=translator	Translation Office	translation, translation agency, translator
+office=union	Union Office	trade union, labor union office
+office=water_utility	Water Utility Office	utility, water board
+shop=agrarian	Farm Supply Shop	agricultural inputs, agricultural machines, agricultural tools, fertilizer, pesticides, seeds
+shop=alcohol	Off-Licence	alcohol, beer, booze, wine, off licence, off license, liquor store
+shop=anime	Anime / Manga Shop	cosplay, dakimakura, figurine, hobby, japan, manga
+shop=antiques	Antique Shop	old, vintage, antique store, antiques shop, antiques store
+shop=appliance	Appliance Shop	air conditioner, appliance, dishwasher, dryer, freezer, fridge, grill, kitchen, oven, refrigerator, stove, washer, washing machine, white goods, appliance store
+shop=art	Art Shop	art, exhibition, gallery, art store
+shop=baby_goods	Baby Goods Shop	infant, newborn, toddler, baby goods store
+shop=bag	Bag / Luggage Shop	handbag, purse, bag / luggage store
+shop=bakery	Bakery	bakeshop, bread, cakes, rolls
+shop=bathroom_furnishing	Bathroom Furnishing Shop	bathroom fixtures, bathroom furnishing store
+shop=beauty	Beauty Shop	salon, spa, tanning
+shop=beauty beauty=nails	Nail Salon	manicure, nails, pedicure
+shop=beauty beauty=tanning	Tanning Salon	solarium, sunbed
+shop=bed	Bedding / Mattress Shop	bed, duvet, mattress, pillow, bedding / mattress store
+shop=beverages	Beverages Shop	drinks, beverage store
+shop=bicycle	Bicycle Shop	bicycle store, bike, bike parts, bike store, hobby, repair, tricycle, unicycle, bike shop
+shop=boat	Boat Shop	fishing boat, hobby, jetski, motorboat, rowboat, sailboat, vessel, watercraft, boat store
+shop=bookmaker	Bookmaker	betting, gamble, gambling, bookie, turf accountant
+shop=books	Bookshop	hobby, bookseller, book store, book shop, book seller, bookstore
+shop=brewing_supplies	Brewing Supply Shop	brew shop, hobby, homebrew supply store, brewing supply store
+shop=butcher	Butcher	beef, chicken, lamb, meat, pork, butcher shop, pork store, butchery
+shop=camera	Camera Equipment Shop	camera, film, lens, photo, camera equipment store
+shop=candles	Candle Shop	wax
+shop=cannabis	Cannabis Shop	420, cannabis dispensary, marijuana, pot, reefer, weed
+shop=car	Car Dealership	automobile, automotive, vehicle, car dealer
+shop=car second_hand=only	Used Car Dealership	automobile, automotive
+shop=car_parts	Car Parts Shop	automobile, automotive, car parts store
+shop=car_repair	Car Repair Shop	automechanic, automotive, garage, inspection, mechanic, oil change, panel beater, panelbeater, service, automobile repair shop, car mechanic, auto mechanic
+shop=caravan	Caravan Dealership	auto, camper, recreational vehicle, rv dealership
+shop=carpet	Carpet Shop	rug, carpet store
+shop=catalogue	Catalogue Shop	catalog shop
+shop=charity	Charity Shop	nonprofit, op shop, thrift, charity store
+shop=cheese	Cheese Shop	cheese store
+shop=chemist	Chemist	apothecary, beauty, dispensary, drug store, gift, hair, medicine, pharmacy, prescription, tooth, drugstore
+shop=chocolate	Chocolate Shop	cocoa, confectionery, chocolate store
+shop=clothes	Clothing Shop	apparel, blouses, boutique, bras, clothes, dresses, fashion, outfits, pants, shirts, shorts, skirts, slacks, socks, suits, underwear, clothing store
+shop=clothes clothes=suits	Suit shop	businessman, necktie, tie, suits store
+shop=clothes clothes=underwear	Underwear Shop	boutique, boxers, bras, brassieres, briefs, dessous, fashion, lingerie, panties, slips, socks, stockings, underclothes, undergarments, underpants, undies, underwear store
+shop=clothes clothes=wedding	Wedding Clothes Shop	boutique, bridal, bride, bridegroom, bridesmaid, groom, groomsman, marriage outfits, tuxedo, wedding dress, wedding gown, wedding clothes store
+shop=clothes clothes=workwear	Workwear Shop	craftsman, safety footwear, workwear store
+shop=clothes second_hand=only	Secondhand Clothing Shop	blouses, clothes, consignment, dresses, pants, preowned, second hand, shirts, shorts, skirts, slacks, suits, used, vintage, secondhand clothing store
+shop=coffee	Coffee Shop (Retail)	cafe, espresso, latte, coffee store
+shop=collector	Collectibles Shop	antiques, coins, collection, collectors, comics, dolls, figurines, hobby, numismatics, philately, stamps, thrift
+shop=computer	Computer Shop	desktop, hardware, laptop, operating system, software, computer store
+shop=confectionery	Sweet Shop	fudge, lollipop, sugar, sweet, candy shop, confectionery store, candy store
+shop=convenience	Convenience Store	mini-market, mini-mart, convenience shop, corner store, corner shop, superette, bodega
+shop=copyshop	Copyshop	print, scan, copy shop, copy store
+shop=cosmetics	Cosmetics Shop	make-up, makeup, cosmetics store
+shop=country_store	Rural Supplies Store	country store
+shop=craft	Arts & Crafts Shop	art, canvas, crafting, crafts, draw, frame, handicraft, hobby, paint, paper, pencil, wood, arts & crafts store
+shop=curtain	Curtain Shop	drape, drapery, window, curtain store
+shop=dairy	Dairy Shop	cheese, egg, milk, dairy store
+shop=deli	Delicatessen	charcuterie, cold cuts, deli, specialty food store, gourmet food store, fine food store, gourmet food shop
+shop=department_store	Department Store	
+shop=doityourself	DIY Shop	craft, diy, do it yourself, hardware, hobby, home improvement, tools, diy store
+shop=doors	Door Shop	
+shop=dry_cleaning	Dry Cleaner	dry cleaning
+shop=e-cigarette	E-Cigarette Shop	ecigarette, electronic, vape, vaping, vapor
+shop=electrical	Electrical Equipment Shop	cable, electric, fan, led, lighting, power, wire, electrical equipment store
+shop=electronics	Electronics Shop	appliance, audio, blueray, camera, computer, consumer electronics, dvd, gadgets, home theater, phone, radio, smartphone, speaker, tv, video, electronics store
+shop=erotic	Erotic Shop	18+, porn, sex, erotic store
+shop=erotic lgbtq=primary	LGBTQ+ Erotic Shop	18+, porn, sex, lgbtq+ erotic store
+shop=esoteric	Esoteric Store	acupuncture, alternative, aromatherapy, crystal, essential oil, meditation, new age, pendant, psychic, woo
+shop=fabric	Fabric Shop	sew, textile, textiles, fabric store
+shop=farm	Farm Shop	baked goods, fresh food, fruits, greengrocer, orchard, organics, vegetables, farm stand, produce stand
+shop=fashion_accessories	Fashion Accessories Shop	bag, cologne, fragrance, hat, jewelry, perfume, purse, scarf, sunglasses, umbrella, wallet, watch, fashion accessories store
+shop=fireplace	Fireplace Shop	fireplace, masonry heater, stove, fireplace store
+shop=fishing	Fishing Shop	bait, fishing line, flies, fly, hobby, lure, reel, rod, tackle
+shop=flooring	Flooring Supply Shop	tile
+shop=florist	Florist	bouquet, flower, flowers
+shop=frame	Framing Shop	art, frame, painting, photograph
+shop=frozen_food	Frozen Food Shop	frozen food store
+shop=fuel	Fuel Shop	briquettes, coal, firewood, heating oil, kerosene, pellets
+shop=funeral_directors	Funeral Home	memorial home, mortuary, undertaker, funeral parlor
+shop=furniture	Furniture Shop	chair, couch, interior, sofa, table, furniture store
+shop=games	Tabletop Game Shop	board game, card game, dice game, game shop, hobby, larp, live action role-playing game, miniature wargame, role-playing, strategy game, wargame, tabletop game store
+shop=garden_centre	Garden Centre	landscape, mulch, nursery, plant nursery, retail plant nursery, shrub, tree, garden center
+shop=gas	Bottled Gas Shop	cng, lpg, natural gas, propane, refill, tank
+shop=general	General Shop	small-town store, village shop, general merchant store, general merchandise store, general dealer, general store
+shop=gift	Gift Shop	present, tourist trap, souvenir shop
+shop=gold_buyer	Gold buyer	
+shop=greengrocer	Greengrocer	fruit, produce, vegetable, produce store, produce shop
+shop=groundskeeping	Lawn & Garden Equipment Shop	chainsaw, cultivator, garden machinery, garden power tools, groundskeeping, mower, string trimmer, snow blower, lawn & garden equipment store
+shop=hairdresser	Hairdresser	barber, haircut, hair salon, hair stylist
+shop=hairdresser hairdresser=barber	Barber	beard, groom, grooming, hair cut, hairdresser, moustache, razor, shave, shaving, barber's, barber shop, barbershop
+shop=hairdresser_supply	Hairdresser Supply Shop	barber, conditioner, razor, shampoo, shaver, hairdresser supply store
+shop=hardware	Hardware Shop	craft, diy, do it yourself, hardware, home improvement, tools, hardware store
+shop=health_food	Health Food Shop	groceries, nutritional, organic, raw food, unprocessed, vegan, vegetarian, vitamins, wholefood, health food store
+shop=hearing_aids	Hearing Aids Shop	hearing aids store
+shop=herbalist	Herbalist	ayurveda, ayurvedic, medicinal plants, paraherbal, phytomedicine, plant medicine, traditional medicine
+shop=hifi	Hifi Shop	audio, hi-fi, high fidelity, speakers, stereo, video, hifi store
+shop=honey	Honey Shop	honey store
+shop=household_linen	Household Linen Shop	bedspreads, blankets, curtains, domestic cloths, handkerchieves, napkins, pillow cases, robes, sheets, towels
+shop=houseware	Houseware Store	homeware, kitchenware, linen, crockery, cookware, home, home goods, household goods store
+shop=hunting	Hunting Shop	arrows, bows, bullets, crossbows, hobby, rifles, traps
+shop=interior_decoration	Interior Decoration Shop	interior decoration store
+shop=jewelry	Jewellery Shop	bracelet, diamond, earrings, gem, gold, jeweler, jeweller, jewellery, necklace, pins, ring, silver, jewelry shop, jewelry store
+shop=kiosk	Kiosk	beverages, cigarettes, mall kiosk, newsagent, newspaper, newsstand, snacks, sweets
+shop=kitchen	Kitchen Design Shop	cabinets, countertops, sinks, kitchen design store
+shop=laundry	Laundry	
+shop=laundry self_service=yes	Self-Service Laundry	coin laundry, laundromat, coin wash, launderette, washateria
+shop=leather	Leather Shop	leather store
+shop=lighting	Lighting Shop	fluorescent lighting, lamps, leds, light fixtures, lightbulbs, lighting store
+shop=locksmith	Locksmith	key, lockpick
+shop=lottery	Lottery Shop	gamble, gambling, lotto tickets, scratch-offs
+shop=mall	Shopping Centre	mall, shopping center, shopping, shopping mall
+shop=massage	Massage Shop	
+shop=medical_supply	Medical Supply Shop	medical supply store
+shop=military_surplus	Military Surplus Shop	armor, army surplus, army-navy store, navy surplus, tactical gear, war surplus shop, weapons, military surplus store
+shop=mobile_phone	Mobile Phone Shop	cell phone, smartphone, mobile phone store
+shop=mobile_phone_accessories	Mobile Phone Accessory Shop	cell phone, phone case, smartphone, mobile phone accessory store
+shop=model	Model Shop	hobby, model building, model figures, model kits, model railroading, model store, rail transport modelling, scale models
+shop=money_lender	Money Lender	payday loan
+shop=motorcycle	Motorcycle Dealership	bike, motorbike
+shop=motorcycle_repair	Motorcycle Repair Shop	auto, bike, garage, motorbike, motorcycle, repair, service, motorcycle repair workshop
+shop=music	Music Shop	casette, casette store, cd store, cds, compact discs, hobby, record store, tape cassettes, vinyl records, music store
+shop=musical_instrument	Musical Instrument Shop	accordion, brass instruments, cello, clarinet, drum, flute, guitar, hobby, keyboard, piano, saxophone, trumpet, violin, musical instrument store
+shop=newsagent	Newsagent	newspaper / magazine shop, newsstand
+shop=nutrition_supplements	Nutrition Supplements Shop	health, protein, supplement, vitamin, nutrition supplements store
+shop=nuts	Nuts Shop	almonds, brazil nuts, cashews, chestnuts, coconuts, dried fruits, hazelnuts, macadamia, nuts, peanuts, pecans, pistachios, seeds, walnuts
+shop=optician	Optician	eye, glasses, spectacles
+shop=outdoor	Outdoors Shop	camping, climbing, hiking, hobby, outdoor equipment, outdoor supplies, outfitter, outdoors store
+shop=outpost	Online Retailer Outpost	online, pick up, pickup
+shop=paint	Paint Shop	paint store
+shop=party	Party Supply Shop	balloons, costumes, decorations, invitations, party supply store
+shop=pasta	Pasta Shop	fresh pasta, ravioli, spaghetti, pasta store
+shop=pastry	Pastry Shop	cake shop, cakery, chimney cake shop, cookies, patisserie
+shop=pawnbroker	Pawnbroker	collateral, loan, secondhand, pawn shop, pawnshop
+shop=perfumery	Perfume Shop	cologne, fragrance, perfume, perfume store
+shop=pet	Pet Shop	animal, cat, dog, fish, kitten, puppy, reptile, pet store
+shop=pet_grooming	Pet Groomer	cat, cat grooming, dog, dog grooming
+shop=photo	Photography Shop	camera, film, lens, photo, photography store
+shop=piercing	Piercing Studio	
+shop=pottery	Pottery Shop	ceramic, pot, vase, pottery store
+shop=printer_ink	Printer Ink Shop	copier ink, fax ink, ink cartridges, toner, printer ink store
+shop=psychic	Psychic	astrology, crystal ball, divination, fortune teller, seer, spirit
+shop=pyrotechnics	Fireworks Shop	fireworks, fireworks store
+shop=radiotechnics	Radio / Electronic Component Shop	antenna, transistor, radio / electronic component store
+shop=religion	Religious Shop	religious store
+shop=rental	Rental Shop	
+shop=repair	Repair Shop	broken, fixit shop, maintenance, mend, patch, refurbish, rehabilitate, tinker
+shop=rice	Rice Shop	rice store
+shop=scuba_diving	Scuba Diving Shop	diving, scuba, snorkel
+shop=seafood	Seafood Shop	fish, fishmonger
+shop=second_hand	Secondhand shop	preowned, resale, second-hand, used, vintage, thrift shop, consignment store, resale shop, thrift store
+shop=sewing	Sewing Supply Shop	haberdashery
+shop=shoe_repair	Shoe Repair Shop	cobbler
+shop=shoes	Shoe Shop	boots, cleats, clogs, footwear, heels, loafers, oxfords, sandals, shoes, slippers, sneakers, shoe store
+shop=spices	Spice Shop	chili, cinnamon, curry, ginger, herbs, pepper, saffron, salt, spice store, spices, turmeric, wasabi
+shop=sports	Sporting Goods Shop	athletics, equestrian, fitness, hobby, sporting goods store
+shop=stationery	Stationery Shop	card, paper, stationary, office supply store, stationery store
+shop=storage_rental	Storage Rental	device storage, garages, self storage, self-service storage, storage lockers, storage units
+shop=supermarket	Supermarket	food market, grocery, grocery store, market, shop, store
+shop=supermarket organic=only	Organic Supermarket	natural foods
+shop=tailor	Tailor	clothes, suit
+shop=tattoo	Tattoo Parlor	ink, piercing
+shop=tea	Tea Shop (Retail)	tea store
+shop=telecommunication	Telecom Retail Shop	communication, internet service provider, isp, network, telephone, voice, telecom retail store
+shop=ticket	Ticket Seller	box office, ticket vendor, ticket booth
+shop=tiles	Tile Shop	
+shop=tobacco	Tobacco Shop	cigarettes, cigars
+shop=tool_hire	Tool Rental	
+shop=toys	Toy Shop	games, hobby, teddy, toy store
+shop=trade	Trade Shop	
+shop=travel_agency	Travel Agency	cruises, flights, holiday, hotels, tickets, tour operator, tours, travel packages, vacation
+shop=trophy	Trophy Shop	awards, engravings, medals, plaques, trophy store
+shop=tyres	Tyre Shop	tire store
+shop=vacant	Vacant Shop	empty
+shop=vacuum_cleaner	Hoover Shop	vacuum cleaner store
+shop=variety_store	Discount shop	five and dime, five and ten, dollar store, variety store, discount store
+shop=video	Video/DVD Shop	dvd, hobby, vhs, video casette, video cassette, video store
+shop=video_games	Video Games Shop	hobby, video game store
+shop=watches	Watches Shop	
+shop=water	Drinking Water Shop	bottled water, mineral water, purified water, water refilling, water station
+shop=water_sports	Watersport / Swim Shop	
+shop=weapons	Weapon Shop	ammo, gun, knife, knives
+shop=wholesale	Wholesale Shop / Cash & Carry	cash and carry, warehouse club, wholesale store
+shop=wigs	Wig Shop	hair extensions, hair extentions
+shop=window_blind	Window Blind Shop	window blind store
+shop=wine	Wine Shop	
+tourism=alpine_hut	Mountain Lodge	cabin, climbing hut, lodge, lodging, overnight accommodations, refuge, refuge hut, wilderness hut, alpine hut, mountain hut, mountain shelter, mountain refuge, mountain hostel
+tourism=apartment	Guest Apartment / Condo	airbnb, b & b, b and b, b&b, bed and breakfast, bnb, holiday rental, lodging, overnight accommodations, vacation rental
+tourism=aquarium	Aquarium	aquatic, fish, marine life, sea, sea life, water
+tourism=attraction	Tourist Attraction	
+tourism=camp_pitch	Camp Pitch	rv, tent
+tourism=camp_site	Camp Site	camp ground, camp pitch, campers, campsite, caravans, mobile homes, recreational vehicles, rv, tenting, campground
+tourism=camp_site backcountry=yes	Remote Camping Area	alpine camping, backpacking site, backwoods camping, camp ground, camp pitch, camp site, campground, campsite, informal camping, primitive camping, backcountry camping area
+tourism=camp_site group_only=yes	Group Camping Area	camp ground, camp pitch, camp site, campground, campsite, scout camping, youth camping
+tourism=caravan_site	Caravan Park	camper, motor home, rv park
+tourism=chalet	Holiday Cottage	chalet, holiday cabin, holiday home, lodge, lodging, overnight accommodations, vacation cabin, vacation home
+tourism=gallery	Art Gallery	art, exhibition, painting, photograph, sculpture
+tourism=guest_house	Guest House	airbnb, b & b, b and b, b&b, bed and breakfast, bnb, lodging, overnight accommodations
+tourism=hostel	Hostel	backpacker, bunk beds, dormitories, dorms, lodging, overnight accommodations, youth hostel
+tourism=hotel	Hotel	concierge, inn, lodge, lodging, overnight accommodations, suite
+tourism=motel	Motel	lodging, motor hotel, overnight accommodations
+tourism=museum	Museum	archaeological, archeological, art, art museum, cultural, excavation, exhibition, foundation, gallery, hall, history, institution, nature, painting, photograph, science, sculpture, technology
+tourism=museum museum=history	History Museum	artifacts, dioramas, exhibitions, exhibits, foundation, hall, institution
+tourism=picnic_site	Picnic Site	camp
+tourism=theme_park	Theme Park	amusement park, fun park
+tourism=trail_riding_station	Trail Riding Station	
+tourism=wilderness_hut	Wilderness Hut	alpine hut, bivouac, bivouac box, biwakschachtel, cabin, lodge, lodging, overnight accommodations, refuge, sleeping shelter, backcountry hut, backcountry shelter, bothy
+tourism=zoo	Zoo	animal
+tourism=zoo zoo=petting_zoo	Petting Zoo	children's farm, children's zoo, farm animals, petting farm
+tourism=zoo zoo=safari_park	Safari Park	drive-in zoo, drive-through zoo
+tourism=zoo zoo=wildlife_park	Wildlife Park	indigenous animals

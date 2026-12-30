@@ -15,6 +15,7 @@ pub mod details;
 pub mod edits;
 pub mod facts;
 pub mod home;
+pub mod kinds;
 pub mod labels;
 pub mod map;
 pub mod notifications;

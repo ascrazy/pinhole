@@ -221,7 +221,7 @@ pub async fn answer_place(
         &[TicketState::NeedsChoice, TicketState::NeedsReview],
     )?;
     let mut kind = answer.kind.clone();
-    if kind.as_deref().is_some_and(|kind| !is_kind(kind)) {
+    if kind.as_deref().is_some_and(|kind| !kinds::is_kind(kind)) {
         return Err(Error::InvalidValue("that is not a kind of business"));
     }
     if kind.is_none() {
@@ -292,23 +292,6 @@ fn valid(point: Option<Point>) -> Result<Point> {
     point
         .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon))
         .ok_or(Error::InvalidValue("set a position on the map first"))
-}
-
-/// Tags like `shop=beauty beauty=nails`, of which the first says what the place is.
-fn is_kind(kind: &str) -> bool {
-    let plain = |text: &str| {
-        !text.is_empty()
-            && text.len() <= 60
-            && text
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-;:".contains(c))
-    };
-    kind.split(' ').all(|tag| {
-        tag.split_once('=')
-            .is_some_and(|(key, value)| plain(key) && plain(value))
-    }) && kinds::tags(kind)
-        .next()
-        .is_some_and(|(key, _)| kinds::KEYS.contains(&key))
 }
 
 /// The object from the walk's surroundings, or as the ticket knows it.
@@ -599,31 +582,4 @@ pub async fn reopen(store: &Store, id: &str, command: Command<'_>, now: i64) -> 
     tickets::set_state(&mut tx, id, state, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "reopen", &json!({}), now).await?;
     finish(tx, id, command, now).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kinds_are_tags_that_say_what_a_place_is() {
-        for good in [
-            "shop=massage",
-            "shop=beauty beauty=nails",
-            "shop=e-cigarette",
-        ] {
-            assert!(is_kind(good), "{good}");
-        }
-        for bad in [
-            "",
-            "shop",
-            "shop=",
-            "name=Bakery",
-            "shop=Bakery",
-            "shop=a  b=c",
-            "building=yes",
-        ] {
-            assert!(!is_kind(bad), "{bad}");
-        }
-    }
 }
