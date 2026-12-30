@@ -1,6 +1,7 @@
 //! The screens, and what they share.
 
 pub mod account;
+mod ai;
 mod check;
 mod choose;
 pub mod edits;
@@ -9,7 +10,6 @@ pub mod locked;
 pub mod map;
 pub mod photo;
 pub mod picture;
-mod plan;
 mod summary;
 pub mod uploads;
 

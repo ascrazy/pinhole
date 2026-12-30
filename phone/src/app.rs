@@ -23,6 +23,7 @@ use rune::{
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
+    ai::{Ai, Choice},
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
@@ -162,6 +163,8 @@ pub struct State {
     pub account: Option<Account>,
     /// Their own ChatGPT plan.
     pub plan: chatgpt::View,
+    /// Which AIs they use, and in which order.
+    pub ai: Choice,
     pub ask: Option<Ask>,
     /// Whether someone on this phone has confirmed what publishing means.
     knows_publishing: bool,
@@ -284,6 +287,7 @@ impl State {
             osm_id: 0,
             account: None,
             plan: chatgpt::View::default(),
+            ai: Choice::default(),
             ask: None,
             knows_publishing: false,
             is_too_old: false,
@@ -491,17 +495,33 @@ impl State {
         }
     }
 
+    /// The AI that does everything now, if there is one.
+    pub fn used_ai(&self) -> Option<Ai> {
+        self.ai.used(self.plan.plan.is_some())
+    }
+
+    /// Shows a choice at once. The worker saves it.
+    pub fn choose_ai(&mut self, choice: Choice) {
+        self.ai = choice;
+        self.send(Command::ChooseAi(choice));
+    }
+
+    /// Whether nothing goes on until the mapper does something, or their plan has a new allowance.
+    fn is_stopped(&self) -> bool {
+        let plan = self.plan.plan.as_ref();
+        match self.used_ai() {
+            None => true,
+            Some(Ai::ChatGpt) => plan.is_some_and(|plan| plan.stop.is_some()),
+            Some(Ai::Pinhole) => false,
+        }
+    }
+
     /// Every photo and how far it has come, in the order they were taken.
     pub fn stages(&self) -> Vec<(Cell, Stage)> {
         let photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
         let mut stages = batch::stages(cells(photos, &self.local), self.all_tickets());
-        // Its place is not looked for either while the plan cannot be used.
-        if self
-            .plan
-            .plan
-            .as_ref()
-            .is_some_and(|plan| plan.stop.is_some())
-        {
+        // Its place is not looked for either while there is no AI.
+        if self.is_stopped() {
             for (_, stage) in &mut stages {
                 if *stage == Stage::FindingPlace {
                     *stage = Stage::Queued;
@@ -1946,6 +1966,7 @@ impl State {
             News::LeftOut(more) => self.left_out.add(more),
             News::Notice(text) => self.notice = Some(text),
             News::Plan(plan) => self.plan = plan,
+            News::Ai(choice) => self.ai = choice,
             News::KnowsPublishing => self.knows_publishing = true,
             News::TooOld => self.is_too_old = true,
             News::SignedIn { name, osm_id } => {
@@ -2284,6 +2305,7 @@ mod tests {
                 height: 4,
                 captured_local: Some(EVENING.into()),
                 captured_offset: None,
+                read_by: None,
             }],
             reading: ReadingState::Waiting,
             problem: None,
@@ -2376,7 +2398,6 @@ mod tests {
             photos_read: 100 - photos_left,
             photos_limit: 100,
             photos_left: Some(photos_left),
-            may_use_chatgpt: Some(false),
             can_send,
         }
     }
@@ -2765,6 +2786,7 @@ mod tests {
         News::Plan(chatgpt::View {
             plan: Some(Plan {
                 email: "anna@example.org".into(),
+                account_id: "user-1".into(),
                 stop,
                 is_unreachable: false,
             }),
@@ -2772,25 +2794,27 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_plan_is_only_offered_to_those_who_may_use_it() {
+    /// The page about the mapper, as after opening it.
+    fn open_account() -> Runtime<State> {
         let mut rt = runtime();
-        let mut account = account(5, true);
-        let server = |account: &Account| News::Server {
-            account: Some(account.clone()),
+        let server = News::Server {
+            account: Some(account(5, true)),
             walks: vec![walk("a", 3)],
             details: vec![],
             local: vec![],
         };
-        tell(&mut rt, server(&account));
+        tell(&mut rt, server);
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
-        assert!(rt.find("budget").is_some() && rt.find("plan").is_none());
-        account.may_use_chatgpt = Some(true);
-        tell(&mut rt, server(&account));
-        settle(&mut rt);
         commands(&rt);
+        rt
+    }
+
+    #[test]
+    fn a_plan_can_be_connected_and_disconnected() {
+        let mut rt = open_account();
+        assert!(rt.find("budget").is_some() && rt.find("ai-use-first").is_none());
         // It says first what that means.
         tap(&mut rt, "plan-connect");
         settle(&mut rt);
@@ -2818,8 +2842,7 @@ mod tests {
 
         tell(&mut rt, plan(None));
         settle(&mut rt);
-        assert!(rt.find("budget").is_none() && rt.find("budget-rests").is_some());
-        assert!(rt.find("plan-stop").is_none());
+        assert!(rt.find("plan-account").is_some() && rt.find("plan-stop").is_none());
         tap(&mut rt, "plan-usage");
         let asked = format!("{:?}", rt.take_url_requests());
         assert!(asked.contains("chatgpt.com/settings/usage"), "{asked}");
@@ -2843,11 +2866,41 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_says_what_is_wrong_with_the_plan() {
+    fn the_mapper_chooses_which_ai_comes_first() {
+        let mut rt = open_account();
+        tell(&mut rt, plan(None));
+        settle(&mut rt);
+        let is_above =
+            |rt: &Runtime<State>| place_of(rt, "ai-pinhole")[1] < place_of(rt, "ai-chatgpt")[1];
+        assert!(is_above(&rt));
+        tap(&mut rt, "ai-use-first");
+        settle(&mut rt);
+        assert!(!is_above(&rt));
+        assert_eq!(rt.state.used_ai(), Some(Ai::ChatGpt));
+        tap(&mut rt, "ai-use-first");
+        settle(&mut rt);
+        assert_eq!(rt.state.used_ai(), Some(Ai::Pinhole));
+        assert_eq!(commands(&rt).len(), 2);
+
+        // With only one, there is no order.
+        tap(&mut rt, "pinhole-switch");
+        settle(&mut rt);
+        assert!(rt.find("ai-use-first").is_none() && rt.find("budget").is_none());
+        assert_eq!(rt.state.used_ai(), Some(Ai::ChatGpt));
+        tell(&mut rt, News::Plan(chatgpt::View::default()));
+        settle(&mut rt);
+        assert_eq!(rt.state.used_ai(), None);
+    }
+
+    #[test]
+    fn the_panel_says_what_is_wrong_with_the_ai_in_use() {
         let mut rt = runtime();
-        // Our budget is used up, but nobody uses it.
-        let mut account = account(0, true);
-        account.may_use_chatgpt = Some(true);
+        let first = |first| {
+            News::Ai(Choice {
+                is_pinhole_on: true,
+                first,
+            })
+        };
         let mut detail = detail("a", 2);
         for ticket in &mut detail.tickets {
             ticket.reading = ReadingState::Waiting;
@@ -2855,8 +2908,10 @@ mod tests {
         // The plan stopped between a photo and its place.
         detail.tickets[1].reading = ReadingState::Done;
         tell(&mut rt, plan(None));
+        tell(&mut rt, first(Ai::ChatGpt));
         let news = News::Server {
-            account: Some(account),
+            // Our budget is used up, but nobody uses it.
+            account: Some(account(0, true)),
             walks: vec![walk("a", 2)],
             details: vec![detail],
             local: vec![],
@@ -2874,10 +2929,17 @@ mod tests {
             settle(&mut rt);
             assert!(rt.find("limit").is_some(), "{stop:?}");
         }
-        // Without a plan, it is the budget again.
+        // Nobody needs the plan if another one comes first.
+        tell(&mut rt, first(Ai::Pinhole));
+        assert_eq!(rt.state.used_ai(), Some(Ai::Pinhole));
+        let off = Choice {
+            is_pinhole_on: false,
+            first: Ai::Pinhole,
+        };
         tell(&mut rt, News::Plan(chatgpt::View::default()));
+        tell(&mut rt, News::Ai(off));
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some());
+        assert!(rt.find("limit").is_some());
     }
 
     #[test]

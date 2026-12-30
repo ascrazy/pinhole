@@ -64,6 +64,7 @@ mod tests {
             height: 4,
             captured_local: time.map(str::to_owned),
             captured_offset: None,
+            read_by: None,
         }
     }
 

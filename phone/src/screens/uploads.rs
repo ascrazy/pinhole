@@ -9,8 +9,9 @@ use pinhole_design::{
 use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{back, countdown, message_room, messages_about_photos, photo::expand, plan, rising};
+use super::{ai, back, countdown, message_room, messages_about_photos, photo::expand, rising};
 use crate::{
+    ai::Ai,
     app::{State, Ui},
     batch::{Stage, View},
     cells::Cell,
@@ -28,11 +29,12 @@ const SIGN: f32 = 16.0;
 const SIGN_GAP: f32 = 6.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "No connection, 88 of 88 uploaded";
-const USED_UP: &str = "Your AI budget is used up. These photos stay here, and are read once whoever \
-                       runs this server gives you more.";
-/// The same for those who can help themselves.
-const USED_UP_BUT: &str = "Your AI budget is used up. These photos stay here. To have them read now, \
-                           connect your ChatGPT plan on the page about your account.";
+const USED_UP: &str = "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT on the page \
+                       about your account.";
+/// With a plan that comes second.
+const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go on, use ChatGPT first on the \
+                                page about your account.";
+const NO_AI: &str = "No AI is on, so photos wait. Turn one on, on the page about your account.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 /// A photo on the page.
@@ -303,15 +305,20 @@ fn reason(s: &State, view: &View) -> Option<String> {
 
 /// Why no AI can read photos for this mapper right now.
 fn waits_for_ai(s: &State) -> Option<String> {
-    if let Some(plan) = &s.plan.plan {
-        return plan::why(plan);
+    let plan = s.plan.plan.as_ref();
+    match s.used_ai() {
+        None => Some(NO_AI.into()),
+        Some(Ai::ChatGpt) => plan.and_then(ai::why),
+        Some(Ai::Pinhole) => {
+            s.account.as_ref().filter(|account| is_used_up(account))?;
+            let words = if plan.is_some() {
+                USED_UP_BUT_PLAN
+            } else {
+                USED_UP
+            };
+            Some(words.into())
+        }
     }
-    let account = s.account.as_ref().filter(|account| is_used_up(account))?;
-    Some(if account.may_use_chatgpt == Some(true) {
-        USED_UP_BUT.into()
-    } else {
-        USED_UP.into()
-    })
 }
 
 /// What went wrong with a photo that will be tried again.

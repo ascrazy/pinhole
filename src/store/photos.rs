@@ -35,6 +35,8 @@ pub struct Photo {
     pub height: u32,
     pub captured_local: Option<String>,
     pub captured_offset: Option<String>,
+    /// The model that read it for this ticket.
+    pub read_by: Option<String>,
 }
 
 pub async fn insert(
@@ -115,10 +117,12 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
     sqlx::query_as!(
         Photo,
         r#"SELECT tp.ticket_id, p.id, p.sha256, p.width AS "width: u32",
-                p.height AS "height: u32", p.captured_local, p.captured_offset
+                p.height AS "height: u32", p.captured_local, p.captured_offset,
+                r.model AS "read_by?"
          FROM tickets t
          JOIN ticket_photos tp ON tp.ticket_id = t.id
          JOIN photos p ON p.id = tp.photo_id
+         LEFT JOIN readings r ON r.id = tp.reading_id
          WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position"#,
         walk_id
     )

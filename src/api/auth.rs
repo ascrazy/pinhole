@@ -255,7 +255,6 @@ pub(crate) async fn view(
         photos_read: limit.saturating_sub(left),
         photos_limit: limit,
         photos_left: Some(left),
-        may_use_chatgpt: Some(user.may_use_chatgpt),
         can_send: user.can_send,
         osm_id: user.osm_id,
         name: user.name,

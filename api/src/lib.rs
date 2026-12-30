@@ -175,10 +175,6 @@ pub struct Account {
     /// from a server before there were budgets.
     #[serde(default)]
     pub photos_left: Option<u32>,
-    /// Whether whoever runs the server lets this mapper use their own ChatGPT plan. None from an older
-    /// server.
-    #[serde(default)]
-    pub may_use_chatgpt: Option<bool>,
     /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
     pub can_send: bool,
 }
@@ -549,6 +545,9 @@ pub struct Photo {
     pub captured_local: Option<String>,
     /// For example `+01:00`.
     pub captured_offset: Option<String>,
+    /// The model that read it for this mapper. None until then, or from an older server.
+    #[serde(default)]
+    pub read_by: Option<String>,
 }
 
 /// Answer to `POST /walks/{id}/photos`, whose body is the image itself.

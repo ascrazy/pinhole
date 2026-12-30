@@ -573,21 +573,9 @@ async fn a_phone_with_its_own_ai_needs_no_budget() {
         assert_eq!(status, 200, "{work}");
         serde_json::from_value::<Work>(work).unwrap()
     };
-    // Whoever runs the server has not allowed it, so the budget counts.
     let work = ask().await;
-    assert_eq!((work.tasks.len(), work.left, work.own_ai), (0, 0, false));
-    let account = service.account(common::BEARER).await;
-    assert_eq!(account.may_use_chatgpt, Some(false));
-
-    let mut tx = service.store.write().await.unwrap();
-    assert!(!users::allow_chatgpt(&mut tx, "Nobody", true).await.unwrap());
-    assert!(users::allow_chatgpt(&mut tx, "Mapper", true).await.unwrap());
-    tx.commit().await.unwrap();
-    let account = service.account(common::BEARER).await;
-    assert_eq!(account.may_use_chatgpt, Some(true));
-    let work = ask().await;
-    assert_eq!((work.tasks.len(), work.left, work.own_ai), (2, 2, true));
-    // Without the header, nothing is different for them.
+    assert_eq!((work.tasks.len(), work.left), (2, 2));
+    // Without the header, the budget counts.
     assert_eq!(service.work(OTHER, &[]).await.tasks.len(), 0);
 
     // It is the phone that knows why a photo waits.
@@ -618,6 +606,7 @@ async fn a_phone_with_its_own_ai_needs_no_budget() {
     assert_eq!(service.call("POST", &place, &found).await.0, 204);
     let tickets = service.tickets().await;
     let ticket = tickets.iter().find(|t| t.id == find.ticket_id).unwrap();
+    assert_eq!(ticket.photos[0].read_by.as_deref(), Some(chatgpt::READS));
     // The name settles it, whatever the model says about its own certainty.
     assert!(ticket.place.as_ref().unwrap().by_app);
     assert_eq!((service.asked(), service.spent().await), (0, 0));

@@ -29,10 +29,6 @@ pub struct Work {
     pub again_in_ms: Option<u64>,
     /// What the Pinhole provider accepts.
     pub models: Models,
-    /// Whether the tasks are for an AI of the phone's own, as it wanted. If not, they are for the Pinhole
-    /// provider.
-    #[serde(default)]
-    pub own_ai: bool,
 }
 
 /// The models behind the Pinhole provider.

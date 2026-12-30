@@ -3,13 +3,13 @@
 use pinhole_api::Walk;
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
-    TITLE, TOP_GAP, Theme, alert, alert_height, breaking, button, centered, icons::LOGO, link_row,
-    portrait, quiet_button, small, soft,
+    TITLE, TOP_GAP, Theme, alert, alert_height, button, centered, icons::LOGO, link_row, portrait,
+    quiet_button, small, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 
-use super::{back, message_room, messages, plan};
+use super::{ai, back, message_room, messages};
 use crate::{
     app::{APP_NAME, Ask, Me, State, Ui},
     labels::count,
@@ -206,20 +206,6 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
     )
 }
 
-/// For about how many photos the budget is enough, and what that means.
-fn budget_words(left: u32) -> (String, &'static str) {
-    if left == 0 {
-        let about = "New photos are not read until whoever runs this server gives you more. You can \
-                     still choose places and publish.";
-        return ("Used up".into(), about);
-    }
-    let about = "For reading photos and finding their places. It does not renew.";
-    (
-        format!("About {} left", count(left as usize, "photo")),
-        about,
-    )
-}
-
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let Me::In(name) = &s.me else { return el() };
@@ -262,47 +248,6 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
     let edits = link_row(t, "open-edits", "Your edits", None, words)
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
-    let is_connected = s.plan.plan.is_some();
-    // What is used comes first.
-    let (used, offered) = if is_connected {
-        (plan::card(s, ui), None)
-    } else {
-        (None, plan::card(s, ui))
-    };
-    let budget = s
-        .account
-        .as_ref()
-        .filter(|_| !is_connected)
-        .and_then(|account| {
-            let left = account.photos_left?;
-            let share = left as f32 / account.photos_limit.max(1) as f32;
-            let (words, about) = budget_words(left);
-            let bar = el()
-                .w_full()
-                .h(8.0)
-                .radius(4.0)
-                .clip_rounded(4.0)
-                .fill(t.control_track)
-                .child(
-                    el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share.min(1.0)), Some(0.0))
-                        .fill(t.text),
-                );
-            let card = card()
-                .key("budget")
-                .padding(14.0)
-                .gap(10.0)
-                .child(
-                    breaking(t, row())
-                        .w_full()
-                        .justify_between()
-                        .items_center()
-                        .child(text("AI budget").font(t.font(NAME)).color(t.text))
-                        .child(text(words).font(t.font(BODY)).color(t.text_secondary)),
-                )
-                .child(bar)
-                .child(small(t, about));
-            Some(card)
-        });
     let action = |key: &str, words: &str, color: Color| {
         row()
             .key(key.to_owned())
@@ -351,10 +296,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(head)
                 .children(refused(s, t))
                 .child(edits)
-                .children(used)
-                .children(is_connected.then(|| plan::budget_rests(t)))
-                .children(budget)
-                .children(offered)
+                .children(ai::blocks(s, ui))
                 .child(ways_out)
                 .child(small(
                     t,
@@ -437,8 +379,8 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             cancel: "Keep my account",
             effect: Effect::Destroy,
         },
-        Ask::ConnectPlan(_) => plan::connect_question(),
-        Ask::DisconnectPlan => plan::disconnect_question(),
+        Ask::ConnectPlan(_) => ai::connect_question(),
+        Ask::DisconnectPlan => ai::disconnect_question(s.ai.is_pinhole_on),
         // The page of the photo asks these.
         Ask::Publish(_) | Ask::Remove(_) => return Vec::new(),
     };

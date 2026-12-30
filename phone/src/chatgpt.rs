@@ -73,8 +73,9 @@ pub enum Stop {
 /// A plan that is connected, as the app shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    /// Whose it is.
+    /// Whose it is, as their address and as OpenAI's ID for them.
     pub email: String,
+    pub account_id: String,
     pub stop: Option<Stop>,
     /// Whether this phone has not reached OpenAI for a while.
     pub is_unreachable: bool,
@@ -95,8 +96,6 @@ pub fn is_browsed_alone(page: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct View {
     pub plan: Option<Plan>,
-    /// Whose plan was connected before, if none is now.
-    pub before: Option<String>,
     /// Whether the app waits for the browser.
     pub is_connecting: bool,
     /// Why the last sign-in did not work.
@@ -236,6 +235,7 @@ impl ChatGpt {
         let since = *self.unreachable();
         Some(Plan {
             email: record.email.unwrap_or_default(),
+            account_id: record.subject.unwrap_or_default(),
             stop: record.stop,
             is_unreachable: since.is_some_and(|since| since.elapsed() >= PATIENCE),
         })
@@ -366,14 +366,12 @@ impl ChatGpt {
 
     pub fn view(&self, osm_id: i64) -> View {
         let plan = self.plan(osm_id);
-        let before = self.load(osm_id).filter(|_| plan.is_none());
         let signing_in = self.signing_in();
         // It is there until it is clear how it ended.
         let is_theirs = |attempt: &Arc<Attempt>| attempt.osm_id == osm_id;
         let problem = signing_in.problem.filter(|(who, _)| *who == osm_id);
         View {
             plan,
-            before: before.and_then(|record| record.email),
             is_connecting: signing_in.attempt.as_ref().is_some_and(is_theirs),
             problem: problem.map(|(_, problem)| problem),
         }

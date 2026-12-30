@@ -100,6 +100,7 @@ pub(crate) async fn of_walk(
                     height: photo.height,
                     captured_local: photo.captured_local,
                     captured_offset: photo.captured_offset,
+                    read_by: photo.read_by,
                 };
                 (photo.ticket_id, view)
             })

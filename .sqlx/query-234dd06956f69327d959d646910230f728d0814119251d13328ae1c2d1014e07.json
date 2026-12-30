@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT tp.ticket_id, p.id, p.sha256, p.width AS \"width: u32\",\n                p.height AS \"height: u32\", p.captured_local, p.captured_offset\n         FROM tickets t\n         JOIN ticket_photos tp ON tp.ticket_id = t.id\n         JOIN photos p ON p.id = tp.photo_id\n         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position",
+  "query": "SELECT tp.ticket_id, p.id, p.sha256, p.width AS \"width: u32\",\n                p.height AS \"height: u32\", p.captured_local, p.captured_offset,\n                r.model AS \"read_by?\"\n         FROM tickets t\n         JOIN ticket_photos tp ON tp.ticket_id = t.id\n         JOIN photos p ON p.id = tp.photo_id\n         LEFT JOIN readings r ON r.id = tp.reading_id\n         WHERE t.walk_id = ?1 ORDER BY tp.ticket_id, tp.position",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "captured_offset"
           }
         }
+      },
+      {
+        "name": "read_by?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "readings",
+            "name": "model"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +102,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "04ca236bec67f405ea8c45d136d6b8200432c5f081ec113eb68411075924ed6e"
+  "hash": "234dd06956f69327d959d646910230f728d0814119251d13328ae1c2d1014e07"
 }

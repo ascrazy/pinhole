@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use pinhole_api::{Outcome, Ticket};
 
 use crate::{
+    ai::Ai,
     app::State,
     batch::{Stage, stage},
     labels::{day_name, day_of},
@@ -32,6 +33,8 @@ pub struct Shot {
     pub is_unsent: bool,
     /// Nothing can be done with it without a connection.
     pub waits: bool,
+    /// Whose AI read it.
+    pub read_by: Option<Ai>,
 }
 
 /// A line of the home screen.
@@ -118,6 +121,7 @@ impl State {
                     stage,
                     is_unsent: ticket.outcome() == Outcome::NotSent,
                     waits: self.waits(&ticket.id),
+                    read_by: photo.read_by.as_deref().map(Ai::of_model),
                 };
                 Some(Found {
                     captured: captured(ticket),
@@ -143,6 +147,7 @@ impl State {
                         stage,
                         is_unsent: false,
                         waits: false,
+                        read_by: None,
                     },
                 }
             }));
@@ -171,7 +176,11 @@ impl State {
             Stage::Done | Stage::Failed => reason(ticket),
             stage => stage.words().into(),
         };
-        format!("{}, {about}", title(ticket))
+        let by = match shot.read_by {
+            Some(ai) if shot.stage == Stage::Done => format!(", read by {}", ai.name()),
+            _ => String::new(),
+        };
+        format!("{}, {about}{by}", title(ticket))
     }
 
     /// A list in lines of `columns` photos, below the days.

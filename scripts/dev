@@ -133,7 +133,6 @@ END
     answers "$world"
     serve
     "$state/bin/pinhole" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
-    "$state/bin/pinhole" --config "$state/config.toml" chatgpt Developer >/dev/null
     local walk walk_id photo
     for walk in 1 2; do
         walk_id=00000000-0000-7000-8000-00000000000$walk

@@ -201,16 +201,7 @@ OpenStreetMap tokens are encrypted in the database. The key is `token-key` in th
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
-#### Their own ChatGPT plan
-
-Some mappers may use their own ChatGPT plan for the AI instead of their budget. Then it costs you nothing. Nobody can until you allow it, because OpenAI has not said whether an app with a server like this one may offer it:
-
-```sh
-pinhole chatgpt "Some Mapper"         # by the name in "pinhole invites"
-pinhole chatgpt "Some Mapper" --off   # their app uses the AI budget again
-```
-
-Then they find *Continue with ChatGPT* on the page about their account. It works on each phone separately, and [their tokens stay there](docs/reading.md#a-chatgpt-plan).
+Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
 ### Whom OpenStreetMap can contact
 

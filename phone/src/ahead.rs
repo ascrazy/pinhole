@@ -380,6 +380,7 @@ mod tests {
             height: 4,
             captured_local: None,
             captured_offset: None,
+            read_by: None,
         };
         Ticket {
             photos: vec![photo],

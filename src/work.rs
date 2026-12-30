@@ -57,7 +57,6 @@ pub async fn hand_out(
     let until = now + millis(LEASE);
     jobs::renew(&mut tx, user_id, &ask.phone, &ask.doing, until, now).await?;
     let user = users::get(&mut tx, user_id).await?;
-    let own_ai = own_ai && user.as_ref().is_some_and(|user| user.may_use_chatgpt);
     let used_up = match user {
         _ if own_ai => false,
         Some(user) => {
@@ -116,7 +115,6 @@ pub async fn hand_out(
         again_in_ms: next.and_then(|at| u64::try_from(at - now).ok()),
         tasks,
         models,
-        own_ai,
     })
 }
 

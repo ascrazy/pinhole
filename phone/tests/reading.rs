@@ -30,11 +30,12 @@ use pinhole::{
     api::{self, Context},
     config::Config,
     gateway::Gateway,
-    store::{self, Store, budgets, users},
+    store::{self, Store, budgets},
 };
 use pinhole_ai::chatgpt::{FINDS, READS};
 use pinhole_api::{ReadingState, SignedIn, Ticket, TicketState};
 use pinhole_phone::{
+    ai::{Ai, Choice},
     background::Transfer,
     chatgpt::{ChatGpt, Plan as Connected, Stop, View, sign_in::Problem},
     outbox::new_id,
@@ -244,9 +245,8 @@ impl Backend {
         }
     }
 
-    /// Lets the mapper use their own plan, and connects it on a phone with these credentials.
+    /// Connects the mapper's own plan on a phone with these credentials, as the first one to use.
     fn connect(&self, credentials: &Credentials) {
-        allow(self, true);
         // What the app saves. It has to understand this after each update.
         let record = serde_json::json!({
             "client_id": "client", "subject": "someone", "email": "someone@example.org",
@@ -275,6 +275,10 @@ impl Backend {
     }
 
     fn phone_with(&self, name: &str, credentials: Credentials) -> Phone {
+        let has_plan = credentials.read_account("me.ascrazy.pinhole.chatgpt", "user-1");
+        if has_plan.unwrap().is_some() {
+            FIRST.save(&self.folder.path().join(name).join("files"), 1);
+        }
         let token = self.folder.path().join("server/session");
         let session = SignedIn {
             token: std::fs::read_to_string(token).unwrap(),
@@ -307,6 +311,12 @@ impl Backend {
         }
     }
 }
+
+/// As after connecting a plan.
+const FIRST: Choice = Choice {
+    is_pinhole_on: true,
+    first: Ai::ChatGpt,
+};
 
 struct Phone {
     commands: Sender<Command>,
@@ -709,19 +719,9 @@ fn sign_in(phone: &Phone, another: bool, answer: &str) -> View {
     }
 }
 
-fn allow(backend: &Backend, is_allowed: bool) {
-    backend.runtime.block_on(async {
-        let data = backend.folder.path().join("server");
-        let mut db = store::connect(&data).await.unwrap();
-        let is_done = users::allow_chatgpt(&mut db, "Developer", is_allowed).await;
-        assert!(is_done.unwrap());
-    });
-}
-
 #[test]
 fn photos_that_waited_for_the_budget_go_on_with_a_plan() {
     let backend = Backend::start(0.0);
-    allow(&backend, true);
     let credentials = Credentials::memory();
     let phone = backend.phone_with("phone", credentials.clone());
     let walk = new_id();
@@ -733,6 +733,7 @@ fn photos_that_waited_for_the_budget_go_on_with_a_plan() {
     let view = sign_in(&phone, false, "yes");
     let plan = Connected {
         email: "someone@example.org".into(),
+        account_id: "someone".into(),
         stop: None,
         is_unreachable: false,
     };
@@ -747,15 +748,12 @@ fn photos_that_waited_for_the_budget_go_on_with_a_plan() {
     phone.send(Command::SignOut);
     until("revoked", || backend.openai.lock().revoked == 1);
     assert_eq!(phone.chatgpt.plan(1), None);
-    let view = phone.chatgpt.view(1);
-    assert_eq!(view.before.as_deref(), Some("someone@example.org"));
     assert_eq!(phone.chatgpt.view(2), View::default());
 }
 
 #[test]
 fn a_sign_in_that_does_not_work_says_why() {
     let backend = Backend::start(1.0);
-    allow(&backend, true);
     let phone = backend.phone("phone");
     let view = sign_in(&phone, false, "no");
     assert_eq!((view.plan, view.problem), (None, Some(Problem::Denied)));
@@ -790,33 +788,63 @@ fn a_sign_in_that_does_not_work_says_why() {
 }
 
 #[test]
-fn a_plan_ends_with_the_account_and_with_the_permission() {
+fn a_plan_ends_with_the_account() {
     let backend = Backend::start(1.0);
-    allow(&backend, true);
     let credentials = Credentials::memory();
     let phone = backend.phone_with("phone", credentials.clone());
-    assert!(sign_in(&phone, false, "yes").plan.is_some());
-    allow(&backend, false);
-    phone.send(Command::Visible(true));
-    until("taken back", || phone.chatgpt.plan(1).is_none());
-    // Our own AI goes on, and the app says so.
-    let told = std::iter::from_fn(|| phone.news.recv_timeout(Duration::from_secs(5)).ok());
-    let is_told = |news: News| matches!(news, News::Notice(words) if words.contains("budget"));
-    assert!({ told }.any(is_told));
-    phone.add(&new_id(), 0..1);
-    phone.until_ready(1);
-    assert_eq!(
-        (backend.world.questions(), backend.openai.asked(READS)),
-        (1, 0)
-    );
-
-    allow(&backend, true);
     assert!(sign_in(&phone, false, "yes").plan.is_some());
     phone.send(Command::DeleteAccount);
     until("forgotten", || phone.chatgpt.view(1) == View::default());
     let left = credentials.read_account("me.ascrazy.pinhole.chatgpt", "user-1");
     assert!(left.unwrap().is_none());
-    until("revoked", || backend.openai.lock().revoked == 2);
+    until("revoked", || backend.openai.lock().revoked == 1);
+}
+
+#[test]
+fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
+    let backend = Backend::start(1.0);
+    let phone = backend.phone("phone");
+    let asked = || (backend.world.questions(), backend.openai.asked(READS));
+    let models = |tickets: &[Ticket]| -> Vec<_> {
+        let photos = tickets.iter().flat_map(|ticket| &ticket.photos);
+        photos
+            .map(|photo| Ai::of_model(photo.read_by.as_deref().unwrap()))
+            .collect()
+    };
+    // Whoever connects a plan wants to use it.
+    assert!(sign_in(&phone, false, "yes").plan.is_some());
+    phone.add(&new_id(), 0..1);
+    assert_eq!(models(&phone.until_ready(1)), [Ai::ChatGpt]);
+    assert_eq!(asked(), (0, 1));
+
+    phone.send(Command::ChooseAi(Choice::default()));
+    phone.add(&new_id(), 1..2);
+    assert_eq!(models(&phone.until_ready(1)), [Ai::Pinhole]);
+    assert_eq!(asked(), (1, 1));
+
+    // Without ours, the plan is the only one, whatever comes first.
+    let first = Ai::Pinhole;
+    let off = Choice {
+        is_pinhole_on: false,
+        first,
+    };
+    phone.send(Command::ChooseAi(off));
+    phone.add(&new_id(), 2..3);
+    phone.until_ready(1);
+    assert_eq!(asked(), (1, 2));
+
+    // Without any, photos wait until there is one again.
+    phone.send(Command::DisconnectPlan);
+    until("disconnected", || phone.chatgpt.plan(1).is_none());
+    phone.add(&new_id(), 3..4);
+    let is_waiting =
+        |tickets: &[Ticket]| tickets.len() == 1 && tickets[0].reading == ReadingState::Waiting;
+    phone.until("a waiting photo", is_waiting);
+    until("rest", || phone.transfer.now().packed() == 0);
+    assert_eq!(asked(), (1, 2));
+    phone.send(Command::ChooseAi(Choice::default()));
+    phone.until_ready(1);
+    assert_eq!(asked(), (2, 2));
 }
 
 #[test]

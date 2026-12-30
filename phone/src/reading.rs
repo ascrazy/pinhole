@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     ahead,
+    ai::{Ai, Choice},
     answers::Answers,
     background::Transfer,
     cache,
@@ -103,6 +104,8 @@ struct Desk {
     osm_id: i64,
     chatgpt: Arc<ChatGpt>,
     answers: Answers,
+    /// Where the mapper's choice of an AI is.
+    files: PathBuf,
     phone: String,
     cache: PathBuf,
     /// Where photos are until they are uploaded.
@@ -142,6 +145,7 @@ impl Reading {
                 osm_id: *osm_id,
                 chatgpt: Arc::clone(&home.chatgpt),
                 answers: Answers::new(&home.files, *osm_id),
+                files: home.files.clone(),
                 phone: phone_id(&home.files),
                 cache: cache.to_owned(),
                 outbox: outbox.folder().to_owned(),
@@ -282,10 +286,12 @@ impl Desk {
             }
             rest = rest.filter(|until| *until > now);
             let plan = self.chatgpt.plan(self.osm_id);
-            let stop = plan.as_ref().and_then(|plan| plan.stop);
+            let used = Choice::load(&self.files, self.osm_id).used(plan.is_some());
+            let own_ai = used == Some(Ai::ChatGpt);
+            let stop = plan.filter(|_| own_ai).and_then(|plan| plan.stop);
             // After a pause, one question is enough to find out whether the plan works again.
             let is_trial = stop.is_some_and(|stop| stop.lasts() == Some(Duration::ZERO));
-            let is_stopped = stop.is_some() && !is_trial;
+            let is_stopped = stop.is_some() && !is_trial || used.is_none();
             let free = |most: usize, taken: usize| match rest {
                 Some(_) => 0,
                 None if is_stopped => 0,
@@ -305,8 +311,7 @@ impl Desk {
                 left,
                 again_in_ms,
                 models,
-                own_ai,
-            } = match self.look(&ask, plan.is_some()) {
+            } = match self.look(&ask, own_ai) {
                 Ok(work) => work,
                 // The worker notices as well, and starts over or waits for an update.
                 Err(refusal) if matches!(refusal.status, 401 | 426) => return,
@@ -320,8 +325,8 @@ impl Desk {
             pause = FIRST_PAUSE;
             // Photos that arrived since then are not in the answer.
             let is_complete = self.shared.wishes.load(Ordering::Relaxed) == wishes;
-            // Nothing goes on until the plan can be used again, so Android need not keep the app running.
-            let left = if own_ai && is_stopped { 0 } else { left };
+            // Nothing goes on until there is an AI again, so Android need not keep the app running.
+            let left = if is_stopped { 0 } else { left };
             self.transfer.reads(left as usize, is_complete);
             for task in tasks {
                 let list = if task.photo.is_some() {

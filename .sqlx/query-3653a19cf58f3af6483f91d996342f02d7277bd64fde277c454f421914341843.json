@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, osm_id, chatgpt AS \"may_use_chatgpt: bool\" FROM invites ORDER BY name",
+  "query": "SELECT name, osm_id FROM invites ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -24,17 +24,6 @@
             "name": "osm_id"
           }
         }
-      },
-      {
-        "name": "may_use_chatgpt: bool",
-        "ordinal": 2,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "invites",
-            "name": "chatgpt"
-          }
-        }
       }
     ],
     "parameters": {
@@ -42,9 +31,8 @@
     },
     "nullable": [
       false,
-      true,
-      false
+      true
     ]
   },
-  "hash": "b2879fbc28cfbb2f5d828ce9b8a6b185c899a5161e00c9924881bd56af2807a5"
+  "hash": "3653a19cf58f3af6483f91d996342f02d7277bd64fde277c454f421914341843"
 }
