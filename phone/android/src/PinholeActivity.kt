@@ -35,6 +35,16 @@ class PinholeActivity : RuneActivity() {
         super.onStop()
     }
 
+    /** The only thing that this app asks Android for are notifications. */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        Work.showAgain()
+    }
+
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
         if (intent.action == "android.provider.action.PICK_IMAGES") {
             // MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS. Older Android versions ignore it

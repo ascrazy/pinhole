@@ -32,6 +32,7 @@ use crate::{
     details::{Fate, Line, lines},
     edits::Log,
     map::{Piece, Tile, TileId, View},
+    notifications,
     outbox::new_id,
     photos::Here,
     question::{self, Now},
@@ -171,6 +172,12 @@ pub struct State {
     knows_publishing: bool,
     /// Whether Android stops the app soon after it leaves the screen.
     pub only_in_front: bool,
+    /// Whether this phone may still offer to show the progress of photos in a notification.
+    may_offer: bool,
+    /// Whether Android would ask the mapper about notifications.
+    can_ask: bool,
+    /// Whether the offer was on the panel for the photos that are on their way.
+    has_offered: bool,
     /// Whether the server needs a newer app. Then this is shown instead of the pages.
     pub is_too_old: bool,
     pub pages: NavigationStackState<Page>,
@@ -342,6 +349,9 @@ impl State {
             picked: HashMap::new(),
             offline: None,
             only_in_front: false,
+            may_offer: false,
+            can_ask: false,
+            has_offered: false,
             offline_details: false,
             notice: None,
             left_out: LeftOut::default(),
@@ -365,6 +375,8 @@ impl State {
             start,
             is_too_old: self.is_too_old,
             knows_publishing: self.knows_publishing,
+            may_offer: self.may_offer,
+            can_ask: self.can_ask,
             ..Self::empty(self.commands.clone())
         };
     }
@@ -541,6 +553,38 @@ impl State {
     fn track(&mut self) {
         let (stages, copying) = (self.stages(), self.copying());
         self.batch.update(&stages, copying);
+        // Whoever leaves it alone until their photos are ready does not want it.
+        if !self.batch.is_done {
+            let view = self.batch.view(&stages, copying);
+            self.has_offered |= self.has_batch() && uploads::offers(self, &view);
+        } else if self.has_offered {
+            self.end_offer();
+        }
+    }
+
+    /// Whether the panel may offer to show the progress in a notification. Before Android 14 there is
+    /// none, because nothing goes on in the background.
+    pub fn may_offer(&self) -> bool {
+        self.may_offer && self.can_ask && !self.only_in_front && !self.batch.is_done
+    }
+
+    /// The offer is over, whatever the mapper said.
+    fn end_offer(&mut self) {
+        self.has_offered = false;
+        if std::mem::take(&mut self.may_offer) {
+            self.send(Command::EndOffer);
+        }
+    }
+
+    pub fn decline_offer(&mut self, tx: &mut Tx) {
+        self.end_offer();
+        tx.animated();
+    }
+
+    /// Now Android asks as well. If the answer is no there, that counts too.
+    pub fn accept_offer(&mut self, tx: &mut Tx) {
+        self.decline_offer(tx);
+        notifications::ask();
     }
 
     fn add(&mut self, photos: Vec<FileHandle>) {
@@ -1993,6 +2037,10 @@ impl State {
             News::Plan(plan) => self.plan = plan,
             News::Ai(choice) => self.ai = choice,
             News::KnowsPublishing => self.knows_publishing = true,
+            News::MayOffer => {
+                self.may_offer = true;
+                self.can_ask = notifications::can_ask();
+            }
             News::TooOld => self.is_too_old = true,
             News::SignedIn { name, osm_id } => {
                 self.start_over(Me::In(name));
@@ -2242,7 +2290,10 @@ pub fn start() {
     app.init(move || State::new(handle))
         .on_open_url(|s: &mut State, link, _| s.returned(link))
         .on_visibility(|s: &mut State, visible, _| {
-            if !visible {
+            if visible {
+                // It may have changed in Android's settings.
+                s.can_ask = notifications::can_ask();
+            } else {
                 s.release();
             }
             s.send(Command::Visible(visible));
@@ -3032,9 +3083,121 @@ mod tests {
         // It is tried again, so the old reason does not count now.
         server_says(cap, ReadingState::Reading, &mut rt);
         assert!(rt.find("limit").is_none());
+        // Nor does it hide the offer.
+        (rt.state.may_offer, rt.state.can_ask) = (true, true);
+        server_says(cap, ReadingState::Reading, &mut rt);
+        assert!(rt.find("offer").is_some());
+        server_says(cap, ReadingState::Waiting, &mut rt);
+        assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
         rt.state.only_in_front = true;
         server_says(None, ReadingState::Reading, &mut rt);
         assert!(rt.find("limit").is_some());
+    }
+
+    /// Two photos are read, on a phone that has not offered yet to show the progress.
+    fn open_offer() -> Runtime<State> {
+        let mut rt = runtime();
+        (rt.state.may_offer, rt.state.can_ask) = (true, true);
+        tell(&mut rt, server(detail("a", 2)));
+        settle(&mut rt);
+        rt
+    }
+
+    fn offers_ended(rt: &Runtime<State>) -> usize {
+        let is_end = |command: &&Command| matches!(command, Command::EndOffer);
+        commands(rt).iter().filter(is_end).count()
+    }
+
+    #[test]
+    fn the_panel_offers_to_show_the_progress_until_there_is_an_answer() {
+        for answer in ["offer-yes", "offer-no"] {
+            let mut rt = open_offer();
+            assert_eq!(offers_ended(&rt), 0);
+            for (key, words) in [
+                ("offer-yes", "Show progress when you leave the app"),
+                ("offer-no", "No, don't show progress"),
+            ] {
+                let node = heard(&rt, key);
+                assert_eq!((node.role(), node.label()), (Role::Button, Some(words)));
+            }
+            tap(&mut rt, answer);
+            settle(&mut rt);
+            assert!(rt.find("offer").is_none() && rt.find("uploads").is_some());
+            assert_eq!(*rt.state.pages.top(), Page::Home, "{answer}");
+            assert_eq!(offers_ended(&rt), 1, "{answer}");
+            // Not for whoever signs in next either.
+            tell(&mut rt, News::SignedOut(None));
+            tell(&mut rt, signed("tom"));
+            tell(&mut rt, server(detail("b", 2)));
+            settle(&mut rt);
+            assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+        }
+    }
+
+    #[test]
+    fn an_offer_that_is_left_alone_goes_with_its_photos() {
+        let mut rt = open_offer();
+        tap(&mut rt, "uploads");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Uploads);
+        tap(&mut rt, "uploads-back");
+        settle(&mut rt);
+        assert!(rt.find("offer").is_some());
+        assert_eq!(offers_ended(&rt), 0);
+        tell(&mut rt, server(read(detail("a", 2))));
+        assert_eq!(offers_ended(&rt), 1);
+        settle(&mut rt);
+        tell(&mut rt, server(detail("b", 2)));
+        settle(&mut rt);
+        assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+    }
+
+    #[test]
+    fn nothing_is_offered_where_it_is_of_no_use() {
+        // Android has the answer already, or stops the app behind others.
+        let useless: [fn(&mut State); 2] = [|s| s.can_ask = false, |s| s.only_in_front = true];
+        for change in useless {
+            let mut rt = open_offer();
+            rt.update(|s, _| change(s));
+            settle(&mut rt);
+            assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+        }
+        // Something is more important. The offer waits, also if these photos are ready before it.
+        let mut rt = runtime();
+        (rt.state.may_offer, rt.state.can_ask) = (true, true);
+        rt.state.account = Some(account(0, true));
+        tell(&mut rt, server(detail("a", 2)));
+        settle(&mut rt);
+        assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
+        tell(&mut rt, server(read(detail("a", 2))));
+        settle(&mut rt);
+        assert_eq!(offers_ended(&rt), 0);
+        rt.state.account = Some(account(5, true));
+        tell(&mut rt, server(detail("b", 2)));
+        settle(&mut rt);
+        assert!(rt.find("offer").is_some());
+    }
+
+    #[test]
+    fn the_offer_fits_and_covers_no_photo_for_good() {
+        for scale in [1.0, 1.3, 2.0] {
+            let mut rt = runtime_of((360.0, 640.0));
+            rt.set_system_text_scale(scale);
+            (rt.state.may_offer, rt.state.can_ask) = (true, true);
+            tell(&mut rt, server(detail("w", 36)));
+            settle(&mut rt);
+            let [_, top, _, height] = place_of(&rt, "panel");
+            assert!(top > place_of(&rt, "lists")[1] + 44.0, "{scale}");
+            for key in ["offer-yes", "offer-no"] {
+                let [_, y, width, high] = place_of(&rt, key);
+                assert!(width >= 44.0 && high >= 48.0, "{key} at {scale}");
+                assert!(y + high <= top + height, "{key} at {scale}");
+            }
+            rt.update(|_, tx| tx.scroll_to_y("photos-Inbox", 1.0e6));
+            settle(&mut rt);
+            let [_, last, _, side] = place_of(&rt, "ticket-t9");
+            assert!(last + side <= top, "{scale}: {last} + {side}, {top}");
+        }
     }
 
     #[test]

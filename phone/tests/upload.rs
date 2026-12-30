@@ -1378,6 +1378,20 @@ fn publishing_is_explained_only_once_on_a_phone() {
 }
 
 #[test]
+fn the_progress_is_offered_only_once_on_a_phone() {
+    let (checking, phone) = Checking::new();
+    phone.stop();
+    let phone = checking.start();
+    let news = phone.until("decisions", is_unsent);
+    assert!(news.contains(&News::MayOffer), "{news:?}");
+    phone.commands.send(Command::EndOffer).unwrap();
+    phone.stop();
+    let phone = checking.start();
+    let news = phone.until("decisions", is_unsent);
+    assert!(!news.contains(&News::MayOffer), "{news:?}");
+}
+
+#[test]
 fn a_real_conflict_is_refused_with_all_that_builds_on_it() {
     let (checking, phone) = Checking::new();
     let ticket = &checking.walk.tickets[0];
