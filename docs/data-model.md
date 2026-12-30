@@ -62,6 +62,8 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 
 **Used up.** Photos stay in the queue, and phones do not get them. Places are searched without the AI, and the mapper chooses from the closest ones.
 
+**Someone's own AI.** A phone that uses the mapper's own ChatGPT plan says so with every `POST /work`. It then gets photos whatever is left of the budget, and nothing is reserved or charged, because the question does not pass through the server.
+
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
 Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read for each of them, and each pays for theirs.

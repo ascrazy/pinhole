@@ -107,7 +107,7 @@ scripts/dev phone                 # the app on an emulator, or "phone full" with
 scripts/dev down                  # stops everything and deletes the data
 ```
 
-Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
+Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. The mapper there may connect a ChatGPT plan, which is a stand-in, too. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
 
 `shot` can also tap before it takes the picture: `scripts/dev shot photo.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 170}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot home.png` shows the dark theme.
 
@@ -200,6 +200,8 @@ Every request that costs something counts, whatever happens to the photo or the 
 OpenStreetMap tokens are encrypted in the database. The key is `token-key` in the data folder and not part of backups, so after restoring one elsewhere, everyone signs in again. Deleting an account in the app does not reach into backups.
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
+
+Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
 ### Whom OpenStreetMap can contact
 

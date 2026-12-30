@@ -10,7 +10,8 @@ use flate2::{Compression, write::GzEncoder};
 use pinhole_api::{
     AddedPhoto, AnswerPlace, AskForWork, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits,
     Failed, FinishSignIn, FoundPlace, GENERATION, GENERATION_HEADER, NO_LOCATION, NewReading,
-    Places, Problem, PutWalk, REVISION_HEADER, SignedIn, Ticket, ToFind, WalkDetail, Walks, Work,
+    OWN_AI_HEADER, Places, Problem, PutWalk, REVISION_HEADER, SignedIn, Ticket, ToFind, WalkDetail,
+    Walks, Work,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -24,6 +25,9 @@ use crate::{decisions::Decided, map::TileId};
 
 /// Such as `0.1.50`, for the server. Unknown in builds for development.
 const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
+
+/// Whether this app is for a real server.
+pub const IS_REAL: bool = VERSION.is_some();
 
 /// Set when the app is built, for example `http://100.64.0.1:8700`.
 pub const ADDRESS: &str = match option_env!("PINHOLE_SERVER") {
@@ -403,9 +407,18 @@ impl Server {
         told(request.send(body)).map(|(_, body)| body)
     }
 
-    /// Asks for something to do, and says what this phone still works on.
-    pub fn work(&self, ask: &AskForWork) -> Told<Work> {
-        parsed(&self.tell("", ask)?)
+    /// Asks for something to do, and says what this phone still works on. With `own_ai`, the tasks are for
+    /// an AI of the mapper's own, if the server allows that.
+    pub fn work(&self, ask: &AskForWork, own_ai: bool) -> Told<Work> {
+        let body = serde_json::to_vec(ask).map_err(Refusal::unreachable)?;
+        let mut request = self
+            .agent
+            .post(format!("{}/work", self.address))
+            .header("content-type", "application/json");
+        if own_ai {
+            request = request.header(OWN_AI_HEADER, "chatgpt");
+        }
+        parsed(&told(request.send(body))?.1)
     }
 
     /// Asks the AI. None if it needs longer: then [`Self::answer`] has the answer later.

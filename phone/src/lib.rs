@@ -1,12 +1,15 @@
 //! Phone app of Pinhole. See docs/flow.md.
 
 pub mod ahead;
+pub mod ai;
+pub mod answers;
 pub mod app;
 pub mod background;
 pub mod batch;
 pub mod cache;
 pub mod card_map;
 pub mod cells;
+pub mod chatgpt;
 pub mod decisions;
 pub mod details;
 pub mod edits;

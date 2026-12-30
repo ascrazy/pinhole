@@ -100,6 +100,7 @@ pub(crate) async fn of_walk(
                     height: photo.height,
                     captured_local: photo.captured_local,
                     captured_offset: photo.captured_offset,
+                    read_by: photo.read_by,
                 };
                 (photo.ticket_id, view)
             })
@@ -150,6 +151,7 @@ pub(crate) async fn of_walk(
                         waits_for_money && progress.reading() == json::ReadingState::Waiting;
                     let own = progress.error_code.as_deref();
                     own.or(waits.then_some(AI_LIMIT))
+                        .filter(|code| *code != json::OWN_AI_WAITS)
                 })
                 .map(|code| (explain(code), stuck)),
             _ => None,

@@ -54,7 +54,8 @@ pub fn read_dev_link(server: &str, link: &str) -> Option<String> {
     server.starts_with("http://").then(|| session.to_owned())
 }
 
-fn decode(text: &str) -> Option<String> {
+/// What percent signs stand for in an address.
+pub(crate) fn decode(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
     while let Some(byte) = rest.next() {

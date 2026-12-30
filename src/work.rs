@@ -39,13 +39,15 @@ const LONGEST_PAUSE: u64 = 24 * 60 * 60 * 1000;
 /// How many places the mapper sees first.
 const SHOWN: usize = 6;
 
-/// Hands out what one phone of a user can do now.
+/// Hands out what one phone of a user can do now. With `own_ai`, it wants to ask an AI of its own, for
+/// which our budget and models do not matter.
 pub async fn hand_out(
     store: &Store,
     user_id: &str,
     ask: &AskForWork,
     budget: &Budget,
     models: Models,
+    own_ai: bool,
     now: i64,
 ) -> Result<Work> {
     if Uuid::parse_str(&ask.phone).is_err() {
@@ -54,7 +56,9 @@ pub async fn hand_out(
     let mut tx = store.write().await?;
     let until = now + millis(LEASE);
     jobs::renew(&mut tx, user_id, &ask.phone, &ask.doing, until, now).await?;
-    let used_up = match users::get(&mut tx, user_id).await? {
+    let user = users::get(&mut tx, user_id).await?;
+    let used_up = match user {
+        _ if own_ai => false,
         Some(user) => {
             let balance = budgets::balance(&mut tx, user.osm_id, budget).await?;
             balance.is_used_up(budget)
@@ -245,7 +249,7 @@ pub async fn place_found(
     let area = area.ok_or(Error::InvalidValue("ask for the places first"))?;
     let facts = readings::facts_of_ticket(tx, ticket_id).await?;
     let near = Near::of(&area, point);
-    let all = near.places.len() + near.left_out;
+    let all = near.places.len() + near.left_out.len();
     let get = |object| {
         let mut places = near.places.iter();
         places.find(|(place, _)| place.object == object)
@@ -272,7 +276,13 @@ pub async fn place_found(
     };
     candidates.truncate(SHOWN);
     let best = candidates.first().map(|(place, ..)| *place);
-    let verdict = found.map(|found| matcher::verdict(found, &facts, best.map(|place| &place.tags)));
+    let verdict = found.map(|found| {
+        let is_other = |place: &&Element| best.is_none_or(|best| best.object != place.object);
+        let around = near.places.iter().chain(&near.left_out);
+        let others = around.map(|(place, _)| place).filter(is_other);
+        let others = others.map(|place| &place.tags);
+        matcher::verdict(found, &facts, best.map(|place| &place.tags), others)
+    });
     let search_id = new_id();
     let search = NewSearch {
         id: &search_id,

@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
     body::Body as Raw,
     extract::{DefaultBodyLimit, FromRequestParts, Path, State},
-    http::{HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -95,10 +95,12 @@ fn not_yet() -> Response {
 async fn hand_out(
     State(context): State<Shared>,
     viewer: Viewer,
+    headers: HeaderMap,
     Body(ask): Body<json::AskForWork>,
 ) -> Result<Json<json::Work>, Problem> {
     let relay = &context.relay;
-    if !relay.is_on() {
+    let own_ai = headers.contains_key(json::OWN_AI_HEADER);
+    if !relay.is_on() && !own_ai {
         return Ok(Json(json::Work::default()));
     }
     let models = relay.models.clone();
@@ -108,6 +110,7 @@ async fn hand_out(
         &ask,
         &relay.budget,
         models,
+        own_ai,
         now(),
     );
     let mut work = work.await?;

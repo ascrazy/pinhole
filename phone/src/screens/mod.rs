@@ -1,6 +1,7 @@
 //! The screens, and what they share.
 
 pub mod account;
+mod ai;
 mod check;
 mod choose;
 pub mod edits;

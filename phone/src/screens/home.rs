@@ -6,7 +6,7 @@ use std::rc::Rc;
 use pinhole_api::{Ticket, TicketState};
 use pinhole_design::{
     BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Theme, centered, empty, icon_button,
-    icons::{DOWN, LOGO, PLUS},
+    icons::{CHATGPT, DOWN, LOGO, PLUS},
     menu_choice, middle, soft, title_menu,
 };
 use rune::{Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
@@ -19,6 +19,7 @@ use super::{
     waiting_page,
 };
 use crate::{
+    ai::Ai,
     app::{APP_NAME, Menu, State, Ui, pick},
     batch::Stage,
     edits::today,
@@ -322,6 +323,10 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
         Stage::Done => photo,
         stage => with_stage(t, kit, photo, stage, s.progress, &LOOK),
     };
+    let read_by = shot
+        .read_by
+        .filter(|_| shot.stage == Stage::Done && !shot.waits);
+    let photo = photo.children(read_by.map(badge));
     let photo = photo.children(shot.is_unsent.then(|| {
         el().pin(None, None, Some(LOOK.from_edge), Some(LOOK.from_edge))
             .size(14.0, 14.0)
@@ -335,6 +340,21 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
     photo
         .press_scale(0.97)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+}
+
+/// Whose AI read a photo, in the corner that nothing else uses. White, so that it can be seen on any photo.
+fn badge(ai: Ai) -> El {
+    let logo = match ai {
+        Ai::Pinhole => icon(&LOGO, 18.0),
+        Ai::ChatGpt => icon(&CHATGPT, 14.0).color(Color::BLACK),
+    };
+    el().pin(None, None, None, Some(LOOK.from_edge))
+        .ml(LOOK.from_edge)
+        .size(18.0, 18.0)
+        .radius(if ai == Ai::Pinhole { 4.0 } else { 9.0 })
+        .center()
+        .fill(Color::WHITE)
+        .child(logo)
 }
 
 /// What an empty list says.

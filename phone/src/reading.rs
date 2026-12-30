@@ -20,16 +20,22 @@ use pinhole_ai::{
     photo::{self, ImageError, ModelImage},
     read::{PROMPT_VERSION, SCHEMA_VERSION},
 };
-use pinhole_api::{AskForWork, Failed, FoundPlace, Models, NewReading, Task, ToRead, Work};
+use pinhole_api::{
+    AskForWork, Failed, FoundPlace, Models, NewReading, OWN_AI_WAITS, SignedIn, Task, ToRead, Work,
+};
 use uuid::Uuid;
 
 use crate::{
     ahead,
+    ai::{Ai, Choice},
+    answers::Answers,
     background::Transfer,
     cache,
+    chatgpt::ChatGpt,
     outbox::Outbox,
-    provider::{Pinhole, Provider, Trouble, Why},
+    provider::{OwnPlan, Pinhole, Provider, Trouble, Why},
     server::{Refusal, Server},
+    worker::Home,
 };
 
 /// Photos that are read at once.
@@ -94,6 +100,12 @@ pub struct Reading {
 #[derive(Clone)]
 struct Desk {
     server: Arc<Server>,
+    /// Whose photos these are, by their number on OpenStreetMap.
+    osm_id: i64,
+    chatgpt: Arc<ChatGpt>,
+    answers: Answers,
+    /// Where the mapper's choice of an AI is.
+    files: PathBuf,
     phone: String,
     cache: PathBuf,
     /// Where photos are until they are uploaded.
@@ -124,23 +136,20 @@ impl Shared {
 
 impl Reading {
     /// The threads end soon after this is dropped.
-    pub fn start(
-        address: &str,
-        session: Option<&str>,
-        files: &Path,
-        outbox: &Outbox,
-        cache: &Path,
-        transfer: &Arc<Transfer>,
-    ) -> Self {
+    pub fn start(home: &Home, session: Option<&SignedIn>, outbox: &Outbox, cache: &Path) -> Self {
         let (orders, inbox) = channel();
         let shared = Arc::<Shared>::default();
-        if session.is_some() {
+        if let Some(SignedIn { token, osm_id, .. }) = session {
             let desk = Desk {
-                server: Arc::new(Server::for_uploads(address, session)),
-                phone: phone_id(files),
+                server: Arc::new(Server::for_uploads(&home.address, Some(token))),
+                osm_id: *osm_id,
+                chatgpt: Arc::clone(&home.chatgpt),
+                answers: Answers::new(&home.files, *osm_id),
+                files: home.files.clone(),
+                phone: phone_id(&home.files),
                 cache: cache.to_owned(),
                 outbox: outbox.folder().to_owned(),
-                transfer: Arc::clone(transfer),
+                transfer: Arc::clone(&home.transfer),
                 shared: Arc::clone(&shared),
             };
             let results = orders.clone();
@@ -227,6 +236,7 @@ impl Desk {
         let mut last_look = None::<Instant>;
         let mut rest = None::<Instant>;
         let mut pause = FIRST_PAUSE;
+        self.answers.tidy();
         loop {
             let order = match look_at {
                 Some(at) => {
@@ -275,8 +285,17 @@ impl Desk {
                 None => {}
             }
             rest = rest.filter(|until| *until > now);
+            let plan = self.chatgpt.plan(self.osm_id);
+            let used = Choice::load(&self.files, self.osm_id).used(plan.is_some());
+            let own_ai = used == Some(Ai::ChatGpt);
+            let stop = plan.filter(|_| own_ai).and_then(|plan| plan.stop);
+            // After a pause, one question is enough to find out whether the plan works again.
+            let is_trial = stop.is_some_and(|stop| stop.lasts() == Some(Duration::ZERO));
+            let is_stopped = stop.is_some() && !is_trial || used.is_none();
             let free = |most: usize, taken: usize| match rest {
                 Some(_) => 0,
+                None if is_stopped => 0,
+                None if is_trial => 1_usize.saturating_sub(reading.len() + finding.len()) as u32,
                 None => (most - taken) as u32,
             };
             let ask = AskForWork {
@@ -292,7 +311,7 @@ impl Desk {
                 left,
                 again_in_ms,
                 models,
-            } = match self.look(&ask) {
+            } = match self.look(&ask, own_ai) {
                 Ok(work) => work,
                 // The worker notices as well, and starts over or waits for an update.
                 Err(refusal) if matches!(refusal.status, 401 | 426) => return,
@@ -306,6 +325,8 @@ impl Desk {
             pause = FIRST_PAUSE;
             // Photos that arrived since then are not in the answer.
             let is_complete = self.shared.wishes.load(Ordering::Relaxed) == wishes;
+            // Nothing goes on until there is an AI again, so Android need not keep the app running.
+            let left = if is_stopped { 0 } else { left };
             self.transfer.reads(left as usize, is_complete);
             for task in tasks {
                 let list = if task.photo.is_some() {
@@ -316,7 +337,7 @@ impl Desk {
                 list.insert(task.id.clone());
                 let (desk, models, results) = (self.clone(), models.clone(), results.clone());
                 thread::spawn(move || {
-                    let ended = desk.work_on(&task, &models);
+                    let ended = desk.work_on(&task, &models, own_ai);
                     #[expect(clippy::let_underscore_must_use, reason = "nobody needs it any more")]
                     let _ = results.send(Order::Ended(task.id, ended));
                 });
@@ -331,12 +352,16 @@ impl Desk {
             let now = Instant::now();
             let sign_of_life = (doing > 0 || left > 0).then(|| now + SIGN_OF_LIFE);
             let again = again_in_ms.map(|ms| now + Duration::from_millis(ms) + STEP);
-            look_at = soonest(sign_of_life, soonest(again, rest));
+            let plan_again = stop
+                .and_then(|stop| stop.lasts())
+                .map(|time| now + time + STEP);
+            let plan_again = plan_again.filter(|_| is_stopped);
+            look_at = soonest(soonest(sign_of_life, plan_again), soonest(again, rest));
         }
     }
 
-    fn look(&self, ask: &AskForWork) -> Result<Work, Refusal> {
-        let work = self.server.work(ask);
+    fn look(&self, ask: &AskForWork, own_ai: bool) -> Result<Work, Refusal> {
+        let work = self.server.work(ask, own_ai);
         // Whoever counts on news from here gets them in the next moment.
         if work.as_ref().map_or(true, |work| work.tasks.is_empty()) {
             self.shared.is_looking.store(false, Ordering::Relaxed);
@@ -350,14 +375,25 @@ impl Desk {
     }
 
     /// Does a task, or tells the server why not. Without a connection, it tries again until there is one.
-    fn work_on(&self, task: &Task, models: &Models) -> Ended {
-        let provider = Pinhole {
+    fn work_on(&self, task: &Task, models: &Models, own_ai: bool) -> Ended {
+        let pinhole = Pinhole {
             server: &self.server,
             models,
         };
+        // An answer that is saved here counts, also if the plan was disconnected in the meantime.
+        let provider: &dyn Provider = if own_ai || self.answers.is_there(&task.id) {
+            &OwnPlan {
+                chatgpt: &self.chatgpt,
+                osm_id: self.osm_id,
+                answers: &self.answers,
+                pinhole,
+            }
+        } else {
+            &pinhole
+        };
         let done = match &task.photo {
-            Some(photo) => self.read(task, photo, &provider),
-            None => self.find(task, &provider),
+            Some(photo) => self.read(task, photo, provider),
+            None => self.find(task, provider),
         };
         let mut is_over = matches!(done, Ok(()) | Err(Trouble::Over));
         let (failed, rest) = match done {
@@ -368,6 +404,11 @@ impl Desk {
             // There is nobody to tell, or nothing to say.
             Err(Trouble::Over | Trouble::UsedUp | Trouble::Offline(_) | Trouble::Busy) => {
                 (None, None)
+            }
+            // It is free again at once, for whatever this phone uses then.
+            Err(Trouble::Waits) => {
+                let why = Why::new(OWN_AI_WAITS, "");
+                (Some(failed(why, Some(Duration::ZERO), false)), None)
             }
             Err(Trouble::Unpaid(why)) => {
                 let pause = UNPAID.max(why.at_least.unwrap_or_default());
@@ -395,6 +436,9 @@ impl Desk {
                 reason = "then the server hears that this phone does not work on it any more"
             )]
             let _ = self.keep_trying(|| self.server.failed(&task.id, why).map_err(Trouble::from));
+        }
+        if is_over {
+            self.answers.forget(&task.id);
         }
         if let Some(photo) = &task.photo
             && is_over

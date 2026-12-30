@@ -34,6 +34,7 @@ use pinhole_api::{
 };
 use pinhole_phone::{
     background::Transfer,
+    chatgpt::ChatGpt,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     outbox::{Outbox, new_id},
@@ -258,6 +259,10 @@ impl Phone {
         let tell = Arc::new(move |item| drop(tell.send(item)));
         let transfer = Arc::<Transfer>::default();
         let home = Home {
+            chatgpt: Arc::new(ChatGpt::new(
+                Some("http://127.0.0.1:1"),
+                credentials.clone(),
+            )),
             transfer: Arc::clone(&transfer),
             address: format!("http://{address}"),
             files: storage.join("files"),

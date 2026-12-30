@@ -23,9 +23,12 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     ahead::{self, Ahead, Found, Job},
+    ai::{Ai, Choice},
+    answers::Answers,
     background::Transfer,
     cache,
     card_map::Quiet,
+    chatgpt::{self, ChatGpt},
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     map::{Piece, TileId},
@@ -87,6 +90,17 @@ pub enum Command {
     Return(String),
     SignOut,
     DeleteAccount,
+    /// Connect the mapper's ChatGPT plan, perhaps with another account of theirs than before.
+    ConnectPlan {
+        another: bool,
+    },
+    /// Do not wait for the browser any more.
+    GiveUpPlan,
+    DisconnectPlan,
+    /// Use the plan again, whatever was wrong with it.
+    TryPlanAgain,
+    /// Which AIs to use, and in which order.
+    ChooseAi(Choice),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +193,10 @@ pub enum News {
     Notice(String),
     /// The page on which signing in goes on.
     Browse(String),
+    /// What there is to say about the mapper's ChatGPT plan.
+    Plan(chatgpt::View),
+    /// Which AIs they use.
+    Ai(Choice),
     /// Someone on this phone has confirmed what publishing means.
     KnowsPublishing,
     /// The server only works with newer versions of the app. Photos wait until the update.
@@ -210,6 +228,7 @@ pub struct Home {
     pub tell: Tell,
     /// Where Android learns that there is something to upload.
     pub transfer: Arc<Transfer>,
+    pub chatgpt: Arc<ChatGpt>,
 }
 
 pub struct Worker {
@@ -272,6 +291,10 @@ pub struct Worker {
     offline: bool,
     pause: Duration,
     retry_at: Option<Instant>,
+    /// The mapper's ChatGPT plan as the app shows it, and what [`ChatGpt::changes`] said then.
+    plan: chatgpt::View,
+    plan_changes: Option<u64>,
+    ai: Choice,
 }
 
 /// An empty file that is there once someone has confirmed what publishing means. It is about the
@@ -375,14 +398,7 @@ impl Worker {
             waiting: VecDeque::new(),
             local: Vec::new(),
             uploads: Uploads::start(&home.address, token),
-            reading: Reading::start(
-                &home.address,
-                token,
-                &home.files,
-                &outbox,
-                &home.cache.join(&own),
-                &home.transfer,
-            ),
+            reading: Reading::start(&home, session.as_ref(), &outbox, &home.cache.join(&own)),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,
@@ -414,6 +430,9 @@ impl Worker {
             pause: FIRST_PAUSE,
             outbox,
             retry_at: None,
+            plan: chatgpt::View::default(),
+            plan_changes: None,
+            ai: osm_id.map_or_else(Choice::default, |id| Choice::load(&home.files, id)),
             home,
             session,
         }
@@ -462,6 +481,7 @@ impl Worker {
             name: session.name.clone(),
             osm_id: session.osm_id,
         });
+        (self.tell)(News::Ai(self.ai));
         self.move_in();
         self.look_for_decisions();
         self.look_in_outbox(None);
@@ -535,6 +555,7 @@ impl Worker {
     /// folder.
     fn change_session(&mut self, session: Option<SignedIn>, trouble: Option<Trouble>) {
         let (visible, deleted) = (self.visible, self.deleted);
+        self.home.chatgpt.give_up();
         self.home.transfer.reads(0, true);
         *self = Self::new(self.home.clone(), session);
         self.visible = visible;
@@ -608,7 +629,11 @@ impl Worker {
                 return Ok(());
             }
         };
-        if self.session.is_some() {
+        if let Some(old) = &self.session {
+            // The plan of someone who does not use this phone any more has no business on it.
+            if old.osm_id != session.osm_id {
+                self.disconnect_plan(old.osm_id);
+            }
             self.send_acts();
             #[expect(
                 clippy::let_underscore_must_use,
@@ -634,6 +659,9 @@ impl Worker {
     }
 
     fn sign_out(&mut self) {
+        if let Some(session) = &self.session {
+            self.disconnect_plan(session.osm_id);
+        }
         self.send_acts();
         #[expect(
             clippy::let_underscore_must_use,
@@ -652,6 +680,11 @@ impl Worker {
                 )]
                 let _ = fs::remove_dir_all(self.outbox.folder());
                 self.decisions.delete();
+                if let Some(session) = &self.session {
+                    Answers::new(&self.home.files, session.osm_id).delete();
+                    self.home.chatgpt.forget(session.osm_id);
+                    Choice::default().save(&self.home.files, session.osm_id);
+                }
                 self.deleted = self.session.as_ref().map(|session| session.osm_id);
                 #[expect(
                     clippy::let_underscore_must_use,
@@ -665,8 +698,65 @@ impl Worker {
         }
     }
 
+    fn choose_ai(&mut self, osm_id: i64, choice: Choice) {
+        self.ai = choice;
+        choice.save(&self.home.files, osm_id);
+        (self.tell)(News::Ai(choice));
+        self.reading.insist();
+        self.refresh = true;
+    }
+
+    fn connect_plan(&mut self, osm_id: i64, another: bool) {
+        // Whoever connects a plan wants to use it. They can change that later.
+        if self.plan.plan.is_none() && self.ai.first != Ai::ChatGpt {
+            let first = Ai::ChatGpt;
+            self.choose_ai(osm_id, Choice { first, ..self.ai });
+        }
+        match self.home.chatgpt.connect(osm_id, another) {
+            Ok(page) if chatgpt::is_browsed_alone(&page) => {}
+            Ok(page) => (self.tell)(News::Browse(page)),
+            Err(error) => self.notice(format!("cannot start signing in: {error}")),
+        }
+    }
+
+    fn disconnect_plan(&self, osm_id: i64) {
+        let tell = Arc::clone(&self.tell);
+        self.home.chatgpt.disconnect(osm_id, move |is_confirmed| {
+            if !is_confirmed {
+                tell(News::Notice(
+                    "ChatGPT is disconnected from this phone, but OpenAI did not confirm it. You can \
+                     also disconnect Pinhole in ChatGPT's settings."
+                        .into(),
+                ));
+            }
+        });
+    }
+
+    /// Tells what is new about the mapper's ChatGPT plan, and goes on with the photos if it can be used
+    /// now, or if it is gone and ours counts again.
+    fn look_after_plan(&mut self) {
+        let Some(session) = &self.session else { return };
+        let changes = Some(self.home.chatgpt.changes());
+        if self.plan_changes == changes {
+            return;
+        }
+        self.plan_changes = changes;
+        let view = self.home.chatgpt.view(session.osm_id);
+        if view == self.plan {
+            return;
+        }
+        let state = |view: &chatgpt::View| view.plan.as_ref().map(|plan| plan.stop);
+        if state(&view) != state(&self.plan) && state(&view).flatten().is_none() {
+            self.reading.insist();
+            self.refresh = true;
+        }
+        self.plan = view.clone();
+        (self.tell)(News::Plan(view));
+    }
+
     fn work(&mut self, commands: &Receiver<Command>) {
         loop {
+            self.look_after_plan();
             self.look_after_uploads();
             // The mapper sees each result right away.
             self.refresh |= self.reading.has_changed();
@@ -716,7 +806,8 @@ impl Worker {
         } else {
             self.ask_again.map(|at| until(Some(at)))
         };
-        let upload = if self.uploads.current.is_some() || self.reading.is_busy() {
+        let is_connecting = self.home.chatgpt.is_connecting();
+        let upload = if self.uploads.current.is_some() || self.reading.is_busy() || is_connecting {
             Some(TICK)
         } else {
             (!self.too_old && !self.waiting.is_empty()).then(|| until(self.upload_at))
@@ -903,6 +994,27 @@ impl Worker {
             _ if self.session.is_none() => return,
             Command::SignOut => return self.sign_out(),
             Command::DeleteAccount => return self.delete_account(),
+            Command::ConnectPlan { another } => {
+                if let Some(osm_id) = self.session.as_ref().map(|session| session.osm_id) {
+                    self.connect_plan(osm_id, another);
+                }
+            }
+            Command::ChooseAi(choice) => {
+                if let Some(osm_id) = self.session.as_ref().map(|session| session.osm_id) {
+                    self.choose_ai(osm_id, choice);
+                }
+            }
+            Command::GiveUpPlan => self.home.chatgpt.give_up(),
+            Command::DisconnectPlan => {
+                if let Some(session) = &self.session {
+                    self.disconnect_plan(session.osm_id);
+                }
+            }
+            Command::TryPlanAgain => {
+                if let Some(session) = &self.session {
+                    self.home.chatgpt.try_again(session.osm_id);
+                }
+            }
             Command::Add { walk_id, photos } => {
                 let (mut failed, mut left_out) = (0, LeftOut::default());
                 for photo in &photos {
@@ -1148,8 +1260,15 @@ impl Worker {
         let moves = |ticket: &Ticket| {
             ticket.state == TicketState::Working && ticket.reading != ReadingState::Waiting
         };
-        let rests = walks.account.as_ref().is_some_and(is_used_up)
-            && !details.iter().flat_map(|detail| &detail.tickets).any(moves);
+        let plan = self.plan.plan.as_ref();
+        let rests = match self.ai.used(plan.is_some()) {
+            None => true,
+            Some(Ai::ChatGpt) => plan.is_some_and(|plan| plan.stop.is_some()),
+            Some(Ai::Pinhole) => {
+                walks.account.as_ref().is_some_and(is_used_up)
+                    && !details.iter().flat_map(|detail| &detail.tickets).any(moves)
+            }
+        };
         let pause =
             if any(|walk| walk.sending_count > 0) || !rests && any(|walk| walk.unread_count > 0) {
                 Some(WHILE_BUSY)

@@ -2,7 +2,10 @@
 //!
 //! The model gets the text on the sign and public map data, but neither the photo nor its position.
 
-use pinhole_api::{Fact, HoursRule, Owner, Tags, kinds::business};
+use pinhole_api::{
+    Fact, HoursRule, Nearby, Owner, Tags,
+    kinds::{KINDS, business},
+};
 use serde_json::{Map, Value};
 
 pub(crate) const PLACE: &str = "Which place in OpenStreetMap is the business on the sign?
@@ -27,6 +30,38 @@ pub(crate) const RELATIONS: [(&str, &str); 3] = [
 ];
 pub(crate) const KIND: &str = "What kind of business does the sign show? Choose the OpenStreetMap tag that \
                     fits best. Use the name, the category and everything else on the sign.";
+/// The answer that no place, or no kind, fits.
+pub(crate) const NONE: &str = "none";
+pub(crate) const OTHER: &str = "other";
+
+/// How the question calls a place, counted from 1. Of equal length, so that they sort by distance like the
+/// places.
+pub(crate) fn id(n: usize) -> String {
+    format!("p{n:03}")
+}
+
+/// Every place by its ID, in one line of text.
+pub(crate) fn listed(places: &[Nearby]) -> Map<String, Value> {
+    let line = |place: &Nearby| describe(&place.tags, place.distance_m).into();
+    let ids = (1..).map(id);
+    ids.zip(places.iter().map(line)).collect()
+}
+
+/// All kinds of businesses to choose from, and what they mean.
+pub(crate) fn kinds() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let kinds = KINDS.iter().map(|(tag, meaning)| {
+        let value = tag.split_once('=').map_or(*tag, |(_, value)| value);
+        (*tag, if meaning.is_empty() { value } else { meaning })
+    });
+    kinds.chain([(OTHER, "None of these kinds fits.")])
+}
+
+/// The tag that a model chose. None if it is not one of ours.
+pub(crate) fn known_kind(kind: &str) -> Option<String> {
+    let is_known = KINDS.iter().any(|(known, _)| *known == kind);
+    is_known.then(|| kind.to_owned())
+}
+
 /// The sign's facts that help to recognise a business. Empty if there are none.
 pub fn sign(facts: &[Fact]) -> Map<String, Value> {
     let mut sign = Map::new();
