@@ -90,6 +90,11 @@ internal object Work {
         isVisible = false
     }
 
+    /** Android has dropped the notification for as long as it was not allowed to show any. */
+    fun showAgain() {
+        job?.show(progress)
+    }
+
     private fun hear(context: Context, news: Progress) {
         progress = news
         val running = job ?: return plan(context)
@@ -149,8 +154,9 @@ class WorkJob : JobService() {
     fun end(again: Boolean) = jobFinished(parameters, again)
 
     /**
-     * Android wants a notification for every such job. The app does not ask to show any, so on most
-     * phones it is only in Android's list of active apps.
+     * Android wants a notification for every such job, but only shows it if the mapper allows that. The
+     * panel with the new photos offers it once. Without it, the job is only in Android's list of active
+     * apps, and does the same.
      */
     internal fun show(progress: Progress) {
         val name = "Uploading and reading photos"
