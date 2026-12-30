@@ -10,6 +10,7 @@ use axum::{
 };
 use pinhole_ai::find;
 use pinhole_api::{self as json, COMMAND_HEADER, REVISION_HEADER};
+use pinhole_core::words::{NOT_CONNECTED, explain, why_not_sent};
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
 use uuid::Uuid;
@@ -196,51 +197,6 @@ pub(crate) async fn of_walk(
         .into_iter()
         .map(view)
         .collect())
-}
-
-/// Why the background work failed, in words for the mapper.
-fn explain(code: &str) -> &'static str {
-    match code {
-        "unavailable" => "The AI service did not answer.",
-        "limit" => "The AI service has reached a limit.",
-        "ai_limit" => {
-            "The AI service has reached its spending limit. This goes on later, while the app is open."
-        }
-        "not_allowed" => "The AI service refused access, or the budget is used up.",
-        "too_long" | "bad_answer" => "The AI gave an unusable answer.",
-        "refused" => "The AI refused to read this photo.",
-        "no_location" => "The photo has no location.",
-        "photo_purged" => "The photo was deleted.",
-        "photo_too_large" => "The photo has too many pixels to be read.",
-        "photo_damaged" => "The photo is damaged.",
-        "crashed" => "The service stopped while it worked on this photo.",
-        "osm_unavailable" => "The map data service did not answer.",
-        _ => "Something went wrong; see the service log.",
-    }
-}
-
-const NOT_CONNECTED: &str = "Sign in with OpenStreetMap again to send this.";
-
-/// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
-/// `problem_is_error` of the ticket.
-fn why_not_sent(code: &str) -> (&'static str, bool) {
-    match code {
-        "changed" => ("The map changed, so check it again.", false),
-        "in_use" => (
-            "That pin is part of a building, so it can't be replaced.",
-            true,
-        ),
-        "not_allowed" => ("OpenStreetMap refused your account. Sign in again.", true),
-        "limit" => ("OpenStreetMap wants a break. The app goes on later.", false),
-        "unavailable" => ("OpenStreetMap did not answer. The app keeps trying.", false),
-        "uncertain" => (
-            "The connection was lost. The app is finding out whether it arrived.",
-            false,
-        ),
-        // The database did not work, which has nothing to do with this place.
-        "internal" => ("Something went wrong. The app keeps trying.", false),
-        _ => ("OpenStreetMap did not accept this.", true),
-    }
 }
 
 async fn view(context: &Shared, id: &str) -> Result<Json<json::Ticket>, Problem> {

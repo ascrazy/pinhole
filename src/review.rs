@@ -129,6 +129,7 @@ async fn build(
         facts: &facts,
         kind: placed.kind.as_deref(),
         day,
+        by_hand: &edit::ByHand::default(),
     });
     let changes: Vec<_> = changes
         .into_iter()

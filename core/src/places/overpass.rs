@@ -142,6 +142,18 @@ impl Area {
             .any(|known| distance(*known, point) <= spare.max(1.0))
     }
 
+    /// Puts in what has changed on the map, so that nobody has to wait for the next query.
+    pub fn change(&mut self, gone: Option<ObjectId>, now: Option<&Element>) {
+        self.places.retain(|place| Some(place.object) != gone);
+        let Some(now) = now else { return };
+        let is_near = |point: &Point| distance(*point, (now.lat, now.lon)) < self.radius.into();
+        if let Some(known) = self.places.iter_mut().find(|p| p.object == now.object) {
+            known.clone_from(now);
+        } else if self.points.iter().any(is_near) {
+            self.places.push(now.clone());
+        }
+    }
+
     /// Adds what was found around other points. Of a place in both, the newer version counts.
     pub fn add(&mut self, other: Self) {
         self.points.extend(other.points);

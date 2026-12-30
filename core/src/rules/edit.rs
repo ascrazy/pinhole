@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 use pinhole_api::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
+use serde::{Deserialize, Serialize};
 
 use super::{
     hours::{self, Comparison},
@@ -26,6 +27,18 @@ pub struct Input<'a> {
     pub kind: Option<&'a str>,
     /// The day the photo was taken.
     pub day: Option<NaiveDate>,
+    pub by_hand: &'a ByHand,
+}
+
+/// What the mapper entered themselves, for example because no AI has read the photo. All of it wins over
+/// what a sign says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByHand {
+    /// By key.
+    pub values: Tags,
+    /// Whether `kind` is what the mapper chose. Then it is no guess that depends on the name.
+    #[serde(default)]
+    pub kind: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +46,8 @@ pub enum Source {
     Fact,
     PlaceAnswer,
     CheckDate,
+    /// The mapper wrote it, and nothing suggested it.
+    User,
 }
 
 impl Source {
@@ -41,6 +56,7 @@ impl Source {
             Self::Fact => "fact",
             Self::PlaceAnswer => "place_answer",
             Self::CheckDate => "check_date",
+            Self::User => "user",
         }
     }
 }
@@ -86,6 +102,7 @@ pub fn changes(input: Input) -> Vec<NewChange> {
     builder.website();
     builder.email();
     builder.extras();
+    builder.by_hand();
     builder.question_old_details();
     builder.check_dates(hours_seen);
     builder.changes
@@ -209,7 +226,7 @@ impl Builder<'_> {
             new: Some(value.into()),
             // Only the date is no question.
             decision: match source {
-                Source::CheckDate => Decision::Accepted,
+                Source::CheckDate | Source::User => Decision::Accepted,
                 Source::Fact | Source::PlaceAnswer => Decision::Pending,
             },
             issues,
@@ -277,6 +294,12 @@ impl Builder<'_> {
     }
 
     fn name(&mut self) {
+        if let Some(name) = self.input.by_hand.values.get("name") {
+            let old = self.current("name");
+            let is_other = old.is_some_and(|old| text::likeness(name, old) == Likeness::Different);
+            self.other_name = is_other && !self.is_known_as(name);
+            return;
+        }
         let Some((id, sign, certain)) = self.text("name") else {
             return;
         };
@@ -301,7 +324,8 @@ impl Builder<'_> {
         let tags: Vec<_> = kinds::tags(kind).collect();
         if self.input.answer == PlaceAnswer::Same {
             let wanted = tags.first().map(|(key, value)| kinds::label(key, value));
-            if !self.other_name || kinds::place_label(self.input.tags) == wanted {
+            let may_differ = self.other_name || self.input.by_hand.kind;
+            if !may_differ || kinds::place_label(self.input.tags) == wanted {
                 return;
             }
             self.other_kind = true;
@@ -311,13 +335,41 @@ impl Builder<'_> {
                 self.remove(key);
             }
         }
+        // Without a sign that was read, the mapper chose it.
+        let issues = if self.input.facts.is_empty() {
+            Vec::new()
+        } else {
+            vec!["kind_guess"]
+        };
         for (key, value) in tags {
-            self.set(key, value, Source::PlaceAnswer, vec!["kind_guess"]);
+            self.set(key, value, Source::PlaceAnswer, issues.clone());
+        }
+    }
+
+    /// Puts what the mapper wrote in the place of every suggestion for the same detail.
+    fn by_hand(&mut self) {
+        for (key, value) in &self.input.by_hand.values {
+            // It still belongs to what the sign says about it.
+            let suggested = self.changes.iter().find(|change| change.key == *key);
+            let of_kind = |kind| self.fact(kind).map(|fact| fact.id.clone());
+            let fact_id = match key.as_str() {
+                "name" => of_kind("name"),
+                "opening_hours" => of_kind("hours"),
+                _ => suggested.and_then(|change| change.fact_id.clone()),
+            };
+            self.set(key, value, Source::User, Vec::new());
+            let written = self.changes.last_mut();
+            if let Some(change) = written.filter(|change| change.key == *key) {
+                change.fact_id = fact_id;
+            }
         }
     }
 
     /// Returns whether the sign shows hours that can be compared.
     fn hours(&mut self) -> bool {
+        if self.input.by_hand.values.contains_key("opening_hours") {
+            return true;
+        }
         let Some(fact) = self.fact("hours") else {
             return false;
         };
@@ -562,6 +614,7 @@ mod tests {
             facts,
             kind,
             day,
+            by_hand: &ByHand::default(),
         })
     }
 

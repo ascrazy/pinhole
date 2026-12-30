@@ -1,35 +1,11 @@
 //! What is on its way to OpenStreetMap, and what has arrived.
 
-use pinhole_api::{EditSource, Location, ObjectId, ObjectType, Replaced};
-use serde::{Deserialize, Serialize};
+use pinhole_api::{EditSource, ObjectId, ObjectType};
+pub use pinhole_core::edit::{ApprovedChange, Payload};
 use sqlx::SqliteConnection;
 
 use super::{Text, from_json};
 use crate::osm::Uploaded;
-
-/// What the mapper approved for one ticket. It never changes afterwards.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Payload {
-    pub format: u32,
-    /// None for a new place.
-    pub object: Option<ObjectId>,
-    /// The object's version that the mapper saw.
-    pub version: Option<i64>,
-    /// The place that a new one replaces, as the mapper saw it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<Replaced>,
-    /// Where a new place goes.
-    pub location: Option<Location>,
-    pub changes: Vec<ApprovedChange>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ApprovedChange {
-    pub key: String,
-    pub old: Option<String>,
-    /// None removes the tag.
-    pub new: Option<String>,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Approved {
