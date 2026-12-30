@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 pub use edits::{Bounds, Deed, Edit, EditDetail, EditSource, EditedObject, EditedTag, Edits};
 pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
-pub use taken::Taken;
+pub use taken::{Clock, Taken};
 pub use text::UnknownValue;
 pub use work::{
     AskForWork, Failed, FoundPlace, Match, Models, Nearby, NewFact, NewReading, Task, ToFind,
@@ -29,7 +29,8 @@ pub use work::{
 ///
 /// 1. People sign in.
 /// 2. The app reads the photos. Before, the backend did.
-pub const GENERATION: u32 = 2;
+/// 3. The app keeps the pictures. Before, it uploaded them.
+pub const GENERATION: u32 = 3;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
@@ -47,18 +48,6 @@ pub const OWN_AI_HEADER: &str = "x-own-ai";
 /// The code of [`Failed`] for a task that waits until the mapper's own AI goes on. The app says why, so
 /// the server shows no problem.
 pub const OWN_AI_WAITS: &str = "own_ai_waits";
-
-/// The server refuses larger photos, so the app does not even send them.
-pub const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
-
-/// Follows "A photo was not accepted:" in the app.
-pub const PHOTO_TOO_LARGE: &str =
-    "it has more than 25 MB. Choose a lower resolution in the camera app and take it again";
-
-/// The same for a photo that does not say where it was taken, see [`Taken`]. Only apps from before that
-/// rule send one, so these words have to help with every reason.
-pub const NO_LOCATION: &str = "it has no location. Let the camera app save it, and include it in \
-                               Android's photo picker";
 
 /// The header of the answer to a decision with the ticket's revision right after it was carried out.
 /// The ticket itself can be newer.
@@ -139,6 +128,15 @@ text_enum!(
         TradingSu = "TradingSu",
         /// Public holidays.
         Ph = "PH",
+    }
+);
+
+text_enum!(
+    /// What kind of file a photo is.
+    MimeType {
+        Jpeg = "image/jpeg",
+        Png = "image/png",
+        Webp = "image/webp",
     }
 );
 
@@ -548,9 +546,30 @@ pub struct Photo {
     /// The model that read it for this mapper. None until then, or from an older server.
     #[serde(default)]
     pub read_by: Option<String>,
+    /// Whether the server has the picture, because an older version of the app uploaded it. Otherwise,
+    /// only the phones have it to which it was added.
+    #[serde(default)]
+    pub on_server: bool,
 }
 
-/// Answer to `POST /walks/{id}/photos`, whose body is the image itself.
+/// `POST /walks/{id}/photos`: all that the server gets to know about a photo. The picture itself stays
+/// on the phone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPhoto {
+    /// Of the whole file, in lower case.
+    pub sha256: String,
+    pub mime_type: MimeType,
+    pub byte_size: u32,
+    /// When it is upright.
+    pub width: u32,
+    pub height: u32,
+    pub location: Location,
+    pub captured_local: Option<String>,
+    pub captured_offset: Option<String>,
+}
+
+/// Answer to `POST /walks/{id}/photos`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AddedPhoto {
     pub photo_id: String,

@@ -1,6 +1,6 @@
 //! The queue of work on tickets. A ticket has at most one job that is queued or running.
 
-use pinhole_api::{ReadingState, text_enum};
+use pinhole_api::{AskForWork, ReadingState, text_enum};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqliteConnection;
@@ -215,29 +215,47 @@ pub async fn renew(
     Ok(())
 }
 
-/// Gives a phone jobs of one kind that are due, those that wait longest first.
+/// Whether a phone with some photos, a JSON list of hashes as the last value, can do a job `j`. Only
+/// phones that have a photo can read it, or any if the server has it, too.
+macro_rules! jobs_for_phone {
+    ($row:ident, $start:literal, $end:literal, $($value:expr),+) => {
+        sqlx::query_as!(
+            $row,
+            $start + r#"NOT EXISTS (
+                SELECT 1 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
+                WHERE tp.ticket_id = j.ticket_id AND tp.reading_id IS NULL
+                  AND p.sha256 NOT IN (SELECT value FROM json_each(?2))
+                  AND NOT EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id))"#
+                + $end,
+            $($value),+
+        )
+    };
+}
+
+/// Gives a phone jobs of one kind that are due and that it can do, those that wait longest first.
 pub async fn hand_out(
     db: &mut SqliteConnection,
     user_id: &str,
-    phone: &str,
+    ask: &AskForWork,
     kind: JobKind,
     most: u32,
     until: i64,
     now: i64,
 ) -> sqlx::Result<Vec<ForPhone>> {
-    let mut jobs = sqlx::query_as!(
+    let mut jobs = jobs_for_phone!(
         ForPhone,
-        r#"UPDATE jobs SET status = 'running', phone = ?2, leased_until = ?5, starts = starts + 1,
-               started_at = ?6
+        r#"UPDATE jobs SET status = 'running', phone = ?3, leased_until = ?6, starts = starts + 1,
+               started_at = ?7
            WHERE id IN (SELECT j.id FROM jobs j JOIN tickets t ON t.id = j.ticket_id
                         JOIN walks w ON w.id = t.walk_id
-                        WHERE w.user_id = ?1 AND j.kind = ?3 AND j.status = 'queued'
-                          AND j.run_after <= ?6
-                        ORDER BY j.run_after, j.id LIMIT ?4)
+                        WHERE w.user_id = ?1 AND j.kind = ?4 AND j.status = 'queued'
+                          AND j.run_after <= ?7 AND "#,
+        r#" ORDER BY j.run_after, j.id LIMIT ?5)
            RETURNING id, ticket_id, kind AS "kind: JobKind", attempts AS "attempts: u32",
                EXISTS (SELECT 1 FROM ai_answers WHERE job_id = jobs.id) AS "has_answer!: bool""#,
         user_id,
-        phone,
+        super::to_json(&ask.photos)?,
+        &ask.phone,
         kind,
         most,
         until,
@@ -261,14 +279,21 @@ pub struct Live {
     pub error_code: Option<String>,
 }
 
-pub async fn live_of_user(db: &mut SqliteConnection, user_id: &str) -> sqlx::Result<Vec<Live>> {
-    sqlx::query_as!(
+/// All of someone's jobs that this phone can do, also those that another one is doing.
+pub async fn live_for_phone(
+    db: &mut SqliteConnection,
+    user_id: &str,
+    ask: &AskForWork,
+) -> sqlx::Result<Vec<Live>> {
+    jobs_for_phone!(
         Live,
         r#"SELECT j.id, j.ticket_id, j.kind AS "kind: JobKind", j.run_after, j.phone,
                   j.leased_until, j.error_code
            FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id
-           WHERE w.user_id = ?1 AND j.status IN ('queued', 'running') ORDER BY j.id"#,
-        user_id
+           WHERE w.user_id = ?1 AND j.status IN ('queued', 'running') AND "#,
+        " ORDER BY j.id",
+        user_id,
+        super::to_json(&ask.photos)?
     )
     .fetch_all(db)
     .await

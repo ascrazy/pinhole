@@ -205,9 +205,8 @@ impl Service {
         let path = format!("/api/v1/walks/{walk}");
         self.call("PUT", &path, bearer, b"{}".to_vec()).await;
         let path = format!("{path}/photos");
-        self.call("POST", &path, bearer, photo.to_vec())
-            .await
-            .json()
+        let photo = common::described(photo).into_bytes();
+        self.call("POST", &path, bearer, photo).await.json()
     }
 
     async fn count(&self, table: &'static str) -> i64 {
@@ -356,10 +355,12 @@ async fn nobody_reaches_the_things_of_others() {
     let revision = r#"{"expected_revision":1}"#;
     let place = r#"{"expected_revision":1,"answer":"new"}"#;
     let decide = r#"{"expected_revision":1,"key":"name","decision":"accepted"}"#;
+    common::upload(&service.store, photo, SIGN).await;
+    let described = common::described(SIGN);
     let all = [
         ("GET", format!("/walks/{WALK}"), ""),
         ("PUT", format!("/walks/{WALK}"), r#"{"title":"Mine"}"#),
-        ("POST", format!("/walks/{WALK}/photos"), "x"),
+        ("POST", format!("/walks/{WALK}/photos"), &described),
         ("GET", format!("/photos/{photo}/thumbnail"), ""),
         ("GET", format!("/photos/{photo}/large"), ""),
         ("GET", format!("/photos/{photo}/original"), ""),
@@ -432,6 +433,7 @@ async fn nobody_reaches_the_things_of_others() {
 async fn an_account_is_deleted_with_everything_in_it() {
     let service = Service::new().await;
     let added = service.add(BEARER, WALK, SIGN).await;
+    common::upload(&service.store, &added.photo_id, SIGN).await;
     let mut tx = service.store.write().await.unwrap();
     // As after the place was sent.
     for sql in [

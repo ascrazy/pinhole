@@ -8,7 +8,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
@@ -26,13 +26,12 @@ use pinhole_api::{
 use uuid::Uuid;
 
 use crate::{
-    ahead,
     ai::{Ai, Choice},
     answers::Answers,
     background::Transfer,
     cache,
     chatgpt::ChatGpt,
-    outbox::Outbox,
+    photos::{Photos, one_at_a_time},
     provider::{OwnPlan, Pinhole, Provider, Trouble, Why},
     server::{Refusal, Server},
     worker::Home,
@@ -85,13 +84,10 @@ struct Shared {
     changes: AtomicU64,
     /// How often someone asked to look.
     wishes: AtomicU64,
-    /// The hashes of photos whose originals are not needed any more.
-    read: Mutex<HashSet<String>>,
 }
 
 pub struct Reading {
     orders: Sender<Order>,
-    cache: PathBuf,
     shared: Arc<Shared>,
     seen: u64,
 }
@@ -107,9 +103,7 @@ struct Desk {
     /// Where the mapper's choice of an AI is.
     files: PathBuf,
     phone: String,
-    cache: PathBuf,
-    /// Where photos are until they are uploaded.
-    outbox: PathBuf,
+    photos: Photos,
     transfer: Arc<Transfer>,
     shared: Arc<Shared>,
 }
@@ -128,27 +122,20 @@ fn phone_id(files: &Path) -> String {
     new
 }
 
-impl Shared {
-    fn lock_read(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.read.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 impl Reading {
     /// The threads end soon after this is dropped.
-    pub fn start(home: &Home, session: Option<&SignedIn>, outbox: &Outbox, cache: &Path) -> Self {
+    pub fn start(home: &Home, session: Option<&SignedIn>, photos: &Photos) -> Self {
         let (orders, inbox) = channel();
         let shared = Arc::<Shared>::default();
         if let Some(SignedIn { token, osm_id, .. }) = session {
             let desk = Desk {
-                server: Arc::new(Server::for_uploads(&home.address, Some(token))),
+                server: Arc::new(Server::for_reading(&home.address, Some(token))),
                 osm_id: *osm_id,
                 chatgpt: Arc::clone(&home.chatgpt),
                 answers: Answers::new(&home.files, *osm_id),
                 files: home.files.clone(),
                 phone: phone_id(&home.files),
-                cache: cache.to_owned(),
-                outbox: outbox.folder().to_owned(),
+                photos: photos.clone(),
                 transfer: Arc::clone(&home.transfer),
                 shared: Arc::clone(&shared),
             };
@@ -157,25 +144,8 @@ impl Reading {
         }
         Self {
             orders,
-            cache: cache.to_owned(),
             shared,
             seen: 0,
-        }
-    }
-
-    /// Moves the original of an uploaded photo to where it waits until it is read, so that it need not come
-    /// back from the server. Android can delete it when it needs the space.
-    pub fn keep(&self, sha256: &str, original: &Path) {
-        let file = self.cache.join(ahead::unread_file(sha256));
-        if fs::rename(original, &file).is_err()
-            // The folder may be on another disk, or not there yet.
-            && let Ok(bytes) = fs::read(original)
-        {
-            cache::write(&file, &bytes);
-        }
-        // It can be read by now.
-        if self.shared.lock_read().contains(sha256) {
-            forget(&self.cache, sha256);
         }
     }
 
@@ -301,6 +271,7 @@ impl Desk {
             let ask = AskForWork {
                 phone: self.phone.clone(),
                 doing: reading.iter().chain(&finding).cloned().collect(),
+                photos: self.photos.to_read(),
                 reads: free(READS, reading.len()),
                 finds: free(FINDS, finding.len()),
             };
@@ -395,13 +366,15 @@ impl Desk {
             Some(photo) => self.read(task, photo, provider),
             None => self.find(task, provider),
         };
+        let is_read = done.is_ok();
         let mut is_over = matches!(done, Ok(()) | Err(Trouble::Over));
         let (failed, rest) = match done {
             Ok(()) => {
                 self.transfer.worked();
                 (None, None)
             }
-            // There is nobody to tell, or nothing to say.
+            // There is nobody to tell, or nothing to say. Unless it is over, the server hears with the next
+            // look that this phone does not work on it any more.
             Err(Trouble::Over | Trouble::UsedUp | Trouble::Offline(_) | Trouble::Busy) => {
                 (None, None)
             }
@@ -440,11 +413,9 @@ impl Desk {
         if is_over {
             self.answers.forget(&task.id);
         }
-        if let Some(photo) = &task.photo
-            && is_over
-        {
-            self.shared.lock_read().insert(photo.sha256.clone());
-            forget(&self.cache, &photo.sha256);
+        // After giving up, the mapper can try again, which needs the original.
+        if let Some(photo) = task.photo.as_ref().filter(|_| is_read) {
+            self.photos.was_read(&photo.sha256);
         }
         rest.map_or(Ended::Done, Ended::Rest)
     }
@@ -506,30 +477,20 @@ impl Desk {
         self.keep_trying(|| Ok(self.server.was_found(&task.id, &found)?))
     }
 
-    /// The photo as it was picked, if it is still here. The server can hand it out in the moment before the
-    /// worker hears that it has arrived, and moves it.
-    fn original(&self, sha256: &str) -> Option<Vec<u8>> {
-        let kept = || fs::read(self.cache.join(ahead::unread_file(sha256))).ok();
-        let waiting = || {
-            let waiting = Outbox::new(self.outbox.clone()).waiting().ok()?;
-            let photo = waiting.into_iter().find(|photo| photo.sha256 == sha256)?;
-            fs::read(photo.path).ok()
-        };
-        kept().or_else(waiting).or_else(kept)
-    }
-
-    /// The photo as the model gets it, from this phone if it is still here.
+    /// The photo as the model gets it. It comes from this phone, or from the server if an older version of
+    /// the app uploaded it.
     fn picture(&self, photo: &ToRead) -> Result<ModelImage, Trouble> {
-        /// Decoded photos need much memory, so there is only one at a time.
-        static TURN: Mutex<()> = Mutex::new(());
-        if let Some(original) = self.original(&photo.sha256) {
-            let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Ok(picture) = photo::for_model(&original) {
-                return Ok(picture);
-            }
-            // The server has another copy, and knows what is wrong if there is something.
+        if let Some(original) = self.photos.original(&photo.sha256) {
+            let picture = one_at_a_time(|| photo::for_model(&original));
+            return picture.map_err(|error| {
+                let code = match error {
+                    ImageError::TooLarge => "photo_too_large",
+                    ImageError::Damaged(_) | ImageError::Unsupported => "photo_damaged",
+                };
+                Trouble::Never(Why::new(code, error))
+            });
         }
-        let jpeg = self.server.for_reading(&photo.id).map_err(|refusal| {
+        let jpeg = self.server.as_read(&photo.id).map_err(|refusal| {
             let code = match refusal.code.as_str() {
                 "invalid_image" | "unsupported_image" => "photo_damaged",
                 known @ ("photo_too_large" | "photo_purged") => known,
@@ -542,11 +503,6 @@ impl Desk {
             Trouble::Offline(error.to_string())
         })
     }
-}
-
-fn forget(cache: &Path, sha256: &str) {
-    #[expect(clippy::let_underscore_must_use, reason = "it only takes up space")]
-    let _ = fs::remove_file(cache.join(ahead::unread_file(sha256)));
 }
 
 /// None if there were too many failures.

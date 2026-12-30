@@ -1551,8 +1551,6 @@ dependencies = [
  "chrono",
  "clap",
  "http-body-util",
- "image",
- "kamadak-exif",
  "opening-hours-syntax",
  "pinhole-ai",
  "pinhole-api",
@@ -1592,6 +1590,7 @@ dependencies = [
 name = "pinhole-api"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "kamadak-exif",
  "serde",
  "thiserror",

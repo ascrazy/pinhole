@@ -72,7 +72,8 @@ pub async fn hand_out(
         (JobKind::ReadPhotos, if used_up { 0 } else { ask.reads }),
     ] {
         let most = most.min(MOST);
-        handed.extend(jobs::hand_out(&mut tx, user_id, &ask.phone, kind, most, until, now).await?);
+        let jobs = jobs::hand_out(&mut tx, user_id, ask, kind, most, until, now);
+        handed.extend(jobs.await?);
     }
     let mut tasks = Vec::new();
     for job in handed {
@@ -96,7 +97,7 @@ pub async fn hand_out(
             asked: job.has_answer,
         });
     }
-    let live = jobs::live_of_user(&mut tx, user_id).await?;
+    let live = jobs::live_for_phone(&mut tx, user_id, ask).await?;
     tx.commit().await?;
     let can_be_done = |job: &&jobs::Live| {
         let waits_for_money = job.error_code.as_deref() == Some(AI_LIMIT) && job.run_after > now;

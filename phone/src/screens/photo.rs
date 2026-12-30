@@ -2,15 +2,16 @@
 //!
 //! Each number on the photo is where its fact was found.
 
-use pinhole_api::{Area, ReadingState, Ticket, TicketState};
+use pinhole_api::{Area, Photo, ReadingState, Ticket, TicketState};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
-    SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, empty, hours, icons::EXPAND,
+    SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, centered, empty, hours,
+    icons::{EXPAND, NO_PICTURE},
     map_tool, quiet_button, soft, warning,
 };
 use rune::{
-    BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row,
-    text,
+    BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, icon,
+    row, text,
 };
 
 use super::{
@@ -36,12 +37,15 @@ const PIN: f32 = 24.0;
 const LEAST: f32 = 0.2;
 /// Where something beside the button on the photo begins.
 const BESIDE: f32 = EDGE + TOOL + 8.0;
+/// The height of the place of a photo that is not on this phone, as a share of the window's width.
+const EMPTY: f32 = 0.3;
 /// Between the parts of the page.
 const GAP: f32 = check::PAGE_GAP;
 /// Height of the row with the way back. The largest text still fits.
 const TOP: f32 = 52.0;
 /// Between the edge of the card and its words.
 const INSIDE: f32 = 16.0;
+const NOT_HERE: &str = "This photo is not on this phone.";
 /// Stays with large text instead of the line about the connection and the one on the photo, because
 /// the photo has no room for both.
 pub(super) const OFFLINE_AND_SMALL: &str = "No connection, so the photo is not sharp";
@@ -183,6 +187,7 @@ fn content(
     }
     let top = top.child(right.children(menu));
     let page = col().w_full().h_full().gap(GAP).child(top);
+    let empty_height = |height: f32| height.min(EMPTY * ui.width);
     let Some(ticket) = ticket else {
         if !s.details.contains_key(walk_id) {
             let later = "This photo appears here once there is a connection.";
@@ -193,7 +198,12 @@ fn content(
     };
     let rows = facts::rows(&ticket.facts);
     let photo = |pins: Vec<Pin>, area, height| {
-        let photo = viewer(s, ui, ticket, &rows.about, pins, area, height);
+        let has_picture = ticket.photos.first().is_some_and(|it| s.has_picture(it));
+        let photo = if has_picture {
+            viewer(s, ui, ticket, &rows.about, pins, area, height)
+        } else {
+            missing(&ui.theme, ticket, empty_height(height))
+        };
         col().w_full().px(16.0).child(photo)
     };
     if ticket.state == TicketState::Working {
@@ -267,7 +277,37 @@ fn content(
 
 /// Whether only the small copy of the photo is there, and the large one does not come.
 fn is_blurred(s: &State, ticket: &Ticket) -> bool {
-    s.offline.is_some() && !s.is_sharp(ticket)
+    let is_there = |photo: &Photo| photo.on_server && s.offline.is_none();
+    let photo = ticket.photos.first();
+    photo.is_some_and(|photo| {
+        s.has_picture(photo) && !s.has_sharp(&photo.sha256) && !is_there(photo)
+    })
+}
+
+/// In the place of a photo that this phone does not have. It says whose sign it was, because that is needed to
+/// find the place.
+fn missing(t: &Theme, ticket: &Ticket, height: f32) -> El {
+    let name = facts::name(&ticket.facts);
+    col()
+        .key("no-picture")
+        .w_full()
+        .min_h(height)
+        .px(INSIDE)
+        .py(10.0)
+        .gap(6.0)
+        .center()
+        .radius(CARD_RADIUS)
+        .fill(t.control_track)
+        .child(no_picture(t, 34.0))
+        .children(
+            name.map(|name| centered(t, format!("The sign says “{name}”"), NAME).color(t.text)),
+        )
+        .child(centered(t, NOT_HERE, BODY))
+}
+
+/// The sign for a photo that this phone does not have.
+pub fn no_picture(t: &Theme, size: f32) -> El {
+    icon(&NO_PICTURE, size).color(t.text_secondary)
 }
 
 /// A mark on the photo.
@@ -349,7 +389,12 @@ fn viewer(
     }
     let has_hint = is_blurred(s, ticket) && !ui.theme.size.is_large();
     let hint = has_hint.then(|| {
-        let words = text("Small copy. The sharp one needs a connection.");
+        let on_server = photo.on_server;
+        let words = text(if on_server {
+            "Small copy. The sharp one needs a connection."
+        } else {
+            "Only a small copy is on this phone."
+        });
         el().key("small-copy")
             // Beside the button. The line about the connection covers the upper end of the photo.
             .pin(Some(BESIDE), None, None, Some(EDGE))
@@ -436,10 +481,12 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             ReadingState::Done => "The place could not be looked up",
             _ => "This photo could not be read",
         };
+        // This phone cannot read what it does not have.
+        let can_retry = !is_lost && (ticket.reading == ReadingState::Done || s.can_read(ticket));
         return list
             .child(text(what).font(t.font(NAME)).color(t.text).w_full().wrap())
             .children(problem(t, ticket))
-            .children((!is_lost).then(|| {
+            .children(can_retry.then(|| {
                 button(t, "retry", "Try again")
                     .on_press(move |s: &mut State| s.send(Command::Retry(id.clone())))
             }))
@@ -449,6 +496,24 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
                         s.remove(&removed, tx);
                     },
                 ),
+            );
+    }
+    if s.is_elsewhere(ticket) {
+        let id = ticket.id.clone();
+        let words = "If another phone has it, it is read there while Pinhole is open. Otherwise, add the photo \
+                     again here, or remove this one.";
+        return list
+            .child(
+                text("This photo is not read yet")
+                    .font(t.font(NAME))
+                    .color(t.text)
+                    .w_full()
+                    .wrap(),
+            )
+            .child(soft(t, words))
+            .child(
+                quiet_button(t, "remove", "Remove this photo", t.danger_text)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.remove(&id, tx)),
             );
     }
     let waiting = |doing| {

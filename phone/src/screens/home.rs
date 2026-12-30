@@ -15,6 +15,7 @@ use rune_kit::{Kit, Spinner};
 use super::{
     account::{opener, refused},
     countdown, message_room_in, messages_about_photos,
+    photo::no_picture,
     uploads::{self, Look, with_stage},
     waiting_page,
 };
@@ -52,15 +53,15 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let has_batch = s.has_batch();
     let panel = has_batch.then(|| {
         let stages = s.stages();
-        let view = s.batch.view(&stages, s.copying(), s.progress);
+        let view = s.batch.view(&stages, s.copying());
         if s.batch.is_done {
             uploads::good_news(t, &view)
         } else {
             uploads::panel(s, ui, &view, bars_width(ui))
         }
     });
-    // The panel says it itself while photos wait.
-    let says_offline = has_batch && s.waiting_photos() > 0;
+    // The panel says it itself.
+    let says_offline = has_batch && !s.batch.is_done;
     let page = col()
         .w_full()
         .h_full()
@@ -314,14 +315,20 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
         .fill(t.control_track);
     let photo = match s.thumbnails.get(&shot.sha256) {
         Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fill),
+        None if shot.is_missing => {
+            let whole = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            photo.child(whole.center().child(no_picture(t, 30.0)))
+        }
         None => photo,
     };
     let photo = match shot.stage {
         // It has to wait again, now for the server.
-        Stage::Done if shot.waits => with_stage(t, kit, photo, Stage::Waiting, 0.0, &LOOK),
+        Stage::Done if shot.waits => with_stage(t, kit, photo, Stage::Queued, &LOOK),
+        // Nothing is dark that is not there.
+        Stage::Elsewhere if shot.is_missing => photo,
         // The mapper sees by the list that it is ready.
         Stage::Done => photo,
-        stage => with_stage(t, kit, photo, stage, s.progress, &LOOK),
+        stage => with_stage(t, kit, photo, stage, &LOOK),
     };
     let read_by = shot
         .read_by
@@ -364,7 +371,7 @@ fn nothing(s: &State, ui: &Ui) -> El {
         let later = "Your photos appear here once there is a connection.";
         return waiting_page(s, ui, "Loading photos…", later).key("loading");
     }
-    let has_photos = s.all_tickets().next().is_some() || s.waiting_photos() > 0;
+    let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
     // Not before it is certain, or it would flash up at every start.
     if !has_photos && !s.knows_walks && s.offline.is_none() {
         return el().w_full().grow(1.0);
@@ -373,9 +380,7 @@ fn nothing(s: &State, ui: &Ui) -> El {
         return welcome(t);
     }
     let (title, words) = match s.tab {
-        Tab::Inbox if s.waiting_photos() > 0 => {
-            (None, "Your photos appear here in a moment.".into())
-        }
+        Tab::Inbox if s.new_photos() > 0 => (None, "Your photos appear here in a moment.".into()),
         Tab::Inbox => (Some("All checked"), checked(s)),
         Tab::Done => (
             None,

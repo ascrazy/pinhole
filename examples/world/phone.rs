@@ -1,9 +1,9 @@
 //! Does what the phone app does with the example photos, so that they are read before an app is opened.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc, time::Duration};
 
 use pinhole_ai::{cloudflare, photo, read};
-use pinhole_api::{AskForWork, FoundPlace, NewReading, Task, ToFind, Work};
+use pinhole_api::{AskForWork, FoundPlace, NewReading, Taken, Task, ToFind, Work};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -15,6 +15,8 @@ struct Phone {
     client: Client,
     server: String,
     session: String,
+    /// By their hashes.
+    photos: Arc<BTreeMap<String, Vec<u8>>>,
 }
 
 impl Phone {
@@ -54,8 +56,7 @@ impl Phone {
             self.post(&path("place"), found).await;
             return;
         };
-        let jpeg = self.get(&format!("/photos/{}/for-reading", photo.id)).await;
-        let picture = photo::as_sent(jpeg).unwrap();
+        let picture = photo::for_model(&self.photos[&photo.sha256]).unwrap();
         let model = &work.models.reads;
         let question = cloudflare::read_photo(model, &picture.jpeg);
         let answer = self.post(&path("answer"), question).await;
@@ -82,19 +83,47 @@ impl Phone {
     }
 }
 
-/// Works until nothing is left to do.
-pub(crate) async fn run(server: String, session: String) {
-    let phone = Phone {
+/// Adds the photos next to this file, and works until nothing is left to do. The copies of the photos go
+/// to `folder`, under the names that the app gives them. See phone/src/photos.rs.
+pub(crate) async fn run(server: String, session: String, folder: &Path) {
+    let mut phone = Phone {
         client: Client::new(),
         server,
         session,
+        photos: Arc::default(),
     };
+    fs::create_dir_all(folder).unwrap();
+    let mut photos = BTreeMap::new();
+    let mut files: Vec<_> = fs::read_dir(format!("{}/photos", super::FOLDER))
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    files.sort();
+    for file in files {
+        let bytes = fs::read(&file).unwrap();
+        // One of them has none, to try that in the app.
+        let Some(location) = Taken::of_photo(&bytes).location() else {
+            continue;
+        };
+        let number = file.file_name().unwrap().to_string_lossy();
+        let walk = format!("/walks/00000000-0000-7000-8000-00000000000{}", &number[..1]);
+        let photo = photo::describe(&bytes, location).unwrap();
+        let (status, _) = phone.call(Method::PUT, &walk, &json!({})).await;
+        assert!(status.is_success(), "{walk}: {status}");
+        phone.post(&format!("{walk}/photos"), json!(photo)).await;
+        let copy = |size: &str| folder.join(format!("{size}-{}.jpg", photo.sha256));
+        fs::write(copy("small"), photo::thumbnail(&bytes).unwrap()).unwrap();
+        fs::write(copy("large"), photo::large(&bytes).unwrap()).unwrap();
+        photos.insert(photo.sha256, bytes);
+    }
     let ask = AskForWork {
         phone: ID.into(),
         doing: Vec::new(),
+        photos: photos.keys().cloned().collect(),
         reads: 8,
         finds: 1,
     };
+    phone.photos = Arc::new(photos);
     loop {
         let work: Work = serde_json::from_value(phone.post("/work", json!(ask)).await).unwrap();
         if work.left == 0 {

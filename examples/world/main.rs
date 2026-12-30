@@ -585,10 +585,10 @@ async fn allow(Form(allow): Form<Allow>) -> Response {
 #[tokio::main]
 async fn main() {
     let arguments: Vec<_> = env::args().skip(1).collect();
-    if let [command, server, session] = &arguments[..]
+    if let [command, server, session, folder] = &arguments[..]
         && command == "read"
     {
-        return phone::run(server.clone(), session.clone()).await;
+        return phone::run(server.clone(), session.clone(), folder.as_ref()).await;
     }
     let port: u16 = env::args()
         .nth(1)

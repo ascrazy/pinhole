@@ -16,7 +16,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the app reads them with an AI model and finds each place in OpenStreetMap, and the backend suggests changes. [Who does what](docs/reading.md). You check them on the phone, and each place that is done goes to OpenStreetMap right away.
+Add the photos from a walk, and the app keeps them on the phone, reads them with an AI model and finds each place in OpenStreetMap, and the backend suggests changes. [Who does what](docs/reading.md). You check them on the phone, and each place that is done goes to OpenStreetMap right away.
 
 ## Setup
 
@@ -107,7 +107,7 @@ scripts/dev phone                 # the app on an emulator, or "phone full" with
 scripts/dev down                  # stops everything and deletes the data
 ```
 
-Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. The mapper there may connect a ChatGPT plan, which is a stand-in, too. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
+Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. New phones in `shot` have the pictures of the example data, because the server does not. `PHOTOS=none scripts/dev shot home.png` shows how a second phone looks, and the emulator is one. The mapper there may connect a ChatGPT plan, which is a stand-in, too. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
 
 `shot` can also tap before it takes the picture: `scripts/dev shot photo.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 170}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot home.png` shows the dark theme.
 
@@ -135,7 +135,7 @@ The second one only works in an app that was built for an address with `http://`
 The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses them also has to [sign in](#accounts).
 
 1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
-2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, photos are stored but cannot be read.
+2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, only mappers with a ChatGPT plan can have their photos read.
 3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `pinhole` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
 4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
 
@@ -167,7 +167,7 @@ Only this script, the one for Fly.io and [releases](#releases) build an app for 
 
 ### Accounts
 
-People sign in with their OpenStreetMap account, and only those you invite get in. Each sees only their own walks and photos, and what they finish is sent in their name. Without the three settings below, nobody can sign in.
+People sign in with their OpenStreetMap account, and only those you invite get in. Each sees only their own photos, and what they finish is sent in their name. Without the three settings below, nobody can sign in.
 
 1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://pinhole.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
 2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, `osm_client_id` to the application's client ID, and `public_url` to the address that phones use, without a slash at the end.
@@ -177,7 +177,7 @@ People sign in with their OpenStreetMap account, and only those you invite get i
 ```sh
 pinhole invite "Some Mapper"
 pinhole invites
-pinhole uninvite "Some Mapper"   # signs them out; their walks and photos stay
+pinhole uninvite "Some Mapper"   # signs them out; everything about their photos stays
 ```
 
 An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
@@ -230,7 +230,11 @@ The same image has the phone app, built from the same commit. Everyone can downl
 
 Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
 
-Once a place is on the map, the original of its photo is replaced by a copy of at most 2000 pixels, because the free disk is small. The original stays on the phone.
+Photos stay on the phones. The server only has pictures that older versions of the app uploaded. Once their places are on the map, it replaces them by copies of at most 2000 pixels, because the free disk is small. This counts them:
+
+```sh
+flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml pictures"
+```
 
 #### An address of your own
 

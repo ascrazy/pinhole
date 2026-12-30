@@ -1,5 +1,6 @@
 //! Phone app of Pinhole. See docs/flow.md.
 
+pub mod adding;
 pub mod ahead;
 pub mod ai;
 pub mod answers;
@@ -20,6 +21,7 @@ pub mod labels;
 pub mod map;
 pub mod notifications;
 pub mod outbox;
+pub mod photos;
 pub mod provider;
 pub mod question;
 pub mod reading;
@@ -29,7 +31,6 @@ pub mod server;
 pub mod session;
 pub mod thumbnails;
 pub mod tile_queue;
-pub mod uploads;
 pub mod viewer;
 pub mod worker;
 

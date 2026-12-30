@@ -9,7 +9,7 @@ use pinhole::{
     review,
     send::{self, Courier},
     shrink,
-    store::{self, Store, backup, budgets, database_path, users},
+    store::{self, Store, backup, budgets, database_path, photos, users},
     vault::Vault,
 };
 use sqlx::SqliteConnection;
@@ -62,6 +62,9 @@ enum Command {
         /// Such as 0.50. The answer says about how many photos that is.
         dollars: f64,
     },
+    /// Count the pictures that older versions of the app uploaded. Changes nothing, and is safe while the
+    /// service runs.
+    Pictures,
     /// Print a session for the app, without signing in. Only for development: the server must not be
     /// public, and `osm_url` must be missing or on this computer.
     DevSession {
@@ -131,6 +134,17 @@ async fn main() -> anyhow::Result<ExitCode> {
             println!(
                 "{name} can read about {} more photos now.",
                 left.photos_left(&budget)
+            );
+        }
+        Command::Pictures => {
+            let found = photos::pictures(&mut database(&config).await?).await?;
+            println!(
+                "{} pictures of {} mappers, with {} MB. {} are not read yet, and {} still have to be checked.",
+                found.photos,
+                found.mappers,
+                found.bytes / 1_000_000,
+                found.unread,
+                found.to_check
             );
         }
         Command::DevSession { name } => {

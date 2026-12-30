@@ -44,7 +44,7 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
             s.pinch_photo((size, shape), shown, at, pinch.delta);
             true
         });
-    let is_small = s.photo(sha256).is_some() && !s.has_sharp(sha256);
+    let is_small = s.photo(sha256).is_some_and(|photo| photo.on_server) && !s.has_sharp(sha256);
     let offline = if is_small { OFFLINE_AND_SMALL } else { OFFLINE };
     el().w_full()
         .h_full()
@@ -57,7 +57,7 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
         )
 }
 
-/// Width over height. Only this phone knows a photo that is not uploaded yet.
+/// Width over height. Of a new photo, the small copy has to say it.
 fn shape(s: &State, sha256: &str) -> f32 {
     let known = s.photo(sha256).map(|photo| (photo.width, photo.height));
     if let Some((width, height)) = known {

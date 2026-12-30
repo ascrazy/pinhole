@@ -28,14 +28,12 @@ private const val PAUSE = 500L
 internal class Progress(packed: Long) {
     val left = (packed and 0xffff).toInt()
     val done = (packed shr 16 and 0xffff).toInt()
-    val percent = (packed shr 32 and 0xff).toInt()
-    val isStuck = packed shr 40 and 1 == 1L
-    val reading = (packed shr 41 and 0xffff).toInt()
-    val isDone = left == 0 && reading == 0
+    val isStuck = packed shr 32 and 1 == 1L
+    val isDone = left == 0
 }
 
 /**
- * Keeps a job running while there are photos to upload or to read, so that Android lets the app go on
+ * Keeps a job running while there are photos to read, so that Android lets the app go on
  * when another one is on the screen. Rust does the work. Android only allows such a job from version
  * 14 on; before that, the work goes on when the app is opened again.
  *
@@ -159,7 +157,7 @@ class WorkJob : JobService() {
      * apps, and does the same.
      */
     internal fun show(progress: Progress) {
-        val name = "Uploading and reading photos"
+        val name = "Reading photos"
         val total = progress.done + progress.left
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW),
@@ -170,13 +168,10 @@ class WorkJob : JobService() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(resource("icon_one_colour", "drawable"))
             .setContentTitle(
-                when {
-                    progress.left > 0 -> "Uploading photo ${progress.done + 1} of $total"
-                    progress.reading == 1 -> "Reading 1 photo"
-                    else -> "Reading ${progress.reading} photos"
-                },
+                if (total == 1) "Reading 1 photo" else "${progress.done} of $total photos are ready",
             )
-            .setProgress(total * 100, progress.done * 100 + progress.percent, progress.left == 0)
+            // Until the first one is ready, there is nothing to measure.
+            .setProgress(total, progress.done, progress.done == 0)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setOnlyAlertOnce(true)
             .setOngoing(true)

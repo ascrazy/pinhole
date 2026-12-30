@@ -17,7 +17,7 @@ Take photos of business signs while walking the neighborhood. Later, work throug
 - **Mobile:** Rust with [Rune](https://github.com/anomalyco/rune). Three main views: inbox, ticket and history. Validate gallery access, GPS metadata, map integration and share-sheet support on real devices early.
 - **Accounts, since 2026-12-25:** sign in with OpenStreetMap, by invitation. See [flow](flow.md#signing-in).
 - **Personal editor:** add OAuth, test against the OSM development environment, then enable explicit user-initiated publishing.
-- **Field workflow:** offline collection, batch imports, sharing from the gallery, combining multiple photos and resumable processing. Keep photos private; strip unnecessary metadata before model requests.
+- **Field workflow:** offline collection, batch imports, sharing from the gallery, combining multiple photos and resumable processing. Keep photos private and on the phone; strip unnecessary metadata before model requests.
 - **Later:** new POIs with precise placement and duplicate checks, closures and replacements. Consider regional search infrastructure only if needed.
 
 Evaluate the workflow on 30–50 real neighborhood photos. Track missed matches, incorrect suggestions and active review time per accurate edit.

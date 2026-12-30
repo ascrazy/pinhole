@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE jobs SET status = 'running', phone = ?2, leased_until = ?5, starts = starts + 1,\n               started_at = ?6\n           WHERE id IN (SELECT j.id FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n                        JOIN walks w ON w.id = t.walk_id\n                        WHERE w.user_id = ?1 AND j.kind = ?3 AND j.status = 'queued'\n                          AND j.run_after <= ?6\n                        ORDER BY j.run_after, j.id LIMIT ?4)\n           RETURNING id, ticket_id, kind AS \"kind: JobKind\", attempts AS \"attempts: u32\",\n               EXISTS (SELECT 1 FROM ai_answers WHERE job_id = jobs.id) AS \"has_answer!: bool\"",
+  "query": "UPDATE jobs SET status = 'running', phone = ?3, leased_until = ?6, starts = starts + 1,\n               started_at = ?7\n           WHERE id IN (SELECT j.id FROM jobs j JOIN tickets t ON t.id = j.ticket_id\n                        JOIN walks w ON w.id = t.walk_id\n                        WHERE w.user_id = ?1 AND j.kind = ?4 AND j.status = 'queued'\n                          AND j.run_after <= ?7 AND NOT EXISTS (\n                SELECT 1 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id\n                WHERE tp.ticket_id = j.ticket_id AND tp.reading_id IS NULL\n                  AND p.sha256 NOT IN (SELECT value FROM json_each(?2))\n                  AND NOT EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id)) ORDER BY j.run_after, j.id LIMIT ?5)\n           RETURNING id, ticket_id, kind AS \"kind: JobKind\", attempts AS \"attempts: u32\",\n               EXISTS (SELECT 1 FROM ai_answers WHERE job_id = jobs.id) AS \"has_answer!: bool\"",
   "describe": {
     "columns": [
       {
@@ -55,7 +55,7 @@
       }
     ],
     "parameters": {
-      "Right": 6
+      "Right": 7
     },
     "nullable": [
       false,
@@ -65,5 +65,5 @@
       false
     ]
   },
-  "hash": "68aef2cdcbf7cc3549a16e42de88beb4b2339257cb6124f137a29ce2554afe1b"
+  "hash": "bd9e34a9ac1618a29ffc958a68f4ae239f98e337966dec8b59c960b707d9c8a8"
 }

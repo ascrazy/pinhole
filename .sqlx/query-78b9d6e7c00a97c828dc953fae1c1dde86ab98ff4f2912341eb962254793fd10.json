@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT p.mime_type AS \"mime_type: MimeType\", b.original AS \"bytes?\",\n                          p.shrunk_at IS NOT NULL AS \"shrunk: bool\"\n                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1",
+  "query": "SELECT p.mime_type AS \"mime_type: Text<MimeType>\", b.original AS \"bytes?\",\n                          p.shrunk_at IS NOT NULL AS \"shrunk: bool\"\n                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1",
   "describe": {
     "columns": [
       {
-        "name": "mime_type: MimeType",
+        "name": "mime_type: Text<MimeType>",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
@@ -41,5 +41,5 @@
       false
     ]
   },
-  "hash": "8c432191e134ecf4bb1ac6d67aed74cc3b86edff63a08e85eb88fa9752cc57c0"
+  "hash": "78b9d6e7c00a97c828dc953fae1c1dde86ab98ff4f2912341eb962254793fd10"
 }

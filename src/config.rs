@@ -47,8 +47,8 @@ pub struct Config {
     pub osm_client_id: Option<String>,
     /// Where browsers reach this service, such as `https://my-server.example.ts.net`.
     pub public_url: Option<String>,
-    /// Whether the original of a photo stays after its places are on the map. Otherwise, a smaller
-    /// copy replaces it.
+    /// Whether the original of a photo that an older version of the app uploaded stays after its places
+    /// are on the map. Otherwise, a smaller copy replaces it.
     pub keep_originals: bool,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,

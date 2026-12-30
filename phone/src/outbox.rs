@@ -1,17 +1,17 @@
-//! Photos waiting to be uploaded, as files, so that closing the app loses nothing.
+//! New photos that the server does not know yet, as files, so that closing the app loses nothing.
 //!
 //! `<folder>/<walk id>/<time taken>_<hash>.photo`. Picking a photo twice stores it once.
 
 use std::{
-    fs,
-    io::{self, Cursor},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDateTime;
-use sha2::{Digest, Sha256};
+use pinhole_ai::photo::hash;
+use pinhole_api::Clock;
 use uuid::Uuid;
 
+#[derive(Debug, Clone)]
 pub struct Outbox {
     folder: PathBuf,
 }
@@ -31,19 +31,6 @@ pub fn new_id() -> String {
 
 const NO_TIME: &str = "none"; // Sorts after every time.
 
-fn captured_local(photo: &[u8]) -> Option<String> {
-    let exif = exif::Reader::new()
-        .read_from_container(&mut Cursor::new(photo))
-        .ok()?;
-    let field = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
-    let exif::Value::Ascii(parts) = &field.value else {
-        return None;
-    };
-    let text = String::from_utf8_lossy(parts.first()?).trim().to_owned();
-    let time = NaiveDateTime::parse_from_str(&text, "%Y:%m:%d %H:%M:%S").ok()?;
-    Some(time.format("%Y-%m-%dT%H:%M:%S").to_string())
-}
-
 impl Outbox {
     pub fn new(folder: PathBuf) -> Self {
         Self { folder }
@@ -57,16 +44,22 @@ impl Outbox {
     pub fn add(&self, walk_id: &str, photo: &[u8]) -> io::Result<()> {
         let folder = self.folder.join(walk_id);
         fs::create_dir_all(&folder)?;
-        let hash: String = Sha256::digest(photo)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let time = captured_local(photo).unwrap_or_else(|| NO_TIME.into());
-        let path = folder.join(format!("{time}_{hash}.photo"));
+        let time = Clock::of_photo(photo).local;
+        let time = time.unwrap_or_else(|| NO_TIME.into());
+        let path = folder.join(format!("{time}_{}.photo", hash(photo)));
         let partial = path.with_extension("partial");
-        fs::write(&partial, photo)?;
-        fs::File::open(&partial)?.sync_all()?;
-        fs::rename(partial, path)
+        let write = || {
+            fs::write(&partial, photo)?;
+            fs::File::open(&partial)?.sync_all()?;
+            fs::rename(&partial, path)
+        };
+        let written = write();
+        if written.is_err() {
+            // The disk may be full.
+            #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
+            let _ = fs::remove_file(&partial);
+        }
+        written
     }
 
     /// In the order the photos were taken.

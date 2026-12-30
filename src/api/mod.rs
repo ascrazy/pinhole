@@ -7,7 +7,6 @@ mod error;
 mod map;
 mod site;
 mod tickets;
-mod upload;
 mod walks;
 mod work;
 
@@ -28,7 +27,7 @@ use axum::{
 };
 use pinhole_api::{GENERATION, GENERATION_HEADER, ObjectId};
 use serde::Serialize;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 
 use crate::{
     accounts::Accounts,
@@ -54,8 +53,6 @@ pub struct Context {
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
     tiles: Arc<Tiles>,
-    /// Free memory for photos that are being uploaded, in bytes.
-    upload_room: Arc<Semaphore>,
     /// The requests of people who are signed in.
     pub activity: Arc<Activity>,
     /// Asks the AI for phones.
@@ -117,7 +114,6 @@ impl Context {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             tiles: Arc::new(tiles),
             send: Arc::default(),
-            upload_room: upload::room(),
             relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,
             surroundings: Surroundings::new(
                 Arc::clone(&store),

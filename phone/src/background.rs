@@ -1,6 +1,6 @@
-//! What Android has to know to let uploads and reading go on while another app is on the screen. Without a job
-//! that says so, it soon stops an app that nobody sees. `Work.kt` starts and ends that job, and
-//! asks here how far they are.
+//! What Android has to know to let reading go on while another app is on the screen. Without a job that says
+//! so, it soon stops an app that nobody sees. `Work.kt` starts and ends that job, and asks here how far the
+//! photos are.
 
 use std::{
     sync::{
@@ -19,26 +19,18 @@ pub static OURS: LazyLock<Arc<Transfer>> = LazyLock::new(Arc::default);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// Photos that are not on the server yet, with those that are still being copied.
+    /// Photos that are not ready yet, with those that are still being copied.
     pub left: u16,
     /// Photos that are, since there were none left.
     pub done: u16,
-    /// How much of the current photo is on its way.
-    pub percent: u8,
     /// Whether nothing has worked for a while.
     pub stuck: bool,
-    /// Photos on the server that are not ready yet.
-    pub reading: u16,
 }
 
 impl Progress {
     /// As one number, because that is simple to pass to Kotlin. `Work.kt` takes it apart.
     pub fn packed(self) -> i64 {
-        i64::from(self.left)
-            | i64::from(self.done) << 16
-            | i64::from(self.percent) << 32
-            | i64::from(self.stuck) << 40
-            | i64::from(self.reading) << 41
+        i64::from(self.left) | i64::from(self.done) << 16 | i64::from(self.stuck) << 32
     }
 }
 
@@ -47,13 +39,16 @@ struct Inner {
     now: Progress,
     /// Photos that were picked, and are not in the outbox yet.
     coming: usize,
+    /// Those that the server does not know yet.
     waiting: usize,
+    /// Those that are read next, or need their place.
+    reading: usize,
     failing: Option<Instant>,
 }
 
 impl Inner {
     fn count(&mut self) {
-        let left = u16::try_from(self.waiting + self.coming).unwrap_or(u16::MAX);
+        let left = u16::try_from(self.coming + self.waiting + self.reading).unwrap_or(u16::MAX);
         let arrived = self.now.left.saturating_sub(left);
         self.now.done = match left {
             0 => 0,
@@ -102,29 +97,32 @@ impl Transfer {
         });
     }
 
-    /// A photo is on the server, and has to be read next. Between the two, there is always something left
-    /// to do. Otherwise, Android would stop the app.
-    pub fn arrived(&self) {
-        self.change(|inner| inner.now.reading = inner.now.reading.saturating_add(1));
+    /// The server knows one more photo, and this many are left to tell. Now it has to be read. In between,
+    /// there is always something left to do. Otherwise, Android would stop the app.
+    pub fn added(&self, waiting: usize) {
+        self.change(|inner| {
+            inner.waiting = waiting;
+            inner.reading += 1;
+            inner.count();
+        });
     }
 
     /// How many photos have to be read, or need their place. If that is not complete, there are more.
     pub fn reads(&self, left: usize, is_complete: bool) {
         self.change(|inner| {
-            let left = u16::try_from(left).unwrap_or(u16::MAX);
-            inner.now.reading = if is_complete {
+            inner.reading = if is_complete {
                 left
             } else {
-                inner.now.reading.max(left)
+                inner.reading.max(left)
             };
+            inner.count();
         });
     }
 
-    /// How many photos wait, with the one on its way, and how much of that one is sent, from 0 to 1.
-    pub fn is_at(&self, waiting: usize, sent: f32) {
+    /// How many photos the server does not know yet.
+    pub fn waits(&self, waiting: usize) {
         self.change(|inner| {
             inner.waiting = waiting;
-            inner.now.percent = (sent.clamp(0.0, 1.0) * 100.0) as u8;
             inner.count();
         });
     }
@@ -204,44 +202,36 @@ mod kotlin {
 mod tests {
     use super::*;
 
-    fn now(transfer: &Transfer) -> (u16, u16, u8) {
+    fn now(transfer: &Transfer) -> (u16, u16) {
         let now = transfer.lock().now;
-        (now.left, now.done, now.percent)
+        (now.left, now.done)
     }
 
     #[test]
-    fn counts_from_picking_until_the_last_photo_is_there() {
+    fn counts_from_picking_until_the_last_photo_is_ready() {
         let transfer = Transfer::default();
         transfer.picked(3);
-        assert_eq!(now(&transfer), (3, 0, 0));
-        // The worker looks after uploads before it has copied the new photos.
-        transfer.is_at(0, 0.0);
-        assert_eq!(now(&transfer), (3, 0, 0));
+        assert_eq!(now(&transfer), (3, 0));
+        // The worker looks after new photos before it has copied them.
+        transfer.waits(0);
+        assert_eq!(now(&transfer), (3, 0));
         transfer.copied(3, 3);
-        transfer.is_at(3, 0.5);
-        assert_eq!(now(&transfer), (3, 0, 50));
-        transfer.is_at(2, 0.0);
-        assert_eq!(now(&transfer), (2, 1, 0));
+        transfer.added(2);
+        assert_eq!(now(&transfer), (3, 0), "it still has to be read");
+        // An answer from before that says that there is nothing to read.
+        transfer.reads(0, false);
+        assert_eq!(now(&transfer), (3, 0));
+        transfer.added(1);
+        transfer.reads(1, true);
+        assert_eq!(now(&transfer), (2, 1));
         // More photos join those that are on their way.
         transfer.picked(2);
-        transfer.copied(2, 4);
-        assert_eq!(now(&transfer), (4, 1, 0));
-        transfer.is_at(0, 0.0);
-        assert_eq!(now(&transfer), (0, 0, 0));
-    }
-
-    #[test]
-    fn reading_follows_uploads_without_a_gap() {
-        let transfer = Transfer::default();
-        transfer.is_at(1, 1.0);
-        transfer.arrived();
-        transfer.is_at(0, 0.0);
-        assert_eq!((transfer.now().left, transfer.now().reading), (0, 1));
-        // An answer from before the photo arrived says that there is nothing to read.
-        transfer.reads(0, false);
-        assert_eq!(transfer.now().reading, 1);
-        transfer.reads(2, true);
-        assert_eq!(transfer.now().packed(), 2 << 41);
+        transfer.copied(2, 3);
+        assert_eq!(now(&transfer), (4, 1));
+        for waiting in [2, 1, 0] {
+            transfer.added(waiting);
+        }
+        assert_eq!(now(&transfer), (4, 1));
         transfer.reads(0, true);
         assert_eq!(transfer.now().packed(), 0);
     }
@@ -249,7 +239,7 @@ mod tests {
     #[test]
     fn gives_up_only_after_a_while() {
         let transfer = Transfer::default();
-        transfer.is_at(1, 0.0);
+        transfer.waits(1);
         transfer.failed();
         assert!(!transfer.lock().now.stuck);
         transfer.lock().failing = Instant::now().checked_sub(PATIENCE);
@@ -266,7 +256,7 @@ mod tests {
         let transfer = Arc::new(Transfer::default());
         let other = Arc::clone(&transfer);
         let asks = std::thread::spawn(move || other.next(0));
-        transfer.is_at(2, 0.25);
-        assert_eq!(asks.join().unwrap(), 2 | 25 << 32);
+        transfer.waits(2);
+        assert_eq!(asks.join().unwrap(), 2);
     }
 }

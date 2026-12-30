@@ -1,8 +1,9 @@
-//! Where a photo was taken. The phone and the backend both look, and have to agree: the phone does not
-//! even send what the backend would refuse.
+//! Where and when a photo was taken, from its metadata. Only the phone sees that. The server gets what it
+//! says, see [`NewPhoto`](crate::NewPhoto).
 
 use std::io::Cursor;
 
+use chrono::{FixedOffset, NaiveDateTime};
 use exif::{Exif, In, Rational, Tag, Value};
 
 use crate::Location;
@@ -50,6 +51,42 @@ impl Taken {
             Self::Blank | Self::Unknown => None,
         }
     }
+}
+
+/// When a photo was taken, by the camera's own clock.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// Such as `2026-12-24T19:58:03`.
+    pub local: Option<String>,
+    /// Such as `+01:00`.
+    pub offset: Option<String>,
+}
+
+impl Clock {
+    /// Reads the metadata of a whole file. Missing or damaged metadata is normal and never an error.
+    pub fn of_photo(photo: &[u8]) -> Self {
+        let exif = exif::Reader::new().read_from_container(&mut Cursor::new(photo));
+        exif.map_or_else(|_| Self::default(), |exif| Self::of(&exif))
+    }
+
+    fn of(exif: &Exif) -> Self {
+        let time = text(exif, Tag::DateTimeOriginal);
+        let time =
+            time.and_then(|time| NaiveDateTime::parse_from_str(&time, "%Y:%m:%d %H:%M:%S").ok());
+        let offset = text(exif, Tag::OffsetTimeOriginal);
+        let offset = offset.and_then(|offset| offset.parse::<FixedOffset>().ok());
+        Self {
+            local: time.map(|time| time.format("%Y-%m-%dT%H:%M:%S").to_string()),
+            offset: offset.map(|offset| offset.to_string()),
+        }
+    }
+}
+
+fn text(exif: &Exif, tag: Tag) -> Option<String> {
+    let Value::Ascii(parts) = &exif.get_field(tag, In::PRIMARY)?.value else {
+        return None;
+    };
+    Some(String::from_utf8_lossy(parts.first()?).trim().to_owned())
 }
 
 fn numbers(exif: &Exif, tag: Tag) -> Option<Vec<f64>> {
@@ -121,6 +158,16 @@ mod tests {
         assert_eq!(taken(lat, lon, ["N", ""]), Taken::Unknown);
         assert_eq!(taken(lat, [(181, 1); 3], ["N", "E"]), Taken::Unknown);
         assert_eq!(taken(lat, [(1, 0); 3], ["N", "E"]), Taken::Unknown);
+    }
+
+    #[test]
+    fn the_clock_of_a_camera_is_read() {
+        let photo = include_bytes!("../../tests/data/sign-rotated-gps.jpg");
+        let Clock { local, offset } = Clock::of_photo(photo);
+        let local = local.unwrap();
+        assert_eq!((local.len(), &local[10..11]), (19, "T"));
+        assert!(offset.unwrap().starts_with(['+', '-']));
+        assert_eq!(Clock::of_photo(b"nothing"), Clock::default());
     }
 
     #[test]

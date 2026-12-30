@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT j.id, j.ticket_id, j.kind AS \"kind: JobKind\", j.run_after, j.phone,\n                  j.leased_until, j.error_code\n           FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id\n           WHERE w.user_id = ?1 AND j.status IN ('queued', 'running') ORDER BY j.id",
+  "query": "SELECT j.id, j.ticket_id, j.kind AS \"kind: JobKind\", j.run_after, j.phone,\n                  j.leased_until, j.error_code\n           FROM jobs j JOIN tickets t ON t.id = j.ticket_id JOIN walks w ON w.id = t.walk_id\n           WHERE w.user_id = ?1 AND j.status IN ('queued', 'running') AND NOT EXISTS (\n                SELECT 1 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id\n                WHERE tp.ticket_id = j.ticket_id AND tp.reading_id IS NULL\n                  AND p.sha256 NOT IN (SELECT value FROM json_each(?2))\n                  AND NOT EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id)) ORDER BY j.id",
   "describe": {
     "columns": [
       {
@@ -82,7 +82,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -94,5 +94,5 @@
       true
     ]
   },
-  "hash": "ec94da46da1cd2c597ab7d6f4ea6d5fd7c386ddbd96893a76ab5ca6163235e97"
+  "hash": "c946b4ad3e0ed2696a88caf5d1c2eb218e85c05272b41c324dab3ee0cc384d36"
 }

@@ -12,6 +12,7 @@ use image::{
     codecs::{jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
+use pinhole_api::{Clock, Location, MimeType, NewPhoto};
 use sha2::{Digest, Sha256};
 use zune_core::{
     bytestream::ZCursor,
@@ -298,33 +299,32 @@ fn shrink(picture: &DynamicImage, width: u32, height: u32) -> Result<DynamicImag
     Ok(small)
 }
 
-/// Whether a photo can be accepted, going by its header. Fast, and takes little memory. The first
-/// part of a file is enough to find out that it cannot, but then "damaged" means nothing.
-pub fn check(bytes: &[u8]) -> Result<(), ImageError> {
-    // Nothing needs more memory than the copy for the model.
-    open(bytes, MODEL_EDGE).map(drop)
-}
-
-/// A small copy, and what the photo is before it was made smaller.
-pub struct Thumbnail {
-    pub jpeg: Vec<u8>,
-    pub format: ImageFormat,
-    /// Of the photo, when it is upright.
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Slow: decodes the whole image. Refuses what the model could not get later.
-pub fn thumbnail(bytes: &[u8]) -> Result<Thumbnail, ImageError> {
-    check(bytes)?;
-    let photo = open(bytes, THUMBNAIL_EDGE)?;
-    let (format, (width, height)) = (photo.format, photo.upright());
-    Ok(Thumbnail {
-        jpeg: jpeg_of(&photo.picture()?, 80)?,
-        format,
+/// What the server gets to know about a photo. Fast: reads only the header, so a photo can still be damaged.
+/// [`thumbnail`] notices that.
+pub fn describe(bytes: &[u8], location: Location) -> Result<NewPhoto, ImageError> {
+    let photo = open(bytes, MODEL_EDGE)?;
+    let ((width, height), clock) = (photo.upright(), Clock::of_photo(bytes));
+    Ok(NewPhoto {
+        sha256: hash(bytes),
+        mime_type: match photo.format {
+            ImageFormat::Png => MimeType::Png,
+            ImageFormat::WebP => MimeType::Webp,
+            _ => MimeType::Jpeg,
+        },
+        byte_size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
         width,
         height,
+        location,
+        captured_local: clock.local,
+        captured_offset: clock.offset,
     })
+}
+
+/// A small copy, for lists. Slow: decodes the whole image. Refuses what the model could not get later.
+pub fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, ImageError> {
+    // Nothing needs more memory than the copy for the model.
+    open(bytes, MODEL_EDGE)?;
+    jpeg_of(&open(bytes, THUMBNAIL_EDGE)?.picture()?, 80)
 }
 
 /// A new JPEG, so it carries none of the original's metadata.
@@ -397,8 +397,9 @@ mod tests {
             .unwrap();
         let small = thumbnail(SIGN).unwrap();
         // The file is stored sideways, with a note to turn it.
-        assert_eq!((small.height, small.width), raw);
-        let picture = image::load_from_memory(&small.jpeg).unwrap();
+        let photo = open(SIGN, MODEL_EDGE).unwrap().upright();
+        assert_eq!((photo.1, photo.0), raw);
+        let picture = image::load_from_memory(&small).unwrap();
         assert_eq!(picture.width().max(picture.height()), THUMBNAIL_EDGE);
         let sent = for_model(SIGN).unwrap();
         assert!(sent.width.max(sent.height) <= MODEL_EDGE);
@@ -407,16 +408,33 @@ mod tests {
             (picture.width(), picture.height()),
             (sent.width, sent.height),
         ] {
-            assert_eq!(width > height, small.width > small.height);
+            assert_eq!(width > height, photo.0 > photo.1);
         }
         let again = as_sent(sent.jpeg.clone()).unwrap();
         assert_eq!(
             (again.sha256, again.width, again.height),
             (sent.sha256, sent.width, sent.height)
         );
-        for copy in [small.jpeg, sent.jpeg, large(SIGN).unwrap()] {
+        for copy in [small, sent.jpeg, large(SIGN).unwrap()] {
             assert!(!copy.windows(4).any(|part| part == b"Exif"));
         }
+    }
+
+    #[test]
+    fn a_photo_is_described_without_its_picture() {
+        let at = Location {
+            lat: 52.0,
+            lon: 4.0,
+        };
+        let photo = describe(SIGN, at).unwrap();
+        assert_eq!(photo.sha256, hash(SIGN));
+        assert_eq!(photo.byte_size as usize, SIGN.len());
+        assert_eq!((photo.mime_type, photo.location), (MimeType::Jpeg, at));
+        assert!(photo.captured_local.is_some() && photo.captured_offset.is_some());
+        assert!(matches!(
+            describe(b"GIF89a......", at),
+            Err(ImageError::Unsupported)
+        ));
     }
 
     #[test]
@@ -467,7 +485,8 @@ mod tests {
         ] {
             let mut png = Cursor::new(Vec::new());
             picture.write_to(&mut png, ImageFormat::Png).unwrap();
-            assert_eq!(thumbnail(png.get_ref()).unwrap().width, 700);
+            let small = thumbnail(png.get_ref()).unwrap();
+            assert_eq!(image::load_from_memory(&small).unwrap().width(), 512);
         }
         let mut grey = Vec::new();
         JpegEncoder::new(&mut grey)
