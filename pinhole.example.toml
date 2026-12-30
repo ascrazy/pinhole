@@ -57,11 +57,6 @@ ai_budget_per_user = 0.0125
 # osm_client_id = "..."
 # public_url = "https://my-server.example.ts.net"
 
-# Photos stay on the phones, but older versions of the app uploaded them. This is whether to keep the
-# original of such a photo after its places are on the map. With false, a copy of at most 2000 pixels
-# replaces it, about 0.5 instead of 2.7 MB. That cannot be undone here.
-keep_originals = true
-
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/pinhole/app.
 # app_dir = "/home/me/.local/share/pinhole/app"

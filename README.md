@@ -230,7 +230,7 @@ The same image has the phone app, built from the same commit. Everyone can downl
 
 Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
 
-Photos stay on the phones. The server only has pictures that older versions of the app uploaded. Once their places are on the map, it replaces them by copies of at most 2000 pixels, because the free disk is small. This counts them:
+Photos stay on the phones. Pictures that older versions of the app uploaded are deleted when the service starts ([forget.rs](src/forget.rs)), and so are copies of the database from before an update of its schema once they are 14 days old. This counts what is left:
 
 ```sh
 flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml pictures"

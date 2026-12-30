@@ -5,10 +5,10 @@ use clap::{Parser, Subcommand};
 use pinhole::{
     accounts, activity, api, app, budget,
     config::Config,
+    forget,
     gateway::Gateway,
     review,
     send::{self, Courier},
-    shrink,
     store::{self, Store, backup, budgets, database_path, photos, users},
     vault::Vault,
 };
@@ -284,9 +284,7 @@ async fn start_work(
         let accounts = Arc::clone(&context.accounts);
         tasks.spawn(accounts.adopt_soon(site.clone(), Arc::clone(&context.send)));
     }
-    if !config.keep_originals {
-        tasks.spawn(shrink::run(Arc::clone(store)));
-    }
+    tasks.spawn(forget::run(Arc::clone(store)));
     Ok(tasks)
 }
 
