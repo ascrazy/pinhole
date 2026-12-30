@@ -15,9 +15,38 @@ How a photo becomes facts and a place. The phone drives it: it decides what to a
 
 ## Providers
 
-A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../phone/src/provider.rs). There is only one, **Pinhole**: our server, which passes the question to Cloudflare AI Gateway and charges the mapper's [budget](data-model.md#budgets-for-the-ai). Everyone has it, so the app offers no choice.
+A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../phone/src/provider.rs). There are two:
 
-Another provider, such as someone's own ChatGPT plan, will also have to save its answers. Pinhole keeps a paid answer on the server, while another provider's only exists on the phone until the result is reported.
+| | Pinhole | [ChatGPT](../phone/src/chatgpt.rs) |
+| --- | --- | --- |
+| Who has it | Everyone | Whoever [is allowed to](../README.md#their-own-chatgpt-plan) and connects their plan |
+| Where questions go | To our server, which passes them to Cloudflare AI Gateway | From the phone straight to OpenAI |
+| Who pays | The mapper's [budget](data-model.md#budgets-for-the-ai) with us | The mapper's plan, which has one allowance for this app, Codex and others |
+| Reads photos | `vision_model` in the settings | `gpt-6.2-sol` |
+| Finds places | `decision_model` in the settings | `gpt-6-luna` |
+| Keeps an answer until its result is stored | On the server | [On the phone](../phone/src/answers.rs) |
+
+While a plan is connected, it does everything. The app never falls back to Pinhole by itself, also if the plan cannot be used. Only an answer that Pinhole was asked for before still counts, because it is paid.
+
+## A ChatGPT plan
+
+OpenAI calls it [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source). Its [terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) are the reason for most of this:
+
+- **Everything stays on the phone:** the tokens, whose plan it is, and why it does not work. The tokens are encrypted with a key of Android's keystore, and the app has no backup. Our server only hears that a phone has an AI of its own, and which model gave a result.
+- **A plan belongs to one mapper.** It is stored by their number on OpenStreetMap, so it never serves someone else who signs in on the same phone.
+- **OpenAI's words are not passed on**, because they can name the account. Our server logs what a phone tells it, so that gets only the status and OpenAI's code.
+- **Access lasts an hour.** The phone renews it, one thread at a time, because each renewal ends the secret before it.
+
+| What OpenAI says | What the phone does |
+| --- | --- |
+| The limit is reached: the plan's, or the one for this app | Everything waits. It tries one photo when OpenAI says that there is more or, if it does not say, after 15 minutes |
+| The sign-in is over | Everything waits until the mapper signs in again |
+| This account must not do this, or a model is missing | Everything waits until the mapper tries again |
+| OpenAI is down, or the answer breaks off | Like Pinhole's AI service below |
+| No connection | Keeps the task, and tries again until there is one |
+| The model refuses the photo | Gives up this photo |
+
+An answer that breaks off after the question was sent probably counted against the plan. That is the only case in which something is asked twice.
 
 ## When a match is settled
 
@@ -74,6 +103,7 @@ phone                                   server                          AI gatew
 | --- | --- |
 | The AI service is down, or Overpass | Tries again after 30 seconds, 2, 10 and 30 minutes, 2 and 6 hours, then gives up |
 | The AI service has reached its spend cap | Leaves it alone for five minutes, as often as it takes |
+| The mapper's own plan cannot be used | [Everything waits](#a-chatgpt-plan) |
 | An answer that is of no use | Asks once more after 30 seconds |
 | The photo is damaged, or was refused | Gives up |
 | The budget is used up | Photos wait. Places are listed without a suggestion |
@@ -106,6 +136,8 @@ A task is a row in `jobs`. Each ticket has at most one that is not over.
 **An app that ends each time.** If phones have started a task ten times and never reported anything, it fails, because it is probably the reason.
 
 ## Nothing is paid twice
+
+This is about Pinhole. A phone with a ChatGPT plan saves each answer as a file, together with what exactly was asked, before it does anything else with it. The file is deleted once the server has the result.
 
 The answer to a question belongs to its task, whoever asks:
 

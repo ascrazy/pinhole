@@ -23,9 +23,11 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     ahead::{self, Ahead, Found, Job},
+    answers::Answers,
     background::Transfer,
     cache,
     card_map::Quiet,
+    chatgpt::ChatGpt,
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     map::{Piece, TileId},
@@ -210,6 +212,7 @@ pub struct Home {
     pub tell: Tell,
     /// Where Android learns that there is something to upload.
     pub transfer: Arc<Transfer>,
+    pub chatgpt: Arc<ChatGpt>,
 }
 
 pub struct Worker {
@@ -375,14 +378,7 @@ impl Worker {
             waiting: VecDeque::new(),
             local: Vec::new(),
             uploads: Uploads::start(&home.address, token),
-            reading: Reading::start(
-                &home.address,
-                token,
-                &home.files,
-                &outbox,
-                &home.cache.join(&own),
-                &home.transfer,
-            ),
+            reading: Reading::start(&home, session.as_ref(), &outbox, &home.cache.join(&own)),
             upload_pause: FIRST_PAUSE,
             upload_at: None,
             shown: None,
@@ -652,6 +648,9 @@ impl Worker {
                 )]
                 let _ = fs::remove_dir_all(self.outbox.folder());
                 self.decisions.delete();
+                if let Some(session) = &self.session {
+                    Answers::new(&self.home.files, session.osm_id).delete();
+                }
                 self.deleted = self.session.as_ref().map(|session| session.osm_id);
                 #[expect(
                     clippy::let_underscore_must_use,

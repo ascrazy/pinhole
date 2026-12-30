@@ -5,6 +5,7 @@
 //! everything in memory.
 #![allow(clippy::unwrap_used)]
 
+mod openai;
 mod phone;
 
 use std::{
@@ -26,6 +27,7 @@ use axum::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use image::{Rgb, RgbImage, imageops::FilterType};
+use openai::OpenAi;
 use roxmltree::{Document, Node};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -199,6 +201,30 @@ fn rules(hours: &str) -> Value {
              "intervals": [{ "open": open, "close": close }] }])
 }
 
+/// What a model answers about a photo.
+fn on_sign(shop: &Shop) -> String {
+    if shop.fails {
+        return "This is not JSON.".into();
+    }
+    let frame = |top, bottom| json!({ "left": 90, "top": top, "right": 910, "bottom": bottom });
+    let certainty = if shop.unsure { "unsure" } else { "clear" };
+    let phone = shop.phone.as_ref().map(|phone| {
+        json!({ "kind": "phone", "value": phone, "quote": phone, "owner": "business",
+                "certainty": "clear", "box": frame(525, 600) })
+    });
+    json!({
+        "name": { "value": shop.name, "quote": shop.name, "certainty": "clear",
+                  "box": frame(165, 265) },
+        "category": shop.category,
+        "hours": { "quote": shop.hours, "certainty": certainty, "box": frame(385, 465),
+                   "not_representable": null,
+                   "days_guessed": !shop.hours.contains(' '), "rules": rules(&shop.hours) },
+        "facts": phone.into_iter().collect::<Vec<_>>(),
+        "notices": [],
+    })
+    .to_string()
+}
+
 /// Reads a photo.
 async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Response {
     let mood = *world.mood.lock().unwrap();
@@ -212,27 +238,7 @@ async fn read(State(world): State<Shared>, Json(body): Json<Value>) -> Response 
     let url = body.pointer("/messages/1/content/0/image_url/url").unwrap();
     let (_, photo) = url.as_str().unwrap().split_once(',').unwrap();
     let shop = world.on_photo(&BASE64_STANDARD.decode(photo).unwrap());
-    let frame = |top, bottom| json!({ "left": 90, "top": top, "right": 910, "bottom": bottom });
-    let certainty = if shop.unsure { "unsure" } else { "clear" };
-    let answer = if shop.fails {
-        "This is not JSON.".to_owned()
-    } else {
-        let phone = shop.phone.as_ref().map(|phone| {
-            json!({ "kind": "phone", "value": phone, "quote": phone, "owner": "business",
-                    "certainty": "clear", "box": frame(525, 600) })
-        });
-        json!({
-            "name": { "value": shop.name, "quote": shop.name, "certainty": "clear",
-                      "box": frame(165, 265) },
-            "category": shop.category,
-            "hours": { "quote": shop.hours, "certainty": certainty, "box": frame(385, 465),
-                       "not_representable": null,
-                       "days_guessed": !shop.hours.contains(' '), "rules": rules(&shop.hours) },
-            "facts": phone.into_iter().collect::<Vec<_>>(),
-            "notices": [],
-        })
-        .to_string()
-    };
+    let answer = on_sign(&shop);
     Json(
         json!({ "id": "example", "usage": { "prompt_tokens": 5058, "completion_tokens": 1248 },
                 "choices": [{ "finish_reason": "stop", "message": { "content": answer } }] }),
@@ -253,38 +259,78 @@ async fn set_mood(State(world): State<Shared>, Path(mood): Path<Mood>) {
     *world.mood.lock().unwrap() = mood;
 }
 
+/// Which place a sign belongs to.
+struct Decided {
+    place: Option<String>,
+    relation: &'static str,
+    kind: String,
+}
+
+impl World {
+    /// `state` has the sign, and the places by their IDs, as all models get them.
+    fn decide(&self, state: &Value) -> Decided {
+        let sign = state["sign"]["name"].as_str().unwrap_or_default();
+        // "Bakery Sunrise (not sure)" is the same shop.
+        let mut shops = self.shops.iter().map(|(shop, _)| shop);
+        let shop = shops.find(|shop| sign.starts_with(&shop.name));
+        let listed = shop.and_then(|shop| shop.map.as_ref()?.get("name"));
+        let mut places = state["places"].as_object().into_iter().flatten();
+        let fits =
+            |place: &Value| listed.is_some_and(|name| place.as_str().unwrap().starts_with(name));
+        Decided {
+            place: places
+                .find(|(_, place)| fits(place))
+                .map(|(id, _)| id.clone()),
+            relation: match listed {
+                Some(name) if *name == sign => "same",
+                Some(_) => "renamed",
+                None => "not_listed",
+            },
+            kind: shop.map_or("shop=bakery".into(), |shop| shop.kind.clone()),
+        }
+    }
+}
+
+/// The same shops for the models on a ChatGPT plan.
+struct Plan(Shared);
+
+impl openai::Models for Plan {
+    fn read(&self, jpeg: &[u8]) -> String {
+        on_sign(&self.0.on_photo(jpeg))
+    }
+
+    fn find(&self, state: &Value) -> Value {
+        let found = self.0.decide(state);
+        json!({ "kind": found.kind, "place": found.place.as_deref().unwrap_or("none"),
+                "relation": found.relation, "sure": 97 })
+    }
+}
+
 /// Says which place a sign belongs to.
 async fn decide(State(world): State<Shared>, Json(body): Json<Value>) -> Response {
     if let Some(refusal) = refuses(*world.mood.lock().unwrap()) {
         return refusal;
     }
     let state = &body["input"]["state"];
-    let sign = state["sign"]["name"].as_str().unwrap_or_default();
-    // "Bakery Sunrise (not sure)" is the same shop.
-    let shop = world
-        .shops
-        .iter()
-        .find(|(shop, _)| sign.starts_with(&shop.name));
-    let listed = shop.and_then(|(shop, _)| shop.map.as_ref()?.get("name"));
+    let found = world.decide(state);
     let mut chances = BTreeMap::from([("none", 1.0)]);
-    for (id, place) in state["places"].as_object().into_iter().flatten() {
-        let fits = listed.is_some_and(|name| place.as_str().unwrap().starts_with(name));
+    for id in state["places"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(id, _)| id)
+    {
+        let fits = found.place.as_ref() == Some(id);
         chances.insert(id, if fits { 0.97 } else { 0.0 });
         if fits {
             chances.insert("none", 0.03);
         }
     }
-    let relation = match listed {
-        Some(name) if *name == sign => "same",
-        Some(_) => "renamed",
-        None => "not_listed",
-    };
-    let kind = shop.map_or("shop=bakery", |(shop, _)| &shop.kind);
     Json(
         json!({ "result": { "usage": { "input_tokens": 9000 }, "answers": {
         "place": { "probabilities": chances },
-        "relation": { "choice": relation },
-        "kind": { "choice": kind },
+        "relation": { "choice": found.relation },
+        "kind": { "choice": found.kind },
     } } }),
     )
     .into_response()
@@ -548,7 +594,16 @@ async fn main() {
         .nth(1)
         .and_then(|port| port.parse().ok())
         .expect("a port");
+    let world = Arc::new(World::new());
+    let openai = OpenAi::new(Plan(Arc::clone(&world)));
+    openai.lock().slowness = Duration::from_secs(2);
+    let plan = Arc::clone(&openai);
     let routes = Router::new()
+        .nest("/openai", openai::routes(&openai))
+        .route(
+            "/chatgpt/{mood}",
+            post(async move |Path(mood): Path<openai::Mood>| plan.lock().mood = mood),
+        )
         .route("/ai/v1/chat/completions", post(read))
         .route("/ai/run", post(decide))
         .route("/mood/{mood}", post(set_mood))
@@ -573,7 +628,7 @@ async fn main() {
         .route("/api/0.6/changesets.json", get(list))
         .route("/api/0.6/{kind}/{id}", get(object))
         .layer(DefaultBodyLimit::disable())
-        .with_state(Arc::new(World::new()));
+        .with_state(world);
     let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     axum::serve(listener, routes).await.unwrap();
 }

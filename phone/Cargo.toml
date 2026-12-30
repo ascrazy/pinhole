@@ -42,7 +42,7 @@ ureq = { version = "3", default-features = false, features = ["gzip", "rustls"] 
 uuid = { version = "1.30", features = ["v4", "v7"] }
 
 [dev-dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
 pinhole = { path = ".." }
 tempfile = "3.27.0"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }

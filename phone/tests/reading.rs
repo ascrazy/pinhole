@@ -1,6 +1,9 @@
 //! Reading photos on the phone, against the real backend with a fake AI and a fake map server.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../../examples/world/openai.rs"]
+mod openai;
+
 use std::{
     io::Cursor,
     net::{SocketAddr, TcpListener},
@@ -22,15 +25,18 @@ use axum::{
 };
 use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, codecs::png::PngEncoder};
+use openai::{Mood, OpenAi};
 use pinhole::{
     api::{self, Context},
     config::Config,
     gateway::Gateway,
-    store::{self, Store, budgets},
+    store::{self, Store, budgets, users},
 };
+use pinhole_ai::chatgpt::{FINDS, READS};
 use pinhole_api::{ReadingState, SignedIn, Ticket, TicketState};
 use pinhole_phone::{
     background::Transfer,
+    chatgpt::{ChatGpt, Stop},
     outbox::new_id,
     session,
     worker::{Command, Home, News, Worker},
@@ -88,12 +94,27 @@ const PLACE: &str = r#"{"result":{"usage":{"input_tokens":9000},"answers":{
     "place":{"probabilities":{"p001":0.97,"none":0.03}},
     "relation":{"choice":"same"},"kind":{"choice":"shop=bakery"}}}}"#;
 
+const SIGN: &str = r#"{"name":{"value":"Bakkerij","quote":"B","certainty":"clear",
+    "box":{"left":1,"top":1,"right":9,"bottom":9}},"category":"bakery","hours":null,
+    "facts":[],"notices":[]}"#;
+
+/// What the models on the mapper's own plan say.
+struct Plan;
+
+impl openai::Models for Plan {
+    fn read(&self, _: &[u8]) -> String {
+        SIGN.into()
+    }
+
+    fn find(&self, _: &serde_json::Value) -> serde_json::Value {
+        // Its certainty does not matter.
+        serde_json::json!({ "kind": "shop=bakery", "place": "p001", "relation": "same", "sure": 30 })
+    }
+}
+
 fn sign() -> String {
-    let sign = r#"{"name":{"value":"Bakkerij","quote":"B","certainty":"clear",
-        "box":{"left":1,"top":1,"right":9,"bottom":9}},"category":"bakery","hours":null,
-        "facts":[],"notices":[]}"#;
     serde_json::json!({ "usage": { "prompt_tokens": 5000, "completion_tokens": 1200 },
-        "choices": [{ "finish_reason": "stop", "message": { "content": sign } }] })
+        "choices": [{ "finish_reason": "stop", "message": { "content": SIGN } }] })
     .to_string()
 }
 
@@ -158,6 +179,9 @@ struct Backend {
     address: SocketAddr,
     folder: TempDir,
     world: World,
+    openai: Arc<OpenAi>,
+    /// Where the stand-in for OpenAI is.
+    openai_address: String,
 }
 
 impl Backend {
@@ -177,7 +201,11 @@ impl Backend {
         };
         let ((outside, out), (inside, address)) = (bind(), bind());
         let other = world.clone();
-        let services = axum::Router::new().fallback(move |request| other.clone().outside(request));
+        let openai = OpenAi::new(Plan);
+        let services = axum::Router::new()
+            .nest("/openai", openai::routes(&openai))
+            .fallback(move |request| other.clone().outside(request))
+            .layer(axum::extract::DefaultBodyLimit::disable());
         let config = Config {
             overpass_url: format!("http://{out}/map"),
             ai_budget_per_user: dollars,
@@ -211,7 +239,30 @@ impl Backend {
             address,
             folder,
             world,
+            openai,
+            openai_address: format!("http://{out}/openai"),
         }
+    }
+
+    /// Lets the mapper use their own plan, and connects it on a phone with these credentials.
+    fn connect(&self, credentials: &Credentials) {
+        self.runtime.block_on(async {
+            let mut db = store::connect(&self.folder.path().join("server"))
+                .await
+                .unwrap();
+            let is_done = users::allow_chatgpt(&mut db, "Developer", true).await;
+            assert!(is_done.unwrap());
+        });
+        // What the app saves. It has to understand this after each update.
+        let record = serde_json::json!({
+            "client_id": "client", "subject": "someone", "email": "mapper@example.org",
+            "tokens": { "access": "outdated", "refresh": self.openai.invite(), "until": 0 },
+            "stop": null,
+        });
+        let secret = record.to_string().into_bytes();
+        credentials
+            .write_account("me.ascrazy.pinhole.chatgpt", "user-1", &secret)
+            .unwrap();
     }
 
     /// What was spent, once nothing is on its way.
@@ -226,19 +277,25 @@ impl Backend {
     }
 
     fn phone(&self, name: &str) -> Phone {
+        self.phone_with(name, Credentials::memory())
+    }
+
+    fn phone_with(&self, name: &str, credentials: Credentials) -> Phone {
         let token = self.folder.path().join("server/session");
         let session = SignedIn {
             token: std::fs::read_to_string(token).unwrap(),
             osm_id: 1,
             name: "Developer".into(),
         };
-        let credentials = Credentials::memory();
         session::save(&credentials, &session).unwrap();
         let (commands, receiver) = channel();
         let (tell, news) = channel();
         let storage = self.folder.path().join(name);
         let transfer = Arc::<Transfer>::default();
+        let chatgpt = ChatGpt::new(Some(&self.openai_address), credentials.clone());
+        let chatgpt = Arc::new(chatgpt);
         let home = Home {
+            chatgpt: Arc::clone(&chatgpt),
             transfer: Arc::clone(&transfer),
             address: format!("http://{}", self.address),
             files: storage.join("files"),
@@ -252,6 +309,7 @@ impl Backend {
             news,
             worker,
             transfer,
+            chatgpt,
         }
     }
 }
@@ -261,9 +319,15 @@ struct Phone {
     news: Receiver<News>,
     worker: JoinHandle<()>,
     transfer: Arc<Transfer>,
+    chatgpt: Arc<ChatGpt>,
 }
 
 impl Phone {
+    /// Why the mapper's plan cannot be used.
+    fn stop_of_plan(&self) -> Option<Stop> {
+        self.chatgpt.plan(1).unwrap().stop
+    }
+
     fn send(&self, command: Command) {
         self.commands.send(command).unwrap();
     }
@@ -490,4 +554,164 @@ fn the_folder_of_a_phone_keeps_its_id() {
     };
     assert_eq!(id("a"), id("a"));
     assert_ne!(id("a"), id("b"));
+}
+
+#[test]
+fn a_connected_plan_does_everything_and_costs_nobody_else_anything() {
+    // Our own AI could not even read one photo.
+    let backend = Backend::start(0.0);
+    let credentials = Credentials::memory();
+    backend.connect(&credentials);
+    let phone = backend.phone_with("phone", credentials);
+    phone.add(&new_id(), 0..4);
+    let tickets = phone.until_ready(4);
+    assert!(tickets.iter().all(|t| t.place.as_ref().unwrap().by_app));
+    let openai = &backend.openai;
+    assert_eq!((openai.asked(READS), openai.asked(FINDS)), (4, 4));
+    // Several threads needed access at once, and only one got it for all.
+    assert_eq!(openai.lock().renewed, 1);
+    assert_eq!((backend.world.questions(), backend.spent()), (0, 0));
+    let folder = backend.folder.path().join("phone/files/user-1/answers");
+    until("no answers left", || {
+        std::fs::read_dir(&folder).unwrap().count() == 0
+    });
+    until("done", || phone.transfer.now().packed() == 0);
+    // Access that ends early is renewed.
+    openai.end_access();
+    phone.add(&new_id(), 4..5);
+    phone.until_ready(1);
+    assert_eq!(openai.lock().renewed, 2);
+}
+
+#[test]
+fn an_answer_of_the_plan_is_saved_before_the_server_hears_of_it() {
+    let backend = Backend::start(0.0);
+    let world = &backend.world;
+    let credentials = Credentials::memory();
+    backend.connect(&credentials);
+    backend.openai.lock().slowness = Duration::from_millis(1000);
+    let phone = backend.phone_with("phone", credentials.clone());
+    let walk = new_id();
+    phone.add(&walk, 0..2);
+    until("asked", || backend.openai.asked(READS) == 2);
+    // The answers arrive, but the server cannot be reached, and Android ends the app.
+    world.change(|world| world.is_offline = true);
+    let folder = backend.folder.path().join("phone/files/user-1/answers");
+    until("saved", || {
+        std::fs::read_dir(&folder).is_ok_and(|files| files.count() == 2)
+    });
+    phone.stop();
+    world.change(|world| world.is_offline = false);
+    let phone = backend.phone_with("phone", credentials);
+    phone.send(Command::Show(Some(walk)));
+    phone.until_ready(2);
+    assert_eq!(backend.openai.asked(READS), 2);
+}
+
+#[test]
+fn a_reached_limit_pauses_everything_without_our_ai() {
+    let backend = Backend::start(1.0);
+    let credentials = Credentials::memory();
+    backend.connect(&credentials);
+    backend.openai.lock().mood = Mood::LimitUntil;
+    let phone = backend.phone_with("phone", credentials.clone());
+    let walk = new_id();
+    phone.add(&walk, 0..5);
+    until("limited", || {
+        matches!(
+            phone.stop_of_plan(),
+            Some(Stop::Limit { until: Some(_), .. })
+        )
+    });
+    let waiting = |tickets: &[Ticket]| {
+        let waits = |ticket: &Ticket| {
+            ticket.reading == ReadingState::Waiting && ticket.problem.is_none() && !ticket.stuck
+        };
+        tickets.len() == 5 && tickets.iter().all(waits)
+    };
+    phone.until("waiting photos", waiting);
+    // Android need not keep the app running for that.
+    until("rest", || phone.transfer.now().packed() == 0);
+    // It is still known after a restart.
+    phone.stop();
+    let phone = backend.phone_with("phone", credentials);
+    phone.send(Command::Show(Some(walk)));
+    phone.until("waiting photos", waiting);
+    assert_eq!((backend.world.questions(), backend.spent()), (0, 0));
+    assert_eq!(backend.openai.asked(READS), 0);
+
+    backend.openai.lock().mood = Mood::Well;
+    phone.chatgpt.try_again(1);
+    phone.send(Command::Retry(String::new()));
+    phone.send(Command::Visible(true));
+    phone.until_ready(5);
+    assert_eq!((phone.stop_of_plan(), backend.spent()), (None, 0));
+}
+
+#[test]
+fn each_trouble_with_a_plan_is_told_apart() {
+    let backend = Backend::start(1.0);
+    let stop = |mood| {
+        let credentials = Credentials::memory();
+        backend.connect(&credentials);
+        backend.openai.lock().mood = mood;
+        let phone = backend.phone_with(&format!("{mood:?}"), credentials);
+        phone.add(&new_id(), 0..1);
+        until("stopped", || phone.stop_of_plan().is_some());
+        let stop = phone.stop_of_plan();
+        phone.stop();
+        stop
+    };
+    let limit = stop(Mood::Limit);
+    assert!(matches!(limit, Some(Stop::Limit { until: None, .. })));
+    assert_eq!(stop(Mood::Ended), Some(Stop::Ended));
+    assert_eq!(stop(Mood::NotAllowed), Some(Stop::NotAllowed));
+    assert_eq!(stop(Mood::Unsupported), Some(Stop::Unsupported));
+    // Our own AI never took over.
+    assert_eq!((backend.world.questions(), backend.spent()), (0, 0));
+}
+
+#[test]
+fn a_photo_can_fail_without_the_plan() {
+    let backend = Backend::start(1.0);
+    let credentials = Credentials::memory();
+    backend.connect(&credentials);
+    let openai = &backend.openai;
+    openai.lock().mood = Mood::Refuses;
+    let phone = backend.phone_with("phone", credentials);
+    phone.add(&new_id(), 0..1);
+    let refused = phone.until("refusal", |tickets| tickets.iter().any(|t| t.stuck));
+    assert!(refused[0].problem.as_deref().unwrap().contains("refused"));
+    for mood in [Mood::BreaksOff, Mood::Down] {
+        openai.lock().mood = mood;
+        phone.add(&new_id(), 1..2);
+        let failed = phone.until("failure", |tickets| {
+            tickets
+                .iter()
+                .any(|ticket| ticket.problem.is_some() && !ticket.stuck)
+        });
+        let problem = failed[0].problem.as_deref().unwrap();
+        assert!(problem.contains("did not answer"), "{problem}");
+        phone.send(Command::Show(None));
+    }
+    assert_eq!((phone.stop_of_plan(), backend.spent()), (None, 0));
+}
+
+#[test]
+fn an_answer_that_was_paid_before_is_used_first() {
+    let backend = Backend::start(1.0);
+    let world = &backend.world;
+    world.change(|world| world.slowness = Duration::from_millis(500));
+    let credentials = Credentials::memory();
+    let phone = backend.phone_with("phone", credentials.clone());
+    let walk = new_id();
+    phone.add(&walk, 0..1);
+    until("asked", || world.questions() == 1);
+    phone.stop();
+    backend.connect(&credentials);
+    let phone = backend.phone_with("phone", credentials);
+    phone.send(Command::Show(Some(walk)));
+    phone.until_ready(1);
+    assert_eq!((world.questions(), backend.openai.asked(READS)), (1, 0));
+    assert_eq!(backend.openai.asked(FINDS), 1);
 }

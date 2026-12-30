@@ -26,6 +26,7 @@ use crate::{
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
+    chatgpt::ChatGpt,
     decisions::Decided,
     details::{Fate, Line, lines},
     edits::Log,
@@ -2142,11 +2143,13 @@ pub fn start() {
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
+            let credentials = Credentials::system();
             let home = Home {
                 address: server::ADDRESS.into(),
                 files,
                 cache,
-                credentials: Credentials::system(),
+                chatgpt: Arc::new(ChatGpt::of_this_app(credentials.clone())),
+                credentials,
                 tell,
                 transfer: Arc::clone(&background::OURS),
             };

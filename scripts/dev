@@ -25,6 +25,10 @@ scripts/dev offline                         take the connection to the backend a
 scripts/dev online                          bring it back
 scripts/dev ai <mood>                       how the AI does from now on: "well", "slow" (20 seconds for a
                                             photo), "unpaid" (its spend cap is reached) or "down"
+scripts/dev chatgpt <mood>                  the same for the mapper's own ChatGPT plan: "well", "slow",
+                                            "limit" (reached), "limit_until" (and it says until when),
+                                            "ended" (disconnected in ChatGPT), "not_allowed",
+                                            "unsupported", "down", "refuses" or "breaks_off"
 scripts/dev log                             what the backend and the stand-in say
 scripts/dev list                            what runs, for all worktrees
 scripts/dev down                            stop everything of this worktree and delete its data
@@ -82,6 +86,12 @@ ai() {
     [ $# = 1 ] || usage
     need_world
     curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/mood/$1"
+}
+
+chatgpt() {
+    [ $# = 1 ] || usage
+    need_world
+    curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/chatgpt/$1"
 }
 
 # Without a backend, every request of the app fails at once, as in flight mode.
@@ -301,7 +311,7 @@ down() {
 command=${1:-}
 shift || usage
 case "$command" in
-    up | shot | phone | tap | ai | offline | online | list | down) "$command" "$@" ;;
+    up | shot | phone | tap | ai | chatgpt | offline | online | list | down) "$command" "$@" ;;
     screen)
         [ $# = 1 ] || usage
         on_phone exec-out screencap -p >"$1"
