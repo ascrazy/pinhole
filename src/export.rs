@@ -7,7 +7,7 @@ use pinhole_ai::find;
 use pinhole_api::{ReadingState, TicketState};
 use pinhole_core::{
     edit::{Export, ExportedWalk},
-    record::{Decided, Handled, Placed, Record, Sending, Task, Work},
+    record::{Decided, Handled, Placed, Record, Sending, SentBy, Task, Work},
     rules::edit::{ByHand, VERSION},
 };
 
@@ -87,6 +87,8 @@ async fn tickets_of(tx: &mut Tx, walk_id: &str, site: Option<&str>) -> sqlx::Res
             sending: approval.map(|approval| Sending {
                 id: approval.approval_id,
                 payload: approval.payload,
+                by: SentBy::Server,
+                changeset: None,
             }),
             handled: handled
                 .map(|(id, revision)| Handled { id, revision })

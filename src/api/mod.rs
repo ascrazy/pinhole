@@ -2,7 +2,6 @@
 
 mod auth;
 mod download;
-mod edits;
 mod error;
 mod phone;
 mod site;
@@ -33,7 +32,6 @@ use crate::{
     budget::Budget,
     config::Config,
     gateway::Gateway,
-    osm::{self, Client, history::History},
     relay::Relay,
     store::{Store, backup},
 };
@@ -55,8 +53,6 @@ pub struct Context {
     osm_url: Option<String>,
     /// Whom phones ask about the map.
     servers: Servers,
-    /// Of the same site.
-    history: Option<History<Client>>,
     budget: Budget,
 }
 
@@ -109,10 +105,6 @@ impl Context {
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             moved: config.moved,
-            history: match &config.osm_url {
-                Some(site) => Some(History::new(site, Client::new()?)),
-                None => None,
-            },
             osm_url: config.osm_url.clone(),
             servers: Servers {
                 overpass_url: config.overpass_url.clone(),
@@ -124,14 +116,6 @@ impl Context {
     }
 }
 
-impl Context {
-    /// Someone's page on OpenStreetMap.
-    fn profile(&self, name: &str) -> Option<String> {
-        let site = self.osm_url.as_deref()?.trim_end_matches('/');
-        Some(format!("{site}/user/{}", osm::login::encode(name)))
-    }
-}
-
 pub type Shared = Arc<Context>;
 
 pub fn router(context: Shared) -> Router {
@@ -139,23 +123,21 @@ pub fn router(context: Shared) -> Router {
     let app = context.app_dir.as_deref();
     let app = app.map(|folder| download::routes(folder).merge(site::routes()));
     let session = middleware::from_fn_with_state(context.clone(), auth::guard);
-    let (api, sign_in) = if context.moved {
+    let api = if context.moved {
         // The phone keeps what it could not send, until its next version knows the new address.
-        let moved = Router::new().fallback(|| async {
+        Router::new().fallback(|| async {
             Problem::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "moved",
                 "the service has moved; update the app",
             )
-        });
-        (moved, Router::new())
+        })
     } else {
-        let api = edits::routes()
-            .merge(auth::routes())
+        auth::routes()
             .merge(phone::routes())
             .layer(session.clone())
-            .merge(phone::public_routes());
-        (api, auth::public_routes())
+            .merge(auth::public_routes())
+            .merge(phone::public_routes())
     };
     let health = match context.access {
         Access::Devices { .. } => get(health),
@@ -164,7 +146,6 @@ pub fn router(context: Shared) -> Router {
     Router::new()
         .route("/healthz", health)
         .merge(app.unwrap_or_default())
-        .merge(sign_in)
         .nest("/api/v1", api)
         .fallback(|| async { Problem::not_found("no such endpoint") })
         .method_not_allowed_fallback(|| async {

@@ -4,6 +4,7 @@
 
 pub mod edit;
 pub mod edits;
+pub mod identity;
 pub mod osm;
 pub mod places;
 pub mod record;

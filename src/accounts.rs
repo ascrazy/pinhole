@@ -1,46 +1,53 @@
-//! Signing in with OpenStreetMap, by invitation.
+//! Who may use Pinhole AI, by invitation. See docs/publishing.md.
 //!
-//! 1. The app makes a secret and opens our start page with its hash, the challenge.
-//! 2. We send the browser to OpenStreetMap, which sends it back with a code.
-//! 3. We exchange that for a token, which never leaves the server, and send the browser to the app
-//!    with a code of our own.
-//! 4. The app exchanges our code and its secret for a session. Another app that catches the way
-//!    back has no use for the code alone.
+//! Someone signs in with OpenStreetMap on their phone, which gets a permission to edit in their name and keeps it.
+//! With that comes a note, signed by OpenStreetMap, that says who they are. The phone shows us only the note, and
+//! gets a session. The note is valid for two minutes, and contains the hash of a secret that the phone sends along,
+//! so nobody else can use it.
 
-use std::{fs, io, sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context;
+use pinhole_core::identity::{self, Expected, Keys};
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::{
     app::{self, millis, new_id},
     config::Config,
     osm::{
-        Client, TOKEN_FILE,
-        login::{Login, Mapper, challenge},
+        Client,
+        login::{Login, challenge},
     },
-    store::{Store, Tx, users},
+    remote,
+    store::{Store, users},
     vault::Vault,
 };
 
-const MINUTE: Duration = Duration::from_secs(60);
-/// How long someone can stay on OpenStreetMap's page, for example to create an account there.
-const LOGIN: Duration = Duration::from_secs(60 * 60);
-/// How long the way back to the app can take.
-const CODE: Duration = Duration::from_secs(5 * 60);
 /// A phone that is not used for this long has to sign in again.
 const SESSION: Duration = Duration::from_secs(180 * 24 * 60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// More sign-ins at once are no people. The oldest are dropped, so that a flood of them neither fills
-/// the disk nor keeps out someone who starts now.
-const MOST_LOGINS: u32 = 10_000;
+/// How long OpenStreetMap's public keys count, and how soon to ask for them again if a note does not fit.
+const KEYS: Duration = Duration::from_secs(60 * 60);
+const NEW_KEYS: Duration = Duration::from_secs(60);
 
 pub struct Accounts {
     store: Arc<Store>,
     vault: Vault,
-    login: Option<Login<Client>>,
+    issuer: Option<Issuer>,
+}
+
+/// OpenStreetMap, as the one who says who someone is.
+struct Issuer {
+    site: String,
+    client_id: String,
+    http: reqwest::Client,
+    keys: Mutex<Option<(Instant, Arc<Keys>)>>,
 }
 
 /// Why nobody was signed in.
@@ -48,10 +55,9 @@ pub struct Accounts {
 pub enum Error {
     #[error("signing in is not set up on this server")]
     NotSetUp,
+    /// It is too old, for another app, or not from OpenStreetMap.
     #[error("this sign-in is not valid any more")]
     Expired,
-    #[error("access was not allowed")]
-    Denied,
     #[error("{0} is not invited")]
     NotInvited(String),
     #[error("OpenStreetMap did not answer as expected: {0}")]
@@ -71,6 +77,56 @@ pub struct SignedIn {
     pub token: String,
     pub osm_id: i64,
     pub name: String,
+}
+
+impl Issuer {
+    /// Only to give back a token from before.
+    fn login(&self) -> anyhow::Result<Login<Client>> {
+        let client = Client::new()?;
+        Ok(Login::new(&self.site, &self.client_id, "", client))
+    }
+
+    /// The public keys, if they are not older than this.
+    async fn keys(&self, longest: Duration) -> Result<Arc<Keys>, Error> {
+        // Whoever comes at the same time waits for the same answer.
+        let mut known = self.keys.lock().await;
+        if let Some((read_at, keys)) = &*known
+            && read_at.elapsed() < longest
+        {
+            return Ok(Arc::clone(keys));
+        }
+        let request = self
+            .http
+            .get(format!("{}/oauth2/discovery/keys", self.site));
+        let answer = remote::bytes(request).await;
+        let answer = answer.map_err(|error| Error::Remote(error.detail))?;
+        let keys = serde_json::from_slice(&answer);
+        let keys: Keys = keys.map_err(|error| Error::Remote(error.to_string()))?;
+        let keys = Arc::new(keys);
+        *known = Some((Instant::now(), Arc::clone(&keys)));
+        Ok(keys)
+    }
+
+    /// Whom a note is about: their number and their name.
+    async fn read(&self, id_token: &str, secret: &str, now: i64) -> Result<(i64, String), Error> {
+        let nonce = challenge(secret);
+        let expected = Expected {
+            issuer: &self.site,
+            client_id: &self.client_id,
+            nonce: &nonce,
+            now: now / 1000,
+        };
+        let mut found = identity::verify(id_token, &*self.keys(KEYS).await?, &expected);
+        if found.is_none() {
+            // It may have new ones.
+            found = identity::verify(id_token, &*self.keys(NEW_KEYS).await?, &expected);
+        }
+        let identity = found.ok_or(Error::Expired)?;
+        let osm_id = identity.subject.parse().ok();
+        osm_id
+            .zip(identity.name)
+            .ok_or_else(|| Error::Remote("the note does not say who it is about".into()))
+    }
 }
 
 fn hash(secret: &str) -> String {
@@ -122,109 +178,48 @@ pub async fn dev_session(
 
 impl Accounts {
     pub fn new(store: Arc<Store>, config: &Config) -> anyhow::Result<Self> {
-        let login = match (&config.osm_url, &config.osm_client_id, &config.public_url) {
-            (Some(site), Some(client_id), Some(url)) => {
-                let redirect = format!("{}/auth/callback", url.trim_end_matches('/'));
-                Some(Login::new(
-                    site,
-                    client_id.trim(),
-                    &redirect,
-                    Client::new()?,
-                ))
-            }
+        let issuer = match (&config.osm_url, &config.osm_client_id) {
+            (Some(site), Some(client_id)) => Some(Issuer {
+                site: site.trim_end_matches('/').to_owned(),
+                client_id: client_id.trim().to_owned(),
+                http: remote::osm_client(Duration::from_secs(30))?,
+                keys: Mutex::default(),
+            }),
             _ => None,
         };
         Ok(Self {
             vault: Vault::open(store.dir())?,
             store,
-            login,
+            issuer,
         })
     }
 
     pub fn is_set_up(&self) -> bool {
-        self.login.is_some()
+        self.issuer.is_some()
     }
 
-    fn login(&self) -> Result<&Login<Client>, Error> {
-        self.login.as_ref().ok_or(Error::NotSetUp)
-    }
-
-    /// Where to send the browser of someone who wants to sign in.
-    pub async fn start(&self, app_challenge: &str, now: i64) -> Result<String, Error> {
-        let login = self.login()?;
-        let (state, verifier) = (secret(), secret());
-        let mut tx = self.store.write().await?;
-        users::tidy(&mut tx, now, now - millis(SESSION), MOST_LOGINS).await?;
-        let expires_at = now + millis(LOGIN);
-        users::add_login(&mut tx, &hash(&state), app_challenge, &verifier, expires_at).await?;
-        tx.commit().await?;
-        Ok(login.page(&state, &verifier, &state))
-    }
-
-    /// Takes in someone who comes back from OpenStreetMap, and returns the code for the app.
-    /// Without a code from there, they refused.
-    pub async fn arrive(&self, state: &str, code: Option<&str>, now: i64) -> Result<String, Error> {
-        let login = self.login()?;
-        let mut tx = self.store.write().await?;
-        let known = users::take_login(&mut tx, &hash(state), now).await?;
-        tx.commit().await?;
-        let (app_challenge, verifier) = known.ok_or(Error::Expired)?;
-        let code = code.ok_or(Error::Denied)?;
-        let remote = |error: crate::remote::RemoteError| Error::Remote(error.detail);
-        let token = login.tokens(code, &verifier).await.map_err(remote)?.access;
-        let mapper = login.owner(&token).await.map_err(remote)?;
-
-        let mut tx = self.store.write().await?;
-        if !users::use_invite(&mut tx, mapper.id, &mapper.name).await? {
-            drop(tx);
-            // A permission to edit that nobody needs.
-            if let Err(error) = login.revoke(&token).await {
-                tracing::warn!(detail = error.detail, "could not give back a token");
-            }
-            return Err(Error::NotInvited(mapper.name));
-        }
-        let user_id = self.put(&mut tx, &mapper, &token, now).await?;
-        let code = secret();
-        let expires_at = now + millis(CODE);
-        users::add_code(&mut tx, &hash(&code), &app_challenge, &user_id, expires_at).await?;
-        tx.commit().await?;
-        Ok(code)
-    }
-
-    /// Creates or updates an account, and returns its ID.
-    async fn put(
+    /// Lets someone in with a note that OpenStreetMap has signed, if they are invited.
+    pub async fn introduce(
         &self,
-        tx: &mut Tx,
-        mapper: &Mapper,
-        token: &str,
+        id_token: &str,
+        secret: &str,
         now: i64,
-    ) -> anyhow::Result<String> {
-        let id = users::put(tx, &new_id(), mapper.id, &mapper.name, now).await?;
-        users::set_token(tx, &id, &self.vault.seal(&id, token)?).await?;
-        Ok(id)
-    }
-
-    /// Gives the app its session.
-    pub async fn finish(&self, code: &str, verifier: &str, now: i64) -> Result<SignedIn, Error> {
+    ) -> Result<SignedIn, Error> {
+        let issuer = self.issuer.as_ref().ok_or(Error::NotSetUp)?;
+        let (osm_id, name) = issuer.read(id_token, secret, now).await?;
         let mut tx = self.store.write().await?;
-        let known = users::take_code(&mut tx, &hash(code), now).await?;
-        let known = known.filter(|(expected, _)| *expected == challenge(verifier));
-        let user = match &known {
-            Some((_, user_id)) => users::get(&mut tx, user_id).await?,
-            None => None,
-        };
-        let Some(user) = user else {
-            // A code that was tried with a wrong secret is gone, too.
-            tx.commit().await?;
-            return Err(Error::Expired);
-        };
-        let token = secret();
-        users::add_session(&mut tx, &hash(&token), &user.id, now).await?;
+        if !users::use_invite(&mut tx, osm_id, &name).await? {
+            return Err(Error::NotInvited(name));
+        }
+        users::tidy(&mut tx, now - millis(SESSION)).await?;
+        let user_id = users::put(&mut tx, &new_id(), osm_id, &name, now).await?;
+        let token = self::secret();
+        users::add_session(&mut tx, &hash(&token), &user_id, now).await?;
         tx.commit().await?;
         Ok(SignedIn {
             token,
-            osm_id: user.osm_id,
-            name: user.name,
+            osm_id,
+            name,
         })
     }
 
@@ -246,19 +241,20 @@ impl Accounts {
         Ok(Some(user_id))
     }
 
-    /// Signs out one phone. The others need the OpenStreetMap token, so it stays.
+    /// Signs out one phone.
     pub async fn sign_out(&self, token: &str) -> sqlx::Result<()> {
         let mut tx = self.store.write().await?;
         users::end_session(&mut tx, &hash(token)).await?;
         tx.commit().await
     }
 
-    /// Deletes everything about someone, and gives their OpenStreetMap token back. Two things stay:
+    /// Deletes everything about someone, and gives back their OpenStreetMap token, if there still is one. Two things stay:
     /// the invitation, and for 24 hours how many photos were read for that OpenStreetMap account.
     pub async fn delete(&self, user_id: &str) -> app::Result<()> {
         let token = self.token(user_id).await?;
         app::delete_account(&self.store, user_id).await?;
-        if let (Some(login), Some((token, _))) = (&self.login, token)
+        if let (Some(issuer), Some((token, _))) = (&self.issuer, token)
+            && let Ok(login) = issuer.login()
             && let Err(error) = login.revoke(&token).await
         {
             tracing::warn!(detail = error.detail, "could not give back a token");
@@ -266,7 +262,8 @@ impl Accounts {
         Ok(())
     }
 
-    /// Someone's OpenStreetMap token, and how it is stored. None if they have to sign in again.
+    /// Someone's OpenStreetMap token from before phones published themselves, and how it is stored. None if there is
+    /// none that works.
     pub async fn token(&self, user_id: &str) -> sqlx::Result<Option<(String, Vec<u8>)>> {
         let sealed = {
             let mut tx = self.store.read().await?;
@@ -290,53 +287,5 @@ impl Accounts {
         let mut tx = self.store.write().await?;
         users::drop_token(&mut tx, user_id, sealed).await?;
         tx.commit().await
-    }
-
-    /// Before there were accounts, one mapper's token was in a file, and all walks were theirs.
-    /// They get an account with those walks, and an invitation. Without the file, nothing happens.
-    pub async fn adopt(&self, site: &str, now: i64) -> anyhow::Result<Option<(String, u64)>> {
-        let path = self.store.dir().join(TOKEN_FILE);
-        let token = match fs::read_to_string(&path) {
-            Ok(token) => token,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot read {}", path.display()));
-            }
-        };
-        let token = token.trim();
-        let mapper = Login::new(site, "", "", Client::new()?)
-            .owner(token)
-            .await
-            .map_err(|error| anyhow::anyhow!("whose token is it? {}", error.detail))?;
-        let mut tx = self.store.write().await?;
-        users::invite(&mut tx, &mapper.name, now).await?;
-        users::use_invite(&mut tx, mapper.id, &mapper.name).await?;
-        let id = self.put(&mut tx, &mapper, token, now).await?;
-        let walks = users::claim_walks(&mut tx, &id).await?;
-        tx.commit().await?;
-        // Only now is it safe in the database.
-        fs::remove_file(&path)?;
-        Ok(Some((mapper.name, walks)))
-    }
-
-    /// Tries [`Self::adopt`] until it is clear whose walks they are.
-    pub async fn adopt_soon(self: Arc<Self>, site: String, then: Arc<tokio::sync::Notify>) {
-        loop {
-            match self.adopt(&site, app::now()).await {
-                Ok(None) => return,
-                Ok(Some((name, walks))) => {
-                    tracing::info!(name, walks, "the existing walks have an owner now");
-                    then.notify_one();
-                    return;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        error = format!("{error:#}"),
-                        "the existing walks wait for their owner"
-                    );
-                }
-            }
-            tokio::time::sleep(MINUTE).await;
-        }
     }
 }

@@ -9,9 +9,6 @@ use pinhole_core::remote::{Method, RemoteError, Request, Web};
 
 use crate::remote;
 
-/// In the data folder, from before there were accounts.
-pub const TOKEN_FILE: &str = "osm-token";
-
 #[derive(Clone)]
 pub struct Client(reqwest::Client);
 

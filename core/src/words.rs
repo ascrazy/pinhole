@@ -21,7 +21,9 @@ pub fn explain(code: &str) -> &'static str {
     }
 }
 
-pub const NOT_CONNECTED: &str = "Sign in with OpenStreetMap again to send this.";
+/// The account is blocked, or has to look at the terms.
+pub const BLOCKED: &str = "OpenStreetMap does not let you edit right now. Its website says why.";
+pub const NOT_CONNECTED: &str = "Sign in with OpenStreetMap to send this.";
 
 /// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
 /// `problem_is_error` of a ticket.
@@ -33,10 +35,19 @@ pub fn why_not_sent(code: &str) -> (&'static str, bool) {
             true,
         ),
         "not_connected" => (NOT_CONNECTED, true),
+        "returned" => (
+            "Pinhole's server could not send this. Publish it again.",
+            false,
+        ),
         "sent_elsewhere" => (
             "Another phone of yours has published this photo already.",
             true,
         ),
+        "with_server" => (
+            "Pinhole's server has this from before the update, and is sending it.",
+            false,
+        ),
+        "blocked" => (BLOCKED, true),
         "not_allowed" => ("OpenStreetMap refused your account. Sign in again.", true),
         "limit" => ("OpenStreetMap wants a break. The app goes on later.", false),
         "unavailable" => ("OpenStreetMap did not answer. The app keeps trying.", false),

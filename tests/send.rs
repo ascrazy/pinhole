@@ -6,7 +6,6 @@ mod common;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    net::SocketAddr,
     path::{Path as FilePath, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -15,40 +14,38 @@ use std::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use common::{ME, PLACE, WALK};
-use http_body_util::BodyExt;
+use common::{
+    ME, PLACE, WALK,
+    handover::{self, Handover},
+};
 use pinhole::{
     accounts::Accounts,
-    api::{self, Context},
     app,
     config::Config,
-    export, handover,
+    export,
     osm::{Client, Object, Osm, change_document},
     places::{Element, overpass::Area},
     remote::Retry,
     send::{Courier, Outcome, SendError, send},
-    store::{Store, backup, database_path, sending, tickets, users},
+    store::{self, Store, backup, database_path, sending, tickets, users},
     vault::Vault,
 };
 use pinhole_ai::read;
-use pinhole_api::{
-    AnswerPlace, Decide, Decision, EditSource, Location, Photo, PlaceAnswer, TicketState,
-};
+use pinhole_api::{AnswerPlace, Decide, Decision, Location, Photo, PlaceAnswer, TicketState};
 use pinhole_core::{
-    edit::{ApprovedChange, Fate, Handover, Payload},
+    edit::{ApprovedChange, Fate, Payload, Published, RETURNED},
     record::{Decided, Record},
 };
 use roxmltree::Document;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle, time::sleep};
-use tower::ServiceExt;
 
 /// What goes wrong with the next upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -642,17 +639,15 @@ async fn every_place_is_sent_in_a_changeset_of_its_own() {
     assert_eq!(service.send(&changed).await.unwrap(), Outcome::Nothing);
     assert_eq!(service.uploads(), 3);
 
-    // Each leads back to its photo, but only for its owner.
+    // Phones get once which photo each is from.
     let mut tx = service.store.read().await.unwrap();
-    let ids = [1, 3, 99];
-    let mut sources = sending::sources(&mut tx, common::ME, &ids).await.unwrap();
-    sources.sort_by_key(|(id, _)| *id);
-    let source = |ticket_id: &String| EditSource {
-        walk_id: WALK.into(),
+    let from = |changeset, ticket_id: &String| Published {
+        changeset,
         ticket_id: ticket_id.clone(),
     };
-    assert_eq!(sources, [(1, source(&changed)), (3, source(&added))]);
-    let others = sending::sources(&mut tx, "someone else", &ids).await;
+    let expected = [from(1, &changed), from(2, &outlined), from(3, &added)];
+    assert_eq!(sending::published(&mut tx, ME).await.unwrap(), expected);
+    let others = sending::published(&mut tx, "someone else").await;
     assert!(others.unwrap().is_empty());
 }
 
@@ -1008,14 +1003,9 @@ async fn what_is_not_accepted_comes_back_and_the_rest_is_sent() {
 async fn what_is_done_is_sent_as_soon_as_possible() {
     let service = Service::new(&[shop(1, "Tea"), shop(2, "Lira")]).await;
     let first = service.done(1, "Tea", Same, Some("node/1")).await;
+    service.connect().await;
     let wake = Arc::default();
     let courier = service.courier(&wake);
-    sleep(Duration::from_millis(50)).await;
-    service.wait_for(&first, TicketState::Ready, None).await;
-
-    // It goes out once the mapper has signed in.
-    service.connect().await;
-    wake.notify_one();
     service.wait_for(&first, TicketState::Sent, None).await;
 
     let second = service.done(2, "Lira", Same, Some("node/2")).await;
@@ -1049,49 +1039,102 @@ async fn a_refused_account_does_not_hold_up_the_others() {
     let wake = Arc::default();
     let courier = service.courier(&wake);
     service.wait_for(&hers, TicketState::Sent, None).await;
-    let ready = TicketState::Ready;
-    service.wait_for(&refused, ready, Some("not_allowed")).await;
-    service.wait_for(&behind, ready, Some("not_allowed")).await;
-    // Nobody asks OpenStreetMap again before the mapper has signed in.
+    // Nothing of these has arrived, so their phone sends them, once the mapper has signed in there.
+    let review = TicketState::NeedsReview;
+    for id in [&refused, &behind] {
+        service.wait_for(id, review, Some(RETURNED)).await;
+    }
     let uploads = service.uploads();
+    service.connect().await;
     wake.notify_one();
     sleep(Duration::from_millis(50)).await;
     assert_eq!(service.uploads(), uploads);
-    service.connect().await;
-    wake.notify_one();
-    service.wait_for(&refused, TicketState::Sent, None).await;
-    service.wait_for(&behind, TicketState::Sent, None).await;
     courier.abort();
 }
 
+/// The mapper has withdrawn the permission, or was never asked for one again.
 #[tokio::test]
-async fn handing_over_an_edit_sends_it_at_once() {
+async fn what_the_server_cannot_send_goes_back_to_its_phone() {
+    for (is_new, trouble) in [
+        (true, None),
+        (false, None),
+        (true, Some(Trouble::Offline)),
+        (false, Some(Trouble::RequestLost)),
+    ] {
+        let service = Service::new(&[shop(5, "Tea")]).await;
+        service.hand_over(EDIT, &finished(is_new)).await.unwrap();
+        if let Some(trouble) = trouble {
+            // It was uploaded, and nobody knows how that ended. From now on, closing is refused.
+            service.trouble(trouble);
+            drop(service.send(TICKET).await);
+        }
+        let arrived = trouble == Some(Trouble::Offline);
+        service.trouble(Trouble::None);
+        service.fake.lock().unwrap().no_close = Some(StatusCode::UNAUTHORIZED);
+        let wake = Arc::default();
+        let courier = service.courier(&wake);
+        if arrived {
+            // The changeset is still open, so it can still arrive, for all we know.
+            sleep(Duration::from_millis(100)).await;
+            assert!(matches!(service.fate(EDIT).await, Fate::Waiting { .. }));
+            // An hour later.
+            service.fake.lock().unwrap().closed[0] = true;
+            service.wait_for(TICKET, TicketState::Sent, None).await;
+            assert!(matches!(
+                service.fate(EDIT).await,
+                Fate::Sent {
+                    changeset: Some(1),
+                    ..
+                }
+            ));
+        } else {
+            let review = TicketState::NeedsReview;
+            service.wait_for(TICKET, review, Some(RETURNED)).await;
+            let back = Fate::Back {
+                why: RETURNED.into(),
+                now: None,
+            };
+            assert_eq!(service.fate(EDIT).await, back);
+        }
+        // From here on, it is the phone's. Even a new permission does not change that.
+        service.connect().await;
+        let uploads = service.uploads();
+        wake.notify_one();
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(service.uploads(), uploads, "{trouble:?}");
+        courier.abort();
+    }
+}
+
+#[tokio::test]
+async fn what_is_left_is_finished_by_whoever_has_a_permission() {
     let service = Service::new(&[shop(5, "Tea")]).await;
-    let config = Config {
-        osm_url: Some(service.site.clone()),
-        ..Config::default()
-    };
-    let context = Arc::new(Context::new(Arc::clone(&service.store), &config).unwrap());
-    let router = api::router(Arc::clone(&context));
     service.connect().await;
-    let courier = service.courier(&context.send);
-    sleep(Duration::from_millis(50)).await;
-    let mut request = Request::builder()
-        .method("PUT")
-        .uri(format!("/api/v1/publish/{EDIT}"))
-        .header("host", "localhost")
-        .header("authorization", common::BEARER)
-        .header("content-type", "application/json")
-        .body(Body::from(serde_json::to_vec(&finished(false)).unwrap()))
-        .unwrap();
-    let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
-    request.extensions_mut().insert(ConnectInfo(address));
-    let response = router.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    let fate: Fate = serde_json::from_slice(&body).unwrap();
-    assert_eq!(fate, Fate::Waiting { problem: None });
+    service.hand_over(EDIT, &finished(false)).await.unwrap();
+    let wake = Arc::default();
+    let courier = service.courier(&wake);
     service.wait_for(TICKET, TicketState::Sent, None).await;
+    assert!(matches!(
+        service.fate(EDIT).await,
+        Fate::Sent {
+            changeset: Some(1),
+            ..
+        }
+    ));
+    // The mapper is not invited any more, so the phone does the next one.
+    let mut db = store::connect(service.store.dir()).await.unwrap();
+    assert!(users::uninvite(&mut db, "Mapper").await.unwrap());
+    let next = Handover {
+        ticket_id: "0193f0c2-0000-7000-8000-000000000006".into(),
+        ..finished(true)
+    };
+    service.hand_over(NEXT, &next).await.unwrap();
+    wake.notify_one();
+    let review = TicketState::NeedsReview;
+    service
+        .wait_for(&next.ticket_id, review, Some(RETURNED))
+        .await;
+    assert_eq!(service.uploads(), 1);
     courier.abort();
 }
 
@@ -1143,7 +1186,7 @@ impl Service {
     }
 
     async fn fate(&self, id: &str) -> Fate {
-        let fate = handover::fate(&self.store, ME, id, Some(&self.site)).await;
+        let fate = pinhole::handover::fate(&self.store, id, Some(&self.site)).await;
         fate.unwrap()
     }
 }
@@ -1168,7 +1211,10 @@ async fn an_edit_from_a_phone_is_sent_once_however_often_it_is_handed_over() {
             drop(send(&service.store, &service.osm, TICKET).await);
             service.hand_over(EDIT, &edit).await.unwrap();
         }
-        let Fate::Sent { object, url, now } = service.fate(EDIT).await else {
+        let Fate::Sent {
+            object, url, now, ..
+        } = service.fate(EDIT).await
+        else {
             panic!("{trouble:?}: {:?}", service.fate(EDIT).await);
         };
         let now = now.unwrap();
@@ -1186,9 +1232,6 @@ async fn an_edit_from_a_phone_is_sent_once_however_often_it_is_handed_over() {
             assert_eq!(named.count(), 1, "{trouble:?}");
             assert_eq!(world.changesets.iter().flatten().count(), 1, "{trouble:?}");
         }
-        // Another ID for the same photo, such as from another phone.
-        let again = service.hand_over(NEXT, &edit).await;
-        assert!(matches!(again, Err(app::Error::SentElsewhere)), "{again:?}");
     }
 }
 
@@ -1270,53 +1313,6 @@ async fn a_phone_hears_why_its_edit_came_back() {
 }
 
 #[tokio::test]
-async fn only_whole_edits_of_ones_own_are_taken_over() {
-    let service = Service::new(&[shop(5, "Tea")]).await;
-    let refused = async |change: &dyn Fn(&mut Handover), is_new: bool| {
-        let mut edit = finished(is_new);
-        change(&mut edit);
-        let answer = service.hand_over(EDIT, &edit).await;
-        assert!(answer.is_err(), "{edit:?}");
-    };
-    refused(&|edit| edit.payload.location = None, true).await;
-    refused(&|edit| edit.payload.changes.clear(), true).await;
-    refused(&|edit| edit.seen = None, false).await;
-    refused(
-        &|edit| edit.payload.changes[0].new = Some("a".repeat(256)),
-        false,
-    )
-    .await;
-    refused(
-        &|edit| edit.payload.changes[0].key = "opening_hours".into(),
-        false,
-    )
-    .await;
-    refused(&|edit| edit.ticket_id = "x".into(), false).await;
-    refused(
-        &|edit| edit.payload.location = Some(pinhole_api::Location { lat: 1.0, lon: 1.0 }),
-        false,
-    )
-    .await;
-
-    // The walk or the ticket of someone else.
-    common::sign_in(&service.store, "anna", 8, "Anna", "hers").await;
-    let hers = finished(false);
-    let site = Some(service.site.as_str());
-    handover::take(&service.store, "anna", EDIT, &hers, site, 5)
-        .await
-        .unwrap();
-    assert!(service.hand_over(NEXT, &hers).await.is_err());
-    let mut mine = hers.clone();
-    mine.walk_id = WALK.into();
-    assert!(service.hand_over(NEXT, &mine).await.is_err());
-    assert!(
-        handover::fate(&service.store, ME, EDIT, site)
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
 async fn what_was_on_its_way_before_the_update_ends_for_the_phone() {
     let service = Service::new(&[]).await;
     common::before(&service.store, ME).await;
@@ -1332,7 +1328,7 @@ async fn what_was_on_its_way_before_the_update_ends_for_the_phone() {
     assert_eq!(
         service.fate(&sending.id).await,
         Fate::Waiting {
-            problem: Some("not_connected".into())
+            problem: Some("unavailable".into())
         }
     );
     assert_eq!(service.send(&id).await.unwrap(), Outcome::Sent);

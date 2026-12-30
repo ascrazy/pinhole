@@ -28,19 +28,7 @@ pub struct ApprovedChange {
     pub new: Option<String>,
 }
 
-/// `PUT /publish/{id}`: a finished edit, for the server to send. Nothing else about the photo.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Handover {
-    /// Made by the phone. The walk and the ticket belong to nobody else.
-    pub walk_id: String,
-    pub ticket_id: String,
-    pub payload: Payload,
-    /// The place, or the one that is replaced, as the mapper saw it.
-    pub seen: Option<Element>,
-}
-
-/// How an edit gets on that was handed over.
+/// `GET /publish/{id}`: how an edit gets on that the server got before phones sent them themselves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Fate {
@@ -52,9 +40,23 @@ pub enum Fate {
         url: Option<String>,
         /// As it is on the map now.
         now: Option<Element>,
+        /// OpenStreetMap's number for the edit. None if the map said the same already.
+        #[serde(default)]
+        changeset: Option<i64>,
     },
     /// The mapper has to look at it again. This ID is over.
     Back { why: String, now: Option<Element> },
+}
+
+/// Why an edit is back that the server cannot send any more, because it has no permission of the mapper. The
+/// phone sends it itself, with nothing to check again.
+pub const RETURNED: &str = "returned";
+
+/// `GET /changesets`: an edit on OpenStreetMap that the server has sent, and the ticket that it is from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Published {
+    pub changeset: i64,
+    pub ticket_id: String,
 }
 
 /// `GET /export`: everything that an account had on the server before phones kept it themselves.

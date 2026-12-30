@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 use super::api;
 use crate::remote::{Method, RemoteError, Request, Web};
 
-/// To know who it is, and to send what they are done with.
-const SCOPE: &str = "read_prefs write_api";
+/// To get a note that says who it is, to know that as well, and to send what they are done with.
+const SCOPE: &str = "openid read_prefs write_api";
 
 pub struct Login<W> {
     web: W,

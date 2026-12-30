@@ -1,11 +1,15 @@
-//! Sends what phones handed over, each place as soon as possible, and writes down how that goes. How it is sent
-//! is in [`pinhole_core::send`], which phones use as well.
+//! Finishes what phones handed over before they sent their edits themselves, and writes down how that goes. How an
+//! edit is sent is in [`pinhole_core::send`], which phones use as well. What cannot be sent from here any more goes
+//! back to its phone. See docs/publishing.md.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use pinhole_api::TicketState;
-use pinhole_core::send::{Journal, REJECTED, Sender, Unfinished, Unsaved, signature};
-pub use pinhole_core::send::{Outcome, SendError, is_ours};
+pub use pinhole_core::send::{Outcome, SendError};
+use pinhole_core::{
+    edit::RETURNED,
+    send::{Journal, REJECTED, Sender, Unfinished, Unsaved, signature},
+};
 use serde_json::json;
 use tokio::{sync::Notify, time::sleep};
 
@@ -36,7 +40,7 @@ pub struct Courier {
     pub store: Arc<Store>,
     pub accounts: Arc<Accounts>,
     pub site: String,
-    /// Signalled when a mapper is done with a place, or signed in again.
+    /// Signalled when something may have changed. Otherwise, it only looks now and then.
     pub wake: Arc<Notify>,
     pub pause: Duration,
 }
@@ -84,7 +88,45 @@ impl Courier {
                 result = Err(error);
             }
         }
+        let stranded = self.stranded().await.map_err(unsaved)?;
+        for ticket_id in stranded {
+            if let Err(error) = self.give_back(&ticket_id).await {
+                tracing::warn!(
+                    ticket = ticket_id,
+                    code = error.code(),
+                    detail = error.detail(),
+                    "a place cannot go back to its phone yet"
+                );
+                result = Err(error);
+            }
+        }
         result
+    }
+
+    async fn stranded(&self) -> sqlx::Result<Vec<String>> {
+        sending::stranded(&mut *self.store.read().await?).await
+    }
+
+    /// Lets the phone send a ticket that cannot be sent from here any more, once it is certain that nothing of it
+    /// has arrived, and that nothing still can.
+    async fn give_back(&self, ticket_id: &str) -> Result<(), SendError> {
+        let Some(work) = Work::load(&self.store, ticket_id).await.map_err(unsaved)? else {
+            return Ok(());
+        };
+        let client = Client::new().map_err(RemoteError::unavailable)?;
+        // What has become of an upload, everyone may read.
+        let osm = Osm::new(&self.site, "", client);
+        if let Some(before) = &work.before
+            && work.sender(&osm).look_up(before).await?
+        {
+            return Ok(());
+        }
+        let write = async {
+            let mut tx = self.store.write().await?;
+            come_back(&mut tx, ticket_id, RETURNED, None).await?;
+            tx.commit().await
+        };
+        write.await.map_err(|error| unsaved(error).into())
     }
 
     /// Stops at the first problem that the user's other places would have as well.
@@ -178,43 +220,55 @@ async fn position(tx: &mut Tx, ticket_id: &str) -> sqlx::Result<Point> {
         .unwrap_or_default())
 }
 
+/// A ticket that is ready.
+struct Work<'a> {
+    book: Book<'a>,
+    /// Its last upload, if nobody knows yet how it ended.
+    before: Option<Unfinished<String>>,
+    mapper: i64,
+    made_with: String,
+}
+
+impl<'a> Work<'a> {
+    async fn load(store: &'a Store, ticket_id: &str) -> sqlx::Result<Option<Self>> {
+        let mut tx = store.read().await?;
+        let approved = sending::ready(&mut tx, ticket_id).await?;
+        let before = sending::unfinished(&mut tx, ticket_id).await?;
+        let mapper = users::osm_id_of_ticket(&mut tx, ticket_id).await?;
+        Ok(approved.zip(mapper).map(|(approved, mapper)| Self {
+            book: Book { store, approved },
+            before: before.map(|before| Unfinished {
+                upload: before.id,
+                changeset: before.osm_id,
+            }),
+            mapper,
+            made_with: signature(crate::VERSION),
+        }))
+    }
+
+    fn sender<'b>(&'b self, osm: &'b Osm<Client>) -> Sender<'b, Client, Book<'a>> {
+        Sender {
+            osm,
+            journal: &self.book,
+            payload: &self.book.approved.payload,
+            mapper: self.mapper,
+            made_with: &self.made_with,
+        }
+    }
+}
+
 /// Sends one ticket, if it is ready.
 pub async fn send(store: &Store, osm: &Osm<Client>, ticket_id: &str) -> Result<Outcome, SendError> {
-    let (approved, before, mapper) = {
-        let mut tx = store.read().await.map_err(unsaved)?;
-        let approved = sending::ready(&mut tx, ticket_id).await;
-        let before = sending::unfinished(&mut tx, ticket_id).await;
-        let mapper = users::osm_id_of_ticket(&mut tx, ticket_id).await;
-        (
-            approved.map_err(unsaved)?,
-            before.map_err(unsaved)?,
-            mapper.map_err(unsaved)?,
-        )
-    };
-    let Some((approved, mapper)) = approved.zip(mapper) else {
+    let Some(work) = Work::load(store, ticket_id).await.map_err(unsaved)? else {
         return Ok(Outcome::Nothing);
     };
-    let sender = Sender {
-        osm,
-        journal: &Book {
-            store,
-            approved: &approved,
-        },
-        payload: &approved.payload,
-        mapper,
-        made_with: &signature(crate::VERSION),
-    };
-    let before = before.map(|before| Unfinished {
-        upload: before.id,
-        changeset: before.osm_id,
-    });
-    sender.send(before.as_ref()).await
+    work.sender(osm).send(work.before.as_ref()).await
 }
 
 /// How a ticket's edit gets on, in the database.
 struct Book<'a> {
     store: &'a Store,
-    approved: &'a Approved,
+    approved: Approved,
 }
 
 impl Journal for Book<'_> {
@@ -225,7 +279,7 @@ impl Journal for Book<'_> {
         let id = new_id();
         let write = async {
             let mut tx = self.store.write().await?;
-            sending::add_changeset(&mut tx, &id, self.approved, comment, now()).await?;
+            sending::add_changeset(&mut tx, &id, &self.approved, comment, now()).await?;
             tx.commit().await
         };
         write.await.map_err(unsaved)?;

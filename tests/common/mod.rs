@@ -1,11 +1,14 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub(crate) mod handover;
+
+use handover::Handover;
 use pinhole::{
-    app, handover,
+    app,
     store::{Store, users},
 };
 use pinhole_api::Location;
-use pinhole_core::edit::{ApprovedChange, Handover, Payload};
+use pinhole_core::edit::{ApprovedChange, Payload};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 

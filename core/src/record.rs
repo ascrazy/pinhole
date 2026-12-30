@@ -134,12 +134,28 @@ pub struct Decided {
     pub by_user: bool,
 }
 
+/// Who sends a finished edit. Never both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SentBy {
+    /// From before phones did it themselves, so our server may have it. Only that knows.
+    #[default]
+    Server,
+    Phone,
+}
+
 /// A finished edit on its way to the map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sending {
     /// Whoever sends it does so only once for each ID.
     pub id: String,
     pub payload: Payload,
+    #[serde(default)]
+    pub by: SentBy,
+    /// The changeset into which this phone has uploaded it, or was about to, as long as nobody knows how that
+    /// ended. Nothing else may be sent for this edit until then. See docs/publishing.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changeset: Option<i64>,
 }
 
 /// A decision that was carried out, and the ticket's revision right afterwards.
@@ -688,7 +704,12 @@ impl Record {
             location: place.location.map(location),
             changes,
         };
-        self.sending = Some(Sending { id, payload });
+        self.sending = Some(Sending {
+            id,
+            payload,
+            by: SentBy::Phone,
+            changeset: None,
+        });
         self.send_problem = None;
         self.move_to(TicketState::Ready, now);
         Ok(())
@@ -969,6 +990,34 @@ impl Record {
 
     // What comes back from the map.
 
+    /// Its finished edit, as long as it is on its way.
+    pub fn on_its_way(&self) -> Option<&Sending> {
+        let sending = self.sending.as_ref();
+        sending.filter(|_| self.state == TicketState::Ready)
+    }
+
+    /// The server does not have it, so this phone sends it.
+    pub fn send_from_here(&mut self) {
+        if self.state == TicketState::Ready
+            && let Some(sending) = &mut self.sending
+        {
+            sending.by = SentBy::Phone;
+            self.send_problem = None;
+        }
+    }
+
+    /// The upload of this edit goes into a changeset now, or nothing of it has arrived. False if this edit is
+    /// not on its way any more, and then nothing may be uploaded.
+    pub fn goes_into(&mut self, id: &str, changeset: Option<i64>) -> bool {
+        let is_ready = self.state == TicketState::Ready;
+        let sending = self.sending.as_mut();
+        let Some(sending) = sending.filter(|sending| is_ready && sending.id == id) else {
+            return false;
+        };
+        sending.changeset = changeset;
+        true
+    }
+
     /// It is on the map, on this page.
     pub fn sent(&mut self, map_url: Option<String>, now: i64) {
         if self.state != TicketState::Ready {
@@ -976,10 +1025,13 @@ impl Record {
         }
         self.map_url = map_url;
         self.send_problem = None;
+        if let Some(sending) = &mut self.sending {
+            sending.changeset = None;
+        }
         self.move_to(TicketState::Sent, now);
     }
 
-    /// It is not on the map yet, for example because the server has no connection.
+    /// It is not on the map yet, for example because there is no connection.
     pub fn waits(&mut self, code: Option<&str>) {
         if self.state == TicketState::Ready {
             self.send_problem = code.map(str::to_owned);
