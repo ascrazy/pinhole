@@ -563,7 +563,7 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
     };
     let enlarge = || Command::Enlarge {
         sha256: photo.sha256.clone(),
-        photo_id: photo.id.clone(),
+        photo_id: Some(photo.id.clone()),
     };
     for _ in 0..2 {
         other.commands.send(enlarge()).unwrap();
@@ -1396,7 +1396,7 @@ impl Checking {
         let photo = &self.walk.tickets[n].photos[0];
         Command::Enlarge {
             sha256: photo.sha256.clone(),
-            photo_id: photo.id.clone(),
+            photo_id: Some(photo.id.clone()),
         }
     }
 }

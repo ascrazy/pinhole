@@ -82,7 +82,7 @@ impl State {
     /// Fetches what is missing behind the place on the screen. Never before it is on the screen,
     /// because OpenStreetMap does not allow that.
     pub fn fetch_card_tiles(&mut self) {
-        let Page::Photo { ticket_id, .. } = self.pages.top() else {
+        let Page::Photo { ticket_id, .. } = self.page() else {
             return;
         };
         let ticket = self.any_ticket(ticket_id);

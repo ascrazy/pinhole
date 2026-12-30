@@ -905,7 +905,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
 
 /// Leaves a photo that waits for a connection.
 fn go_on(s: &State, t: &Theme, ticket_id: &str) -> El {
-    let is_last = match s.pages.top() {
+    let is_last = match s.page() {
         Page::Photo { .. } => s.after(ticket_id).is_none(),
         _ => true,
     };

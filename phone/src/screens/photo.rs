@@ -5,16 +5,19 @@
 use pinhole_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
-    SMALL, STEP, Style, TextSize, alert_height, button, empty, hours, quiet_button, soft, warning,
+    SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, empty, hours, icons::EXPAND,
+    map_tool, quiet_button, soft, warning,
 };
 use rune::{
     BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, row,
     text,
 };
 
-use super::{OFFLINE, back, check, countdown, messages_or, problem, waiting, waiting_page};
+use super::{
+    OFFLINE, back, check, countdown, map::EDGE, messages_or, problem, waiting, waiting_page,
+};
 use crate::{
-    app::{Look, STILL, State, Ui},
+    app::{Look, Page, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
     review::{Step, steps, title, to_check},
     viewer::{Focus, Placement, around},
@@ -31,6 +34,8 @@ const LOW: f32 = 0.3;
 const PIN: f32 = 24.0;
 /// The least height of a photo, as a share of the window's width. Below that, it shows nothing.
 const LEAST: f32 = 0.2;
+/// Where something beside the button on the photo begins.
+const BESIDE: f32 = EDGE + TOOL + 8.0;
 /// Between the parts of the page.
 const GAP: f32 = 8.0;
 /// Height of the row with the way back. The largest text still fits.
@@ -39,7 +44,7 @@ const TOP: f32 = 52.0;
 const INSIDE: f32 = 16.0;
 /// Stays with large text instead of the line about the connection and the one on the photo, because
 /// the photo has no room for both.
-const OFFLINE_AND_SMALL: &str = "No connection, so the photo is not sharp";
+pub(super) const OFFLINE_AND_SMALL: &str = "No connection, so the photo is not sharp";
 
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let page = el().w_full().h_full();
@@ -52,7 +57,8 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     }
     let ticket = s.ticket(walk_id, ticket_id);
     // Android's own way back leaves an open tag first, too.
-    let page = if ticket.is_some_and(|ticket| s.is_inside(ticket)) {
+    let is_on_top = matches!(s.pages.top(), Page::Photo { .. });
+    let page = if is_on_top && ticket.is_some_and(|ticket| s.is_inside(ticket)) {
         page.on_back_gesture(|s: &mut State, event, tx: &mut Tx| {
             if matches!(event, BackGestureEvent::Committed) {
                 s.go_on(tx);
@@ -312,16 +318,8 @@ fn viewer(
     let shape = photo.width as f32 / photo.height as f32;
     let shown = Focus::on(size, shape, part);
     let Placement { x, y, w, h } = s.by_hand.unwrap_or(shown).place(size, shape);
-    let mut whole = el().key("viewer-photo").absolute(x, y).size(w, h);
-    // The small copy is there at once, and the large one covers it a moment later.
-    if let Some(image) = s.thumbnails.get(&photo.sha256) {
-        whole = whole.pixels(image.pixels());
-    }
-    let large = s.large.iter().find(|(sha256, _)| *sha256 == photo.sha256);
-    if let Some((_, image)) = large.filter(|(_, image)| image.size().is_some()) {
-        let cover = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-        whole = whole.child(cover.pixels(image.pixels()));
-    }
+    let whole = el().key("viewer-photo").absolute(x, y).size(w, h);
+    let mut whole = copies(s, &photo.sha256, whole);
     if let Some(area) = chosen {
         let (left, top) = (area.x as f32, area.y as f32);
         let (right, bottom) = (1.0 - left - area.w as f32, 1.0 - top - area.h as f32);
@@ -347,9 +345,9 @@ fn viewer(
     let hint = has_hint.then(|| {
         let words = text("Small copy. The sharp one needs a connection.");
         el().key("small-copy")
-            .pin(Some(8.0), None, None, Some(8.0))
-            // Not more, because the words just fit in one line on the smallest phone.
-            .max_w(size.0 - 12.0)
+            // Beside the button. The line about the connection covers the upper end of the photo.
+            .pin(Some(BESIDE), None, None, Some(EDGE))
+            .max_w(size.0 - BESIDE - EDGE)
             .px(10.0)
             .py(5.0)
             .radius(12.0)
@@ -377,6 +375,29 @@ fn viewer(
             s.pinch_photo((size, shape), shown, at, pinch.delta);
             true
         })
+        .child(expand(&ui.theme, "full-photo", &photo.sha256))
+}
+
+/// The button at the bottom left of a photo that shows it on the whole screen, as on the map.
+pub fn expand(t: &Theme, key: &str, sha256: &str) -> El {
+    let sha256 = sha256.to_owned();
+    map_tool(t, key, "Full photo", &EXPAND, false)
+        .pin(Some(EDGE), None, None, Some(EDGE))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_picture(sha256.clone(), tx))
+}
+
+/// Fills `frame` with a photo. The small copy is there at once, and the large one covers it a moment
+/// later.
+pub fn copies(s: &State, sha256: &str, mut frame: El) -> El {
+    if let Some(image) = s.thumbnails.get(sha256) {
+        frame = frame.pixels(image.pixels());
+    }
+    let large = s.large.iter().find(|(known, _)| known == sha256);
+    if let Some((_, image)) = large.filter(|(_, image)| image.size().is_some()) {
+        let cover = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+        frame = frame.child(cover.pixels(image.pixels()));
+    }
+    frame
 }
 
 fn mark(words: &str, chosen: bool) -> El {

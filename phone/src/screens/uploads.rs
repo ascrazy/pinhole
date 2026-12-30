@@ -9,7 +9,7 @@ use pinhole_design::{
 use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{back, countdown, message_room, messages_about_photos, rising};
+use super::{back, countdown, message_room, messages_about_photos, photo::expand, rising};
 use crate::{
     app::{State, Ui},
     batch::{Stage, View},
@@ -135,13 +135,17 @@ fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
         None => photo,
     };
     let sha256 = cell.sha256.clone();
-    with_stage(&ui.theme, &ui.kit, photo, stage, sending, &LARGE).on_visible(
-        move |s: &mut State, is_visible, _| {
+    with_stage(&ui.theme, &ui.kit, photo, stage, sending, &LARGE)
+        .child(expand(
+            &ui.theme,
+            &format!("full-{}", cell.sha256),
+            &cell.sha256,
+        ))
+        .on_visible(move |s: &mut State, is_visible, _| {
             if is_visible {
                 s.want_thumbnails([(sha256.clone(), None)]);
             }
-        },
-    )
+        })
 }
 
 /// What the panel takes at the end of the list, which is `width` wide.

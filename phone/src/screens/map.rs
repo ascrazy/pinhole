@@ -34,7 +34,7 @@ pub fn paper() -> Color {
     Color::srgb_u8(0xf2, 0xef, 0xe9)
 }
 /// Between the edge of the screen and what floats on the map.
-const EDGE: f32 = 12.0;
+pub const EDGE: f32 = 12.0;
 /// What marks the end of a card's words, from the point that it is about.
 const ABOVE_PIN: f32 = CHOSEN_PIN / 2.0 + 12.0;
 /// Height of the pin that the mapper moves, and what is between it and its address.
@@ -270,6 +270,21 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str) -> El {
         }))
 }
 
+/// The way back from what fills the whole screen.
+pub fn round_back(t: &Theme, key: &str, words: &str) -> El {
+    raised(
+        t,
+        el().key(key.to_owned())
+            .label(words.to_owned())
+            .size(46.0, 46.0)
+            .radius(23.0)
+            .center(),
+    )
+    .press_scale(0.95)
+    .child(icon(&BACK, 22.0).color(t.text))
+    .on_press(|s: &mut State, tx: &mut Tx| s.back(tx))
+}
+
 /// The way back, and what to do here.
 fn top(ui: &Ui, hint: String) -> El {
     let t = &ui.theme;
@@ -277,19 +292,7 @@ fn top(ui: &Ui, hint: String) -> El {
         .pin(Some(EDGE), Some(ui.top + 6.0), Some(EDGE), None)
         .gap(8.0)
         .items_start()
-        .child(
-            raised(
-                t,
-                el().key("map-back")
-                    .label("Back to the photo")
-                    .size(46.0, 46.0)
-                    .radius(23.0)
-                    .center(),
-            )
-            .press_scale(0.95)
-            .child(icon(&BACK, 22.0).color(t.text))
-            .on_press(|s: &mut State, tx: &mut Tx| s.back(tx)),
-        )
+        .child(round_back(t, "map-back", "Back to the photo"))
         .child(
             raised(
                 t,
@@ -310,7 +313,7 @@ fn top(ui: &Ui, hint: String) -> El {
 
 pub fn picker(s: &State, ui: &Ui, id: &str) -> El {
     let area = col().key("below").w_full().grow(1.0).min_h(0.0).px(16.0);
-    if !matches!(s.pages.top(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
+    if !matches!(s.page(), crate::app::Page::Photo {ticket_id, ..} if ticket_id == id) {
         return area;
     }
     area.child(map(s, ui, id, true))
@@ -349,7 +352,7 @@ pub fn preview_room((w, h): (f32, f32), size: TextSize) -> [f32; 4] {
     [side, above.min((h - below).max(0.0)), side, below]
 }
 
-/// The buttons on the map below a photo: a new pin, and the whole screen. They are at the bottom
+/// The buttons on the map below a photo: the whole screen, and a new pin. They are at the bottom
 /// left, because cards open above their pins, and the bottom right names the map's authors.
 fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
     let (new, expand) = (ticket_id.to_owned(), ticket_id.to_owned());
@@ -366,8 +369,8 @@ fn tools(s: &State, t: &Theme, ticket_id: &str) -> El {
     row()
         .pin(Some(EDGE), None, None, Some(EDGE))
         .gap(8.0)
-        .child(pin)
         .child(full)
+        .child(pin)
 }
 
 /// The map itself, as large as there is room.
