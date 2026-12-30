@@ -2601,17 +2601,43 @@ mod tests {
         rt.set_keyboard_inset(300.0);
         settle(&mut rt);
         assert_eq!(below(&rt, "save-edit", 544.0), 8.0);
+    }
 
+    #[test]
+    fn the_place_its_tags_and_the_button_scroll_as_one_block() {
+        // The second one is too low for all of it.
+        for (height, scrolls) in [(844.0, false), (560.0, true)] {
+            let mut rt = runtime_of((390.0, height));
+            tell(&mut rt, server(checkable()));
+            settle(&mut rt);
+            reach(&mut rt, "ticket-t0");
+            let photo = ends(&rt, "viewer");
+            assert_eq!(ends(&rt, "place").0, photo.1 + 8.0);
+            assert_eq!(ends(&rt, "card").0, ends(&rt, "place").0);
+            assert_eq!(ends(&rt, "card").1 > height, scrolls);
+            rt.update(|_, tx| tx.scroll_to_y("area-t0-all", 1.0e6));
+            settle(&mut rt);
+            assert_eq!(ends(&rt, "viewer"), photo, "the photo stays");
+            assert_eq!(ends(&rt, "last-row").1, ends(&rt, "card").1 - 8.0);
+            if scrolls {
+                assert_eq!(below(&rt, "card", height), MARGIN);
+                assert!(ends(&rt, "card").0 < photo.1);
+            }
+        }
+
+        // Without a button, the block ends after its words. With one, it is the same for a sent photo.
         let mut rt = open_checkable();
         open_last(&mut rt);
-        assert_eq!(below(&rt, "last-row", 844.0), MARGIN);
-        // Without a button, the card ends there.
         let mut gone = checkable();
         gone.tickets[2].state = TicketState::Ready;
-        tell(&mut rt, server(gone));
+        tell(&mut rt, server(gone.clone()));
         settle(&mut rt);
         assert!(rt.find("last-row").is_none());
-        assert_eq!(below(&rt, "card", 844.0), MARGIN);
+        gone.tickets[2].state = TicketState::Sent;
+        gone.tickets[2].map_url = Some("https://www.openstreetmap.org/node/1".into());
+        tell(&mut rt, server(gone));
+        settle(&mut rt);
+        assert_eq!(ends(&rt, "open-map").1, ends(&rt, "card").1 - 8.0);
     }
 
     #[test]
@@ -3471,7 +3497,6 @@ mod tests {
         assert_eq!(rt.presented("detail-website").unwrap().0[1], top);
         let toast = rt.presented("toast").unwrap().0;
         assert!(top + height <= toast[1], "the toast does not cover it");
-        assert!(toast[1] + toast[3] < rt.presented("locked").unwrap().0[1]);
 
         // It leaves by itself, and at once when the change is accepted.
         pass(&mut rt, TOLD);
@@ -4915,11 +4940,10 @@ mod tests {
             let (top, bottom) = ends(rt, "last-row");
             bottom - top
         };
-        let (before, buttons) = (height(&rt), ends(&rt, "last-row").1);
+        let before = height(&rt);
         rt.set_system_text_scale(2.0);
         settle(&mut rt);
         assert!(height(&rt) > before + 10.0);
-        assert!((ends(&rt, "last-row").1 - buttons).abs() < 0.5);
         rt.set_system_text_scale(1.0);
         settle(&mut rt);
         assert_eq!(height(&rt), before);

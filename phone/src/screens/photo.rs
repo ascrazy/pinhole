@@ -37,7 +37,7 @@ const LEAST: f32 = 0.2;
 /// Where something beside the button on the photo begins.
 const BESIDE: f32 = EDGE + TOOL + 8.0;
 /// Between the parts of the page.
-const GAP: f32 = 8.0;
+const GAP: f32 = check::PAGE_GAP;
 /// Height of the row with the way back. The largest text still fits.
 const TOP: f32 = 52.0;
 /// Between the edge of the card and its words.
@@ -222,16 +222,23 @@ fn content(
     let pins = steps(ticket, &s.draft(&ticket.id));
     let pins = pins.iter().filter_map(|step| pin(step, now)).collect();
     let area = now.and_then(|step| step.area);
-    if ui.keyboard == 0.0 {
-        let words = ticket.problem.as_deref().filter(|_| to_check(ticket));
-        let shown = problem(&ui.theme, ticket).filter(|_| words.is_some());
+    let words = ticket.problem.as_deref().filter(|_| to_check(ticket));
+    // Why it is back. It stays there for all steps, so that nothing moves.
+    let shown = problem(&ui.theme, ticket).filter(|_| words.is_some());
+    let shown = shown.map(|words| words.key("problem"));
+    let Some(step) = now else {
         let shares = Shares::new(ui, words);
         return page
             .children(shares.photo.map(|height| photo(pins, area, height)))
-            .children(check::place(s, ui, ticket, now))
-            // Why it is back. It stays there for all steps, so that nothing moves.
+            .child(check::block(s, ui, ticket, shown))
+            .children(check::below_block(s, ui, ticket));
+    };
+    let card = check::card(s, ui, ticket, step);
+    if ui.keyboard == 0.0 {
+        let shares = Shares::new(ui, words);
+        return page
+            .children(shares.photo.map(|height| photo(pins, area, height)))
             .children(shown.map(|words| {
-                let words = words.key("problem");
                 let place = el().key("problem-row").w_full().px(16.0);
                 if !ui.theme.size.is_large() {
                     return place.child(words);
@@ -245,18 +252,17 @@ fn content(
                         .child(words),
                 )
             }))
-            .child(check::card(s, ui, ticket, now))
-            .child(check::footer(s, ui, ticket, now));
+            .child(card)
+            .child(check::footer(s, ui, ticket, step));
     }
     // The keyboard leaves little room. What is being corrected stays visible, though.
-    let card = check::card(s, ui, ticket, now);
     if s.editing.is_empty() {
         return page.child(card);
     }
     let shares = Shares::above_keyboard(ui);
     page.children(shares.photo.map(|height| photo(pins, area, height)))
         .child(card)
-        .child(check::footer(s, ui, ticket, now))
+        .child(check::footer(s, ui, ticket, step))
 }
 
 /// Whether only the small copy of the photo is there, and the large one does not come.

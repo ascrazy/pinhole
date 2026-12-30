@@ -14,6 +14,8 @@ use crate::{
 
 /// How far the colour behind a detail goes beyond its words.
 pub(super) const EDGE: f32 = 8.0;
+/// Corners of the colour behind a detail.
+pub(super) const CORNER: f32 = 12.0;
 /// Side of the mark that says what happens to a detail.
 pub(super) const MARK: f32 = 20.0;
 
@@ -73,7 +75,7 @@ pub(super) fn detail(t: &Theme, detail: &Detail) -> El {
         .py(if deed.is_some() { 8.0 } else { 6.0 })
         .gap(10.0)
         .items_start()
-        .radius(12.0)
+        .radius(CORNER)
         .fill(back)
         .child(mark)
         .child(words(t, detail, Some(status)).grow(1.0).min_w(0.0))
@@ -123,7 +125,7 @@ pub(super) fn line(t: &Theme, line: &Line, button: Option<El>) -> El {
         .pr(if button.is_some() { 2.0 } else { EDGE })
         .gap(if button.is_some() { 4.0 } else { 0.0 })
         .items_center()
-        .radius(12.0)
+        .radius(CORNER)
         .fill(back)
         .child(
             row()
@@ -170,7 +172,7 @@ pub(super) fn group(t: &Theme, deed: Deed, all: &[Detail]) -> El {
         .w_full()
         .padding(EDGE)
         .gap(8.0)
-        .radius(12.0)
+        .radius(CORNER)
         .fill(back)
         .children(lines)
 }
