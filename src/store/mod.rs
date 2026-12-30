@@ -259,9 +259,4 @@ fn to_json(value: &impl serde::Serialize) -> sqlx::Result<String> {
     serde_json::to_string(value).map_err(|error| sqlx::Error::Encode(error.into()))
 }
 
-sql_text!(
-    tickets::LocationSource,
-    jobs::JobKind,
-    tickets::Actor,
-    photos::MimeType,
-);
+sql_text!(tickets::LocationSource, jobs::JobKind, tickets::Actor,);

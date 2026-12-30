@@ -10,7 +10,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Uploads and reading go on while another app is on the screen. Android gives this without asking. -->
+    <!-- Reading goes on while another app is on the screen. Android gives this without asking. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <!-- Signing in with ChatGPT ends at a port of this phone, so the app has to stay awake behind the browser. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -23,7 +23,7 @@
         <package android:name="com.openai.chatgpt" />
     </queries>
 
-    <!-- No backup: the app's storage can hold photos that are still being uploaded. -->
+    <!-- No backup: the app's storage holds the mapper's photos, which stay on this phone. -->
     <application
         android:label="Pinhole"
         android:icon="@mipmap/icon"

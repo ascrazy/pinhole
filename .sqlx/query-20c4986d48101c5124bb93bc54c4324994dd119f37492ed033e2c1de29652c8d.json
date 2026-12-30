@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, purged_at IS NOT NULL AS \"purged: bool\" FROM photos WHERE sha256 = ?1",
+  "query": "SELECT id FROM photos WHERE sha256 = ?1",
   "describe": {
     "columns": [
       {
@@ -13,21 +13,14 @@
             "name": "id"
           }
         }
-      },
-      {
-        "name": "purged: bool",
-        "ordinal": 1,
-        "type_info": "Integer",
-        "origin": "Expression"
       }
     ],
     "parameters": {
       "Right": 1
     },
     "nullable": [
-      false,
       false
     ]
   },
-  "hash": "f19f81f4f732ddea60ffac8a160277a8031171290eb71bd55a35cfe7023afec6"
+  "hash": "20c4986d48101c5124bb93bc54c4324994dd119f37492ed033e2c1de29652c8d"
 }

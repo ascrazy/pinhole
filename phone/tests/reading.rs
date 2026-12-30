@@ -5,6 +5,7 @@
 mod openai;
 
 use std::{
+    cell::RefCell,
     io::Cursor,
     net::{SocketAddr, TcpListener},
     path::Path,
@@ -270,6 +271,22 @@ impl Backend {
         })
     }
 
+    fn change(&self, sql: &'static str) {
+        self.runtime.block_on(async {
+            let data = self.folder.path().join("server");
+            let mut db = store::connect(&data).await.unwrap();
+            sqlx::query(sql).execute(&mut db).await.unwrap();
+        });
+    }
+
+    fn number(&self, sql: &'static str) -> i64 {
+        self.runtime.block_on(async {
+            let data = self.folder.path().join("server");
+            let mut db = store::connect(&data).await.unwrap();
+            sqlx::query_scalar(sql).fetch_one(&mut db).await.unwrap()
+        })
+    }
+
     fn phone(&self, name: &str) -> Phone {
         self.phone_with(name, Credentials::memory())
     }
@@ -308,6 +325,7 @@ impl Backend {
             worker,
             transfer,
             chatgpt,
+            shown: RefCell::default(),
         }
     }
 }
@@ -324,6 +342,8 @@ struct Phone {
     worker: JoinHandle<()>,
     transfer: Arc<Transfer>,
     chatgpt: Arc<ChatGpt>,
+    /// The walk on the screen.
+    shown: RefCell<String>,
 }
 
 impl Phone {
@@ -333,6 +353,9 @@ impl Phone {
     }
 
     fn send(&self, command: Command) {
+        if let Command::Show(Some(walk_id)) = &command {
+            self.shown.borrow_mut().clone_from(walk_id);
+        }
         self.commands.send(command).unwrap();
     }
 
@@ -353,8 +376,10 @@ impl Phone {
             .news
             .recv_timeout(end.saturating_duration_since(Instant::now()))
         {
-            if let News::Server { mut details, .. } = news
-                && let Some(detail) = details.pop()
+            if let News::Server { details, .. } = news
+                && let Some(detail) = details
+                    .into_iter()
+                    .find(|detail| detail.walk.id == *self.shown.borrow())
             {
                 last = detail.tickets;
                 if fits(&last) {
@@ -401,15 +426,26 @@ fn photos_are_read_and_their_places_found() {
     assert_eq!((backend.world.questions(), backend.spent()), (5, 5 * COST));
     // Android can stop the app now, and nothing is left behind.
     until("done", || phone.transfer.now().packed() == 0);
-    let cache = backend.folder.path().join("phone/cache/user-1");
-    let files = std::fs::read_dir(&cache).unwrap_or_else(|_| panic!("{cache:?}"));
-    let is_unread = |name: &str| name.starts_with("unread-");
-    let unread =
-        files.filter(|file| is_unread(file.as_ref().unwrap().file_name().to_str().unwrap()));
-    assert_eq!(unread.count(), 0);
-    // The phone had all of them, so none came back from the server.
+    // Of each photo, there is a copy in which small letters can be read, and a small one.
+    let photos = names(&backend, "phone");
+    assert!(!photos.iter().any(|name| name.starts_with("original-")));
+    assert_eq!(photos.len(), 10, "{photos:?}");
+    // No picture went to the server, and none came back.
     let paths = std::mem::take(&mut backend.world.0.lock().unwrap().paths);
-    assert!(!paths.iter().any(|path| path.ends_with("/for-reading")));
+    assert!(!paths.iter().any(|path| path.contains("/api/v1/photos/")));
+    assert_eq!(backend.number("SELECT count(*) FROM photo_blobs"), 0);
+}
+
+/// The photos in the folder of the mapper on a phone.
+fn names(backend: &Backend, phone: &str) -> Vec<String> {
+    let folder = backend
+        .folder
+        .path()
+        .join(phone)
+        .join("files/user-1/photos");
+    let files = std::fs::read_dir(folder).into_iter().flatten();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.collect()
 }
 
 #[test]
@@ -441,17 +477,17 @@ fn a_lost_connection_costs_nothing() {
     until("asked", || world.questions() == 2);
     world.change(|world| world.is_offline = true);
     std::thread::sleep(Duration::from_secs(2));
-    assert!(phone.transfer.now().reading > 0, "it is not over");
+    assert!(phone.transfer.now().left > 0, "it is not over");
     world.change(|world| world.is_offline = false);
     phone.until_ready(2);
     assert_eq!((world.questions(), backend.spent()), (2, 2 * COST));
 }
 
 #[test]
-fn another_phone_gets_the_photos_from_the_server() {
+fn another_phone_leaves_a_photo_to_the_one_that_has_it() {
     let backend = Backend::start(1.0);
     let world = &backend.world;
-    // The first phone never gets an answer, and is then lost.
+    // The first phone gets no answer, and is then away.
     world.change(|world| world.ai = 503);
     let phone = backend.phone("phone");
     let walk = new_id();
@@ -460,14 +496,72 @@ fn another_phone_gets_the_photos_from_the_server() {
         tickets.iter().any(|ticket| ticket.problem.is_some())
     });
     phone.stop();
-    assert_eq!(backend.spent(), 0);
     world.change(|world| world.ai = 200);
     // After a failure, it is tried again later.
+    backend.change("UPDATE jobs SET run_after = 1");
+    let before = world.questions();
+    let other = backend.phone("other");
+    other.send(Command::Show(Some(walk.clone())));
+    let state = || {
+        let sql = "SELECT 100 * starts + 10 * attempts + (status = 'queued') FROM jobs";
+        backend.number(sql)
+    };
+    let is_waiting = |tickets: &[Ticket]| {
+        let is_free = |ticket: &Ticket| ticket.reading == ReadingState::Waiting && !ticket.stuck;
+        tickets.len() == 1 && tickets.iter().all(is_free)
+    };
+    other.until("the photo", is_waiting);
+    for _ in 0..15 {
+        other.send(Command::Visible(true));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    other.until("the same", is_waiting);
+    assert_eq!(state(), 11, "no try is used up");
+    assert_eq!(world.questions(), before);
+    // Android need not keep this one awake for what it cannot do.
+    until("nothing", || other.transfer.now().packed() == 0);
+
+    // Then the first one is back.
+    let phone = backend.phone("phone");
+    other.until_ready(1);
+    assert_eq!(world.questions(), before + 1);
+    drop(phone);
+
+    // If it never comes back, the mapper can add the photo to the other one.
+    world.change(|world| world.ai = 503);
+    let phone = backend.phone("phone");
+    phone.add(&walk, 1..2);
+    phone.until("another failure", |tickets| {
+        tickets.iter().any(|ticket| ticket.problem.is_some())
+    });
+    phone.stop();
+    world.change(|world| world.ai = 200);
+    backend.change("UPDATE jobs SET run_after = 1");
+    other.send(Command::Add {
+        walk_id: new_id(),
+        photos: vec![FileHandle::from_bytes("photo.png", png(1))],
+    });
+    other.until_ready(2);
+}
+
+#[test]
+fn a_photo_that_an_older_app_uploaded_is_read_on_any_phone() {
+    let backend = Backend::start(1.0);
+    let walk = new_id();
+    backend.world.change(|world| world.ai = 503);
+    let phone = backend.phone("phone");
+    phone.add(&walk, 0..1);
+    phone.until("failure", |tickets| {
+        tickets.iter().any(|ticket| ticket.problem.is_some())
+    });
+    phone.stop();
+    backend.world.change(|world| world.ai = 200);
+    backend.change("UPDATE jobs SET run_after = 1");
     backend.runtime.block_on(async {
-        let mut db = store::connect(&backend.folder.path().join("server"))
-            .await
-            .unwrap();
-        sqlx::query("UPDATE jobs SET run_after = 1")
+        let data = backend.folder.path().join("server");
+        let mut db = store::connect(&data).await.unwrap();
+        sqlx::query("INSERT INTO photo_blobs SELECT id, ?1, ?1 FROM photos")
+            .bind(png(0))
             .execute(&mut db)
             .await
             .unwrap();
@@ -475,8 +569,31 @@ fn another_phone_gets_the_photos_from_the_server() {
     let other = backend.phone("other");
     other.send(Command::Show(Some(walk)));
     other.until_ready(1);
-    let paths = std::mem::take(&mut world.0.lock().unwrap().paths);
+    let paths = std::mem::take(&mut backend.world.0.lock().unwrap().paths);
     assert!(paths.iter().any(|path| path.ends_with("/for-reading")));
+}
+
+#[test]
+fn a_photo_that_failed_can_be_tried_again() {
+    let backend = Backend::start(1.0);
+    let phone = backend.phone("phone");
+    backend.world.change(|world| world.ai = 400);
+    phone.add(&new_id(), 0..1);
+    let stuck = phone.until("the end", |tickets| tickets.iter().any(|t| t.stuck));
+    // The original is still there, because nothing else is.
+    assert!(
+        names(&backend, "phone")
+            .iter()
+            .any(|name| name.starts_with("original-"))
+    );
+    backend.world.change(|world| world.ai = 200);
+    phone.send(Command::Retry(stuck[0].id.clone()));
+    phone.until_ready(1);
+    until("tidied", || {
+        !names(&backend, "phone")
+            .iter()
+            .any(|name| name.starts_with("original-"))
+    });
 }
 
 #[test]

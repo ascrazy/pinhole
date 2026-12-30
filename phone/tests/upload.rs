@@ -8,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread::JoinHandle,
@@ -29,8 +29,7 @@ use pinhole::{
     store::{self, Store, users},
 };
 use pinhole_api::{
-    COMMAND_HEADER, GENERATION, MAX_PHOTO_BYTES, PHOTO_TOO_LARGE, REVISION_HEADER, SignedIn,
-    Ticket, TicketState, WalkDetail,
+    COMMAND_HEADER, GENERATION, REVISION_HEADER, SignedIn, Ticket, TicketState, WalkDetail,
 };
 use pinhole_phone::{
     background::Transfer,
@@ -38,7 +37,7 @@ use pinhole_phone::{
     decisions::{Decided, Decisions},
     edits::{Answer, Wish},
     outbox::{Outbox, new_id},
-    server::{Act, Error, Server},
+    server::{Act, Server},
     session::{self, Trouble},
     worker::{Command, Home, LeftOut, News, Status, Worker},
 };
@@ -371,19 +370,26 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         .iter()
         .position(|n| matches!(n, News::Local { added_to: Some(id), .. } if *id == walk_id))
         .unwrap();
-    // Android can stop the app now.
+    // Without an AI, nothing is left to do, so Android can stop the app now.
     let mut left = phone.transfer.now().packed();
     while left != 0 {
         left = phone.transfer.next(left);
     }
+    // The originals stay for as long as nobody has read them, and nothing waits any more.
+    let files = folder.path().join("phone/files/user-1");
+    assert_eq!(names(&files.join("photos"), "original-").len(), 3);
+    assert!(
+        Outbox::new(files.join("outbox"))
+            .waiting()
+            .unwrap()
+            .is_empty()
+    );
     // Once all are in the list, none of the three is ever missing.
     let counts = known(&news[added..]);
     assert!(counts.iter().all(|n| *n == 3), "{counts:?}");
     // Nobody has to wait for the last one to see the first.
     let part = |n: &News| matches!(n, News::Server { details, local, .. } if !local.is_empty() && details.iter().any(|d| !d.tickets.is_empty()));
     assert!(news.iter().any(part));
-    let sending = |n: &&News| matches!(n, News::Local { photos, .. } if photos.iter().any(|p| p.status == Status::Sending));
-    assert!(news.iter().filter(sending).count() >= 3);
     assert!(
         news.iter()
             .all(|n| !matches!(n, News::Offline(Some(_)) | News::Notice(_)))
@@ -394,9 +400,8 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
     let mut broken = png(7);
     broken.truncate(broken.len() - 30);
     again.push(FileHandle::from_bytes("broken.png", broken));
-    let mut huge = png(8);
-    huge.resize(MAX_PHOTO_BYTES + 1, 0);
-    again.push(FileHandle::from_bytes("huge.jpg", huge));
+    // Only its first part looks like a photo.
+    again.push(FileHandle::from_bytes("cut.png", png(8)[..90].to_vec()));
     again.extend(photos([9]));
     phone
         .commands
@@ -417,12 +422,11 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         })
         .collect();
     notices.sort_unstable();
-    assert_eq!(notices.len(), 3, "{notices:?}");
-    assert!(notices[..2].iter().all(|n| n.contains("not accepted")));
-    assert!(notices[..2].iter().any(|n| n.ends_with(PHOTO_TOO_LARGE)));
-    assert!(notices[2].contains("1 photo added before"));
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert!(notices[0].contains("not accepted: the photo is damaged"));
+    assert!(notices[1].contains("1 photo added before"));
 
-    // A removed one is gone. Asking twice, as after a lost answer, is harmless.
+    // A removed one is gone, and so is its picture. Asking twice, as after a lost answer, is harmless.
     let Some(News::Server { details, .. }) = news.last() else {
         panic!("{news:?}")
     };
@@ -445,6 +449,16 @@ fn picked_photos_reach_the_server_and_keep_their_place() {
         );
     }
     phone.until("three photos", walk_with(3));
+    let sha256 = &ticket.photos[0].sha256;
+    let left = names(&folder.path().join("phone/files/user-1/photos"), "");
+    assert!(left.len() >= 3 && !left.iter().any(|name| name.contains(sha256.as_str())));
+}
+
+/// The files in a folder whose names start like this.
+fn names(folder: &Path, start: &str) -> Vec<String> {
+    let files = std::fs::read_dir(folder).into_iter().flatten();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.starts_with(start)).collect()
 }
 
 fn left_out(news: &[News]) -> Vec<LeftOut> {
@@ -516,14 +530,20 @@ fn photos_without_a_location_stay_on_the_phone_and_stop_no_others() {
 }
 
 #[test]
-fn thumbnails_come_from_the_phone_or_from_the_server() {
+fn pictures_are_only_on_the_phone_that_added_them() {
     let folder = TempDir::new().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let _server = serve(listener, &folder.path().join("server"));
+    let network = Arc::<Network>::default();
+    let server = folder.path().join("server");
+    let _server = serve_all_over(listener, &server, Arc::clone(&network));
     let walk_id = new_id();
-    let thumbnails = |phone: &Phone| {
-        // One can come twice: if its upload was faster than making it here, the server is asked too.
+    let phone = Phone::start(address, &folder.path().join("phone"));
+    let add = |walk_id: &str| Command::Add {
+        walk_id: walk_id.into(),
+        photos: photos(0..3),
+    };
+    let small = |phone: &Phone| {
         let mut hashes = BTreeSet::new();
         while hashes.len() < 3 {
             let mut news = phone.until("thumbnail", |n| matches!(n, News::Thumbnail(..)));
@@ -534,59 +554,175 @@ fn thumbnails_come_from_the_phone_or_from_the_server() {
         }
         hashes
     };
-    let phone = Phone::start(address, &folder.path().join("phone"));
-    phone
-        .commands
-        .send(Command::Add {
-            walk_id: walk_id.clone(),
-            photos: photos(0..3),
-        })
-        .unwrap();
-    let made = thumbnails(&phone);
-    phone
-        .commands
-        .send(Command::Show(Some(walk_id.clone())))
-        .unwrap();
+    phone.commands.send(add(&walk_id)).unwrap();
+    let made = small(&phone);
+    let show = |phone: &Phone| {
+        let show = Command::Show(Some(walk_id.clone()));
+        phone.commands.send(show).unwrap();
+    };
+    show(&phone);
     phone.until("full walk", walk_with(3));
-    // Another phone, or this one after a new install, knows the same photos by the same hash.
-    let other = Phone::start(address, &folder.path().join("other"));
-    let get = |phone: &Phone, walk: &WalkDetail| {
-        let photos = walk.tickets.iter().flat_map(|ticket| &ticket.photos);
-        let photos = photos.map(|photo| (photo.sha256.clone(), Some(photo.id.clone())));
-        let photos = photos.collect();
-        let wish = Command::Thumbnails { osm_id: 1, photos };
-        phone.commands.send(wish).unwrap();
-    };
-    other.commands.send(Command::Show(Some(walk_id))).unwrap();
-    get(&other, &phone_with_walk(&other));
-    assert_eq!(thumbnails(&other), made);
-
-    // A large copy comes from the server, and the next time from the phone.
-    let photo = {
-        let news = phone_with_walk(&other);
-        news.tickets[0].photos[0].clone()
-    };
+    let photo = phone_with_walk(&phone).tickets[0].photos[0].clone();
+    assert!(!photo.on_server);
     let enlarge = || Command::Enlarge {
         sha256: photo.sha256.clone(),
-        photo_id: Some(photo.id.clone()),
+        photo_id: None,
     };
+    // Made once, and then there, also after Android has emptied the cache.
     for _ in 0..2 {
-        other.commands.send(enlarge()).unwrap();
-        let mut news = other.until("large photo", |n| matches!(n, News::Large(..)));
+        phone.commands.send(enlarge()).unwrap();
+        let mut news = phone.until("large photo", |n| matches!(n, News::Large(..)));
         let Some(News::Large(hash, path, bytes)) = news.pop() else {
             unreachable!()
         };
         assert_eq!(hash, photo.sha256);
         assert!(image::load_from_memory(&bytes).is_ok());
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+        std::fs::remove_dir_all(folder.path().join("phone/cache/user-1")).unwrap();
     }
+
+    // Another phone shows the same photos without their pictures, and asks nobody for them.
+    let other = Phone::start(address, &folder.path().join("other"));
+    show(&other);
+    let photos = phone_with_walk(&other).tickets;
+    let photos = photos.iter().flat_map(|ticket| &ticket.photos);
+    let photos = photos.map(|photo| (photo.sha256.clone(), None)).collect();
+    let wish = Command::Thumbnails { osm_id: 1, photos };
+    other.commands.send(wish).unwrap();
+    other.commands.send(enlarge()).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let is_picture = |news: News| match news {
+        News::Thumbnail(..) | News::Large(..) => true,
+        News::Here(here) => !here.any.is_empty(),
+        _ => false,
+    };
+    assert!(!other.news.try_iter().any(is_picture));
+    let asked = network.asked.lock().unwrap().clone();
+    assert!(
+        !asked.iter().any(|path| path.contains("/photos/")),
+        "{asked:?}"
+    );
+
+    // Adding them there, too, makes no new tickets, but then it has the pictures.
+    other.commands.send(add(&new_id())).unwrap();
+    assert_eq!(small(&other), made);
+    let news = other.until("skipped", |news| matches!(news, News::Notice(_)));
+    let Some(News::Notice(words)) = news.last() else {
+        unreachable!()
+    };
+    assert!(words.contains("3 photos added before"));
+    other.until("the same walk", walk_with(3));
+    let photos = folder.path().join("other/files/user-1/photos");
+    assert_eq!(names(&photos, "original-").len(), 3);
+
+    // Removing one on one phone removes its picture from the other as well.
+    let ticket = phone_with_walk(&phone).tickets[0].clone();
+    let decided = Decided {
+        id: new_id(),
+        osm_id: 1,
+        order: 1,
+        walk_id: walk_id.clone(),
+        ticket_id: ticket.id.clone(),
+        revision: ticket.revision,
+        after: None,
+        act: Act::Remove,
+    };
+    phone.commands.send(Command::Act(decided)).unwrap();
+    phone.until("removal", |news| matches!(news, News::Removed(_)));
+    other.commands.send(Command::Visible(true)).unwrap();
+    other.until(
+        "two photos",
+        |news| matches!(news, News::Here(here) if here.any.len() == 2),
+    );
+    let left = names(&photos, "");
+    assert!(!left.iter().any(|name| name.contains(&photo.sha256)));
     // Nothing has failed, so there is nothing to try again.
     other.commands.send(Command::Retry("nope".into())).unwrap();
     other.until("notice", |n| matches!(n, News::Notice(_)));
 }
 
+/// What an app from before pictures stayed on the phone leaves behind: a photo that it had uploaded, whose
+/// original waits in the cache until it is read, and one that it was still going to upload.
 #[test]
-fn photos_picked_offline_are_uploaded_after_the_app_was_closed() {
+fn an_update_loses_no_photos_of_the_old_app() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = serve(listener, &folder.path().join("server"));
+    let storage = folder.path().join("phone");
+    let walk_id = new_id();
+    let outbox = Outbox::new(storage.join("files/user-1/outbox"));
+    outbox.add(&walk_id, &png(1)).unwrap();
+    let uploaded = pinhole_ai::photo::hash(&png(2));
+    let cache = storage.join("cache/user-1");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join(format!("unread-{uploaded}.photo")), png(2)).unwrap();
+    let old = Server::new(
+        &format!("http://{address}"),
+        Some(&std::fs::read_to_string(folder.path().join("server/session")).unwrap()),
+    );
+    old.create_walk(&walk_id).unwrap();
+    let at = pinhole_api::Taken::of_photo(&png(2)).location().unwrap();
+    let described = pinhole_ai::photo::describe(&png(2), at).unwrap();
+    old.add_photo(&walk_id, &described).unwrap();
+
+    let phone = Phone::start(address, &storage);
+    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
+    phone.until("both", walk_with(2));
+    assert!(outbox.waiting().unwrap().is_empty());
+    let photos = storage.join("files/user-1/photos");
+    let file = |shade| {
+        let hash = pinhole_ai::photo::hash(&png(shade));
+        std::fs::read(photos.join(format!("original-{hash}"))).unwrap()
+    };
+    assert_eq!((file(1), file(2)), (png(1), png(2)));
+}
+
+/// Many at once, while the app is stopped again and again.
+#[test]
+fn a_hundred_photos_arrive_although_the_app_is_stopped() {
+    let folder = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = serve(listener, &folder.path().join("server"));
+    let storage = folder.path().join("phone");
+    let walk_id = new_id();
+    let phone = Phone::start(address, &storage);
+    phone
+        .commands
+        .send(Command::Add {
+            walk_id: walk_id.clone(),
+            photos: photos(0..100),
+        })
+        .unwrap();
+    phone.until("the list", |news| {
+        matches!(
+            news,
+            News::Local {
+                added_to: Some(_),
+                ..
+            }
+        )
+    });
+    phone.stop();
+    let outbox = Outbox::new(storage.join("files/user-1/outbox"));
+    let photos = storage.join("files/user-1/photos");
+    for pause in [700, 1500, 2500] {
+        let phone = Phone::start(address, &storage);
+        std::thread::sleep(Duration::from_millis(pause));
+        phone.stop();
+        // Each is always in one of the two places.
+        let left = outbox.waiting().unwrap().len();
+        assert_eq!(left + names(&photos, "original-").len(), 100);
+    }
+    let phone = Phone::start(address, &storage);
+    phone.commands.send(Command::Show(Some(walk_id))).unwrap();
+    phone.until("all of them", walk_with(100));
+    assert_eq!(names(&photos, "original-").len(), 100);
+}
+
+#[test]
+fn photos_picked_offline_are_added_after_the_app_was_closed() {
     let folder = TempDir::new().unwrap();
     let storage = folder.path().join("phone");
     // Reserve an address that nothing listens on yet.
@@ -745,6 +881,9 @@ fn a_mapper_signs_in_and_out_and_leaves_nothing_to_others() {
     phone.commands.send(Command::SignOut).unwrap();
     phone.until("nobody", out);
     assert!(session::load(&credentials).unwrap().is_none());
+    // Her photo is nowhere else, so it stays for her.
+    let hers = names(&storage.join("files/user-42/photos"), "original-");
+    assert_eq!(hers.len(), 1);
     // Nothing of hers is shown any more.
     phone.commands.send(Command::Visible(true)).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -759,6 +898,7 @@ fn a_mapper_signs_in_and_out_and_leaves_nothing_to_others() {
     phone.commands.send(Command::DeleteAccount).unwrap();
     phone.until("nobody", out);
     assert!(!storage.join("cache/user-42").exists());
+    assert!(names(&storage.join("files/user-42/photos"), "").is_empty());
     sign_in(&phone);
     phone.until(
         "no walks",
@@ -1360,7 +1500,7 @@ fn decisions_wait_for_their_owner_and_go_with_the_account() {
 
 /// Which large photos the phone has, when it is as many as this.
 fn has_large(n: usize) -> impl Fn(&News) -> bool {
-    move |news| matches!(news, News::OnPhone(photos) if photos.len() == n)
+    move |news| matches!(news, News::Here(here) if here.sharp.len() == n)
 }
 
 fn is_offline(news: &News) -> bool {
@@ -1379,8 +1519,24 @@ fn answer(news: &News) -> bool {
 
 impl Checking {
     /// Another phone, which has none of the photos, and never opens the walk while there is a
-    /// connection.
+    /// connection. An older version of the app has uploaded them.
     fn other(&self) -> Phone {
+        self.server.block_on(async {
+            let mut db = store::connect(&self.folder.path().join("server"))
+                .await
+                .unwrap();
+            for shade in 0..3 {
+                let sql = "INSERT OR IGNORE INTO photo_blobs
+                           SELECT id, ?1, ?2 FROM photos WHERE sha256 = ?3";
+                sqlx::query(sql)
+                    .bind(png(shade))
+                    .bind(pinhole_ai::photo::thumbnail(&png(shade)).unwrap())
+                    .bind(pinhole_ai::photo::hash(&png(shade)))
+                    .execute(&mut db)
+                    .await
+                    .unwrap();
+            }
+        });
         self.sql("UPDATE tickets SET lat = 52.0, lon = 21.0, location_source = 'user'");
         self.network.asked.lock().unwrap().clear();
         Phone::start(self.address, &self.folder.path().join("other"))
@@ -1519,33 +1675,9 @@ fn nobody_gets_what_was_fetched_for_someone_else() {
     news.extend(phone.news.try_iter());
     let is_hers = |news: &News| match news {
         News::Server { walks, details, .. } => !walks.is_empty() || !details.is_empty(),
-        News::OnPhone(photos) => !photos.is_empty(),
+        News::Here(here) => !here.any.is_empty(),
         News::Remembered(_) | News::Fetched(_) | News::Large(..) | News::Thumbnail(..) => true,
         _ => false,
     };
     assert!(!news.iter().any(is_hers), "{news:?}");
-}
-
-#[test]
-fn a_refusal_arrives_although_the_server_answers_before_it_has_everything() {
-    let folder = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let _server = serve(listener, folder.path());
-    let session = std::fs::read_to_string(folder.path().join("session")).unwrap();
-    let server = Server::for_uploads(&address, Some(&session));
-    let walk_id = new_id();
-    server.create_walk(&walk_id).unwrap();
-    // One is refused for its length, and one for what its first part says.
-    let mut heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec();
-    heic.resize(MAX_PHOTO_BYTES, 0);
-    for (photo, words) in [
-        (vec![0; MAX_PHOTO_BYTES + 5_000_000], "25 MB"),
-        (heic, "only JPEG"),
-    ] {
-        match server.add_photo(&walk_id, &photo, &AtomicU64::new(0)) {
-            Err(Error::BadPhoto(why)) => assert!(why.contains(words), "{why}"),
-            other => panic!("{other:?}"),
-        }
-    }
 }

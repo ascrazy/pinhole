@@ -1,5 +1,5 @@
-//! Photos on their way: a panel that floats above the inbox, and a page with all of them, which a tap
-//! on the panel opens.
+//! New photos until they are read: a panel that floats above the inbox, and a page with all of them, which
+//! a tap on the panel opens.
 
 use pinhole_api::TicketState;
 use pinhole_design::{
@@ -28,7 +28,7 @@ const INSIDE: f32 = 14.0;
 const SIGN: f32 = 16.0;
 const SIGN_GAP: f32 = 6.0;
 /// The longest that the panel says while photos are on their way.
-const LONGEST: &str = "No connection, 88 of 88 uploaded";
+const LONGEST: &str = "No connection, 88 photos wait";
 const USED_UP: &str = "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT on the page \
                        about your account.";
 /// With a plan that comes second.
@@ -67,14 +67,14 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .h_full()
         .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "uploads", Tab::Inbox.title())))
-        .child(page_title(t, "Uploads"));
+        .child(page_title(t, "New photos"));
 
     if s.has_batch() {
         let stages = s.stages();
-        let view = s.batch.view(&stages, s.copying(), s.progress);
+        let view = s.batch.view(&stages, s.copying());
         let mut grid = row().w_full().gap(8.0).equal_columns(COLUMNS);
         for (cell, stage) in &view.photos {
-            grid = grid.child(large(s, ui, cell, *stage, view.sending));
+            grid = grid.child(large(s, ui, cell, *stage));
         }
         for n in 0..view.copying {
             grid = grid.child(
@@ -116,7 +116,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         page = page.child(empty(t, None, "No photos are on their way."));
     }
     // The line above the photos says it itself while they wait.
-    let says_offline = s.waiting_photos() > 0;
+    let says_offline = s.has_batch() && !s.batch.is_done;
     el().w_full().h_full().child(page).child(
         col()
             .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
@@ -127,7 +127,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
 }
 
 /// A photo on the page. All of it can be seen, whatever its shape.
-fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
+fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage) -> El {
     let photo = el()
         .key(format!("large-{}", cell.sha256))
         .label(format!("Photo, {}", stage.words()))
@@ -140,7 +140,7 @@ fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage, sending: f32) -> El {
         None => photo,
     };
     let sha256 = cell.sha256.clone();
-    with_stage(&ui.theme, &ui.kit, photo, stage, sending, &LARGE)
+    with_stage(&ui.theme, &ui.kit, photo, stage, &LARGE)
         .child(expand(
             &ui.theme,
             &format!("full-{}", cell.sha256),
@@ -177,7 +177,7 @@ fn width_inside(width: f32) -> f32 {
 }
 
 /// Height of the line that says what happens. With large text there is always room for a second line if that can
-/// be necessary, because the words change while photos are sent and read.
+/// be necessary, because the words change while photos are read.
 fn line_height(ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
     let lines = if size.is_large() && size.width_of(LONGEST, BODY) > width {
@@ -199,7 +199,7 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
         t,
         col()
             .key("uploads")
-            .label(format!("Show uploads: {}", words(s, view)))
+            .label(format!("Show new photos: {}", words(s, view)))
             .w_full()
             .py(13.0)
             .gap(10.0)
@@ -272,9 +272,9 @@ fn heading(s: &State, ui: &Ui, view: &View, width: f32, says_ready: bool) -> El 
     heading
 }
 
-/// How much is uploaded, and how much of that is finished.
+/// How much is read, and how much of that is finished.
 fn bar(t: &Theme, view: &View) -> El {
-    let (uploaded, finished) = view.progress();
+    let (read, finished) = view.progress();
     let part = |share: f32, color: Color| {
         el().pin_frac(Some(0.0), Some(0.0), Some(1.0 - share), Some(0.0))
             .radius(3.0)
@@ -286,7 +286,7 @@ fn bar(t: &Theme, view: &View) -> El {
         .radius(3.0)
         .clip_rounded(3.0)
         .fill(t.control_track)
-        .child(part(uploaded, t.text_secondary.alpha(0.55)))
+        .child(part(read, t.text_secondary.alpha(0.55)))
         .child(part(finished, t.done))
 }
 
@@ -295,7 +295,7 @@ fn reason(s: &State, view: &View) -> Option<String> {
     if rests(s, view) {
         return waits_for_ai(s);
     }
-    let is_waiting = is_all_there(view) && view.queued() > 0;
+    let is_waiting = is_at_rest(view) && view.queued() > 0;
     let keep_open = s.only_in_front && view.finished < view.total;
     trouble(s)
         .filter(|_| is_waiting)
@@ -329,9 +329,9 @@ fn trouble(s: &State) -> Option<&str> {
     })
 }
 
-/// Whether nothing is uploaded or read right now.
-fn is_all_there(view: &View) -> bool {
-    view.uploaded == view.total && view.reading + view.finding == 0
+/// Whether nothing is copied or read right now.
+fn is_at_rest(view: &View) -> bool {
+    view.copying + view.reading + view.finding == 0
 }
 
 /// The most that these words get when text is large. The rest can be scrolled to.
@@ -341,7 +341,7 @@ fn resting_height(ui: &Ui) -> f32 {
 
 /// Whether the photos wait for nothing but the AI.
 fn rests(s: &State, view: &View) -> bool {
-    waits_for_ai(s).is_some() && is_all_there(view) && view.queued() > 0
+    waits_for_ai(s).is_some() && is_at_rest(view) && view.queued() > 0
 }
 
 fn waiting(photos: usize) -> String {
@@ -352,18 +352,11 @@ fn waiting(photos: usize) -> String {
     )
 }
 
-/// A photo is dark until it is on the server, and has a tick once its result is known.
-pub(super) fn with_stage(
-    t: &Theme,
-    kit: &Kit,
-    photo: El,
-    stage: Stage,
-    sending: f32,
-    look: &Look,
-) -> El {
+/// A photo is dark until something happens with it, and has a tick once its result is known.
+pub(super) fn with_stage(t: &Theme, kit: &Kit, photo: El, stage: Stage, look: &Look) -> El {
     let photo = photo.clip_rounded(look.radius);
-    let cover = |top: f32, alpha: f32| {
-        el().pin_frac(Some(0.0), Some(top), Some(0.0), Some(0.0))
+    let cover = |alpha: f32| {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(alpha))
     };
     let badge = |color: Color, words: &str| {
@@ -376,10 +369,7 @@ pub(super) fn with_stage(
             .child(text(words.to_owned()).font(font).color(Color::WHITE))
     };
     match stage {
-        Stage::Waiting => photo.child(cover(0.0, 0.55)),
-        // The photo appears from the top while it is sent.
-        Stage::Sending => photo.child(cover(sending, 0.55)),
-        Stage::Queued => photo.child(cover(0.0, 0.25)),
+        Stage::Queued | Stage::Elsewhere => photo.child(cover(0.55)),
         Stage::Reading | Stage::FindingPlace => {
             let spinner = Spinner::new().size(look.mark).color(Color::WHITE);
             let disc = el()
@@ -393,7 +383,7 @@ pub(super) fn with_stage(
             } else {
                 spinner
             };
-            photo.child(cover(0.0, 0.25).center().child(sign))
+            photo.child(cover(0.25).center().child(sign))
         }
         Stage::Done => photo.child(badge(t.done, "✓")),
         Stage::Failed => photo.child(badge(t.danger, "!")),
@@ -406,7 +396,7 @@ pub fn good_news(t: &Theme, view: &View) -> El {
     let card = floating(
         row()
             .key("uploads-done")
-            .label(format!("Show uploads: {}", view.result()))
+            .label(format!("Show new photos: {}", view.result()))
             .w_full()
             .min_h(t.size.high(52.0, NAME))
             .px(12.0)

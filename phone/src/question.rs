@@ -181,6 +181,7 @@ mod tests {
             captured_local: Some("2026-12-24T19:58:03".into()),
             captured_offset: None,
             read_by: None,
+            on_server: true,
         }];
         ticket.facts.push(pinhole_api::Fact {
             owner: Owner::SomeoneElse,

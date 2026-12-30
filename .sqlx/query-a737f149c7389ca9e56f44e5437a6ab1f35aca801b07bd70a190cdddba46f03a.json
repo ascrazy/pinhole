@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, exif_lat, exif_lon,\n             captured_local, captured_offset, imported_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "a737f149c7389ca9e56f44e5437a6ab1f35aca801b07bd70a190cdddba46f03a"
+}

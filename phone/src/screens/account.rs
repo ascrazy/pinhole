@@ -95,8 +95,8 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         } else {
             el().w_full().h(room).children(words)
         };
-        let hint = "An AI service reads your photos. Other mappers can't see them. What you send to \
-                    the map is public, under your OpenStreetMap name.";
+        let hint = "Your photos stay on this phone. Only an AI service gets them, to read them. What you \
+                    send to the map is public, under your OpenStreetMap name.";
         (
             middle
                 .key("sign-in-page")
@@ -300,7 +300,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(ways_out)
                 .child(small(
                     t,
-                    "Deleting removes your walks and photos from Pinhole. Your edits stay on OpenStreetMap.",
+                    "Deleting removes your photos from Pinhole, and not from your gallery. Your edits stay on OpenStreetMap.",
                 ))
                 .child(about_the_map(t)),
         );
@@ -343,22 +343,20 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
     let Some(ask) = &s.ask else { return Vec::new() };
     let asked = match ask {
         Ask::SignOut => {
-            let (left, decided) = (s.waiting_photos(), s.stranded());
-            let are = |n| if n == 1 { "is" } else { "are" };
-            let photos = (left > 0)
-                .then(|| format!("{} {} not uploaded yet. ", count(left, "photo"), are(left)));
+            let (left, decided) = (s.unread_photos(), s.stranded());
+            let photos = (left > 0).then(|| {
+                let are = if left == 1 { "is" } else { "are" };
+                format!("{} {are} not read yet. ", count(left, "photo"))
+            });
             let decisions = (decided > 0)
                 .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
-            let they = if left + decided == 1 || left == 0 { "It stays" } else { "They stay" };
-            let mut words = if left + decided == 0 {
-                format!("Your walks and photos are here again when you sign in as {name}.")
-            } else {
-                format!(
-                    "{}{}{they} on this phone until you sign in as {name} again.",
-                    photos.unwrap_or_default(),
-                    decisions.unwrap_or_default(),
-                )
-            };
+            let mut words = format!(
+                "{}{}{} on this phone, and {} here again when you sign in as {name}.",
+                photos.unwrap_or_default(),
+                decisions.unwrap_or_default(),
+                if decided > 0 { "Everything stays" } else { "Your photos stay" },
+                if decided > 0 { "is" } else { "are" },
+            );
             if s.plan.plan.is_some() {
                 words += " ChatGPT is disconnected.";
             }
@@ -372,8 +370,8 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
         }
         Ask::Delete => Confirmation {
             title: "Delete everything?",
-            words: "All your walks and photos are deleted from Pinhole, also those that you have not checked yet. \
-                    This cannot be undone. Your edits stay on OpenStreetMap."
+            words: "All your photos are deleted from Pinhole, here and on the server, also those that you have not \
+                    checked yet. This cannot be undone. Your gallery keeps its photos, and OpenStreetMap your edits."
                 .to_owned(),
             confirm: "Delete my account and photos",
             cancel: "Keep my account",

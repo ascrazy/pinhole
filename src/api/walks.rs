@@ -2,27 +2,24 @@
 
 use axum::{
     Json, Router,
-    body::Body as Raw,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use pinhole_api as json;
-use serde::Deserialize;
 
 use super::{
     Shared,
     auth::{self, OwnPhoto, OwnWalk, Viewer},
-    error::{Body, Params, Problem},
+    error::{Body, Problem},
     rfc3339,
-    upload::{self, Received},
 };
 use crate::{
     app,
     images::{self, ImageError, Turn},
     store::{
-        photos::{self, ImageData, MimeType, Size},
+        photos::{self, ImageData, Size},
         walks,
     },
 };
@@ -92,30 +89,12 @@ async fn detail(context: &Shared, id: &str) -> Result<Json<json::WalkDetail>, Pr
     }))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Upload {
-    /// The file's name on the phone.
-    name: Option<String>,
-}
-
 async fn add_photo(
     State(context): State<Shared>,
     OwnWalk(walk_id): OwnWalk,
-    Params(upload): Params<Upload>,
-    headers: HeaderMap,
-    body: Raw,
+    Body(photo): Body<json::NewPhoto>,
 ) -> Result<(StatusCode, Json<json::AddedPhoto>), Problem> {
-    let Received { bytes, room } = upload::receive(&context.upload_room, &headers, body).await?;
-    let (photo, held) = Turn::wait()
-        .await
-        .run(move || images::prepare(bytes, upload.name).map(|photo| (photo, room)))
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    let (photo, room) = photo?;
     let added = app::add_photo(&context.store, &walk_id, &photo, app::now()).await?;
-    // Storing it also takes memory, for copies of it in the database.
-    drop((photo, held, room));
     let status = if added.duplicate {
         StatusCode::OK
     } else {
@@ -132,6 +111,9 @@ async fn add_photo(
     ))
 }
 
+// From here on, everything is about pictures that older versions of the app uploaded. New ones stay on
+// the phones.
+
 async fn thumbnail(context: State<Shared>, id: OwnPhoto) -> Result<Response, Problem> {
     image(context, id, Size::Thumbnail).await
 }
@@ -146,7 +128,7 @@ async fn large(State(context): State<Shared>, OwnPhoto(id): OwnPhoto) -> Result<
     let turn = Turn::wait().await;
     let (image, bytes) = load(&context, &id, Size::Original).await?;
     if image.shrunk {
-        return Ok(serve(image.mime_type, bytes));
+        return Ok(serve(image.mime_type.0, bytes));
     }
     let (copy, _) = turn
         .run(move || images::large(&bytes))
@@ -157,10 +139,10 @@ async fn large(State(context): State<Shared>, OwnPhoto(id): OwnPhoto) -> Result<
         Err(ImageError::TooLarge) => load(&context, &id, Size::Thumbnail).await?.1,
         copy => copy?,
     };
-    Ok(serve(MimeType::Jpeg, bytes))
+    Ok(serve(json::MimeType::Jpeg, bytes))
 }
 
-/// As the model gets it, for a phone that does not have the photo any more.
+/// As the model gets it.
 async fn for_reading(
     State(context): State<Shared>,
     OwnPhoto(id): OwnPhoto,
@@ -171,7 +153,7 @@ async fn for_reading(
         .run(move || images::for_model(&bytes))
         .await
         .map_err(|error| Problem::internal(&error))?;
-    Ok(serve(MimeType::Jpeg, copy?.jpeg))
+    Ok(serve(json::MimeType::Jpeg, copy?.jpeg))
 }
 
 async fn image(
@@ -180,7 +162,7 @@ async fn image(
     size: Size,
 ) -> Result<Response, Problem> {
     let (image, bytes) = load(&context, &id, size).await?;
-    Ok(serve(image.mime_type, bytes))
+    Ok(serve(image.mime_type.0, bytes))
 }
 
 async fn load(context: &Shared, id: &str, size: Size) -> Result<(ImageData, Vec<u8>), Problem> {
@@ -188,14 +170,17 @@ async fn load(context: &Shared, id: &str, size: Size) -> Result<(ImageData, Vec<
     let mut image = photos::image(&mut tx, id, size)
         .await?
         .ok_or_else(|| Problem::not_found("no such photo"))?;
-    let bytes = image
-        .bytes
-        .take()
-        .ok_or_else(|| Problem::new(StatusCode::GONE, "photo_purged", "the image was deleted"))?;
+    let bytes = image.bytes.take().ok_or_else(|| {
+        Problem::new(
+            StatusCode::GONE,
+            "photo_purged",
+            "the server does not have this picture",
+        )
+    })?;
     Ok((image, bytes))
 }
 
-fn serve(mime_type: MimeType, bytes: Vec<u8>) -> Response {
+fn serve(mime_type: json::MimeType, bytes: Vec<u8>) -> Response {
     let headers = [
         (header::CONTENT_TYPE, mime_type.as_str()),
         // A photo never changes, so clients can keep it.

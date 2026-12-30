@@ -11,8 +11,8 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Place, PlaceAnswer,
-    Tags, Ticket, TicketState, Walk, WalkDetail,
+    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place,
+    PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
@@ -33,6 +33,7 @@ use crate::{
     edits::Log,
     map::{Piece, Tile, TileId, View},
     outbox::new_id,
+    photos::Here,
     question::{self, Now},
     review::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
@@ -185,8 +186,8 @@ pub struct State {
     pub(crate) asked: HashSet<String>,
     /// The last few photos on the photo screen, by hash.
     pub large: Vec<(String, Image)>,
-    /// The hashes of the photos of which this phone has a large copy, on the screen or not.
-    on_phone: HashSet<String>,
+    /// The photos that this phone has, on the screen or not.
+    here: Here,
     /// The files of large photos, by hash. Android may delete them at any time.
     files: HashMap<String, PathBuf>,
     pub look: Look,
@@ -200,8 +201,6 @@ pub struct State {
     pub only: Option<Fate>,
     /// Photos on their way.
     pub batch: Batch,
-    /// How much of the photo that is being uploaded has been sent, from 0 to 1.
-    pub progress: f32,
     /// The open list on the home screen.
     pub tab: Tab,
     /// The open menu, if any.
@@ -299,7 +298,7 @@ impl State {
             recent: Vec::new(),
             asked: HashSet::new(),
             large: Vec::new(),
-            on_phone: HashSet::new(),
+            here: Here::default(),
             files: HashMap::new(),
             look: Look::default(),
             by_hand: None,
@@ -307,7 +306,6 @@ impl State {
             picture_by_hand: None,
             only: None,
             batch: Batch::default(),
-            progress: 0.0,
             tab: Tab::default(),
             menu: None,
             held: Vec::new(),
@@ -407,10 +405,17 @@ impl State {
         }
     }
 
-    /// Photos that the server does not have yet.
-    pub fn waiting_photos(&self) -> usize {
-        let is_left = |photo: &&LocalPhoto| photo.status != Status::Uploaded;
-        self.local.iter().filter(is_left).count() + self.copying()
+    /// Photos that the server does not know yet.
+    pub fn new_photos(&self) -> usize {
+        let is_new = |photo: &&LocalPhoto| photo.status == Status::Waiting;
+        self.local.iter().filter(is_new).count() + self.copying()
+    }
+
+    /// Photos for which this phone still has something to do.
+    pub fn unread_photos(&self) -> usize {
+        let stages = self.stages();
+        let left = stages.iter().filter(|(_, stage)| stage.is_pending());
+        left.count() + self.copying()
     }
 
     /// How many tickets have decisions that cannot reach the server now.
@@ -473,7 +478,7 @@ impl State {
             tx.scroll_into_view("sign-in-problem");
         }
         let missing = self.missing_photo();
-        let picture = self.missing_picture();
+        let blurred = self.blurred_photo();
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
@@ -483,8 +488,8 @@ impl State {
             self.want_thumbnail_of(&ticket_id);
             self.enlarge(&walk_id, &ticket_id);
         }
-        // The server has it now, so there is a sharp copy.
-        if let Some(sha256) = picture.filter(|sha256| self.photo(sha256).is_some()) {
+        // The mapper has added it here as well.
+        if let Some(sha256) = blurred.filter(|sha256| self.has_sharp(sha256)) {
             self.enlarge_picture(sha256);
         }
         self.track();
@@ -519,7 +524,8 @@ impl State {
     /// Every photo and how far it has come, in the order they were taken.
     pub fn stages(&self) -> Vec<(Cell, Stage)> {
         let photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
-        let mut stages = batch::stages(cells(photos, &self.local), self.all_tickets());
+        let cells = cells(photos, &self.local);
+        let mut stages = batch::stages(cells, self.all_tickets(), |it| self.can_read(it));
         // Its place is not looked for either while there is no AI.
         if self.is_stopped() {
             for (_, stage) in &mut stages {
@@ -612,16 +618,16 @@ impl State {
         }
     }
 
-    /// The same for any photo, also for one that only this phone has.
+    /// The same for any photo, also for a new one.
     fn enlarge_picture(&self, sha256: String) {
         if !self.large.iter().any(|(known, _)| *known == sha256) {
-            let photo_id = self.photo(&sha256).map(|photo| photo.id.clone());
+            let photo_id = self.photo(&sha256).and_then(on_server);
             self.send(Command::Enlarge { sha256, photo_id });
         }
     }
 
     /// What the server knows about a photo.
-    pub fn photo(&self, sha256: &str) -> Option<&pinhole_api::Photo> {
+    pub fn photo(&self, sha256: &str) -> Option<&Photo> {
         let mut photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
         photos.find(|photo| photo.sha256 == sha256)
     }
@@ -649,12 +655,14 @@ impl State {
         page.unwrap_or_else(|| self.pages.top())
     }
 
-    /// The photo on the whole screen, if only this phone has it so far.
-    fn missing_picture(&self) -> Option<String> {
-        match self.pages.top() {
-            Page::Picture { sha256 } if self.photo(sha256).is_none() => Some(sha256.clone()),
-            _ => None,
-        }
+    /// The photo on the screen, if this phone has no copy in which small letters can be read.
+    fn blurred_photo(&self) -> Option<String> {
+        let sha256 = match self.pages.top() {
+            Page::Picture { sha256 } => sha256,
+            Page::Photo { ticket_id, .. } => &self.any_ticket(ticket_id)?.photos.first()?.sha256,
+            _ => return None,
+        };
+        (!self.has_sharp(sha256)).then(|| sha256.clone())
     }
 
     /// The photo on the screen, by its walk and ticket, if the phone does not know it yet.
@@ -952,7 +960,23 @@ impl State {
     }
 
     pub fn has_sharp(&self, sha256: &str) -> bool {
-        self.on_phone.contains(sha256)
+        self.here.sharp.contains(sha256)
+    }
+
+    /// Whether there is anything to show of a photo. Otherwise, only another phone has it, or nobody.
+    pub fn has_picture(&self, photo: &Photo) -> bool {
+        photo.on_server || self.here.any.contains(&photo.sha256)
+    }
+
+    /// Whether this phone can read a photo.
+    pub fn can_read(&self, ticket: &Ticket) -> bool {
+        let mut photos = ticket.photos.iter();
+        photos.all(|photo| photo.on_server || self.has_sharp(&photo.sha256))
+    }
+
+    /// Whether a photo waits until another phone reads it, which may never happen.
+    pub fn is_elsewhere(&self, ticket: &Ticket) -> bool {
+        batch::stage(Some(ticket), |ticket| self.can_read(ticket)) == Stage::Elsewhere
     }
 
     /// Opens the photo that is to be checked next, or goes back to the list after the last one.
@@ -1263,9 +1287,11 @@ impl State {
     /// Whether this photo is on the screen and not on its way to the map.
     fn can_remove(&self, ticket_id: &str) -> bool {
         self.is_open(ticket_id)
-            && self
-                .any_ticket(ticket_id)
-                .is_some_and(|ticket| to_check(ticket) || ticket.state == TicketState::Skipped)
+            && self.any_ticket(ticket_id).is_some_and(|ticket| {
+                to_check(ticket)
+                    || ticket.state == TicketState::Skipped
+                    || self.is_elsewhere(ticket)
+            })
     }
 
     /// Deletes a photo for good. It asks before that, unless the photo could not be read, because then
@@ -1897,7 +1923,7 @@ impl State {
                     }
                 }
             }
-            News::OnPhone(photos) => self.on_phone = photos,
+            News::Here(here) => self.here = here,
             News::Fetched(detail) => self.put_detail(detail),
             News::Saved(ticket) => {
                 let ticket = *ticket;
@@ -1961,7 +1987,6 @@ impl State {
             }
             News::RememberedEdits(edits) => self.remember_edits(edits),
             News::Edits(wish, answer) => self.got_edits(wish, answer),
-            News::Progress(progress) => self.progress = progress,
             News::Offline(why) => self.offline = why,
             News::LeftOut(more) => self.left_out.add(more),
             News::Notice(text) => self.notice = Some(text),
@@ -2006,6 +2031,11 @@ impl State {
         }
         self.details.insert(id, detail);
     }
+}
+
+/// The ID of a photo whose picture the server has.
+pub fn on_server(photo: &Photo) -> Option<String> {
+    photo.on_server.then(|| photo.id.clone())
 }
 
 /// Changes a ticket as the server will. True if there was something to change.
@@ -2306,6 +2336,7 @@ mod tests {
                 captured_local: Some(EVENING.into()),
                 captured_offset: None,
                 read_by: None,
+                on_server: true,
             }],
             reading: ReadingState::Waiting,
             problem: None,
@@ -2718,6 +2749,9 @@ mod tests {
         tap(&mut rt, "sign-out");
         settle(&mut rt);
         assert!(!commands(&rt).iter().any(is_out));
+        // They exist nowhere else.
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("1 photo is not read yet. Your photos stay on this phone"));
         tap(&mut rt, "cancel");
         settle(&mut rt);
         assert!(rt.find("ask").is_none());
@@ -3118,9 +3152,8 @@ mod tests {
             .map(|n| place_of(&rt, &format!("photo-w{n}")))
             .collect();
         assert_eq!(rt.state.number_in(Tab::Inbox), 0, "none can be checked yet");
-        photos[0].status = Status::Sending;
+        photos[0].status = Status::Added;
         tell(&mut rt, on_phone(&photos, false));
-        tell(&mut rt, News::Progress(0.5));
 
         // The first two have a result while the others are on their way.
         let news = |detail: WalkDetail, local: &[LocalPhoto]| News::Server {
@@ -3148,8 +3181,8 @@ mod tests {
         assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
     }
 
-    /// Three photos that are on their way, next to others with a result. The first one is being uploaded.
-    fn open_uploading() -> (Runtime<State>, WalkDetail) {
+    /// Three new photos, next to others with a result.
+    fn open_with_new() -> (Runtime<State>, WalkDetail) {
         let mut rt = runtime();
         let mut old = checkable();
         // Enough for some of them to be below the panel.
@@ -3161,15 +3194,11 @@ mod tests {
         for (n, ticket) in old.tickets.iter_mut().enumerate() {
             ticket.photos[0].sha256 = format!("old{n:02}");
         }
-        let status = |n| match n {
-            0 => Status::Sending,
-            _ => Status::Waiting,
-        };
         let news = News::Server {
             account: None,
             walks: vec![old.walk.clone()],
             details: vec![old.clone()],
-            local: (0..3).map(|n| local("a", n, status(n))).collect(),
+            local: (0..3).map(|n| local("a", n, Status::Waiting)).collect(),
         };
         tell(&mut rt, news);
         settle(&mut rt);
@@ -3177,8 +3206,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_anywhere_on_the_panel_shows_all_uploads() {
-        let (mut rt, _) = open_uploading();
+    fn a_tap_anywhere_on_the_panel_shows_all_new_photos() {
+        let (mut rt, _) = open_with_new();
         let [left, top, width, height] = place_of(&rt, "uploads");
         let is_below = |n| {
             let place = rt.presented(&format!("ticket-more{n}"));
@@ -3208,8 +3237,8 @@ mod tests {
     }
 
     #[test]
-    fn the_page_with_uploads_stays_when_all_are_ready() {
-        let (mut rt, mut all) = open_uploading();
+    fn the_page_with_new_photos_stays_when_all_are_ready() {
+        let (mut rt, mut all) = open_with_new();
         tap(&mut rt, "uploads");
         settle(&mut rt);
         let before = place_of(&rt, "large-a0");
@@ -4629,7 +4658,7 @@ mod tests {
 
     #[test]
     fn a_photo_on_its_way_fills_the_screen_and_gets_sharp() {
-        let (mut rt, mut all) = open_uploading();
+        let (mut rt, mut all) = open_with_new();
         tap(&mut rt, "uploads");
         settle(&mut rt);
         let asked = |rt: &Runtime<State>| -> Vec<_> {
@@ -4646,14 +4675,16 @@ mod tests {
         settle(&mut rt);
         assert!(matches!(rt.state.pages.top(), Page::Picture { sha256 } if sha256 == "a0"));
         assert_eq!(asked(&rt), [("a0".into(), None)], "made on this phone");
-        // Then the server has it.
+        // The server hears of it, which changes nothing about the picture.
+        tell(&mut rt, News::Here(here(["a0"])));
+        assert_eq!(asked(&rt).len(), 1, "once");
         let mut new = detail("a", 1).tickets;
         new[0].id = "new".into();
+        new[0].photos[0].on_server = false;
         all.tickets.extend(new);
         tell(&mut rt, server(all.clone()));
         tell(&mut rt, server(all));
-        let photo_id = rt.state.photo("a0").unwrap().id.clone();
-        assert_eq!(asked(&rt), [("a0".into(), Some(photo_id))], "once");
+        assert!(asked(&rt).is_empty());
         tap(&mut rt, "picture-back");
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Uploads);
@@ -4693,6 +4724,91 @@ mod tests {
         settle(&mut rt);
         let end = rt.state.map.centre;
         assert!(held.lat < start.lat && end.lat < held.lat);
+    }
+
+    /// What a phone says that has these photos.
+    fn here<'a>(photos: impl IntoIterator<Item = &'a str>) -> Here {
+        let sharp: HashSet<_> = photos.into_iter().map(str::to_owned).collect();
+        Here {
+            any: sharp.clone(),
+            sharp,
+        }
+    }
+
+    /// As on a second phone: photos that were added on another one, the first of them not read yet.
+    fn open_elsewhere() -> Runtime<State> {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        for ticket in &mut walk.tickets {
+            ticket.photos[0].on_server = false;
+        }
+        walk.tickets[0].state = TicketState::Working;
+        walk.tickets[0].reading = ReadingState::Waiting;
+        walk.tickets[0].facts.clear();
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn a_photo_that_only_another_phone_can_read_says_so_and_can_be_removed() {
+        let mut rt = open_elsewhere();
+        // This phone has nothing to do, so nothing is on its way.
+        assert!(rt.find("uploads").is_none());
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("not on this phone") && heard.contains("without its picture"));
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("read on the phone that added it") && !heard.contains("Reading"));
+        assert!(rt.find("no-picture").is_some() && rt.find("viewer").is_none());
+        // The other phone may be reading it right now, so this asks before.
+        tap(&mut rt, "remove");
+        settle(&mut rt);
+        assert!(sent(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(sent(&rt), [Act::Remove]);
+    }
+
+    #[test]
+    fn a_photo_that_is_added_here_too_can_be_read_here() {
+        let mut rt = open_elsewhere();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tell(&mut rt, News::Here(here(["a0"])));
+        settle(&mut rt);
+        assert!(rt.find("viewer").is_some() && rt.find("remove").is_none());
+        let commands = rt.state.start.as_ref().unwrap().0.try_iter();
+        let shows = |command: &Command| matches!(command, Command::Enlarge { sha256, photo_id: None } if sha256 == "a0");
+        assert!(commands.last().is_some_and(|command| shows(&command)));
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        assert!(rt.find("uploads").is_some());
+    }
+
+    #[test]
+    fn a_place_can_be_checked_and_published_without_its_picture() {
+        let mut rt = open_elsewhere();
+        tap(&mut rt, "ticket-t2");
+        settle(&mut rt);
+        assert!(rt.find("no-picture").is_some() && rt.find("full-photo").is_none());
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        assert_ne!(on(&rt), "t2");
+        // An old photo of which only the small copy is left, which no connection can change.
+        let small = Here {
+            any: HashSet::from(["a1".to_owned()]),
+            ..Here::default()
+        };
+        tell(&mut rt, News::Here(small));
+        while on(&rt) != "t1" {
+            rt.update(|s, tx| s.next_photo(tx));
+            settle(&mut rt);
+        }
+        assert!(rt.find("viewer").is_some() && rt.find("small-copy").is_some());
+        let heard = rt.accessibility_json().to_string();
+        assert!(!heard.contains("needs a connection"), "{heard}");
     }
 
     #[test]
@@ -5450,8 +5566,7 @@ mod tests {
     /// these photos.
     fn open_offline(photos: &[&str]) -> Runtime<State> {
         let mut rt = open_checkable();
-        let photos = photos.iter().map(|sha256| (*sha256).to_owned());
-        tell(&mut rt, News::OnPhone(photos.collect()));
+        tell(&mut rt, News::Here(here(photos.iter().copied())));
         tell(&mut rt, News::Offline(Some("no route".into())));
         reach(&mut rt, "ticket-t1");
         rt
@@ -5545,7 +5660,7 @@ mod tests {
                 let hint = rt.presented("small-copy").unwrap().0;
                 assert!(button[0] + button[2] <= hint[0], "{button:?} {hint:?}");
             }
-            tell(&mut rt, News::OnPhone(HashSet::from(["a0".to_owned()])));
+            tell(&mut rt, News::Here(here(["a0"])));
             settle(&mut rt);
             let heard = rt.accessibility_json().to_string();
             assert!(heard.contains(crate::screens::OFFLINE) && !heard.contains("not sharp"));

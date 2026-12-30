@@ -1,15 +1,15 @@
 //! Requests to the backend.
 
 use std::{
-    io::{self, Read},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    io::Read,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
 use flate2::{Compression, write::GzEncoder};
 use pinhole_api::{
     AddedPhoto, AnswerPlace, AskForWork, AtRevision, COMMAND_HEADER, Decide, EditDetail, Edits,
-    Failed, FinishSignIn, FoundPlace, GENERATION, GENERATION_HEADER, NO_LOCATION, NewReading,
+    Failed, FinishSignIn, FoundPlace, GENERATION, GENERATION_HEADER, NewPhoto, NewReading,
     OWN_AI_HEADER, Places, Problem, PutWalk, REVISION_HEADER, SignedIn, Ticket, ToFind, WalkDetail,
     Walks, Work,
 };
@@ -74,11 +74,11 @@ pub enum Error {
     /// Worth trying again later: no connection, or the server has a problem.
     #[error("{0}")]
     Unavailable(String),
-    /// The server will never accept this photo.
+    /// This photo is of no use.
     #[error("{0}")]
     BadPhoto(String),
     /// It does not say where it was taken. True if there are only zeros instead.
-    #[error("{NO_LOCATION}")]
+    #[error("it has no location")]
     NoLocation(bool),
     #[error("this version of the app is too old for the server")]
     TooOld,
@@ -102,7 +102,7 @@ pub enum Act {
     Done,
     Skip,
     Reopen,
-    /// Deletes the photo from the server.
+    /// Deletes the photo from Pinhole.
     Remove,
 }
 
@@ -128,8 +128,8 @@ impl Server {
         Self::with_timeout(address, session, Duration::from_secs(60))
     }
 
-    /// Photos have several megabytes, and the network is slow in some streets.
-    pub fn for_uploads(address: &str, session: Option<&str>) -> Self {
+    /// The AI gets photos with several megabytes, and the network is slow in some streets.
+    pub fn for_reading(address: &str, session: Option<&str>) -> Self {
         Self::with_timeout(address, session, Duration::from_secs(300))
     }
 
@@ -225,23 +225,23 @@ impl Server {
         json(request.send(body))
     }
 
-    /// Adds a photo to a walk, and counts the bytes that were sent. Safe to repeat.
-    pub fn add_photo(&self, walk_id: &str, photo: &[u8], sent: &AtomicU64) -> Result<AddedPhoto> {
+    /// Tells about a photo in a walk. Safe to repeat.
+    pub fn add_photo(&self, walk_id: &str, photo: &NewPhoto) -> Result<AddedPhoto> {
+        let body = serde_json::to_vec(photo).map_err(unreadable)?;
         let request = self
             .agent
             .post(format!("{}/walks/{walk_id}/photos", self.address))
-            .header("content-type", "application/octet-stream")
-            .header("content-length", photo.len().to_string());
-        let mut photo = Counted { photo, sent };
-        json(request.send(SendBody::from_reader(&mut photo)))
+            .header("content-type", "application/json");
+        json(request.send(body))
     }
 
+    /// A small copy of a photo that an older version of the app uploaded.
     pub fn thumbnail(&self, photo_id: &str) -> Result<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/thumbnail", self.address);
         bytes(self.agent.get(url).call())
     }
 
-    /// A copy that fills the screen, also when zoomed in.
+    /// The same in a size that fills the screen, also when zoomed in.
     pub fn large(&self, photo_id: &str) -> Result<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/large", self.address);
         bytes(self.agent.get(url).call())
@@ -459,8 +459,8 @@ impl Server {
         self.tell(&format!("/{task}/failed"), why).map(drop)
     }
 
-    /// A photo that this phone does not have any more, as the model gets it.
-    pub fn for_reading(&self, photo_id: &str) -> Told<Vec<u8>> {
+    /// The same as the model gets it.
+    pub fn as_read(&self, photo_id: &str) -> Told<Vec<u8>> {
         let url = format!("{}/photos/{photo_id}/for-reading", self.address);
         told(self.agent.get(url).call()).map(|(_, bytes)| bytes)
     }
@@ -498,20 +498,6 @@ fn told(response: std::result::Result<Response<Body>, ureq::Error>) -> Told<(u16
         detail,
         wait: wait.map(Duration::from_secs),
     })
-}
-
-/// Counts what is read from a photo.
-struct Counted<'a> {
-    photo: &'a [u8],
-    sent: &'a AtomicU64,
-}
-
-impl Read for Counted<'_> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let length = self.photo.read(buffer)?;
-        self.sent.fetch_add(length as u64, Ordering::Relaxed);
-        Ok(length)
-    }
 }
 
 fn unreadable(error: serde_json::Error) -> Error {

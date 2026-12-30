@@ -21,17 +21,16 @@ use std::{
 use pinhole_api::{Location, Places, Ticket, TicketState, Walk, WalkDetail};
 
 use crate::{
+    photos::Photos,
     review::{sort_by_day, to_check},
     server::{Error, Server},
 };
 
-/// How many photos are kept ready, about three walks. A large copy takes about 0.55 MB.
+/// How many photos are kept ready, about three walks. A large copy takes about 0.55 MB. This is about photos
+/// that an older version of the app uploaded, from any phone. The others are never on the server.
 pub const PHOTOS: usize = 60;
 /// How many large copies stay besides those, for looking at again.
 const OTHERS: usize = 20;
-/// How many originals stay until they are read, at about 4 MB each. The server has all of them.
-const ORIGINALS: usize = 30;
-const UNREAD: &str = "unread-";
 /// The first pause after a failure. Each one doubles it.
 const PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
@@ -80,11 +79,6 @@ pub fn thumbnail_file(sha256: &str) -> String {
 
 pub fn large_file(sha256: &str) -> String {
     format!("large-{sha256}.jpg")
-}
-
-/// The original of a photo that was uploaded, and is not read yet.
-pub fn unread_file(sha256: &str) -> String {
-    format!("{UNREAD}{sha256}.photo")
 }
 
 /// The places around a photo are others when it has moved.
@@ -156,7 +150,7 @@ pub fn plan(
 
 /// All that is needed to check a photo.
 fn jobs_of(ticket: &Ticket) -> Vec<Job> {
-    let photo = ticket.photos.first();
+    let photo = ticket.photos.first().filter(|photo| photo.on_server);
     let photo = photo.map(|photo| (photo.sha256.clone(), photo.id.clone()));
     let small = photo
         .clone()
@@ -169,11 +163,9 @@ fn jobs_of(ticket: &Ticket) -> Vec<Job> {
     [small, places, large].into_iter().flatten().collect()
 }
 
-/// Deletes what is not needed any more, and returns the hashes of all large copies that are left.
-/// Android empties the whole folder when it needs the space.
-pub fn tidy(cache: &Path, keep: &HashSet<String>) -> HashSet<String> {
-    let mut large = HashSet::new();
-    let (mut others, mut originals) = (Vec::new(), Vec::new());
+/// Deletes what is not needed any more. Android empties the whole folder when it needs the space.
+pub fn tidy(cache: &Path, keep: &HashSet<String>) {
+    let mut others = Vec::new();
     let remove = |name: &str| {
         #[expect(clippy::let_underscore_must_use, reason = "it only takes up space")]
         let _ = fs::remove_file(cache.join(name));
@@ -181,41 +173,22 @@ pub fn tidy(cache: &Path, keep: &HashSet<String>) -> HashSet<String> {
     for entry in fs::read_dir(cache).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_kept = keep.contains(&name);
-        if let Some(sha256) = hash_of(&name) {
-            if is_kept {
-                large.insert(sha256.to_owned());
-            } else {
-                let changed = entry.metadata().and_then(|file| file.modified()).ok();
-                others.push((changed, name));
-            }
-        } else if name.starts_with(UNREAD) {
+        if is_kept {
+            continue;
+        }
+        if name.starts_with("large-") {
             let changed = entry.metadata().and_then(|file| file.modified()).ok();
-            originals.push((changed, name));
-        } else if !is_kept
-            && name.ends_with(".json")
+            others.push((changed, name));
+        } else if name.ends_with(".json")
             && (name.starts_with("places-") || name.starts_with("walk-"))
         {
             remove(&name);
         }
     }
-    originals.sort_by(|a, b| b.cmp(a));
-    for (_, name) in originals.iter().skip(ORIGINALS) {
+    others.sort_by(|a, b| b.cmp(a));
+    for (_, name) in others.iter().skip(OTHERS) {
         remove(name);
     }
-    others.sort_by(|a, b| b.cmp(a));
-    for (n, (_, name)) in others.iter().enumerate() {
-        if n < OTHERS {
-            large.extend(hash_of(name).map(str::to_owned));
-        } else {
-            remove(name);
-        }
-    }
-    large
-}
-
-/// The hash of the photo whose large copy a file is.
-fn hash_of(name: &str) -> Option<&str> {
-    name.strip_prefix("large-")?.strip_suffix(".jpg")
 }
 
 pub struct Ahead {
@@ -267,12 +240,14 @@ impl Ahead {
         }
     }
 
-    /// The next thing that is worth fetching, if any.
-    pub fn next(&mut self, cache: &Path) -> Option<Job> {
+    /// The next thing that is worth fetching, if any. This phone can have the photo in another folder, too.
+    pub fn next(&mut self, cache: &Path, photos: &Photos) -> Option<Job> {
         let plan = self.plan.as_mut()?;
         while let Some(job) = plan.jobs.pop_front() {
             let is_new = match &job {
                 Job::Walk(walk) => self.walks.get(&walk.id) != Some(walk),
+                Job::Thumbnail { sha256, .. } if photos.has_small(sha256) => false,
+                Job::Large { sha256, .. } if photos.has_large(sha256) => false,
                 _ => !self.done.contains(&job.file()) && !cache.join(job.file()).exists(),
             };
             if is_new {
@@ -381,6 +356,7 @@ mod tests {
             captured_local: None,
             captured_offset: None,
             read_by: None,
+            on_server: true,
         };
         Ticket {
             photos: vec![photo],
@@ -434,9 +410,28 @@ mod tests {
             large(&plan(&walks, &known, None, recall)),
             ["choose", "correct", "n"]
         );
-        // What the phone made of a photo that is still being read stays.
+        // What is still being read will be needed soon.
         let has = |name: &str| all.keep.contains(name);
         assert!(has("large-read.jpg") && has("walk-done.json") && !has("large-sent.jpg"));
+    }
+
+    #[test]
+    fn only_photos_from_before_are_on_the_server() {
+        let walks = [walk("w", 1)];
+        let mut new = with_photo(ticket("new", TicketState::NeedsChoice));
+        new.photos[0].on_server = false;
+        let recall = |_: &str| {
+            Some(WalkDetail {
+                walk: walks[0].clone(),
+                tickets: vec![new.clone()],
+            })
+        };
+        let known = HashMap::from([("w".to_owned(), walks[0].clone())]);
+        let jobs = plan(&walks, &known, None, recall).jobs;
+        assert!(matches!(
+            &jobs.into_iter().collect::<Vec<_>>()[..],
+            [Job::Places { .. }]
+        ));
     }
 
     #[test]
@@ -486,7 +481,7 @@ mod tests {
                 jobs: jobs(),
                 ..Plan::default()
             });
-            ahead.next(folder.path())
+            ahead.next(folder.path(), &Photos::new(folder.path(), folder.path()))
         };
         assert_eq!(again(&mut ahead), Some(listed()));
         ahead.fetch(listed());
@@ -519,21 +514,16 @@ mod tests {
         for name in ["large-now", "thumbnail-old"] {
             put(&format!("{name}.jpg"));
         }
-        for n in 0..ORIGINALS + 5 {
-            put(&unread_file(&n.to_string()));
-        }
         for name in ["places-old", "places-now", "walk-gone", "walk-w", "walks"] {
             put(&format!("{name}.json"));
         }
         let keep = ["large-now.jpg", "places-now.json", "walk-w.json"];
-        let left = tidy(folder.path(), &keep.map(String::from).into());
-        assert_eq!(left.len(), OTHERS + 1);
-        assert!(left.contains("now"));
+        tidy(folder.path(), &keep.map(String::from).into());
         let there = |name: &str| folder.path().join(name).exists();
         assert!(keep.iter().all(|name| there(name)));
         assert!(there("thumbnail-old.jpg") && there("walks.json"));
         assert!(!there("places-old.json") && !there("walk-gone.json"));
         let files = fs::read_dir(folder.path()).unwrap().count();
-        assert_eq!(files, OTHERS + 1 + 4 + ORIGINALS);
+        assert_eq!(files, OTHERS + 1 + 4);
     }
 }

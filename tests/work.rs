@@ -161,7 +161,7 @@ impl Service {
 
     async fn add(&self, count: usize) {
         for n in 0..count {
-            let photo = common::photo(n, Some(PLACE));
+            let photo = common::photo(n, PLACE);
             app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
         }
     }
@@ -195,10 +195,23 @@ impl Service {
             .await
     }
 
+    /// For a phone that has the first few photos.
     async fn work_for(&self, who: &str, phone: &str, doing: &[&Task]) -> Work {
+        let photos = (0..20).map(|n| common::photo(n, PLACE).sha256).collect();
+        self.work_with(who, phone, doing, photos).await
+    }
+
+    async fn work_with(
+        &self,
+        who: &str,
+        phone: &str,
+        doing: &[&Task],
+        photos: Vec<String>,
+    ) -> Work {
         let ask = AskForWork {
             phone: phone.into(),
             doing: doing.iter().map(|task| task.id.clone()).collect(),
+            photos,
             reads: 3 - doing.len() as u32,
             finds: 1,
         };
@@ -299,19 +312,7 @@ impl Service {
 #[tokio::test]
 async fn a_phone_reads_a_photo_and_finds_its_place() {
     let service = Service::new(10).await;
-    app::add_photo(
-        &service.store,
-        WALK,
-        &pinhole::images::prepare(SIGN.to_vec(), None)
-            .map(|photo| pinhole::store::photos::NewPhoto {
-                exif_location: Some(PLACE),
-                ..photo
-            })
-            .unwrap(),
-        1,
-    )
-    .await
-    .unwrap();
+    service.add(1).await;
     let work = service.work(MINE, &[]).await;
     assert_eq!((work.tasks.len(), work.left), (1, 1));
     assert_eq!(work.models.reads, "meta/muse-ember-1.1");
@@ -319,13 +320,7 @@ async fn a_phone_reads_a_photo_and_finds_its_place() {
     assert!(!task.asked && task.failures == 0);
     assert_eq!(service.tickets().await[0].reading.as_str(), "reading");
 
-    // A phone that does not have the photo any more gets it as the model does.
-    let path = format!("/photos/{}/for-reading", task.photo.as_ref().unwrap().id);
-    let request = service.request("GET", &path, common::BEARER, Vec::new());
-    let response = service.router.clone().oneshot(request).await.unwrap();
-    let copy = response.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(copy, photo::for_model(SIGN).unwrap().jpeg);
-
+    let copy = photo::for_model(SIGN).unwrap().jpeg;
     // Its question is compressed.
     let question = cloudflare::read_photo(&work.models.reads, &copy).to_string();
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -436,6 +431,90 @@ async fn phones_share_the_work() {
     let (first, second) = tokio::join!(service.ask(task), service.ask(task));
     assert_eq!((first.0, first), (200, second));
     assert_eq!(service.asked(), 1);
+}
+
+#[tokio::test]
+async fn only_a_phone_with_the_photo_reads_it() {
+    let service = Service::new(10).await;
+    service.add(2).await;
+    let first = common::photo(0, PLACE).sha256;
+    let ask = async |phone, photos: &[&String]| {
+        let photos = photos.iter().map(|hash| (*hash).clone()).collect();
+        service.work_with(common::BEARER, phone, &[], photos).await
+    };
+    // Nothing waits for it, so it does not have to ask again, and Android can let it sleep.
+    let nothing = ask(OTHER, &[]).await;
+    assert!(nothing.tasks.is_empty());
+    assert_eq!((nothing.left, nothing.again_in_ms), (0, None));
+    let mine = ask(MINE, &[&first]).await;
+    assert_eq!((mine.tasks.len(), mine.left), (1, 1));
+    assert_eq!(mine.tasks[0].photo.as_ref().unwrap().sha256, first);
+    // Finding its place needs no picture.
+    service.read(&mine.tasks[0]).await;
+    let theirs = ask(OTHER, &[]).await;
+    assert_eq!((theirs.tasks.len(), theirs.left), (1, 1));
+    assert!(theirs.tasks[0].photo.is_none());
+
+    // The other one waits without a problem and without losing a try, whoever asks and how often.
+    for _ in 0..12 {
+        assert!(
+            ask(OTHER, &[])
+                .await
+                .tasks
+                .iter()
+                .all(|t| t.photo.is_none())
+        );
+    }
+    let waits = service.tickets().await;
+    let waits = waits.iter().find(|t| t.facts.is_empty()).unwrap();
+    assert_eq!((waits.reading.as_str(), waits.stuck), ("waiting", false));
+    assert_eq!(waits.problem, None);
+
+    // An older version of the app has uploaded it. Then every phone can read it.
+    common::upload(&service.store, &waits.photos[0].id, SIGN).await;
+    let all = ask(OTHER, &[]).await;
+    let photo = all
+        .tasks
+        .iter()
+        .find_map(|task| task.photo.as_ref())
+        .unwrap();
+    assert_eq!(photo.id, waits.photos[0].id);
+    let path = format!("/photos/{}/for-reading", photo.id);
+    let request = service.request("GET", &path, common::BEARER, Vec::new());
+    let response = service.router.clone().oneshot(request).await.unwrap();
+    let copy = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(copy, photo::for_model(SIGN).unwrap().jpeg);
+}
+
+#[tokio::test]
+async fn a_question_about_a_photo_leaves_no_picture_behind() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    let picture = photo::for_model(SIGN).unwrap().jpeg;
+    let question = cloudflare::read_photo(&service.context.relay.models.reads, &picture);
+    let path = format!("/work/{}/answer", task.id);
+    assert_eq!(service.call("POST", &path, &question).await.0, 200);
+    // The answer waits for the phone, and the picture is nowhere: not in the database, which is all
+    // that backups have, and not in another file.
+    let has = |bytes: &[u8]| {
+        let part = &picture[picture.len() / 2..][..64];
+        let text = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, &picture);
+        let text = &text.as_bytes()[text.len() / 2..][..64];
+        let holds = |part: &[u8]| bytes.windows(part.len()).any(|found| found == part);
+        holds(part) || holds(text)
+    };
+    assert!(has(question.to_string().as_bytes()));
+    assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 1);
+    let mut files = 0;
+    for file in std::fs::read_dir(service._dir.path().join("data")).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_file() {
+            assert!(!has(&std::fs::read(&file).unwrap()), "{}", file.display());
+            files += 1;
+        }
+    }
+    assert!(files >= 2);
 }
 
 #[tokio::test]
@@ -620,7 +699,7 @@ async fn everyone_reads_for_themselves() {
         .await
         .unwrap();
     service.add(1).await;
-    let photo = common::photo(0, Some(PLACE));
+    let photo = common::photo(0, PLACE);
     app::add_photo(&service.store, HERS, &photo, 1)
         .await
         .unwrap();

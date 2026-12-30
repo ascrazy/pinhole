@@ -14,7 +14,9 @@ usage() {
 scripts/dev up                              start a backend with example data, from scratch
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
                                             THEME=dark before it shows the dark theme, and PHONE=<name>
-                                            keeps what the app saved for the next picture with that name
+                                            keeps what the app saved for the next picture with that name.
+                                            With PHOTOS=none, a new phone does not have the example photos,
+                                            like a second one of the same mapper
 scripts/dev phone [full]                    start an emulator, and install and open the app on it. Its
                                             Android is small, without a status bar, notifications or a
                                             real browser. "full" has them, and needs more memory
@@ -133,27 +135,10 @@ END
     answers "$world"
     serve
     "$state/bin/pinhole" --config "$state/config.toml" dev-session | tail -1 >"$state/session"
-    local walk walk_id photo
-    for walk in 1 2; do
-        walk_id=00000000-0000-7000-8000-00000000000$walk
-        api PUT "/walks/$walk_id" --json '{}'
-        for photo in examples/world/photos/"$walk"-*.jpg; do
-            api POST "/walks/$walk_id/photos" --header 'content-type: application/octet-stream' \
-                --data-binary "@$photo"
-        done
-    done
-    # The app would read them as well, but then every first picture would show it doing so.
-    "$state/bin/world" read "$backend" "$(cat "$state/session")"
+    # The app would read them as well, but then every first picture would show it doing so. The pictures
+    # are only on phones, so this also makes the folder in which the app expects them.
+    "$state/bin/world" read "$backend" "$(cat "$state/session")" "$state/photos"
     echo "The backend runs at $backend, with two example walks."
-}
-
-# api <method> <path> <curl option>...
-api() {
-    local method=$1 path=$2
-    shift 2
-    curl --silent --show-error --fail --output /dev/null --request "$method" "$@" \
-        --header "authorization: Bearer $(cat "$state/session")" \
-        "http://127.0.0.1:$(cat "$state/port")/api/v1$path"
 }
 
 need_world() {
@@ -175,7 +160,10 @@ shot() {
     # another worktree's.
     local home=$state/phone-${PHONE:-}
     [ -n "${PHONE:-}" ] || home=$(mktemp -d "$state/home.XXXXXX")
-    mkdir -p "$home"
+    if [ ! -d "$home/data" ]; then
+        mkdir -p "$home/data/pinhole/user-1"
+        [ "${PHOTOS:-}" = none ] || cp -r "$state/photos" "$home/data/pinhole/user-1/"
+    fi
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none PINHOLE_SESSION="$(cat "$state/session")" \
         "$root/phone/target/debug/pinhole-phone" --realtime --theme "${THEME:-light}" --size 411x880 \

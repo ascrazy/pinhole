@@ -13,6 +13,9 @@ pub struct AskForWork {
     pub phone: String,
     /// The tasks that this phone works on. Others that it once got are free again.
     pub doing: Vec<String>,
+    /// The hashes of photos that this phone has, and that may still have to be read. It gets no others,
+    /// because it could not read them.
+    pub photos: Vec<String>,
     /// How many more photos it can read now, and how many places it can find.
     pub reads: u32,
     pub finds: u32,
@@ -22,8 +25,8 @@ pub struct AskForWork {
 pub struct Work {
     /// New ones. They are for this phone for a few minutes, and longer while it asks about them.
     pub tasks: Vec<Task>,
-    /// How many tasks there are for the AI, on all phones. Without those that wait for more budget, or
-    /// for the AI service to have money again.
+    /// How many tasks there are for the AI that this phone can do, or that another one is doing for it.
+    /// Without those that wait for more budget, or for the AI service to have money again.
     pub left: u32,
     /// When it is worth to ask again although nothing new happened, in milliseconds. None if never.
     pub again_in_ms: Option<u64>,

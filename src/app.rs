@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
-use pinhole_api::{NO_LOCATION, TicketState};
+use chrono::{FixedOffset, NaiveDateTime};
+use pinhole_api::{Location, NewPhoto, TicketState};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::store::{
     Store,
     jobs::{self, JobKind},
-    photos::{self, NewPhoto},
-    sending,
+    photos, sending,
     tickets::{self, Actor},
     users, walks,
 };
@@ -35,7 +35,7 @@ pub enum Error {
     Undecided,
     #[error("the place is not near this walk; choose from the list")]
     UnknownPlace,
-    #[error("{NO_LOCATION}")]
+    #[error("the photo has no location")]
     NoLocation,
     #[error("{0}")]
     InvalidValue(&'static str),
@@ -46,6 +46,9 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// How a camera's own clock is written.
+const TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Current time in Unix milliseconds.
 pub fn now() -> i64 {
@@ -95,33 +98,25 @@ pub struct Added {
 }
 
 /// Adds a photo to a walk as a new ticket, or finds the ticket of the same user that already has it.
-/// If someone else added the same picture before, it is stored and read only once. Without a location,
-/// nobody could find its place, so it is refused before anything is spent on reading it.
+/// Two people can have the same one. Each has it read for themselves.
 pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64) -> Result<Added> {
+    check(photo)?;
     // Writes run one at a time, so two identical uploads cannot both find nothing here.
     let mut tx = store.write().await?;
     let user_id = walks::owner(&mut tx, walk_id).await?.ok_or(Error::NoWalk)?;
     let known = photos::find_by_hash(&mut tx, &photo.sha256).await?;
-    if let Some((id, purged)) = &known {
-        if *purged {
-            photos::restore_images(&mut tx, id, photo).await?;
-        }
-        // Also without a location: the mapper may have said it when that was possible.
-        if let Some(ticket) = tickets::latest_with_photo(&mut tx, &user_id, id).await? {
-            tx.commit().await?;
-            return Ok(Added {
-                photo_id: id.clone(),
-                ticket_id: ticket.id,
-                walk_id: ticket.walk_id,
-                duplicate: true,
-            });
-        }
+    if let Some(id) = &known
+        && let Some(ticket) = tickets::latest_with_photo(&mut tx, &user_id, id).await?
+    {
+        return Ok(Added {
+            photo_id: id.clone(),
+            ticket_id: ticket.id,
+            walk_id: ticket.walk_id,
+            duplicate: true,
+        });
     }
-    let Some(location) = photo.exif_location else {
-        return Err(Error::NoLocation);
-    };
     let photo_id = match known {
-        Some((id, _)) => id,
+        Some(id) => id,
         None => {
             let id = new_id();
             photos::insert(&mut tx, &id, photo, now).await?;
@@ -129,7 +124,8 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
         }
     };
     let ticket_id = new_id();
-    tickets::insert(&mut tx, &ticket_id, walk_id, &photo_id, location, now).await?;
+    let point = (photo.location.lat, photo.location.lon);
+    tickets::insert(&mut tx, &ticket_id, walk_id, &photo_id, point, now).await?;
     jobs::enqueue(
         &mut tx,
         &new_id(),
@@ -155,6 +151,34 @@ pub async fn add_photo(store: &Store, walk_id: &str, photo: &NewPhoto, now: i64)
         walk_id: walk_id.to_owned(),
         duplicate: false,
     })
+}
+
+/// The server never sees the picture, so it cannot know more than whether this is possible.
+fn check(photo: &NewPhoto) -> Result<()> {
+    let is_hash = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    if photo.sha256.len() != 64 || !photo.sha256.bytes().all(is_hash) {
+        return Err(Error::InvalidValue("not the hash of a photo"));
+    }
+    if photo.byte_size == 0 || photo.width == 0 || photo.height == 0 {
+        return Err(Error::InvalidValue("not the size of a photo"));
+    }
+    let Location { lat, lon } = photo.location;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err(Error::InvalidValue("not a place on Earth"));
+    }
+    // It is compared as text.
+    let is_time = |time: &str| {
+        let time =
+            NaiveDateTime::parse_from_str(time, TIME).map(|time| time.format(TIME).to_string());
+        time.as_deref() == Ok(photo.captured_local.as_deref().unwrap_or_default())
+    };
+    let offset = photo.captured_offset.as_deref();
+    if !photo.captured_local.as_deref().is_none_or(is_time)
+        || !offset.is_none_or(|offset| offset.parse::<FixedOffset>().is_ok())
+    {
+        return Err(Error::InvalidValue("not the time of a photo"));
+    }
+    Ok(())
 }
 
 /// Deletes a ticket and any photo that only it used, unless the mapper is done with it.

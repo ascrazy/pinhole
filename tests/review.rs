@@ -115,7 +115,7 @@ impl Service {
         app::put_walk(&self.store, common::ME, WALK, None, 1)
             .await
             .unwrap();
-        let photo = common::photo(n, Some((PLACE.0 + north, PLACE.1)));
+        let photo = common::photo(n, (PLACE.0 + north, PLACE.1));
         let added = app::add_photo(&self.store, WALK, &photo, 1).await.unwrap();
         let work = self.work(1, 0).await;
         let task = work.tasks.iter().find(|t| t.ticket_id == added.ticket_id);
@@ -190,6 +190,7 @@ impl Service {
         let ask = AskForWork {
             phone: "0193f0c2-0000-7000-8000-0000000000aa".into(),
             doing: vec![],
+            photos: (0..200).map(|n| common::photo(n, PLACE).sha256).collect(),
             reads,
             finds,
         };

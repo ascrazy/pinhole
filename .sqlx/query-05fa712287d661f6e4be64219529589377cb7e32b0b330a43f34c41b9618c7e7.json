@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM photos p WHERE shrunk_at IS NULL\n           AND EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id)\n           AND EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = p.id)\n           AND NOT EXISTS (SELECT 1 FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id\n                           WHERE tp.photo_id = p.id AND t.state <> 'sent')\n         ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photos",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "05fa712287d661f6e4be64219529589377cb7e32b0b330a43f34c41b9618c7e7"
+}

@@ -4,61 +4,59 @@ use std::collections::{HashMap, HashSet};
 
 use pinhole_api::{ReadingState, Ticket, TicketState};
 
-use crate::{cells::Cell, worker::Status};
+use crate::cells::Cell;
 
 /// How long the good news stays on the screen, in seconds.
 pub const GOOD_NEWS: f64 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    /// On this phone only.
-    Waiting,
-    Sending,
     Queued,
     Reading,
     FindingPlace,
     /// Its result is known.
     Done,
     Failed,
+    /// It is not read yet, and only another phone has it. Nothing happens with it here.
+    Elsewhere,
 }
 
 impl Stage {
     pub fn is_pending(self) -> bool {
-        !matches!(self, Self::Done | Self::Failed)
+        matches!(self, Self::Queued | Self::Reading | Self::FindingPlace)
     }
 
     /// What the signs on a photo say, for those who cannot see them.
     pub fn words(self) -> &'static str {
         match self {
-            Self::Waiting => "waiting to be uploaded",
-            Self::Sending => "uploading",
             Self::Queued => "waiting to be read",
             Self::Reading => "being read",
             Self::FindingPlace => "finding its place",
             Self::Done => "ready",
             Self::Failed => "could not be read",
+            Self::Elsewhere => "not on this phone",
         }
     }
 
-    fn is_uploaded(self) -> bool {
-        !matches!(self, Self::Waiting | Self::Sending)
+    /// Whether it is known what the photo shows.
+    fn is_read(self) -> bool {
+        matches!(self, Self::FindingPlace | Self::Done | Self::Failed)
     }
 }
 
 /// How far a photo has come. Without a ticket, only this phone knows about it.
-pub fn stage(ticket: Option<&Ticket>, status: Status) -> Stage {
-    match (ticket, status) {
-        (Some(ticket), _) if ticket.stuck => Stage::Failed,
-        (Some(ticket), _) if ticket.state != TicketState::Working => Stage::Done,
-        (Some(ticket), _) => match ticket.reading {
-            ReadingState::Waiting => Stage::Queued,
-            ReadingState::Reading => Stage::Reading,
-            ReadingState::Done => Stage::FindingPlace,
-            ReadingState::Failed => Stage::Failed,
-        },
-        (None, Status::Uploaded) => Stage::Queued,
-        (None, Status::Sending) => Stage::Sending,
-        (None, Status::Waiting) => Stage::Waiting,
+pub fn stage(ticket: Option<&Ticket>, can_be_read: impl Fn(&Ticket) -> bool) -> Stage {
+    let Some(ticket) = ticket else {
+        return Stage::Queued;
+    };
+    match ticket.reading {
+        _ if ticket.stuck => Stage::Failed,
+        _ if ticket.state != TicketState::Working => Stage::Done,
+        ReadingState::Done => Stage::FindingPlace,
+        ReadingState::Failed => Stage::Failed,
+        _ if !can_be_read(ticket) => Stage::Elsewhere,
+        ReadingState::Waiting => Stage::Queued,
+        ReadingState::Reading => Stage::Reading,
     }
 }
 
@@ -66,6 +64,7 @@ pub fn stage(ticket: Option<&Ticket>, status: Status) -> Stage {
 pub fn stages<'a>(
     cells: Vec<Cell>,
     tickets: impl IntoIterator<Item = &'a Ticket>,
+    can_be_read: impl Fn(&Ticket) -> bool,
 ) -> Vec<(Cell, Stage)> {
     let by_photo: HashMap<&str, &Ticket> = tickets
         .into_iter()
@@ -78,7 +77,7 @@ pub fn stages<'a>(
         .collect();
     let with_stage = |cell: Cell| {
         let ticket = by_photo.get(cell.sha256.as_str()).copied();
-        let stage = stage(ticket, cell.status);
+        let stage = stage(ticket, &can_be_read);
         (cell, stage)
     };
     cells.into_iter().map(with_stage).collect()
@@ -112,23 +111,18 @@ impl Batch {
         self.photos.extend(pending);
     }
 
-    pub fn view<'a>(&self, stages: &'a [(Cell, Stage)], copying: usize, sent: f32) -> View<'a> {
+    pub fn view<'a>(&self, stages: &'a [(Cell, Stage)], copying: usize) -> View<'a> {
         let is_ours = |(cell, _): &&(Cell, Stage)| self.photos.contains(&cell.sha256);
         let photos: Vec<_> = stages.iter().filter(is_ours).collect();
         let count = |wanted: fn(Stage) -> bool| photos.iter().filter(|p| wanted(p.1)).count();
         View {
             total: photos.len() + copying,
             copying,
-            uploaded: count(Stage::is_uploaded),
+            read: count(Stage::is_read),
             reading: count(|stage| stage == Stage::Reading),
             finding: count(|stage| stage == Stage::FindingPlace),
             finished: count(|stage| !stage.is_pending()),
             failed: count(|stage| stage == Stage::Failed),
-            sending: if count(|stage| stage == Stage::Sending) > 0 {
-                sent
-            } else {
-                0.0
-            },
             photos,
         }
     }
@@ -141,58 +135,50 @@ pub struct View<'a> {
     pub total: usize,
     /// Still being copied from the gallery.
     pub copying: usize,
-    pub uploaded: usize,
+    /// It is known what they show, or that this will not work.
+    pub read: usize,
     pub reading: usize,
     pub finding: usize,
     /// Done or failed.
     pub finished: usize,
     pub failed: usize,
-    /// How much of the next photo is on its way.
-    pub sending: f32,
 }
 
 impl View<'_> {
-    /// How much has reached the server, and how much is finished, from 0 to 1.
+    /// How much is read, and how much is finished, from 0 to 1.
     pub fn progress(&self) -> (f32, f32) {
-        let share = |n: f32| n / self.total.max(1) as f32;
-        (
-            share(self.uploaded as f32 + self.sending),
-            share(self.finished as f32),
-        )
+        let share = |n: usize| n as f32 / self.total.max(1) as f32;
+        (share(self.read), share(self.finished))
     }
 
-    /// On the server, and not looked at yet.
+    /// Added, and not looked at yet.
     pub fn queued(&self) -> usize {
-        self.uploaded
-            .saturating_sub(self.finished + self.reading + self.finding)
+        self.photos
+            .iter()
+            .filter(|(_, stage)| *stage == Stage::Queued)
+            .count()
     }
 
     pub fn title(&self, is_offline: bool) -> String {
-        let Self {
-            total,
-            copying,
-            uploaded,
-            reading,
-            finding,
-            ..
-        } = *self;
-        if copying == total {
+        if self.copying == self.total {
             return "Getting your photos…".into();
         }
-        if is_offline && uploaded < total {
-            return format!("No connection, {uploaded} of {total} uploaded");
+        if is_offline {
+            let left = self.total - self.finished;
+            let wait = if left == 1 { "waits" } else { "wait" };
+            return format!(
+                "No connection, {} {wait}",
+                crate::labels::count(left, "photo")
+            );
         }
         let mut parts = Vec::new();
-        if uploaded < total {
-            parts.push(format!("Uploading {} of {total}", uploaded + 1));
-        }
-        if reading > 0 {
-            parts.push(format!("Reading {reading}"));
-        } else if finding > 0 {
+        if self.reading > 0 {
+            parts.push(format!("Reading {}", self.reading));
+        } else if self.finding > 0 {
             parts.push("Finding places".into());
         }
-        let queued = self.queued();
-        if uploaded == total && queued > 0 {
+        let queued = self.queued() + self.copying;
+        if queued > 0 {
             parts.push(format!("{queued} queued"));
         }
         parts.join(" · ")
@@ -216,11 +202,10 @@ mod tests {
     use super::*;
     use crate::review::tests::ticket;
 
-    fn cell(sha256: &str, status: Status) -> Cell {
+    fn cell(sha256: &str) -> Cell {
         Cell {
             sha256: sha256.into(),
             captured_local: None,
-            status,
         }
     }
 
@@ -234,45 +219,40 @@ mod tests {
             captured_local: None,
             captured_offset: None,
             read_by: None,
+            on_server: false,
         }];
         ticket
     }
 
     #[test]
     fn photos_go_through_their_stages() {
+        use Stage::{Done, Elsewhere, Failed, FindingPlace, Queued, Reading};
+        let with = |sha256: &str, reading| Ticket {
+            reading,
+            ..on_server(sha256, TicketState::Working)
+        };
         let mut broken = on_server("e", TicketState::Working);
         broken.stuck = true;
-        let mut reading = on_server("c", TicketState::Working);
-        reading.reading = ReadingState::Reading;
         let tickets = [
-            reading,
+            with("b", ReadingState::Waiting),
+            with("c", ReadingState::Reading),
             on_server("d", TicketState::NeedsReview),
             broken,
-            on_server("f", TicketState::Working),
+            with("f", ReadingState::Done),
         ];
-        let cells = [
-            ("a", Status::Waiting),
-            ("b", Status::Sending),
-            ("x", Status::Uploaded),
-            ("c", Status::Uploaded),
-            ("d", Status::Uploaded),
-            ("e", Status::Uploaded),
-            ("f", Status::Uploaded),
-        ];
-        let cells = cells.map(|(name, status)| cell(name, status)).to_vec();
-        let all: Vec<_> = stages(cells, &tickets).into_iter().map(|s| s.1).collect();
-        use Stage::{Done, Failed, FindingPlace, Queued, Reading, Sending, Waiting};
+        let cells = ["a", "b", "c", "d", "e", "f"].map(cell).to_vec();
+        let all = |is_here: bool| -> Vec<_> {
+            let stages = stages(cells.clone(), &tickets, |_| is_here);
+            stages.into_iter().map(|stage| stage.1).collect()
+        };
         assert_eq!(
-            all,
-            [
-                Waiting,
-                Sending,
-                Queued,
-                Reading,
-                Done,
-                Failed,
-                FindingPlace
-            ]
+            all(true),
+            [Queued, Queued, Reading, Done, Failed, FindingPlace]
+        );
+        // Another phone reads them. Everything after that can be done here.
+        assert_eq!(
+            all(false),
+            [Queued, Elsewhere, Elsewhere, Done, Failed, FindingPlace]
         );
     }
 
@@ -280,52 +260,47 @@ mod tests {
     fn a_batch_stays_together_until_it_is_done() {
         let photos = |stages: [Stage; 4]| -> Vec<_> {
             let names = ["old", "a", "b", "c"].iter().zip(stages);
-            names
-                .map(|(name, stage)| (cell(name, Status::Uploaded), stage))
-                .collect()
+            names.map(|(name, stage)| (cell(name), stage)).collect()
         };
-        use Stage::{Done, Failed, Reading, Sending, Waiting};
+        use Stage::{Done, Elsewhere, Failed, FindingPlace, Queued, Reading};
         let mut batch = Batch::default();
-        batch.update(&photos([Done; 4]), 0);
+        // What another phone has to do is not on its way here.
+        batch.update(&photos([Elsewhere, Done, Done, Done]), 0);
         assert!(!batch.is_done && batch.is_empty());
 
         // Three new ones, of which nothing is known at first.
         batch.update(&[], 3);
-        assert_eq!(batch.view(&[], 3, 0.0).title(false), "Getting your photos…");
-        let now = photos([Done, Done, Sending, Waiting]);
-        batch.update(&photos([Done, Waiting, Waiting, Waiting]), 0);
+        assert_eq!(batch.view(&[], 3).title(false), "Getting your photos…");
+        batch.update(&photos([Done, Queued, Queued, Queued]), 0);
+        let now = photos([Done, Done, FindingPlace, Queued]);
         batch.update(&now, 0);
         assert!(!batch.is_done);
-        let view = batch.view(&now, 0, 0.5);
-        assert_eq!((view.total, view.uploaded, view.finished), (3, 1, 1));
-        assert_eq!(view.progress(), (0.5, 1.0 / 3.0));
-        assert_eq!(view.title(false), "Uploading 2 of 3");
-        assert_eq!(view.title(true), "No connection, 1 of 3 uploaded");
-        let now = photos([Done, Reading, Reading, Sending]);
+        let view = batch.view(&now, 0);
+        assert_eq!((view.total, view.read, view.finished), (3, 2, 1));
+        assert_eq!(view.progress(), (2.0 / 3.0, 1.0 / 3.0));
+        assert_eq!(view.title(false), "Finding places · 1 queued");
+        assert_eq!(view.title(true), "No connection, 2 photos wait");
+        let now = photos([Done, Reading, Reading, Queued]);
+        assert_eq!(batch.view(&now, 0).title(false), "Reading 2 · 1 queued");
+        let now = photos([Done, Done, Done, FindingPlace]);
+        assert_eq!(batch.view(&now, 0).title(false), "Finding places");
         assert_eq!(
-            batch.view(&now, 0, 0.9).title(false),
-            "Uploading 3 of 3 · Reading 2"
+            batch.view(&now, 0).title(true),
+            "No connection, 1 photo waits"
         );
-        let now = photos([Done, Reading, Reading, Stage::Queued]);
-        assert_eq!(
-            batch.view(&now, 0, 0.0).title(false),
-            "Reading 2 · 1 queued"
-        );
-        let now = photos([Done, Done, Done, Stage::FindingPlace]);
-        assert_eq!(batch.view(&now, 0, 0.0).title(false), "Finding places");
 
         let end = photos([Done, Done, Failed, Done]);
         batch.update(&end, 0);
         assert!(batch.is_done);
         assert_eq!(
-            batch.view(&end, 0, 0.0).result(),
+            batch.view(&end, 0).result(),
             "2 photos ready, 1 could not be read"
         );
 
         // The next ones are a new batch.
         let more = photos([Reading, Done, Done, Done]);
         batch.update(&more, 0);
-        assert_eq!(batch.view(&more, 0, 0.0).total, 1);
+        assert_eq!(batch.view(&more, 0).total, 1);
         assert!(!batch.is_done);
     }
 }

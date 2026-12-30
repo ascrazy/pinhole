@@ -22,54 +22,23 @@ async fn count(store: &Store, table: &'static str) -> i64 {
 }
 
 #[tokio::test]
-async fn the_same_photo_uploaded_at_once_gives_one_ticket() {
+async fn the_same_photo_added_at_once_gives_one_ticket() {
     let (_dir, store) = common::store().await;
     let store = Arc::new(store);
-    let uploads: Vec<_> = (0..8)
+    let all: Vec<_> = (0..8)
         .map(|_| {
             let store = Arc::clone(&store);
             tokio::spawn(async move { add(&store, 1, 1000).await })
         })
         .collect();
     let mut results = Vec::new();
-    for upload in uploads {
-        results.push(upload.await.unwrap());
+    for added in all {
+        results.push(added.await.unwrap());
     }
     assert_eq!(results.iter().filter(|r| !r.duplicate).count(), 1);
     assert!(results.iter().all(|r| r.ticket_id == results[0].ticket_id));
     assert_eq!(count(&store, "tickets").await, 1);
-    assert_eq!(count(&store, "photo_blobs").await, 1);
-}
-
-#[tokio::test]
-async fn adding_a_purged_photo_again_restores_its_images() {
-    let (_dir, store) = common::store().await;
-    let first = add(&store, 1, 1000).await;
-    let mut tx = store.write().await.unwrap();
-    sqlx::raw_sql("DELETE FROM photo_blobs; UPDATE photos SET purged_at = 5;")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    let again = add(&store, 1, 2000).await;
-    assert_eq!(again.ticket_id, first.ticket_id);
-    assert!(again.duplicate);
-    assert_eq!(count(&store, "photo_blobs").await, 1);
-}
-
-#[tokio::test]
-async fn a_failed_upload_leaves_nothing_behind() {
-    let (_dir, store) = common::store().await;
-    // The database rejects the location after the photo was already written.
-    let bad = photo(1, Some((200.0, 0.0)));
-    app::put_walk(&store, common::ME, WALK, None, 1000)
-        .await
-        .unwrap();
-    assert!(app::add_photo(&store, WALK, &bad, 1000).await.is_err());
-    for table in ["photos", "photo_blobs", "tickets", "jobs", "ticket_events"] {
-        assert_eq!(count(&store, table).await, 0, "{table}");
-    }
-    assert!(!add(&store, 1, 1000).await.duplicate);
+    assert_eq!(count(&store, "photos").await, 1);
 }
 
 #[tokio::test]
@@ -112,7 +81,7 @@ async fn files_are_private() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn backups_taken_during_uploads_restore_completely() {
+async fn backups_taken_while_photos_arrive_restore_completely() {
     let (dir, store) = common::store().await;
     let store = Arc::new(store);
     let writer = {
@@ -139,7 +108,7 @@ async fn backups_taken_during_uploads_restore_completely() {
         fs::copy(copy, database_path(&restored)).unwrap();
         let restored = Store::open(&restored).await.unwrap();
         let tickets = count(&restored, "tickets").await;
-        for table in ["photos", "photo_blobs", "ticket_photos", "jobs"] {
+        for table in ["photos", "ticket_photos", "jobs"] {
             assert_eq!(count(&restored, table).await, tickets, "{table}");
         }
         assert!(add(&restored, 1000 + n, 1000).await.ticket_id.len() == 36);
@@ -373,9 +342,10 @@ async fn walks_with_a_thousand_real_sized_photos_list_quickly() {
         .await
         .unwrap();
     for n in 0..1000 {
-        let mut large = photo(n, Some(PLACE));
-        large.original = vec![n as u8; 1_000_000];
-        app::add_photo(&store, WALK, &large, 1000).await.unwrap();
+        let photo = photo(n, PLACE);
+        let added = app::add_photo(&store, WALK, &photo, 1000).await.unwrap();
+        // As older versions of the app left them.
+        common::upload(&store, &added.photo_id, &vec![n as u8; 1_000_000]).await;
     }
     let started = std::time::Instant::now();
     let mut tx = store.read().await.unwrap();

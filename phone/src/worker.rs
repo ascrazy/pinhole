@@ -1,10 +1,11 @@
 //! Everything slow, on one background thread: saving picked photos, and fetching walks and
-//! thumbnails. It does one small step at a time, so new commands never wait long. Uploads take
-//! longer and have a thread of their own.
+//! thumbnails. It does one small step at a time, so new commands never wait long. What takes longer has
+//! threads of its own.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -22,6 +23,7 @@ use rune::{FileHandle, credentials::Credentials};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    adding::Adding,
     ahead::{self, Ahead, Found, Job},
     ai::{Ai, Choice},
     answers::Answers,
@@ -33,12 +35,12 @@ use crate::{
     edits::{Answer, Wish},
     map::{Piece, TileId},
     outbox::{Outbox, Waiting},
+    photos::{Here, Photos},
     reading::Reading,
     server::{Error, Server},
     session::{self, Proof, Trouble, read_dev_link, read_link},
     thumbnails,
     tile_queue::TileQueue,
-    uploads::Uploads,
 };
 
 pub enum Command {
@@ -49,14 +51,12 @@ pub enum Command {
     },
     /// The walk whose photo an edit led to, if one is open.
     Show(Option<String>),
-    /// Get small photos of this mapper, as hash and photo ID. Without an ID, only this phone can have
-    /// one.
+    /// Get small photos of this mapper, as hash and, if the server has the picture, photo ID.
     Thumbnails {
         osm_id: i64,
         photos: Vec<(String, Option<String>)>,
     },
-    /// Fetch a large copy of a photo, by its hash and ID. Without an ID, the server does not have the
-    /// photo yet, so the copy is made here.
+    /// Get a large copy of a photo, by its hash and, if the server has the picture, its ID.
     Enlarge {
         sha256: String,
         photo_id: Option<String>,
@@ -105,9 +105,9 @@ pub enum Command {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    /// Only this phone knows of it.
     Waiting,
-    Sending,
-    Uploaded,
+    Added,
 }
 
 /// A photo picked on this phone that the last answer from the server did not include yet.
@@ -158,14 +158,14 @@ pub enum News {
         /// The walk whose picked photos are now all in the list.
         added_to: Option<String>,
     },
-    /// These are not uploaded, and not kept either.
+    /// These are not added, and not kept either.
     LeftOut(LeftOut),
     /// By the photo's hash.
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too, with the file that has it.
     Large(String, PathBuf, Vec<u8>),
-    /// The hashes of all photos of which this phone has a large copy.
-    OnPhone(HashSet<String>),
+    /// Which photos this phone has.
+    Here(Here),
     /// A walk that was fetched before anyone asked for it.
     Fetched(WalkDetail),
     /// What the mapper decided before the app was closed and the server has not confirmed yet.
@@ -185,8 +185,6 @@ pub enum News {
     /// The newest edits as they were the last time.
     RememberedEdits(Edits),
     Edits(Wish, Answer),
-    /// How much of the photo with the status "sending" has been sent, from 0 to 1.
-    Progress(f32),
     /// Why the server cannot be reached, or None once it can.
     Offline(Option<String>),
     /// Something the mapper should know.
@@ -226,7 +224,7 @@ pub struct Home {
     pub cache: PathBuf,
     pub credentials: Credentials,
     pub tell: Tell,
-    /// Where Android learns that there is something to upload.
+    /// Where Android learns that there is something to do.
     pub transfer: Arc<Transfer>,
     pub chatgpt: Arc<ChatGpt>,
 }
@@ -240,14 +238,15 @@ pub struct Worker {
     code: Option<String>,
     server: Server,
     outbox: Outbox,
+    photos: Photos,
     cache: PathBuf,
     tell: Tell,
     waiting: VecDeque<Waiting>,
     local: Vec<LocalPhoto>,
-    uploads: Uploads,
+    adding: Adding,
     reading: Reading,
-    upload_pause: Duration,
-    upload_at: Option<Instant>,
+    add_pause: Duration,
+    add_at: Option<Instant>,
     shown: Option<String>,
     refresh: bool,
     visible: bool,
@@ -273,8 +272,12 @@ pub struct Worker {
     ahead: Ahead,
     /// Large copies that the mapper waits for, although they are only being fetched ahead.
     awaited: HashSet<String>,
-    /// The hashes of all large copies on this phone.
-    on_phone: HashSet<String>,
+    /// As the app knows it.
+    here: Here,
+    /// The walks when the photos on this phone were last compared with them. None if the list is from before
+    /// the last photo was added, or not from the server at all.
+    swept: Option<Vec<Walk>>,
+    is_fresh: bool,
     /// How many decisions the server has answered. What was asked before that may be out of date.
     answers: u64,
     /// The same when something was fetched ahead.
@@ -315,13 +318,17 @@ fn keep(
     tell: &Tell,
     transfer: &Transfer,
 ) {
+    let photos_of = |osm_id| {
+        let own = session::folder(osm_id);
+        Photos::new(&files.join(&own), &cache.join(&own))
+    };
     for mut command in commands {
         let mut taken_back = None;
         match &mut command {
             Command::Thumbnails { osm_id, photos } => {
-                let folder = cache.join(session::folder(*osm_id));
+                let all = photos_of(*osm_id);
                 photos.retain(|(sha256, _)| {
-                    let small = fs::read(thumbnails::path(&folder, sha256)).ok();
+                    let small = all.small(sha256);
                     let is_missing = small.is_none();
                     if let Some(small) = small {
                         tell(News::Thumbnail(sha256.clone(), small));
@@ -379,7 +386,7 @@ const WHILE_BUSY: Duration = Duration::from_secs(2);
 const WHILE_STUCK: Duration = Duration::from_secs(15);
 /// A phone that wakes up needs a moment to find its network. That is no news.
 const SOON: Duration = Duration::from_millis(2500);
-/// How often to look after the upload.
+/// How often to look what the other threads have done.
 const TICK: Duration = Duration::from_millis(150);
 
 impl Worker {
@@ -389,18 +396,21 @@ impl Worker {
         let osm_id = session.as_ref().map(|session| session.osm_id);
         let own = osm_id.map_or_else(|| "nobody".into(), session::folder);
         let outbox = Outbox::new(home.files.join(&own).join("outbox"));
+        let cache = home.cache.join(&own);
+        let photos = Photos::new(&home.files.join(&own), &cache);
         Self {
             server: Server::new(&home.address, token),
-            cache: home.cache.join(&own),
+            cache,
             tell: Arc::clone(&home.tell),
             code: None,
             too_old: false,
             waiting: VecDeque::new(),
             local: Vec::new(),
-            uploads: Uploads::start(&home.address, token),
-            reading: Reading::start(&home, session.as_ref(), &outbox, &home.cache.join(&own)),
-            upload_pause: FIRST_PAUSE,
-            upload_at: None,
+            adding: Adding::start(&home.address, token, &photos),
+            reading: Reading::start(&home, session.as_ref(), &photos),
+            photos,
+            add_pause: FIRST_PAUSE,
+            add_at: None,
             shown: None,
             refresh: session.is_some(),
             visible: true,
@@ -417,7 +427,9 @@ impl Worker {
             known: HashMap::new(),
             ahead: Ahead::start(&home.address, token),
             awaited: HashSet::new(),
-            on_phone: HashSet::new(),
+            here: Here::default(),
+            swept: None,
+            is_fresh: false,
             answers: 0,
             answers_then: 0,
             tiles: TileQueue::default(),
@@ -483,6 +495,7 @@ impl Worker {
         });
         (self.tell)(News::Ai(self.ai));
         self.move_in();
+        self.photos.take_old();
         self.look_for_decisions();
         self.look_in_outbox(None);
         if let Some(Walks { walks, .. }) = self.recall("walks") {
@@ -679,6 +692,7 @@ impl Worker {
                     reason = "there may be none, and the account is gone"
                 )]
                 let _ = fs::remove_dir_all(self.outbox.folder());
+                self.photos.delete();
                 self.decisions.delete();
                 if let Some(session) = &self.session {
                     Answers::new(&self.home.files, session.osm_id).delete();
@@ -757,7 +771,7 @@ impl Worker {
     fn work(&mut self, commands: &Receiver<Command>) {
         loop {
             self.look_after_plan();
-            self.look_after_uploads();
+            self.look_after_new_photos();
             // The mapper sees each result right away.
             self.refresh |= self.reading.has_changed();
             self.look_ahead();
@@ -781,7 +795,7 @@ impl Worker {
                     };
                     self.obey(command);
                     if picked > 0 {
-                        self.home.transfer.copied(picked, self.to_upload());
+                        self.home.transfer.copied(picked, self.to_add());
                     }
                 }
                 None if self.has_work() => {
@@ -807,10 +821,10 @@ impl Worker {
             self.ask_again.map(|at| until(Some(at)))
         };
         let is_connecting = self.home.chatgpt.is_connecting();
-        let upload = if self.uploads.current.is_some() || self.reading.is_busy() || is_connecting {
+        let others = if self.adding.current.is_some() || self.reading.is_busy() || is_connecting {
             Some(TICK)
         } else {
-            (!self.too_old && !self.waiting.is_empty()).then(|| until(self.upload_at))
+            (!self.too_old && !self.waiting.is_empty()).then(|| until(self.add_at))
         };
         // Only the map waits, so everything else goes on.
         let map = self.tiles.rests_until().filter(|_| !self.too_old);
@@ -823,15 +837,15 @@ impl Worker {
                 .filter(|_| self.is_idle())
                 .map(|at| until(Some(at)) + TICK)
         };
-        let all = work.into_iter().chain(upload).chain(map).chain(ahead);
+        let all = work.into_iter().chain(others).chain(map).chain(ahead);
         all.min()
     }
 
     /// Whether nothing goes on that the mapper waits for, and more can be fetched.
     fn is_idle(&self) -> bool {
-        let uploads = self.uploads.current.is_some() || !self.waiting.is_empty();
+        let is_adding = self.adding.current.is_some() || !self.waiting.is_empty();
         let can_ask = self.session.is_some() && !self.too_old && self.failing.is_none();
-        can_ask && self.visible && !uploads && !self.has_work()
+        can_ask && self.visible && !is_adding && !self.has_work()
     }
 
     /// Saves what was fetched ahead, and fetches the next thing if there is nothing else to do.
@@ -846,7 +860,7 @@ impl Worker {
         if self.ahead.plan.is_none() {
             self.plan_ahead();
         }
-        if let Some(job) = self.ahead.next(&self.cache) {
+        if let Some(job) = self.ahead.next(&self.cache, &self.photos) {
             self.answers_then = self.answers;
             self.ahead.fetch(job);
         }
@@ -854,19 +868,57 @@ impl Worker {
 
     /// Works out what is missing, and deletes what is not needed any more.
     fn plan_ahead(&mut self) {
-        let mut plan = ahead::plan(&self.walks, &self.known, self.shown.as_deref(), |id| {
+        let plan = ahead::plan(&self.walks, &self.known, self.shown.as_deref(), |id| {
             self.recall(&ahead::walk_name(id))
         });
-        // The server has only just got these, or does not have them yet.
-        let new = self.local.iter().take(ahead::PHOTOS);
-        plan.keep
-            .extend(new.map(|photo| ahead::large_file(&photo.sha256)));
-        let on_phone = ahead::tidy(&self.cache, &plan.keep);
+        ahead::tidy(&self.cache, &plan.keep);
         self.ahead.plan = Some(plan);
-        if self.on_phone != on_phone {
-            self.on_phone = on_phone;
-            (self.tell)(News::OnPhone(self.on_phone.clone()));
+        self.sweep();
+        self.look_what_is_here();
+    }
+
+    /// Deletes photos that the mapper removed on another phone. The rest of the time, a photo that the server
+    /// does not list can also be one that it has only just heard of, or the list can be an old one.
+    fn sweep(&mut self) {
+        let is_known = |walk: &Walk| self.known.get(&walk.id) == Some(walk);
+        if !self.is_fresh
+            || !self.walks.iter().all(is_known)
+            || self.swept.as_ref() == Some(&self.walks)
+        {
+            return;
         }
+        let new = self.waiting.iter().map(|photo| photo.sha256.clone());
+        let mut known: HashSet<_> = new.collect();
+        for walk in &self.walks {
+            // Android can have emptied the cache in the meantime.
+            let Some(detail) = self.recall::<WalkDetail>(&ahead::walk_name(&walk.id)) else {
+                return;
+            };
+            let photos = detail.tickets.into_iter().flat_map(|ticket| ticket.photos);
+            known.extend(photos.map(|photo| photo.sha256));
+        }
+        self.photos
+            .keep_only(&known.iter().map(String::as_str).collect());
+        self.swept = Some(self.walks.clone());
+    }
+
+    /// Tells which photos are on this phone, if that has changed.
+    fn look_what_is_here(&mut self) {
+        let mut here = self.photos.here();
+        for photo in &self.waiting {
+            here.sharp.insert(photo.sha256.clone());
+            here.any.insert(photo.sha256.clone());
+        }
+        if self.here != here {
+            self.here = here;
+            (self.tell)(News::Here(self.here.clone()));
+        }
+    }
+
+    /// Whether this phone can read a photo.
+    fn can_read(&self, ticket: &Ticket) -> bool {
+        let mut photos = ticket.photos.iter();
+        photos.all(|photo| photo.on_server || self.here.sharp.contains(&photo.sha256))
     }
 
     fn fetched_ahead(&mut self, job: &Job, result: Result<Found, Error>) {
@@ -905,48 +957,36 @@ impl Worker {
             }
             (_, Ok(Found::Photo(bytes))) => {
                 cache::write(&self.cache.join(job.file()), &bytes);
-                if let Job::Large { sha256, .. } = job {
-                    self.has_large(sha256);
-                    if self.awaited.remove(sha256) {
-                        let path = self.large_path(sha256);
-                        (self.tell)(News::Large(sha256.clone(), path, bytes));
-                    }
+                self.look_what_is_here();
+                if let Job::Large { sha256, .. } = job
+                    && self.awaited.remove(sha256)
+                {
+                    let path = self.cache.join(job.file());
+                    (self.tell)(News::Large(sha256.clone(), path, bytes));
                 }
             }
         }
         self.ahead.worked(job);
     }
 
-    fn has_large(&mut self, sha256: &str) {
-        if self.on_phone.insert(sha256.to_owned()) {
-            (self.tell)(News::OnPhone(self.on_phone.clone()));
+    /// Tells the server about the next photo, and the app how it went with the last one.
+    fn look_after_new_photos(&mut self) {
+        if let Some((photo, result)) = self.adding.finished() {
+            self.added(&photo, result);
         }
-    }
-
-    /// Starts the next upload, and tells how the last one went.
-    fn look_after_uploads(&mut self) {
-        if let Some((photo, result)) = self.uploads.finished() {
-            self.uploaded(&photo, result);
-        } else if self.uploads.current.is_some() {
-            (self.tell)(News::Progress(self.uploads.progress()));
-        }
-        let is_due = self.upload_at.is_none_or(|at| at <= Instant::now());
-        if self.uploads.current.is_none()
+        let is_due = self.add_at.is_none_or(|at| at <= Instant::now());
+        if self.adding.current.is_none()
             && !self.too_old
             && is_due
             && let Some(photo) = self.waiting.front().cloned()
         {
-            (self.tell)(News::Progress(0.0));
-            self.set_status(&photo, Status::Sending);
-            self.uploads.send(photo);
+            self.adding.add(photo);
         }
-        let sent = self.uploads.current.as_ref();
-        let sent = sent.map_or(0.0, |_| self.uploads.progress());
-        self.home.transfer.is_at(self.to_upload(), sent);
+        self.home.transfer.waits(self.to_add());
     }
 
-    /// How many photos can be uploaded now. Without a session, `waiting` is empty.
-    fn to_upload(&self) -> usize {
+    /// How many photos the server can hear of now. Without a session, `waiting` is empty.
+    fn to_add(&self) -> usize {
         if self.too_old { 0 } else { self.waiting.len() }
     }
 
@@ -1017,6 +1057,7 @@ impl Worker {
             }
             Command::Add { walk_id, photos } => {
                 let (mut failed, mut left_out) = (0, LeftOut::default());
+                let mut is_full = false;
                 for photo in &photos {
                     let saved = photo.read_bytes().and_then(|bytes| {
                         match Taken::of_photo(&bytes) {
@@ -1025,16 +1066,24 @@ impl Worker {
                         }
                         Ok(())
                     });
-                    failed += usize::from(saved.is_err());
+                    if let Err(error) = saved {
+                        failed += 1;
+                        is_full |= matches!(
+                            error.kind(),
+                            ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+                        );
+                    }
                 }
                 if left_out.photos > 0 {
                     (self.tell)(News::LeftOut(left_out));
                 }
                 if failed > 0 {
-                    self.notice(format!(
-                        "{failed} of {} photos could not be read from the phone",
-                        photos.len()
-                    ));
+                    let of = format!("{failed} of {} photos", photos.len());
+                    self.notice(if is_full {
+                        format!("This phone has no space left for {of}")
+                    } else {
+                        format!("{of} could not be read from the phone")
+                    });
                 }
                 self.look_in_outbox(Some(walk_id));
             }
@@ -1047,10 +1096,14 @@ impl Worker {
                 }
                 self.shown = walk;
             }
-            // The phone does not have these.
+            // They are not there at once.
             Command::Thumbnails { photos, .. } => {
                 for (sha256, photo_id) in photos {
-                    if let Some(photo_id) = photo_id
+                    if self.here.sharp.contains(&sha256)
+                        && let Some(small) = thumbnails::again(&sha256, &self.photos)
+                    {
+                        (self.tell)(News::Thumbnail(sha256, small));
+                    } else if let Some(photo_id) = photo_id
                         && !self.wanted.iter().any(|(known, _)| *known == sha256)
                     {
                         self.wanted.push_back((sha256, photo_id));
@@ -1058,26 +1111,17 @@ impl Worker {
                 }
             }
             Command::Enlarge { sha256, photo_id } => {
-                let path = self.large_path(&sha256);
-                match fs::read(&path) {
-                    Ok(bytes) => (self.tell)(News::Large(sha256, path, bytes)),
-                    Err(_) if self.ahead.is_fetching_large(&sha256) => {
-                        self.awaited.insert(sha256);
+                if let Some((path, bytes)) = self.photos.large(&sha256) {
+                    (self.tell)(News::Large(sha256, path, bytes));
+                } else if self.here.sharp.contains(&sha256) {
+                    thumbnails::enlarge(sha256, &self.outbox, &self.photos, &self.tell);
+                } else if self.ahead.is_fetching_large(&sha256) {
+                    self.awaited.insert(sha256);
+                } else if let Some(photo_id) = photo_id {
+                    if self.awaited.is_empty() {
+                        self.ahead.hurry();
                     }
-                    Err(_) => {
-                        let Some(photo_id) = photo_id else {
-                            let mut here = self.waiting.iter().chain(&self.uploads.current);
-                            if let Some(photo) = here.find(|photo| photo.sha256 == sha256) {
-                                thumbnails::enlarge(photo.clone(), path, &self.tell);
-                            }
-                            // Nothing here needs the server.
-                            return;
-                        };
-                        if self.awaited.is_empty() {
-                            self.ahead.hurry();
-                        }
-                        self.enlarge.push_back((sha256, photo_id));
-                    }
+                    self.enlarge.push_back((sha256, photo_id));
                 }
             }
             Command::Act(decided) | Command::Release(decided) => {
@@ -1120,8 +1164,8 @@ impl Worker {
         }
         self.retry_at = None;
         self.pause = FIRST_PAUSE;
-        self.upload_at = None;
-        self.upload_pause = FIRST_PAUSE;
+        self.add_at = None;
+        self.add_pause = FIRST_PAUSE;
     }
 
     fn notice(&self, text: String) {
@@ -1139,9 +1183,9 @@ impl Worker {
         };
         let same = |a: &LocalPhoto, b: &Waiting| a.walk_id == b.walk_id && a.sha256 == b.sha256;
         for photo in &waiting {
-            // A photo picked again after its upload starts over; the server will recognise it.
+            // A photo that was added and is picked again starts over; the server will recognise it.
             self.local
-                .retain(|known| !(known.status == Status::Uploaded && same(known, photo)));
+                .retain(|known| !(known.status == Status::Added && same(known, photo)));
             if !self.local.iter().any(|known| same(known, photo)) {
                 self.local.push(LocalPhoto {
                     walk_id: photo.walk_id.clone(),
@@ -1157,8 +1201,9 @@ impl Worker {
             .cloned()
             .collect();
         self.waiting = waiting.into();
+        self.look_what_is_here();
         self.tell_local(added_to);
-        thumbnails::make(new, &self.cache, &self.tell);
+        thumbnails::make(new, &self.photos, &self.tell);
     }
 
     fn tell_local(&self, added_to: Option<String>) {
@@ -1227,12 +1272,12 @@ impl Worker {
     }
 
     fn ask_server(&mut self) -> Result<(), Error> {
-        // Everything uploaded by now is part of the answers.
-        let uploaded = |photo: &LocalPhoto| photo.status == Status::Uploaded;
+        // Everything added by now is part of the answers.
+        let is_added = |photo: &LocalPhoto| photo.status == Status::Added;
         let mut ids: BTreeSet<_> = self
             .local
             .iter()
-            .filter(|photo| uploaded(photo))
+            .filter(|photo| is_added(photo))
             .map(|photo| photo.walk_id.clone())
             .collect();
         ids.extend(self.shown.clone());
@@ -1246,12 +1291,14 @@ impl Worker {
         for id in &ids {
             match self.server.walk(id) {
                 Ok(detail) => details.push(detail),
-                // A new walk is created with its first upload.
+                // A new walk is created with its first photo.
                 Err(Error::Refused(_)) => {}
                 Err(error) => return Err(error),
             }
         }
         self.refresh = false;
+        self.is_fresh = true;
+        self.compare(&details);
         if walks.walks.iter().any(|walk| walk.unread_count > 0) {
             self.reading.look_if_idle();
         }
@@ -1260,25 +1307,29 @@ impl Worker {
         let moves = |ticket: &Ticket| {
             ticket.state == TicketState::Working && ticket.reading != ReadingState::Waiting
         };
+        let is_unread = |ticket: &Ticket| ticket.state == TicketState::Working && !ticket.stuck;
+        let tickets = || details.iter().flat_map(|detail| &detail.tickets);
+        // Those that only another phone can read are in no hurry either.
+        let reads_here = tickets().any(|ticket| {
+            is_unread(ticket) && (ticket.reading == ReadingState::Done || self.can_read(ticket))
+        });
         let plan = self.plan.plan.as_ref();
         let rests = match self.ai.used(plan.is_some()) {
             None => true,
             Some(Ai::ChatGpt) => plan.is_some_and(|plan| plan.stop.is_some()),
             Some(Ai::Pinhole) => {
-                walks.account.as_ref().is_some_and(is_used_up)
-                    && !details.iter().flat_map(|detail| &detail.tickets).any(moves)
+                walks.account.as_ref().is_some_and(is_used_up) && !tickets().any(moves)
             }
         };
-        let pause =
-            if any(|walk| walk.sending_count > 0) || !rests && any(|walk| walk.unread_count > 0) {
-                Some(WHILE_BUSY)
-            } else {
-                any(|walk| walk.ready_count + walk.unread_count > 0).then_some(WHILE_STUCK)
-            };
+        let pause = if any(|walk| walk.sending_count > 0) || !rests && reads_here {
+            Some(WHILE_BUSY)
+        } else {
+            any(|walk| walk.ready_count + walk.unread_count > 0).then_some(WHILE_STUCK)
+        };
         self.ask_again = pause
             .filter(|_| self.visible)
             .map(|pause| Instant::now() + pause);
-        self.local.retain(|photo| !uploaded(photo));
+        self.local.retain(|photo| !is_added(photo));
         self.remember("walks", &walks);
         for detail in &details {
             self.remember_walk(detail);
@@ -1298,8 +1349,22 @@ impl Worker {
         });
     }
 
-    fn large_path(&self, sha256: &str) -> PathBuf {
-        self.cache.join(ahead::large_file(sha256))
+    /// Lets originals go of which the server knows what they show, also if another phone has read them, or
+    /// if this one was stopped right after it.
+    fn compare(&self, details: &[WalkDetail]) {
+        let to_read: HashSet<_> = self.photos.to_read().into_iter().collect();
+        for ticket in details.iter().flat_map(|detail| &detail.tickets) {
+            for photo in &ticket.photos {
+                let is_waiting = ticket.reading == ReadingState::Waiting && !photo.on_server;
+                match to_read.contains(&photo.sha256) {
+                    true if ticket.reading == ReadingState::Done => {
+                        self.photos.was_read(&photo.sha256);
+                    }
+                    false if is_waiting => self.photos.read_again(&photo.sha256),
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn fetch_thumbnail(&mut self, sha256: &str, photo_id: &str) -> Result<(), Error> {
@@ -1310,7 +1375,8 @@ impl Worker {
         };
         self.wanted.pop_front();
         if !bytes.is_empty() {
-            cache::write(&thumbnails::path(&self.cache, sha256), &bytes);
+            cache::write(&self.cache.join(ahead::thumbnail_file(sha256)), &bytes);
+            self.look_what_is_here();
             (self.tell)(News::Thumbnail(sha256.to_owned(), bytes));
         }
         Ok(())
@@ -1324,9 +1390,9 @@ impl Worker {
         };
         self.enlarge.pop_front();
         if !bytes.is_empty() {
-            let path = self.large_path(&sha256);
+            let path = self.cache.join(ahead::large_file(&sha256));
             cache::write(&path, &bytes);
-            self.has_large(&sha256);
+            self.look_what_is_here();
             (self.tell)(News::Large(sha256, path, bytes));
         }
         Ok(())
@@ -1360,6 +1426,9 @@ impl Worker {
     /// The server carried out the first decision.
     fn confirm(&mut self, decided: &Decided, answer: Option<(Ticket, i64)>) {
         let ticket_id = &decided.ticket_id;
+        if answer.is_none() {
+            self.forget_photos(decided);
+        }
         let ticket = answer.map(|(ticket, revision)| {
             self.revisions.insert(ticket_id.clone(), revision);
             ticket
@@ -1380,6 +1449,18 @@ impl Worker {
             Some(ticket) => News::Saved(Box::new(ticket)),
             None => News::Removed(ticket_id.clone()),
         });
+    }
+
+    /// Deletes the pictures of a ticket that was removed.
+    fn forget_photos(&mut self, decided: &Decided) {
+        let detail = self.recall::<WalkDetail>(&ahead::walk_name(&decided.walk_id));
+        let tickets = detail.into_iter().flat_map(|detail| detail.tickets);
+        for ticket in tickets.filter(|ticket| ticket.id == decided.ticket_id) {
+            for photo in &ticket.photos {
+                self.photos.remove(&photo.sha256);
+            }
+        }
+        self.look_what_is_here();
     }
 
     /// The server refused the first decision, which is about this ticket. The later ones about it
@@ -1476,28 +1557,28 @@ impl Worker {
         Ok(())
     }
 
-    fn set_status(&mut self, photo: &Waiting, status: Status) {
-        for known in &mut self.local {
-            if known.walk_id == photo.walk_id && known.sha256 == photo.sha256 {
-                known.status = status;
-            }
-        }
-        self.tell_local(None);
-    }
-
-    fn uploaded(&mut self, photo: &Waiting, result: Result<AddedPhoto, Error>) {
-        let is_there = result.is_ok();
+    fn added(&mut self, photo: &Waiting, result: Result<AddedPhoto, Error>) {
+        let result = result.and_then(|added| {
+            // Now it is only here, and can be read.
+            let taken = self.photos.take(&photo.sha256, &photo.path);
+            taken.map_err(|error| Error::Unavailable(error.to_string()))?;
+            Ok(added)
+        });
         match result {
             Ok(added) => {
                 self.is_reachable();
                 self.home.transfer.worked();
                 self.duplicates += usize::from(added.duplicate);
-                self.set_status(photo, Status::Uploaded);
-                // Usually made from the original already.
-                if !thumbnails::path(&self.cache, &photo.sha256).exists() {
-                    self.wanted
-                        .push_back((photo.sha256.clone(), added.photo_id));
+                for known in &mut self.local {
+                    if known.walk_id == photo.walk_id && known.sha256 == photo.sha256 {
+                        known.status = Status::Added;
+                        // A photo that was there before keeps its walk.
+                        known.walk_id.clone_from(&added.walk_id);
+                    }
                 }
+                self.is_fresh = false;
+                self.home.transfer.added(self.to_add().saturating_sub(1));
+                self.reading.look();
             }
             Err(error @ (Error::BadPhoto(_) | Error::NoLocation(_))) => {
                 if let Error::NoLocation(is_blank) = error {
@@ -1506,33 +1587,25 @@ impl Worker {
                     self.notice(format!("A photo was not accepted: {error}"));
                 }
                 self.local.retain(|known| known.sha256 != photo.sha256);
-                self.tell_local(None);
+                self.photos.remove(&photo.sha256);
             }
             Err(Error::SignedOut) => return self.signed_out(),
+            Err(Error::TooOld) => return self.wait_for_update(),
             Err(error) => {
-                self.set_status(photo, Status::Waiting);
-                if matches!(error, Error::TooOld) {
-                    return self.wait_for_update();
-                }
                 self.is_failing(&error, Instant::now());
                 self.home.transfer.failed();
-                self.upload_at = Some(Instant::now() + self.upload_pause);
-                self.upload_pause = (self.upload_pause * 2).min(LONGEST_PAUSE);
+                self.add_at = Some(Instant::now() + self.add_pause);
+                self.add_pause = (self.add_pause * 2).min(LONGEST_PAUSE);
                 return;
             }
         }
-        self.upload_at = None;
-        self.upload_pause = FIRST_PAUSE;
-        // Only now is the photo safe on the server, or useless.
-        if is_there {
-            self.reading.keep(&photo.sha256, &photo.path);
-            self.home.transfer.arrived();
-            self.reading.look();
-        }
+        self.add_at = None;
+        self.add_pause = FIRST_PAUSE;
         if let Err(error) = self.outbox.remove(photo) {
-            self.notice(format!("cannot remove an uploaded photo: {error}"));
+            self.notice(format!("cannot remove a photo: {error}"));
         }
         self.waiting.retain(|known| known != photo);
+        self.tell_local(None);
         // Its result comes soon, and nobody should have to wait for the other photos.
         self.refresh = true;
         if self.waiting.is_empty() && self.duplicates > 0 {

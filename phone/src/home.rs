@@ -1,7 +1,6 @@
 //! What the home screen lists: the photos of all walks, by day.
 //!
-//! Walks still exist, because photos that were added together are uploaded and compared with the map
-//! together. The mapper does not see them.
+//! Walks still exist, because photos that were added together are compared with the map together. The mapper does not see them.
 
 use std::collections::HashSet;
 
@@ -10,11 +9,11 @@ use pinhole_api::{Outcome, Ticket};
 
 use crate::{
     ai::Ai,
-    app::State,
+    app::{State, on_server},
     batch::{Stage, stage},
     labels::{day_name, day_of},
     review::{Tab, captured, rank, reason, sort_by_day, title, to_check},
-    worker::{Command, Status},
+    worker::Command,
 };
 
 /// How many small photos stay in memory, at about 1 MB each.
@@ -24,8 +23,10 @@ const KEPT: usize = 120;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shot {
     pub sha256: String,
-    /// None as long as the server does not have it.
+    /// Only if the server has the picture.
     pub photo_id: Option<String>,
+    /// Whether there is nothing to show of it on this phone.
+    pub is_missing: bool,
     /// None as long as the phone knows nothing about it.
     pub ticket_id: Option<String>,
     pub stage: Stage,
@@ -108,15 +109,16 @@ impl State {
     }
 
     fn found(&self, tab: Tab) -> Vec<Found<'_>> {
-        let on_server = self.sorted_tickets().into_iter();
-        let mut all: Vec<_> = on_server
+        let tickets = self.sorted_tickets().into_iter();
+        let mut all: Vec<_> = tickets
             .filter(|ticket| Tab::of(ticket) == tab)
             .filter_map(|ticket| {
                 let photo = ticket.photos.first()?;
-                let stage = stage(Some(ticket), Status::Uploaded);
+                let stage = stage(Some(ticket), |ticket| self.can_read(ticket));
                 let shot = Shot {
                     sha256: photo.sha256.clone(),
-                    photo_id: Some(photo.id.clone()),
+                    photo_id: on_server(photo),
+                    is_missing: !self.has_picture(photo),
                     ticket_id: Some(ticket.id.clone()),
                     stage,
                     is_unsent: ticket.outcome() == Outcome::NotSent,
@@ -136,20 +138,18 @@ impl State {
                 .local
                 .iter()
                 .filter(|photo| !known.contains(photo.sha256.as_str()));
-            all.extend(new.map(|photo| {
-                let stage = stage(None, photo.status);
-                Found {
-                    captured: photo.captured_local.as_deref(),
-                    shot: Shot {
-                        sha256: photo.sha256.clone(),
-                        photo_id: None,
-                        ticket_id: None,
-                        stage,
-                        is_unsent: false,
-                        waits: false,
-                        read_by: None,
-                    },
-                }
+            all.extend(new.map(|photo| Found {
+                captured: photo.captured_local.as_deref(),
+                shot: Shot {
+                    sha256: photo.sha256.clone(),
+                    photo_id: None,
+                    is_missing: false,
+                    ticket_id: None,
+                    stage: Stage::Queued,
+                    is_unsent: false,
+                    waits: false,
+                    read_by: None,
+                },
             }));
             // As in `sort_by_day`. The time and the hash of a photo stay the same from picking it to
             // its result, so it keeps its place.
@@ -180,7 +180,12 @@ impl State {
             Some(ai) if shot.stage == Stage::Done => format!(", read by {}", ai.name()),
             _ => String::new(),
         };
-        format!("{}, {about}{by}", title(ticket))
+        let picture = if shot.is_missing && shot.stage != Stage::Elsewhere {
+            ", without its picture"
+        } else {
+            ""
+        };
+        format!("{}, {about}{by}{picture}", title(ticket))
     }
 
     /// A list in lines of `columns` photos, below the days.
@@ -235,7 +240,7 @@ impl State {
     pub fn want_thumbnail_of(&mut self, ticket_id: &str) {
         let ticket = self.any_ticket(ticket_id);
         let photo = ticket.and_then(|ticket| ticket.photos.first());
-        let photo = photo.map(|photo| (photo.sha256.clone(), Some(photo.id.clone())));
+        let photo = photo.map(|photo| (photo.sha256.clone(), on_server(photo)));
         self.want_thumbnails(photo);
     }
 

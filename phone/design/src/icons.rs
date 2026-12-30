@@ -131,8 +131,35 @@ pub static OTHER: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="3" fill="currentColor"/>"#,
 };
 
+/// In the place of a photo that is not there.
+pub static NO_PICTURE: Icon = Icon {
+    name: "no-picture",
+    view: 24.0,
+    body: r#"<path d="M7.5 4.5H18A1.8 1.8 0 0 1 19.8 6.3V16.8M17.4 19.5H6A1.8 1.8 0 0 1 4.2 17.7V6.6M4.2 16L8.6 11.6L16.2 19.2M13.4 13.2L14.8 11.8L19.8 16.8M3.4 3.4L20.6 20.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 21] = [
-    &LOGO, &CHATGPT, &UP, &BACK, &NEXT, &DOWN, &DOTS, &NEW_PIN, &EXPAND, &PENCIL, &PLUS, &TICK,
-    &MINUS, &WARNING, &ERROR, &SHOP, &FOOD, &HEALTH, &BEAUTY, &OFFICE, &OTHER,
+pub static ALL: [&Icon; 22] = [
+    &LOGO,
+    &CHATGPT,
+    &UP,
+    &BACK,
+    &NEXT,
+    &DOWN,
+    &DOTS,
+    &NEW_PIN,
+    &EXPAND,
+    &PENCIL,
+    &PLUS,
+    &TICK,
+    &MINUS,
+    &WARNING,
+    &ERROR,
+    &SHOP,
+    &FOOD,
+    &HEALTH,
+    &BEAUTY,
+    &OFFICE,
+    &OTHER,
+    &NO_PICTURE,
 ];
