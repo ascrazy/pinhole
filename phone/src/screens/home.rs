@@ -14,14 +14,14 @@ use rune_kit::{Kit, Spinner};
 
 use super::{
     account::{opener, refused},
-    countdown, message_room_in, messages_about_photos,
+    anywhere, countdown, message_room_in, messages_about_photos,
     new_photos::{self, Look, with_stage},
     photo::no_picture,
     waiting_page,
 };
 use crate::{
     ai::Ai,
-    app::{APP_NAME, Menu, State, Ui, pick},
+    app::{APP_NAME, Menu, Page, State, Ui, pick},
     batch::Stage,
     edits::today,
     home::{Line, Shot},
@@ -60,6 +60,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             new_photos::panel(s, ui, &view, bars_width(ui))
         }
     });
+    let is_on_top = *s.pages.top() == Page::Home;
     // The panel says it itself.
     let says_offline = has_batch && !s.batch.is_done;
     let page = col()
@@ -78,7 +79,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                     .children(opener(s, t)),
             ),
         )
-        .children(refused(s, t).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
+        .children(refused(s, t, true).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
         .child(content(s, ui));
     let bars = col()
         .pin(
@@ -100,6 +101,8 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(bars)
         .child(add)
         .children(lists(s, ui))
+        // Another page on top of this one asks itself.
+        .children(is_on_top.then(|| anywhere(s, ui)).into_iter().flatten())
 }
 
 /// Width of what floats beside the button.
@@ -228,7 +231,7 @@ fn grid(
         }
         Line::More if s.offline.is_some() => row().w_full().py(16.0).child(soft(
             &t,
-            "The other photos appear here once there is a connection.",
+            "Your photos from before appear here once there is a connection.",
         )),
         Line::More => {
             let spinner = Spinner::new().size(20.0).color(t.text_secondary);
@@ -264,7 +267,7 @@ fn grid(
 }
 
 /// The photos of a line and of those around it.
-fn around(lines: &[Line], n: usize) -> Vec<(String, Option<String>)> {
+fn around(lines: &[Line], n: usize) -> Vec<String> {
     let near = lines
         .iter()
         .skip(n.saturating_sub(ABOVE))
@@ -273,8 +276,7 @@ fn around(lines: &[Line], n: usize) -> Vec<(String, Option<String>)> {
         Line::Shots { shots, .. } => Some(shots),
         _ => None,
     });
-    let photo = |shot: &Shot| (shot.sha256.clone(), shot.photo_id.clone());
-    shots.flatten().map(photo).collect()
+    shots.flatten().map(|shot| shot.sha256.clone()).collect()
 }
 
 fn day(t: &Theme, name: &str, photos: usize) -> El {
@@ -322,17 +324,13 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
         None => photo,
     };
     let photo = match shot.stage {
-        // It has to wait again, now for the server.
-        Stage::Done if shot.waits => with_stage(t, kit, photo, Stage::Queued, &LOOK),
         // Nothing is dark that is not there.
         Stage::Elsewhere if shot.is_missing => photo,
         // The mapper sees by the list that it is ready.
         Stage::Done => photo,
         stage => with_stage(t, kit, photo, stage, &LOOK),
     };
-    let read_by = shot
-        .read_by
-        .filter(|_| shot.stage == Stage::Done && !shot.waits);
+    let read_by = shot.read_by.filter(|_| shot.stage == Stage::Done);
     let photo = photo.children(read_by.map(badge));
     let photo = photo.children(shot.is_unsent.then(|| {
         el().pin(None, None, Some(LOOK.from_edge), Some(LOOK.from_edge))
@@ -367,11 +365,11 @@ fn badge(ai: Ai) -> El {
 /// What an empty list says.
 fn nothing(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    if s.misses_walks() {
-        let later = "Your photos appear here once there is a connection.";
+    let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
+    if s.is_partial && !has_photos {
+        let later = "Your photos from before appear here once there is a connection.";
         return waiting_page(s, ui, "Loading photos…", later).key("loading");
     }
-    let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
     // Not before it is certain, or it would flash up at every start.
     if !has_photos && !s.knows_walks && s.offline.is_none() {
         return el().w_full().grow(1.0);
@@ -421,4 +419,9 @@ fn welcome(t: &Theme) -> El {
         .child(icon(&LOGO, 104.0))
         .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
         .child(centered(t, words, BODY))
+        .child(centered(
+            t,
+            "Your photos stay on this phone. Only the AI that you choose sees them.",
+            SMALL,
+        ))
 }

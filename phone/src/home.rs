@@ -9,7 +9,7 @@ use pinhole_api::{Outcome, Ticket};
 
 use crate::{
     ai::Ai,
-    app::{State, on_server},
+    app::State,
     batch::{Stage, stage},
     labels::{day_name, day_of},
     review::{Tab, captured, rank, reason, sort_newest_first, title, to_check},
@@ -23,8 +23,6 @@ const KEPT: usize = 120;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shot {
     pub sha256: String,
-    /// Only if the server has the picture.
-    pub photo_id: Option<String>,
     /// Whether there is nothing to show of it on this phone.
     pub is_missing: bool,
     /// None as long as the phone knows nothing about it.
@@ -32,8 +30,6 @@ pub struct Shot {
     pub stage: Stage,
     /// The mapper is done with it, but it could not be sent.
     pub is_unsent: bool,
-    /// Nothing can be done with it without a connection.
-    pub waits: bool,
     /// Whose AI read it.
     pub read_by: Option<Ai>,
 }
@@ -50,7 +46,7 @@ pub enum Line {
         key: String,
         shots: Vec<Shot>,
     },
-    /// Some walks are not here yet.
+    /// Those from before are not here yet.
     More,
 }
 
@@ -102,12 +98,6 @@ impl State {
             .any(|ticket| ticket.outcome() == Outcome::NotSent)
     }
 
-    /// Whether the phone still has to fetch some walks.
-    pub fn misses_walks(&self) -> bool {
-        let is_missing = |walk: &pinhole_api::Walk| !self.details.contains_key(&walk.id);
-        self.walks.iter().any(is_missing)
-    }
-
     fn found(&self, tab: Tab) -> Vec<Found<'_>> {
         let tickets = self.sorted_tickets().into_iter();
         let mut all: Vec<_> = tickets
@@ -117,12 +107,10 @@ impl State {
                 let stage = stage(Some(ticket), |ticket| self.can_read(ticket));
                 let shot = Shot {
                     sha256: photo.sha256.clone(),
-                    photo_id: on_server(photo),
                     is_missing: !self.has_picture(photo),
                     ticket_id: Some(ticket.id.clone()),
                     stage,
                     is_unsent: ticket.outcome() == Outcome::NotSent,
-                    waits: self.waits(&ticket.id),
                     read_by: photo.read_by.as_deref().map(Ai::of_model),
                 };
                 Some(Found {
@@ -142,12 +130,10 @@ impl State {
                 captured: photo.captured_local.as_deref(),
                 shot: Shot {
                     sha256: photo.sha256.clone(),
-                    photo_id: None,
                     is_missing: false,
                     ticket_id: None,
                     stage: Stage::Queued,
                     is_unsent: false,
-                    waits: false,
                     read_by: None,
                 },
             }));
@@ -172,7 +158,6 @@ impl State {
             return format!("Photo, {}", shot.stage.words());
         };
         let about = match shot.stage {
-            _ if shot.waits => "goes on once there is a connection".into(),
             Stage::Done | Stage::Failed => reason(ticket),
             stage => stage.words().into(),
         };
@@ -211,21 +196,21 @@ impl State {
                 });
             }
         }
-        if !lines.is_empty() && self.misses_walks() {
+        if !lines.is_empty() && self.is_partial {
             lines.push(Line::More);
         }
         lines
     }
 
-    /// Gets small photos that are on the screen or will be soon, by hash and ID. Those that were not
+    /// Gets small photos that are on the screen or will be soon, by their hashes. Those that were not
     /// there for the longest time make room for them.
-    pub fn want_thumbnails(&mut self, photos: impl IntoIterator<Item = (String, Option<String>)>) {
+    pub fn want_thumbnails(&mut self, photos: impl IntoIterator<Item = String>) {
         let mut missing = Vec::new();
-        for (sha256, photo_id) in photos {
+        for sha256 in photos {
             self.recent.retain(|known| *known != sha256);
             self.recent.push(sha256.clone());
             if !self.thumbnails.contains_key(&sha256) && self.asked.insert(sha256.clone()) {
-                missing.push((sha256, photo_id));
+                missing.push(sha256);
             }
         }
         if !missing.is_empty() {
@@ -240,7 +225,7 @@ impl State {
     pub fn want_thumbnail_of(&mut self, ticket_id: &str) {
         let ticket = self.any_ticket(ticket_id);
         let photo = ticket.and_then(|ticket| ticket.photos.first());
-        let photo = photo.map(|photo| (photo.sha256.clone(), on_server(photo)));
+        let photo = photo.map(|photo| photo.sha256.clone());
         self.want_thumbnails(photo);
     }
 

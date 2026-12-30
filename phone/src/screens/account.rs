@@ -1,171 +1,56 @@
 //! Signing in with OpenStreetMap, and the page about the mapper.
 
-use pinhole_api::Walk;
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, HEADING, MARGIN, NAME, SMALL,
-    TITLE, TOP_GAP, Theme, alert, alert_height, button, centered, icons::LOGO, link_row, portrait,
-    quiet_button, small, soft,
+    BODY, CARD_RADIUS, COMPACT_HEIGHT, Confirmation, Effect, MARGIN, NAME, TITLE, TOP_GAP, Theme,
+    button, link_row, nobody, portrait, small, soft,
 };
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::Spinner;
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{ai, back, message_room, messages};
 use crate::{
-    app::{APP_NAME, Ask, Me, State, Ui},
+    app::{Ask, Me, State, Ui},
     labels::count,
-    session::Trouble,
 };
 
-/// Room for what went wrong with signing in.
-const PROBLEM: f32 = 60.0;
-const DENIED: &str = "Pinhole needs your permission to send what you check.";
-const EXPIRED: &str = "That took too long. Please sign in again.";
-const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
-
-/// Opens the account from the home screen.
+/// Opens the account from the home screen. Without one, it is where signing in and the AIs are.
 pub fn opener(s: &State, t: &Theme) -> Option<El> {
-    let Me::In(name) = &s.me else { return None };
+    let (label, face) = match &s.me {
+        Me::Unknown => return None,
+        Me::Guest => ("Not signed in. Account and AI".to_owned(), nobody(t, 40.0)),
+        Me::In(name) => (format!("Account of {name}"), portrait(t, name, 40.0)),
+    };
     Some(
         el().key("account")
-            .label(format!("Account of {name}"))
+            .label(label)
             .size(44.0, 44.0)
             .center()
             .press_scale(0.94)
-            .child(portrait(t, name, 40.0))
+            .child(face)
             .on_press(|s: &mut State, tx: &mut Tx| s.open_account(tx)),
     )
 }
 
-/// The first page for someone who is not signed in.
-pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
-    let t = &ui.theme;
-    let middle = col().w_full().grow(1.0).gap(14.0).center();
-    // Not on the whole page, because `view` sets the space around that.
-    let foot = col().w_full().pb(MARGIN).gap(10.0).items_center();
-    let (middle, hints, foot) = if let Some(Trouble::NotInvited(name)) = trouble {
-        (
-            middle
-                .key("not-invited")
-                .child(portrait(t, name, 84.0))
-                .child(centered(t, format!("Hi, {name}"), TITLE).color(t.text))
-                .child(centered(
-                    t,
-                    "Pinhole is invite-only for now. Your OpenStreetMap account isn't on the list yet.",
-                    BODY,
-                )),
-            None,
-            foot.child(
-                button(t, "sign-in", "Check again")
-                    .on_press(|s: &mut State| s.sign_in()),
-            )
-            .child(quiet_button(t, "other-account", "Use another account", t.text_secondary).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    // The browser would choose the same account again.
-                    s.me = Me::Out(None);
-                    s.notice = Some("Log out on openstreetmap.org, then sign in here again".into());
-                    s.browse(LOG_OUT, tx);
-                },
-            )),
-        )
-    } else {
-        let words = match trouble {
-            None | Some(Trouble::NotInvited(_)) => None,
-            Some(Trouble::Denied) => Some(DENIED.to_owned()),
-            Some(Trouble::Expired) => Some(EXPIRED.into()),
-            Some(Trouble::Failed(why)) => Some(format!("Signing in did not work: {why}")),
-        };
-        let words = words.map(|words| {
-            let words = alert(t, Alert::Error, words).key("sign-in-problem");
-            if t.size.is_large() {
-                return words;
-            }
-            col()
-                .pin(Some(0.0), None, Some(0.0), Some(0.0))
-                // Hides what a very long text reaches.
-                .fill(t.bg)
-                .child(words)
-        });
-        // There is always room for the usual ones, which are two lines of normal text. A longer text
-        // grows upwards, and moves nothing.
-        let usual = [DENIED, EXPIRED].map(|words| alert_height(t, words, ui.width - 32.0));
-        let room = usual.into_iter().fold(PROBLEM, f32::max);
-        let problem = if t.size.is_large() {
-            // The page is full already, so it grows downwards instead.
-            col().w_full().min_h(room).justify_end().children(words)
-        } else {
-            el().w_full().h(room).children(words)
-        };
-        let hint = "Your photos stay on this phone. Only an AI service sees them. What you \
-                    send to the map is public, under your OpenStreetMap name.";
-        (
-            middle
-                .key("sign-in-page")
-                .child(icon(&LOGO, 104.0))
-                .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
-                .child(centered(
-                    t,
-                    "Photograph shop doors on a walk, and turn them into pins on OpenStreetMap.",
-                    BODY,
-                )),
-            Some([problem, centered(t, hint, SMALL)]),
-            foot.child(
-                button(t, "sign-in", "Sign in with OpenStreetMap")
-                    .on_press(|s: &mut State| s.sign_in()),
-            ),
-        )
-    };
-    // Large text can need more than the screen. The buttons stay on it.
-    let words = col()
-        .key("sign-in-words")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(
-            col()
-                .w_full()
-                .min_h_frac(1.0)
-                .child(middle)
-                .children(hints.map(|hints| {
-                    let below = col().w_full().pb(10.0).gap(10.0).items_center();
-                    below.children(hints)
-                })),
-        );
-    col()
-        .w_full()
-        .h_full()
-        .px(16.0)
-        .child(words)
-        .child(foot)
-        .child(
-            col()
-                .pin(Some(16.0), Some(ui.top + 16.0), Some(16.0), None)
-                .child(messages(s, ui, "sign-in", true)),
-        )
-}
-
-/// While the app gets its session.
-pub fn arriving(ui: &Ui) -> El {
-    let t = &ui.theme;
-    col()
-        .key("arriving")
-        .w_full()
-        .h_full()
-        .gap(14.0)
-        .center()
-        .child(Spinner::new().size(28.0).color(t.text).build(&ui.kit))
-        .child(centered(t, "Signing in…", BODY))
-}
-
-/// Says that OpenStreetMap does not accept the account any more.
-pub fn refused(s: &State, t: &Theme) -> Option<El> {
-    s.account.as_ref().filter(|account| !account.can_send)?;
-    let waiting = s
-        .walks
-        .iter()
-        .map(|walk: &Walk| walk.ready_count)
-        .sum::<u32>() as usize;
+/// Says that the session is over, or that OpenStreetMap does not accept the account any more. Everything up to
+/// publishing still works, so without a place that waits for it, the page about the account says it.
+pub fn refused(s: &State, t: &Theme, only_if_needed: bool) -> Option<El> {
+    if !matches!(s.me, Me::In(_)) {
+        return None;
+    }
+    let is_refused = s.account.as_ref().is_some_and(|account| !account.can_send);
+    if s.is_signed_in && !is_refused {
+        return None;
+    }
+    let waiting = s.not_sent();
     let (title, words) = match waiting {
+        0 if only_if_needed && !is_refused => return None,
+        n if !s.is_signed_in => (
+            match n {
+                0 => "You are signed out".to_owned(),
+                1 => "1 place is waiting".to_owned(),
+                n => format!("{n} places are waiting"),
+            },
+            "Your sign-in has ended. Everything is still here. Sign in again to publish.",
+        ),
         0 => (
             "Please sign in again".to_owned(),
             "OpenStreetMap no longer lets Pinhole edit for you.",
@@ -201,14 +86,16 @@ pub fn refused(s: &State, t: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .pt(6.0)
-                    .child(again.on_press(|s: &mut State| s.sign_in())),
+                    .child(again.on_press(|s: &mut State| s.sign_in(None))),
             ),
     )
 }
 
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let Me::In(name) = &s.me else { return el() };
+    let Me::In(name) = &s.me else {
+        return without(s, ui);
+    };
     let card = || col().w_full().radius(CARD_RADIUS).fill(t.card);
     let head = col()
         .w_full()
@@ -246,8 +133,10 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| s.browse(&address, tx))
     }));
     let words = text("Your edits").font(t.font(NAME)).color(t.text).wrap();
-    let edits = link_row(t, "open-edits", "Your edits", None, words)
-        .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
+    let edits = s.is_signed_in.then(|| {
+        link_row(t, "open-edits", "Your edits", None, words)
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx))
+    });
     let action = |key: &str, words: &str, color: Color| {
         row()
             .key(key.to_owned())
@@ -268,20 +157,23 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     };
     let ways_out = card()
         .child(action("sign-out", "Sign out", t.text).on_press(|s: &mut State| s.ask(Ask::SignOut)))
-        .child(el().w_full().h(1.0).fill(t.control_track))
-        .child(
+        .children(
+            s.is_signed_in
+                .then(|| el().w_full().h(1.0).fill(t.control_track)),
+        )
+        .children(s.is_signed_in.then(|| {
             action(
                 "delete-account",
                 "Delete my account and photos",
                 t.danger_text,
             )
-            .on_press(|s: &mut State| s.ask(Ask::Delete)),
-        );
+            .on_press(|s: &mut State| s.ask(Ask::Delete))
+        }));
     let page = col()
         .w_full()
         .h_full()
         .gap(TOP_GAP)
-        .child(row().w_full().child(back(t, "account", "Walks")))
+        .child(row().w_full().child(back(t, "account", "Photos")))
         .child(
             col()
                 .key("account-content")
@@ -294,13 +186,13 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 // Small phones have no room for all of it.
                 .scroll(ScrollSpec::default())
                 .child(head)
-                .children(refused(s, t))
-                .child(edits)
+                .children(refused(s, t, false))
+                .children(edits)
                 .children(ai::blocks(s, ui))
                 .child(ways_out)
                 .child(small(
                     t,
-                    "Deleting removes your photos from Pinhole, and not from your gallery. Your edits stay on OpenStreetMap.",
+                    "Your photos and places are only on this phone. Deleting removes them from Pinhole, and not from your gallery. Your edits stay on OpenStreetMap.",
                 ))
                 .child(about_the_map(t)),
         );
@@ -313,6 +205,69 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .child(messages(s, ui, "account", true)),
         )
         .children(question(s, ui, name))
+}
+
+/// The same page for someone without an account: what one is for, and the AIs, which work without.
+fn without(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    let card = col()
+        .w_full()
+        .padding(16.0)
+        .gap(12.0)
+        .radius(CARD_RADIUS)
+        .fill(t.card);
+    let words = "Add photos and check them without an account. Everything stays on this phone. You only need to \
+                 sign in to publish.";
+    let sign_in = card
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(nobody(t, 44.0))
+                .child(
+                    text("Not signed in")
+                        .font(t.font(TITLE))
+                        .color(t.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        )
+        .child(soft(t, words))
+        .child(
+            button(t, "sign-in", "Sign in with OpenStreetMap")
+                .on_press(|s: &mut State| s.sign_in(None)),
+        )
+        .child(small(t, "By invitation for now."));
+    let page = col()
+        .w_full()
+        .h_full()
+        .gap(TOP_GAP)
+        .child(row().w_full().child(back(t, "account", "Photos")))
+        .child(
+            col()
+                .key("account-content")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(16.0)
+                .pb(MARGIN + message_room(ui))
+                .gap(10.0)
+                .scroll(ScrollSpec::default())
+                .child(sign_in)
+                .children(ai::blocks(s, ui))
+                .child(about_the_map(t)),
+        );
+    el().w_full()
+        .h_full()
+        .child(page)
+        .child(
+            col()
+                .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
+                .child(messages(s, ui, "account", true)),
+        )
+        .children(question(s, ui, ""))
 }
 
 /// What OpenStreetMap's licence and its trademark policy ask an app to say.
@@ -343,20 +298,15 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
     let Some(ask) = &s.ask else { return Vec::new() };
     let asked = match ask {
         Ask::SignOut => {
-            let (left, decided) = (s.unread_photos(), s.stranded());
-            let photos = (left > 0).then(|| {
-                let are = if left == 1 { "is" } else { "are" };
-                format!("{} {are} not read yet. ", count(left, "photo"))
-            });
-            let decisions = (decided > 0)
-                .then(|| format!("What you decided about {} is not saved on the server yet. ", count(decided, "photo")));
             let mut words = format!(
-                "{}{}{} on this phone, and {} here again when you sign in as {name}.",
-                photos.unwrap_or_default(),
-                decisions.unwrap_or_default(),
-                if decided > 0 { "Everything stays" } else { "Your photos stay" },
-                if decided > 0 { "is" } else { "are" },
+                "Your photos and places stay on this phone, and are here again when you sign in as {name}. Nobody \
+                 else sees them until then."
             );
+            let waiting = s.not_sent();
+            if waiting > 0 && s.offline.is_some() {
+                let are = if waiting == 1 { "is" } else { "are" };
+                words = format!("{} {are} not sent yet. {words}", count(waiting, "place"));
+            }
             if s.plan.plan.is_some() {
                 words += " ChatGPT is disconnected.";
             }
@@ -370,17 +320,15 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
         }
         Ask::Delete => Confirmation {
             title: "Delete everything?",
-            words: "All your photos are deleted from Pinhole, here and on the server, also those that you have not \
-                    checked yet. This cannot be undone. Your gallery keeps its photos, and OpenStreetMap your edits."
+            words: "All your photos and places are deleted from Pinhole, also those that you have not checked yet, and \
+                    your account. This cannot be undone. Your gallery keeps its photos, and OpenStreetMap your edits."
                 .to_owned(),
             confirm: "Delete my account and photos",
             cancel: "Keep my account",
             effect: Effect::Destroy,
         },
-        Ask::ConnectPlan(_) => ai::connect_question(),
         Ask::DisconnectPlan => ai::disconnect_question(s.ai.is_pinhole_on),
-        // The page of the photo asks these.
-        Ask::Publish(_) | Ask::Remove(_) => return Vec::new(),
+        _ => return super::anywhere(s, ui),
     };
     super::ask(ui, ask, asked)
 }

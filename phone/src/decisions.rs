@@ -1,26 +1,41 @@
-//! What the mapper decided and the server has not confirmed yet, as files, so that closing the app
-//! loses nothing.
+//! What the mapper decided and is not in the database yet, as files, so that closing the app loses nothing. A
+//! tap must never wait for the database, and "Publish" waits here until it cannot be taken back any more.
 //!
 //! `<folder>/<order>_<ticket ID>_<ID>.json`. A decision counts as saved once its file is there. Each
 //! mapper has a folder of their own.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
+use pinhole_api::{AnswerPlace, Decide};
 use serde::{Deserialize, Serialize};
 
-use crate::{server::Act, session};
+use crate::{owner::GUEST, session};
+
+/// Something the mapper decided about a ticket. `expected_revision` in them is not used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Act {
+    Place(AnswerPlace),
+    Decide(Decide),
+    /// Makes the finished edit, which is then sent to OpenStreetMap.
+    Done,
+    Skip,
+    Reopen,
+    /// Deletes the photo from Pinhole.
+    Remove,
+}
 
 /// One decision. An update of the app must still be able to read what an older one saved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Decided {
-    /// Stays the same however often it is sent, so that the server carries it out only once.
+    /// Stays the same however often it is tried, so that it is carried out only once.
     pub id: String,
-    /// Who decided it, by their number on OpenStreetMap. It is never sent for anyone else.
+    /// Who decided it, by their number on OpenStreetMap, or 0 for someone without an account. It never counts
+    /// for anyone else.
     pub osm_id: i64,
     /// Those with a smaller number come first.
     pub order: u64,
@@ -28,8 +43,8 @@ pub struct Decided {
     pub ticket_id: String,
     /// What the mapper saw.
     pub revision: i64,
-    /// The decision about the same ticket that this one builds on, if the server had not confirmed
-    /// that one yet. If it is refused, so is this one.
+    /// The decision about the same ticket that this one builds on, if that one was not carried out yet. If it is
+    /// refused, so is this one.
     pub after: Option<String>,
     pub act: Act,
 }
@@ -45,9 +60,6 @@ pub struct Decisions {
     folder: PathBuf,
     osm_id: i64,
 }
-
-/// The latest revision of tickets that this phone changed, next to the decisions.
-const REVISIONS: &str = "revisions";
 
 /// Writes a file so that it is either complete or not there, also after the battery ran out.
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -133,13 +145,28 @@ impl Decisions {
     pub fn waiting(&self) -> io::Result<(Vec<Decided>, usize)> {
         let (mut waiting, mut broken) = (Vec::new(), HashSet::new());
         let files = self.files()?;
+        let mut gone = 0;
         for path in &files {
             // If the phone cannot read it now, it may be able to later.
-            let decided = serde_json::from_slice::<Decided>(&fs::read(path)?).ok();
+            let bytes = match fs::read(path) {
+                // It was carried out or taken back a moment ago.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    gone += 1;
+                    continue;
+                }
+                bytes => bytes?,
+            };
+            let decided = serde_json::from_slice::<Decided>(&bytes).ok();
             let ticket_id = ticket_of(path);
-            let is_right = |one: &Decided| one.osm_id == self.osm_id && one.ticket_id == ticket_id;
+            // What was decided before signing in moved here.
+            let is_right = |one: &Decided| {
+                [self.osm_id, GUEST].contains(&one.osm_id) && one.ticket_id == ticket_id
+            };
             match decided.filter(is_right) {
-                Some(decided) => waiting.push(decided),
+                Some(decided) => waiting.push(Decided {
+                    osm_id: self.osm_id,
+                    ..decided
+                }),
                 None => {
                     broken.insert(ticket_id);
                 }
@@ -149,25 +176,8 @@ impl Decisions {
             self.remove_all(ticket_id)?;
         }
         waiting.retain(|decided| !broken.contains(&decided.ticket_id));
-        let lost = files.len() - waiting.len();
+        let lost = files.len() - waiting.len() - gone;
         Ok((waiting, lost))
-    }
-
-    /// The revisions of tickets about which something is still waiting.
-    pub fn revisions(&self, waiting: &[Decided]) -> HashMap<String, i64> {
-        let known = fs::read(self.folder.join(REVISIONS)).ok();
-        let known = known.and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let mut known: HashMap<String, i64> = known.unwrap_or_default();
-        known.retain(|id, _| waiting.iter().any(|decided| decided.ticket_id == *id));
-        known
-    }
-
-    pub fn save_revisions(&self, revisions: &HashMap<String, i64>) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
-        write(
-            &self.folder.join(REVISIONS),
-            &serde_json::to_vec(revisions)?,
-        )
     }
 }
 
@@ -179,7 +189,7 @@ fn ticket_of(path: &Path) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Decide, Decision};
+    use pinhole_api::Decision;
 
     use super::*;
 
@@ -215,15 +225,11 @@ mod tests {
         for one in all.iter().rev() {
             decisions.save(one).unwrap();
         }
-        let revisions = HashMap::from([("a".to_owned(), 4), ("gone".to_owned(), 5)]);
-        decisions.save_revisions(&revisions).unwrap();
 
         // Nothing is only in memory, and nobody else finds it.
         let decisions = Decisions::new(files.path(), 7);
         let (waiting, lost) = decisions.waiting().unwrap();
         assert_eq!((&waiting[..], lost), (&all[..], 0));
-        let known = decisions.revisions(&waiting);
-        assert_eq!(known, HashMap::from([("a".to_owned(), 4)]));
         let others = Decisions::new(files.path(), 8);
         assert_eq!(others.waiting().unwrap(), (vec![], 0));
 

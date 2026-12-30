@@ -3,10 +3,9 @@
 use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, Tx, col, el};
 
 use super::{
-    OFFLINE,
     map::{EDGE, round_back},
-    messages_or,
-    photo::{OFFLINE_AND_SMALL, copies},
+    messages,
+    photo::copies,
 };
 use crate::{
     app::{STILL, State, Ui},
@@ -44,8 +43,6 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
             s.pinch_photo((size, shape), shown, at, pinch.delta);
             true
         });
-    let is_small = s.photo(sha256).is_some_and(|photo| photo.on_server) && !s.has_sharp(sha256);
-    let offline = if is_small { OFFLINE_AND_SMALL } else { OFFLINE };
     el().w_full()
         .h_full()
         .child(photo)
@@ -53,7 +50,7 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
         .child(
             col()
                 .pin(Some(EDGE), Some(60.0), Some(EDGE), None)
-                .child(messages_or(s, ui, "picture", Some(offline))),
+                .child(messages(s, ui, "picture", true)),
         )
 }
 

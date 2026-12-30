@@ -15,6 +15,7 @@ use pinhole_api::{
     PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
+use pinhole_core::record::check;
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
     App, AppHandle, AppSpec, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image, ImageCache,
@@ -24,16 +25,19 @@ use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
 use crate::{
     ai::{Ai, Choice},
+    atlas::Atlas,
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
     chatgpt::{self, ChatGpt},
+    decisions::Act,
     decisions::Decided,
     details::{Fate, Line, lines},
     edits::Log,
     map::{Piece, Tile, TileId, View},
     notifications,
     outbox::new_id,
+    owner::{GUEST, Owner},
     photos::Here,
     question::{self, Now},
     review::{
@@ -41,10 +45,10 @@ use crate::{
         to_check,
     },
     screens::{OFFLINE, account, edits, home, locked, map, new_photos, photo, picture},
-    server::{self, Act},
+    server,
     session::Trouble,
     viewer::Focus,
-    worker::{Command, Home, LeftOut, LocalPhoto, News, Status, Worker},
+    worker::{Command, Home, LeftOut, LocalPhoto, News, Worker},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,11 +85,9 @@ pub enum Menu {
 pub enum Me {
     /// For a moment after the start.
     Unknown,
-    /// Nobody yet, perhaps because something went wrong.
-    Out(Option<Trouble>),
-    /// They came back from the browser.
-    Arriving,
-    /// By their name on OpenStreetMap.
+    /// Someone without an account.
+    Guest,
+    /// By their name on OpenStreetMap. Their session can be over.
     In(String),
 }
 
@@ -101,7 +103,17 @@ pub enum Ask {
     /// Connecting a ChatGPT plan. True for another account than before.
     ConnectPlan(bool),
     DisconnectPlan,
+    /// Publishing this ticket needs an account.
+    SignIn(String),
+    /// Whoever signed in is not invited, by their name.
+    NotInvited(String),
+    /// Which AI should read the photo of this ticket.
+    Reader(String),
 }
+
+const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
+/// Until the app has a session.
+const SIGNING_IN: &str = "Signing in…";
 
 /// As under the icon on the home screen, which AndroidManifest.xml names.
 pub const APP_NAME: &str = "Pinhole";
@@ -157,7 +169,9 @@ pub enum Look {
 
 pub struct State {
     pub me: Me,
-    /// Their number on OpenStreetMap, to whom all decisions belong.
+    /// Without this, nothing can be published, and our own AI cannot be asked.
+    pub is_signed_in: bool,
+    /// Their number on OpenStreetMap, to whom all decisions belong. A guest has 0.
     pub(crate) osm_id: i64,
     /// None until the server has answered.
     pub account: Option<Account>,
@@ -212,7 +226,7 @@ pub struct State {
     pub menu: Option<Menu>,
     /// The order in which the mapper checks the photos.
     order: Vec<String>,
-    /// Decisions on their way to the server, oldest first.
+    /// Decisions that are not carried out yet, oldest first. That takes a moment.
     unsent: Vec<Decided>,
     /// How many decisions there were, also before the app was closed.
     decided: u64,
@@ -225,7 +239,7 @@ pub struct State {
     removed: HashSet<String>,
     /// Tickets as they were when the mapper finished them, while their page slides away.
     leaving: HashMap<String, Ticket>,
-    /// What the server does not know yet about the ticket on the screen.
+    /// What only the screen knows about the ticket on it.
     draft: Draft,
     /// The step that the mapper opened. Otherwise, the list of all is shown.
     step: Option<String>,
@@ -242,7 +256,7 @@ pub struct State {
     pub filter: TextEdit,
     /// Everything around a ticket's photo.
     pub near: HashMap<String, Vec<Place>>,
-    /// The houses there, if the server knows them.
+    /// The houses there, if they are known.
     addresses: HashMap<String, Addresses>,
     pub map: View,
     /// The map when the finger touched it. None if this finger does not move the map.
@@ -261,8 +275,10 @@ pub struct State {
     /// What the worker was asked for behind it, unless another map asked for something since.
     pub card_asked: Vec<Piece>,
     pub walks: Vec<Walk>,
-    /// Whether the app knows which walks there are.
+    /// Whether the app knows what is on this phone.
     pub knows_walks: bool,
+    /// Whether photos from before are still on their way from the server.
+    pub is_partial: bool,
     pub details: HashMap<String, WalkDetail>,
     pub log: Log,
     pub local: Vec<LocalPhoto>,
@@ -288,7 +304,8 @@ impl State {
     fn empty(commands: Sender<Command>) -> Self {
         Self {
             me: Me::Unknown,
-            osm_id: 0,
+            is_signed_in: false,
+            osm_id: GUEST,
             account: None,
             plan: chatgpt::View::default(),
             ai: Choice::default(),
@@ -341,6 +358,7 @@ impl State {
             card_asked: Vec::new(),
             walks: Vec::new(),
             knows_walks: false,
+            is_partial: false,
             details: HashMap::new(),
             log: Log::default(),
             local: Vec::new(),
@@ -379,9 +397,11 @@ impl State {
         };
     }
 
-    pub fn sign_in(&mut self) {
+    /// Opens OpenStreetMap's page. Afterwards, the app is where it was, or at this ticket if Android has closed
+    /// it in between.
+    pub fn sign_in(&mut self, ticket_id: Option<String>) {
         self.notice = None;
-        self.send(Command::SignIn);
+        self.send(Command::SignIn(ticket_id));
     }
 
     /// The browser opened the app.
@@ -390,9 +410,7 @@ impl State {
         if link.starts_with(chatgpt::sign_in::BACK) {
             return;
         }
-        if matches!(self.me, Me::Out(_)) {
-            self.me = Me::Arriving;
-        }
+        self.notice = Some(SIGNING_IN.into());
         self.send(Command::Return(link.to_owned()));
     }
 
@@ -415,10 +433,9 @@ impl State {
         }
     }
 
-    /// Photos that the server does not know yet.
+    /// Photos that have no ticket yet.
     pub fn new_photos(&self) -> usize {
-        let is_new = |photo: &&LocalPhoto| photo.status == Status::Waiting;
-        self.local.iter().filter(is_new).count() + self.copying()
+        self.local.len() + self.copying()
     }
 
     /// Photos for which this phone still has something to do.
@@ -428,15 +445,10 @@ impl State {
         left.count() + self.copying()
     }
 
-    /// How many tickets have decisions that cannot reach the server now.
-    pub fn stranded(&self) -> usize {
-        if self.offline.is_none() {
-            return 0;
-        }
-        let held = self.held.iter().filter(|held| held.left > 0);
-        let all = self.unsent.iter().chain(held.map(|held| &held.done));
-        let tickets: HashSet<_> = all.map(|decided| &decided.ticket_id).collect();
-        tickets.len()
+    /// How many places the mapper is done with that are not on the map yet.
+    pub fn not_sent(&self) -> usize {
+        let is_ready = |ticket: &&Ticket| ticket.state == TicketState::Ready;
+        self.all_tickets().filter(is_ready).count()
     }
 
     /// Asks before something happens. The second half of a double tap is no answer to the question that
@@ -473,6 +485,13 @@ impl State {
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
             Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
             Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
+            Ask::SignIn(ticket_id) => self.sign_in(Some(ticket_id.clone())),
+            Ask::NotInvited(_) => {
+                // The browser would choose the same account again.
+                self.notice = Some("Log out on openstreetmap.org, then sign in here again".into());
+                self.browse(LOG_OUT, tx);
+            }
+            Ask::Reader(ticket_id) => self.read_with(Ai::ChatGpt, ticket_id),
         }
     }
 
@@ -483,20 +502,12 @@ impl State {
 
     /// Takes in news from the worker.
     fn hear(&mut self, news: News, tx: &mut Tx) {
-        if matches!(news, News::SignedOut(Some(_))) {
-            // Large text can push it off the screen.
-            tx.scroll_into_view("sign-in-problem");
-        }
-        let missing = self.missing_photo();
         let blurred = self.blurred_photo();
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
+            News::GoOn(id) => self.go_on_with(id, tx),
             news => self.apply(news),
-        }
-        if let Some((walk_id, ticket_id)) = missing {
-            self.want_thumbnail_of(&ticket_id);
-            self.enlarge(&walk_id, &ticket_id);
         }
         // The mapper has added it here as well.
         if let Some(sha256) = blurred.filter(|sha256| self.has_sharp(sha256)) {
@@ -512,7 +523,39 @@ impl State {
 
     /// The AI that does everything now, if there is one.
     pub fn used_ai(&self) -> Option<Ai> {
-        self.ai.used(self.plan.plan.is_some())
+        self.ai.used(self.is_signed_in, self.plan.plan.is_some())
+    }
+
+    /// Lets an AI read a photo that the mapper has begun to check by hand. Without one, they choose first.
+    pub fn read_sign(&mut self, ticket_id: &str, tx: &mut Tx) {
+        if self.used_ai().is_some() {
+            self.send(Command::Read(ticket_id.to_owned()));
+        } else if self.has_been_seen(tx) {
+            self.ask(Ask::Reader(ticket_id.to_owned()));
+        }
+    }
+
+    /// The mapper chose an AI for a photo, which it reads as soon as it can. All others that nobody has touched
+    /// follow.
+    pub fn read_with(&mut self, ai: Ai, ticket_id: &str) {
+        self.ask = None;
+        self.send(Command::Read(ticket_id.to_owned()));
+        match ai {
+            // What that means is a question of its own.
+            Ai::ChatGpt => self.ask(Ask::ConnectPlan(false)),
+            Ai::Pinhole => self.use_pinhole(Some(ticket_id.to_owned())),
+        }
+    }
+
+    /// Turns our own AI on. Without an account, the mapper has to sign in for it.
+    pub fn use_pinhole(&mut self, ticket_id: Option<String>) {
+        self.choose_ai(Choice {
+            is_pinhole_on: true,
+            ..self.ai
+        });
+        if !self.is_signed_in {
+            self.sign_in(ticket_id);
+        }
     }
 
     /// Shows a choice at once. The worker saves it.
@@ -525,9 +568,8 @@ impl State {
     fn is_stopped(&self) -> bool {
         let plan = self.plan.plan.as_ref();
         match self.used_ai() {
-            None => true,
+            None | Some(Ai::Pinhole) => false,
             Some(Ai::ChatGpt) => plan.is_some_and(|plan| plan.stop.is_some()),
-            Some(Ai::Pinhole) => false,
         }
     }
 
@@ -629,7 +671,7 @@ impl State {
 
     pub fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
         self.menu = None;
-        // The phone only knows the photo of an edit if it knows its walk.
+        // The photo of an edit can be on another phone.
         if self.ticket(&walk_id, &ticket_id).is_none() && !self.is_from_edit() {
             return;
         }
@@ -662,12 +704,11 @@ impl State {
     /// The same for any photo.
     fn enlarge_picture(&self, sha256: String) {
         if !self.large.iter().any(|(known, _)| *known == sha256) {
-            let photo_id = self.photo(&sha256).and_then(on_server);
-            self.send(Command::Enlarge { sha256, photo_id });
+            self.send(Command::Enlarge(sha256));
         }
     }
 
-    /// What the server knows about a photo.
+    /// What is known about a photo.
     pub fn photo(&self, sha256: &str) -> Option<&Photo> {
         let mut photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
         photos.find(|photo| photo.sha256 == sha256)
@@ -704,16 +745,6 @@ impl State {
             _ => return None,
         };
         (!self.has_sharp(sha256)).then(|| sha256.clone())
-    }
-
-    /// The photo on the screen, by its walk and ticket, if the phone does not know it yet.
-    fn missing_photo(&self) -> Option<(String, String)> {
-        match self.page() {
-            Page::Photo { walk_id, ticket_id } if self.ticket(walk_id, ticket_id).is_none() => {
-                Some((walk_id.clone(), ticket_id.clone()))
-            }
-            _ => None,
-        }
     }
 
     fn forget_inputs(&mut self) {
@@ -816,6 +847,14 @@ impl State {
         if !to_check(ticket) {
             return None;
         }
+        // Something that nothing was suggested for.
+        let written = self
+            .step
+            .as_deref()
+            .and_then(|step| review::by_hand(ticket, step));
+        if written.is_some() {
+            return written;
+        }
         let mut steps = review::steps(ticket, &self.draft(&ticket.id));
         let opened = steps.iter().position(|step| {
             Some(&step.id) == self.step.as_ref() && step.progress != Progress::Later
@@ -839,11 +878,17 @@ impl State {
     fn follow(&mut self) {
         // News can take away what the question is about.
         let is_over = match &self.ask {
-            Some(Ask::Publish(id)) => !self.can_publish(id),
+            Some(Ask::Publish(id) | Ask::SignIn(id)) => !self.can_publish(id),
+            Some(Ask::Reader(id)) => !self.is_open(id),
             Some(Ask::Remove(id)) => !self.can_remove(id),
-            Some(Ask::SignOut | Ask::Delete | Ask::ConnectPlan(_) | Ask::DisconnectPlan) | None => {
-                false
-            }
+            Some(
+                Ask::SignOut
+                | Ask::Delete
+                | Ask::ConnectPlan(_)
+                | Ask::DisconnectPlan
+                | Ask::NotInvited(_),
+            )
+            | None => false,
         };
         if is_over {
             self.ask = None;
@@ -887,6 +932,32 @@ impl State {
         self.draft.all_kinds = false;
         self.step = Some(step.to_owned());
         self.follow();
+    }
+
+    /// Opens a line for a detail that nothing was suggested for, with what the map says.
+    pub fn open_writing(&mut self, ticket_id: &str, key: &str, tx: &mut Tx) {
+        if !self.has_been_seen(tx) {
+            return;
+        }
+        let step = format!("{}{key}", review::WRITE);
+        let step = self
+            .any_ticket(ticket_id)
+            .and_then(|ticket| review::by_hand(ticket, &step));
+        let Some(step) = step else { return };
+        self.open_step(&step.id, tx);
+        self.start_editing(&step, tx);
+    }
+
+    /// Nothing changes. There is nothing else to see about a detail that only the mapper writes.
+    pub fn stop_editing(&mut self, tx: &mut Tx) {
+        self.editing.clear();
+        if self
+            .step
+            .as_ref()
+            .is_some_and(|step| step.starts_with(review::WRITE))
+        {
+            self.go_on(tx);
+        }
     }
 
     /// Goes back to the list, with the row that was open in view.
@@ -973,49 +1044,27 @@ impl State {
         self.ticked = Some((step.to_owned(), now));
     }
 
-    /// The photo to check after this one. Without a connection, those come first that can be finished
-    /// now, and those that wait for the server do not come at all. The lists stay as they are, and this
-    /// is only asked when the mapper goes on, so nothing moves when a connection comes and goes.
+    /// The photo to check after this one.
     pub fn after(&self, ticket_id: &str) -> Option<&Ticket> {
-        let tickets = self.sorted_tickets();
-        let next = |fits: &dyn Fn(&Ticket) -> bool| {
-            review::next(&tickets, &self.order, Some(ticket_id), fits)
-        };
-        if self.offline.is_none() {
-            return next(&|_| true);
-        }
-        let can_go_on = |ticket: &Ticket| !self.waits(&ticket.id);
-        let is_ready = |ticket: &Ticket| !review::needs_server(ticket) && self.is_sharp(ticket);
-        next(&|ticket| can_go_on(ticket) && is_ready(ticket)).or_else(|| next(&can_go_on))
-    }
-
-    /// Whether nothing can be done with a photo before there is a connection again.
-    pub fn waits(&self, ticket_id: &str) -> bool {
-        self.offline.is_some() && self.draft(ticket_id).sent.is_some()
-    }
-
-    /// Whether this phone has the photo in a size in which small letters can be read.
-    pub fn is_sharp(&self, ticket: &Ticket) -> bool {
-        let photo = ticket.photos.first();
-        photo.is_none_or(|photo| self.has_sharp(&photo.sha256))
+        review::next(&self.sorted_tickets(), &self.order, Some(ticket_id))
     }
 
     pub fn has_sharp(&self, sha256: &str) -> bool {
         self.here.sharp.contains(sha256)
     }
 
-    /// Whether there is anything to show of a photo. Otherwise, only another phone has it, or nobody.
+    /// Whether there is anything to show of a photo. One from before can be on another phone.
     pub fn has_picture(&self, photo: &Photo) -> bool {
-        photo.on_server || self.here.any.contains(&photo.sha256)
+        self.here.any.contains(&photo.sha256)
     }
 
     /// Whether this phone can read a photo.
     pub fn can_read(&self, ticket: &Ticket) -> bool {
         let mut photos = ticket.photos.iter();
-        photos.all(|photo| photo.on_server || self.has_sharp(&photo.sha256))
+        photos.all(|photo| self.has_sharp(&photo.sha256))
     }
 
-    /// Whether a photo waits until another phone reads it, which may never happen.
+    /// Whether a photo is not read, and cannot be read here, because it is not on this phone.
     pub fn is_elsewhere(&self, ticket: &Ticket) -> bool {
         batch::stage(Some(ticket), |ticket| self.can_read(ticket)) == Stage::Elsewhere
     }
@@ -1187,9 +1236,6 @@ impl State {
     fn left(&mut self, page: &Page) {
         if matches!(page, Page::Photo { .. }) {
             self.forget_inputs();
-            if self.is_from_edit() {
-                self.send(Command::Show(None));
-            }
         }
         if matches!(page, Page::Edits | Page::Edit(_)) {
             self.left_edits(page);
@@ -1303,17 +1349,49 @@ impl State {
 
     /// Records what was written. An empty line leaves the value out.
     pub fn save_edits(&mut self, ticket_id: &str, tx: &mut Tx) {
-        for (key, edit) in std::mem::take(&mut self.editing)
+        let edits: Vec<_> = self
+            .editing
             .iter()
+            .cloned()
             .zip(self.edits.clone())
-        {
-            let key = std::slice::from_ref(key);
-            match edit.text.trim() {
-                "" => self.decide(ticket_id, key, Decision::Rejected, None),
-                value => self.decide(ticket_id, key, Decision::Accepted, Some(value)),
+            .collect();
+        let edits = edits
+            .into_iter()
+            .map(|(key, edit)| (key, edit.text.trim().to_owned()));
+        let edits: Vec<_> = edits.collect();
+        // While it can still be corrected.
+        let mut values = edits.iter().filter(|(_, value)| !value.is_empty());
+        if let Some(error) = values.find_map(|(key, value)| check(key, value).err()) {
+            let words = error.to_string();
+            self.notice = Some(format!("Not saved: {words}"));
+            return;
+        }
+        self.editing.clear();
+        for (key, value) in edits {
+            let keys = std::slice::from_ref(&key);
+            match value.as_str() {
+                "" => self.decide(ticket_id, keys, Decision::Rejected, None),
+                value if self.has_change(ticket_id, &key) => {
+                    self.decide(ticket_id, keys, Decision::Accepted, Some(value));
+                }
+                // The app shows it once it is compared with the map, a moment later.
+                value => self.act(
+                    ticket_id,
+                    Act::Decide(Decide {
+                        expected_revision: 0,
+                        key,
+                        decision: Decision::Accepted,
+                        value: Some(value.to_owned()),
+                    }),
+                ),
             }
         }
         self.go_on(tx);
+    }
+
+    fn has_change(&self, ticket_id: &str, key: &str) -> bool {
+        let ticket = self.any_ticket(ticket_id);
+        ticket.is_some_and(|ticket| ticket.changes.iter().any(|change| change.key == key))
     }
 
     fn is_open(&self, ticket_id: &str) -> bool {
@@ -1355,9 +1433,17 @@ impl State {
             })
     }
 
-    /// Sends a photo to the map and opens the next one. The first time, it asks before that.
+    /// Sends a photo to the map and opens the next one. The first time, it asks before that. Without an account,
+    /// it leads to signing in instead.
     pub fn publish(&mut self, ticket_id: &str, tx: &mut Tx) {
         if !self.can_publish(ticket_id) {
+            return;
+        }
+        if !self.is_signed_in {
+            if self.has_been_seen(tx) {
+                self.menu = None;
+                self.ask(Ask::SignIn(ticket_id.to_owned()));
+            }
             return;
         }
         if self.knows_publishing {
@@ -1569,9 +1655,11 @@ impl State {
             .map(|p| p.location)
             .or_else(|| saved?.location)
             .unwrap_or(photo);
+        // Without a suggestion, it is probably one of the pins. The mapper says so if it is none.
+        let is_open = saved.is_none() && review::is_by_hand(ticket);
         let draft = self.draft_mut(id);
         draft.object = object;
-        draft.placing = object.is_none().then_some(Placing { replaces });
+        draft.placing = (object.is_none() && !is_open).then_some(Placing { replaces });
         self.map = View { centre, zoom: 19.0 };
         self.map_size = (0.0, 0.0);
         self.look_around(id);
@@ -1764,14 +1852,9 @@ impl State {
     }
 
     fn fetch_places(&self, ticket_id: &str) {
-        let ticket = self.any_ticket(ticket_id);
-        self.send(Command::Places {
-            ticket_id: ticket_id.to_owned(),
-            at: ticket.and_then(|ticket| ticket.location),
-        });
+        self.send(Command::Places(ticket_id.to_owned()));
     }
 
-    /// Moves the map, and fetches what comes into view.
     fn move_map(&mut self, view: View) {
         self.map = view;
         self.want_tiles();
@@ -1914,36 +1997,26 @@ impl State {
     pub fn apply(&mut self, news: News) {
         self.only_in_front |= background::OURS.only_in_front();
         match news {
-            News::Server {
-                account,
+            News::Everything {
                 walks,
-                details,
                 local,
+                added_to,
+                is_partial,
             } => {
-                self.account = account.or(self.account.take());
-                self.walks = walks;
+                self.walks = walks.iter().map(|detail| detail.walk.clone()).collect();
                 self.knows_walks = true;
+                self.is_partial = is_partial;
                 self.local = local;
-                let given = details.iter().map(|detail| detail.walk.id.clone());
-                let there: HashSet<_> = given
-                    .chain(self.walks.iter().map(|walk| walk.id.clone()))
-                    .collect();
-                self.details.retain(|id, _| there.contains(id));
-                for detail in details {
-                    self.put_detail(detail);
-                }
-            }
-            News::Remembered(detail) => {
-                if !self.details.contains_key(&detail.walk.id) {
-                    self.put_detail(detail);
-                }
-            }
-            News::Local { photos, added_to } => {
-                self.local = photos;
                 if let Some(walk_id) = added_to {
                     self.picked.remove(&walk_id);
                 }
+                let there: HashSet<_> = walks.iter().map(|detail| detail.walk.id.clone()).collect();
+                self.details.retain(|id, _| there.contains(id));
+                for detail in walks {
+                    self.put_detail(detail);
+                }
             }
+            News::Account(account) => self.account = Some(account),
             News::Thumbnail(sha256, bytes) => {
                 if let Some(image) = self.images.as_ref().map(|images| images.load(bytes)) {
                     self.put_thumbnail(sha256, image);
@@ -1960,7 +2033,6 @@ impl State {
                 }
             }
             News::Here(here) => self.here = here,
-            News::Fetched(detail) => self.put_detail(detail),
             News::Saved(ticket) => {
                 let ticket = *ticket;
                 let id = ticket.id.clone();
@@ -1984,9 +2056,12 @@ impl State {
                 }
             }
             News::Removed(ticket_id) => self.acted(&ticket_id),
-            News::NotSaved(ticket_id) => {
+            News::NotSaved(ticket_id, real) => {
                 self.removed.remove(&ticket_id);
                 self.acted(&ticket_id);
+                if let Some((real, known)) = real.zip(self.any_ticket_mut(&ticket_id)) {
+                    *known = *real;
+                }
                 // It built on what was refused.
                 let is_void = |held: &mut Held| held.left > 0 && held.before.id == ticket_id;
                 let void: Vec<_> = self.held.extract_if(.., is_void).collect();
@@ -2034,19 +2109,62 @@ impl State {
                 self.can_ask = notifications::can_ask();
             }
             News::TooOld => self.is_too_old = true,
-            News::SignedIn { name, osm_id } => {
-                self.start_over(Me::In(name));
-                self.osm_id = osm_id;
-            }
+            News::Owner {
+                owner,
+                is_signed_in,
+                took_over,
+            } => self.belongs_to(owner, is_signed_in, took_over),
+            News::NotSignedIn(trouble) => self.not_signed_in(trouble),
             News::Unsent(unsent) => {
                 let removed = unsent.iter().filter(|decided| decided.act == Act::Remove);
                 self.removed = removed.map(|decided| decided.ticket_id.clone()).collect();
                 self.decided = unsent.last().map_or(0, |last| last.order);
                 self.unsent = unsent;
             }
-            News::SignedOut(trouble) => self.start_over(Me::Out(trouble)),
-            // Both need the window, see `hear`.
-            News::Browse(_) | News::TakenBack(_) => {}
+            // These need the window, see `hear`.
+            News::Browse(_) | News::TakenBack(_) | News::GoOn(_) => {}
+        }
+    }
+
+    /// Whose photos these are now. If they are the same as before, everything on the screen stays.
+    fn belongs_to(&mut self, owner: Owner, is_signed_in: bool, took_over: bool) {
+        let me = if owner.is_guest() {
+            Me::Guest
+        } else {
+            Me::In(owner.name)
+        };
+        let is_same = self.me != Me::Unknown && self.osm_id == owner.osm_id;
+        if is_same || took_over {
+            self.me = me;
+            self.account = self.account.take().filter(|_| is_same && is_signed_in);
+            self.notice.take_if(|notice| notice == SIGNING_IN);
+            let held = self.held.iter_mut().chain(&mut self.undoing);
+            for decided in held.map(|held| &mut held.done).chain(&mut self.unsent) {
+                decided.osm_id = owner.osm_id;
+            }
+        } else {
+            self.start_over(me);
+        }
+        self.osm_id = owner.osm_id;
+        self.is_signed_in = is_signed_in;
+    }
+
+    fn not_signed_in(&mut self, trouble: Trouble) {
+        self.notice = match trouble {
+            Trouble::NotInvited(name) => {
+                self.ask(Ask::NotInvited(name));
+                None
+            }
+            Trouble::Denied => Some("You did not allow it, so you are not signed in".into()),
+            Trouble::Expired => Some("Signing in took too long. Please try again".into()),
+            Trouble::Failed(why) => Some(format!("Signing in did not work: {why}")),
+        };
+    }
+
+    /// The mapper signed in from this photo. Android may have closed the app in between.
+    fn go_on_with(&mut self, ticket_id: String, tx: &mut Tx) {
+        if !self.is_open(&ticket_id) && *self.pages.top() == Page::Home {
+            self.open_photo(ticket_id, tx);
         }
     }
 
@@ -2073,12 +2191,7 @@ impl State {
     }
 }
 
-/// The ID of a photo whose picture the server has.
-pub fn on_server(photo: &Photo) -> Option<String> {
-    photo.on_server.then(|| photo.id.clone())
-}
-
-/// Changes a ticket as the server will. True if there was something to change.
+/// Changes a ticket as it will be a moment later. True if there was something to change.
 fn show_decision(ticket: &mut Ticket, decide: &Decide) -> bool {
     let (key, value) = (&decide.key, decide.value.as_ref());
     let Some(change) = ticket.changes.iter_mut().find(|change| change.key == *key) else {
@@ -2091,7 +2204,7 @@ fn show_decision(ticket: &mut Ticket, decide: &Decide) -> bool {
     change.decision = decide.decision;
     if value.is_some() {
         if change.value.as_ref() != value {
-            // The server reads the new ones.
+            // They are read from the new value a moment later.
             change.new_hours = None;
         }
         change.value = value.cloned();
@@ -2112,10 +2225,9 @@ fn show_decision(ticket: &mut Ticket, decide: &Decide) -> bool {
     true
 }
 
-/// Shows a decision before the server has confirmed it. An answer about the place is shown by
+/// Shows a decision before it is carried out. An answer about the place is shown by
 /// [`State::draft`], and a skipped photo that is checked after all has to wait.
 fn show(ticket: &mut Ticket, act: &Act) {
-    // The server may be further already, if only its answer got lost.
     if !to_check(ticket) {
         return;
     }
@@ -2187,9 +2299,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Page::Home => {
                     let content = match &s.me {
                         Me::Unknown => rune::el().w_full().h_full(),
-                        Me::Out(trouble) => account::sign_in(s, &ui, trouble.as_ref()),
-                        Me::Arriving => account::arriving(&ui),
-                        Me::In(_) => home::screen(s, &ui),
+                        Me::Guest | Me::In(_) => home::screen(s, &ui),
                     };
                     ("home".to_owned(), s.tab.title(), content)
                 }
@@ -2261,6 +2371,8 @@ pub fn start() {
             let credentials = Credentials::system();
             let home = Home {
                 address: server::ADDRESS.into(),
+                atlas: Arc::new(Atlas::new(server::ADDRESS, &files)),
+                connection: Arc::default(),
                 files,
                 cache,
                 chatgpt: Arc::new(ChatGpt::of_this_app(credentials.clone())),
@@ -2311,15 +2423,40 @@ mod tests {
 
     const EVENING: &str = "2026-12-24T19:58:03";
 
+    fn owner(osm_id: i64, name: &str, is_signed_in: bool, took_over: bool) -> News {
+        News::Owner {
+            owner: crate::owner::Owner {
+                osm_id,
+                name: name.into(),
+            },
+            is_signed_in,
+            took_over,
+        }
+    }
+
     fn signed(name: &str) -> News {
-        News::SignedIn {
-            name: name.into(),
-            osm_id: 7,
+        owner(name.len() as i64, name, true, false)
+    }
+
+    /// Nobody uses the app with an account.
+    fn guest() -> News {
+        owner(GUEST, "", false, false)
+    }
+
+    /// Everything on this phone.
+    fn everything(walks: Vec<WalkDetail>, local: Vec<LocalPhoto>) -> News {
+        News::Everything {
+            walks,
+            local,
+            added_to: None,
+            is_partial: false,
         }
     }
 
     fn signed_in(mut state: State) -> State {
         state.me = Me::In("anna".into());
+        state.osm_id = 4;
+        state.is_signed_in = true;
         state.knows_publishing = true;
         state
     }
@@ -2373,8 +2510,8 @@ mod tests {
                 height: 4,
                 captured_local: Some(EVENING.into()),
                 captured_offset: None,
-                read_by: None,
-                on_server: true,
+                read_by: Some("m".into()),
+                on_server: false,
             }],
             reading: ReadingState::Waiting,
             problem: None,
@@ -2392,16 +2529,23 @@ mod tests {
         }
     }
 
-    fn local(walk_id: &str, n: u32, status: Status) -> LocalPhoto {
+    fn local(walk_id: &str, n: u32) -> LocalPhoto {
         LocalPhoto {
             walk_id: walk_id.into(),
             sha256: format!("{walk_id}{n}"),
             captured_local: Some(EVENING.into()),
-            status,
         }
     }
 
     fn tell(rt: &mut Runtime<State>, news: News) {
+        if let News::Everything { walks, .. } = &news {
+            // Usually, the pictures are there as well.
+            let tickets = walks.iter().flat_map(|detail| &detail.tickets);
+            for photo in tickets.flat_map(|ticket| &ticket.photos) {
+                rt.state.here.any.insert(photo.sha256.clone());
+                rt.state.here.sharp.insert(photo.sha256.clone());
+            }
+        }
         rt.update(|s, tx| s.hear(news, tx));
         rt.frame(1.0 / 60.0);
     }
@@ -2440,23 +2584,19 @@ mod tests {
     fn the_first_start_says_what_the_app_is_for() {
         let mut rt = runtime();
         assert!(rt.find("welcome").is_none(), "there may be walks");
-        let server = |walks| News::Server {
-            account: None,
-            walks,
-            details: vec![],
-            local: vec![],
-        };
-        tell(&mut rt, server(vec![]));
+        tell(&mut rt, everything(vec![], vec![]));
         rt.frame(0.0);
         assert!(rt.find("welcome").is_some() && rt.find("add").is_some());
-        tell(&mut rt, server(vec![walk("a", 1)]));
+        // After the update, photos from before may still be on their way.
+        let partial = News::Everything {
+            walks: vec![],
+            local: vec![],
+            added_to: None,
+            is_partial: true,
+        };
+        tell(&mut rt, partial);
         settle(&mut rt);
         assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
-        // Without a connection and without walks from before, too.
-        let mut rt = runtime();
-        tell(&mut rt, News::Offline(Some("no route".into())));
-        rt.frame(0.0);
-        assert!(rt.find("welcome").is_some());
     }
 
     fn account(photos_left: u32, can_send: bool) -> Account {
@@ -2488,26 +2628,255 @@ mod tests {
     }
 
     #[test]
-    fn nobody_sees_anything_before_signing_in() {
+    fn nobody_needs_an_account_until_they_publish() {
         let mut rt = runtime();
-        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, guest());
+        tell(&mut rt, server(checkable()));
         settle(&mut rt);
-        assert!(rt.find("sign-in-page").is_some() && rt.find("add").is_none());
-        tap(&mut rt, "sign-in");
-        rt.update(|s, _| s.returned("me.ascrazy.pinhole://signed-in?code=x"));
+        assert!(rt.find("add").is_some() && rt.find("ticket-t2").is_some());
+        tap(&mut rt, "ticket-t2");
         settle(&mut rt);
-        assert!(rt.find("arriving").is_some());
-        for (trouble, key) in [
-            (Trouble::Denied, "sign-in-problem"),
-            (Trouble::NotInvited("tom".into()), "not-invited"),
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::SignIn("t2".into())));
+        assert_eq!(state(&rt, "t2"), TicketState::NeedsReview);
+        tap(&mut rt, "confirm");
+        let all = commands(&rt);
+        assert!(matches!(all.last(), Some(Command::SignIn(Some(id))) if id == "t2"));
+
+        // They come back without an invitation. Nothing is lost, and they hear why.
+        rt.update(|s, _| s.returned("me.ascrazy.pinhole://signed-in?problem=not_invited"));
+        settle(&mut rt);
+        assert!(rt.find("photo-notice").is_some());
+        tell(
+            &mut rt,
+            News::NotSignedIn(Trouble::NotInvited("tom".into())),
+        );
+        settle(&mut rt);
+        assert!(rt.find("ask").is_some() && rt.find("photo-notice").is_none());
+        assert_eq!(on(&rt), "t2");
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        for trouble in [
+            Trouble::Denied,
+            Trouble::Expired,
+            Trouble::Failed("x".into()),
         ] {
-            tell(&mut rt, News::SignedOut(Some(trouble)));
+            rt.state.notice = None;
+            tell(&mut rt, News::NotSignedIn(trouble));
             settle(&mut rt);
-            assert!(rt.find(key).is_some(), "{key}");
+            assert!(rt.find("photo-notice").is_some());
         }
-        tell(&mut rt, signed("anna"));
+
+        // With an account, the photo is still there, and now it can be published.
+        rt.state.notice = Some(SIGNING_IN.into());
+        tell(&mut rt, owner(4, "anna", true, true));
         settle(&mut rt);
-        assert!(rt.find("sign-in").is_none() && rt.find("add").is_some());
+        assert!(on(&rt) == "t2" && rt.find("photo-notice").is_none());
+        tap(&mut rt, "done");
+        let held = commands(&rt).into_iter().find_map(|command| match command {
+            Command::Hold(decided) => Some(decided.osm_id),
+            _ => None,
+        });
+        assert_eq!(held, Some(4));
+    }
+
+    #[test]
+    fn the_app_goes_on_where_the_mapper_signed_in() {
+        // Android has closed it while the browser was open.
+        let mut rt = runtime();
+        tell(&mut rt, signed("anna"));
+        tell(&mut rt, server(checkable()));
+        settle(&mut rt);
+        tell(&mut rt, News::GoOn("t2".into()));
+        settle(&mut rt);
+        assert_eq!(on(&rt), "t2");
+    }
+
+    #[test]
+    fn a_session_that_ended_leaves_everything_where_it_is() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t2");
+        settle(&mut rt);
+        tell(&mut rt, owner(4, "anna", false, false));
+        settle(&mut rt);
+        assert_eq!((on(&rt), rt.state.number_in(Tab::Inbox)), ("t2", 3));
+        tap(&mut rt, "done");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::SignIn("t2".into())));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        // It only says so where it matters.
+        assert!(rt.find("refused").is_none());
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        assert!(rt.find("refused").is_some() && rt.find("open-edits").is_none());
+        tap(&mut rt, "account-back");
+        settle(&mut rt);
+        let mut waiting = checkable();
+        waiting.tickets[2].state = TicketState::Ready;
+        tell(&mut rt, server(waiting));
+        settle(&mut rt);
+        assert!(rt.find("refused").is_some());
+    }
+
+    #[test]
+    fn a_guest_finds_the_ais_and_the_way_in_behind_the_circle() {
+        let mut rt = runtime();
+        tell(&mut rt, guest());
+        tell(
+            &mut rt,
+            News::Ai(Choice {
+                is_pinhole_on: false,
+                first: Ai::Pinhole,
+            }),
+        );
+        tell(&mut rt, everything(vec![], vec![]));
+        settle(&mut rt);
+        tap(&mut rt, "account");
+        settle(&mut rt);
+        assert!(rt.find("sign-out").is_none() && rt.find("open-edits").is_none());
+        commands(&rt);
+        tap(&mut rt, "sign-in");
+        assert!(matches!(commands(&rt)[..], [Command::SignIn(None)]));
+        // Our own AI needs an account.
+        tap(&mut rt, "pinhole-sign-in");
+        let all = commands(&rt);
+        let turns_on = |command: &Command| matches!(command, Command::ChooseAi(choice) if choice.is_pinhole_on);
+        assert!(turns_on(&all[0]) && matches!(all[1], Command::SignIn(None)));
+        assert_eq!(rt.state.used_ai(), None, "not before they are signed in");
+        // A plan does not.
+        tap(&mut rt, "plan-connect");
+        settle(&mut rt);
+        assert!(rt.find("ask").is_some());
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        tell(&mut rt, plan(None));
+        assert_eq!(rt.state.used_ai(), Some(Ai::ChatGpt));
+    }
+
+    /// Photos that no AI has read, of someone without an AI. The place of the first one is chosen.
+    fn open_by_hand() -> Runtime<State> {
+        let mut rt = runtime();
+        let mut walk = detail("a", 2);
+        for ticket in &mut walk.tickets {
+            ticket.photos[0].read_by = None;
+            ticket.state = TicketState::NeedsChoice;
+        }
+        walk.tickets[0].state = TicketState::NeedsReview;
+        walk.tickets[0].place = Some(TicketPlace {
+            answer: PlaceAnswer::Same,
+            by_app: false,
+            object: Some("node/1".parse().unwrap()),
+            location: Some(Location { lat: 1.0, lon: 2.0 }),
+            tags: Tags::from([
+                ("name".into(), "Tea".into()),
+                ("shop".into(), "tea".into()),
+                ("contact:phone".into(), "1".into()),
+            ]),
+            hours: None,
+            kind: None,
+            replaces: None,
+        });
+        tell(&mut rt, guest());
+        rt.state.ai.is_pinhole_on = false;
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        assert_eq!(rt.state.number_in(Tab::Inbox), 2, "nothing waits for an AI");
+        assert!(rt.find("panel").is_none());
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn without_an_ai_the_mapper_writes_what_is_on_the_sign() {
+        let mut rt = open_by_hand();
+        // The map has the number under another key.
+        assert!(rt.find("write-opening_hours").is_some() && rt.find("write-phone").is_none());
+        reach(&mut rt, "write-opening_hours");
+        assert_eq!(rt.state.editing, ["opening_hours"]);
+        rt.update(|s, _| s.edits[0].text = "Mo-Fr 9".into());
+        tap(&mut rt, "save-edit");
+        settle(&mut rt);
+        assert!(
+            sent(&rt).is_empty() && rt.find("edit-0").is_some(),
+            "it can be corrected"
+        );
+        assert!(
+            rt.state
+                .notice
+                .as_ref()
+                .unwrap()
+                .contains("not valid opening hours")
+        );
+        rt.update(|s, _| s.edits[0].text = "Mo-Fr 09:00-17:00".into());
+        settle(&mut rt);
+        assert!(
+            rt.accessibility_json().to_string().contains("9:00–17:00"),
+            "what it means"
+        );
+        tap(&mut rt, "save-edit");
+        settle(&mut rt);
+        let write = |key: &str, value: &str| {
+            Act::Decide(Decide {
+                expected_revision: 0,
+                key: key.into(),
+                decision: Decision::Accepted,
+                value: Some(value.into()),
+            })
+        };
+        assert_eq!(sent(&rt), [write("opening_hours", "Mo-Fr 09:00-17:00")]);
+        assert!(rt.find("edit-0").is_none() && rt.find("block").is_some());
+
+        // What the map says can be corrected as well.
+        reach(&mut rt, "detail-name");
+        assert_eq!(rt.state.edits[0].text, "Tea");
+        tap(&mut rt, "cancel-edit");
+        settle(&mut rt);
+        assert!(rt.find("block").is_some() && sent(&rt).is_empty());
+        reach(&mut rt, "detail-shop");
+        assert!(rt.find("filter").is_some(), "the type has a list");
+    }
+
+    #[test]
+    fn an_ai_is_offered_beside_the_photo_and_stops_nothing() {
+        let mut rt = open_by_hand();
+        assert!(rt.find("done").is_some() && rt.find("read-sign").is_some());
+        tap(&mut rt, "read-sign");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::Reader("t0".into())));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        commands(&rt);
+        tap(&mut rt, "read-sign");
+        settle(&mut rt);
+        tap(&mut rt, "reader-chatgpt");
+        settle(&mut rt);
+        // The photo is read once there is a plan, and what that means comes first.
+        assert!(matches!(&commands(&rt)[..], [Command::Read(id)] if id == "t0"));
+        assert_eq!(rt.state.ask, Some(Ask::ConnectPlan(false)));
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert!(matches!(commands(&rt)[..], [Command::ConnectPlan { .. }]));
+        // From then on, a tap is enough.
+        tell(&mut rt, plan(None));
+        settle(&mut rt);
+        tap(&mut rt, "read-sign");
+        assert!(matches!(&commands(&rt)[..], [Command::Read(id)] if id == "t0"));
+    }
+
+    #[test]
+    fn the_pins_come_first_if_nothing_is_suggested() {
+        let mut rt = open_by_hand();
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        assert_eq!(rt.state.draft("t1").placing, None);
+        assert!(rt.find("pick-pin").is_some());
     }
 
     #[test]
@@ -2535,27 +2904,14 @@ mod tests {
         // The second one is a small phone.
         for size in [(390.0, 844.0), (360.0, 640.0)] {
             let mut rt = runtime_of(size);
-            tell(&mut rt, News::SignedOut(None));
+            tell(&mut rt, guest());
+            tell(&mut rt, everything(vec![], vec![]));
             settle(&mut rt);
-            let page =
-                |rt: &Runtime<State>| ["sign-in-page", "sign-in"].map(|key| place_of(rt, key));
+            let page = |rt: &Runtime<State>| ["welcome", "add"].map(|key| place_of(rt, key));
             let before = page(&rt);
             say(&mut rt);
-            assert!(rt.find("sign-in-notice").is_some() && rt.find("sign-in-offline").is_some());
+            assert!(rt.find("home-notice").is_some() && rt.find("home-offline").is_some());
             assert_eq!(page(&rt), before);
-            let long = "the server did not answer ".repeat(6);
-            for (trouble, fits) in [
-                (Trouble::Expired, true),
-                (Trouble::Denied, true),
-                (Trouble::Failed(long), false),
-            ] {
-                tell(&mut rt, News::SignedOut(Some(trouble)));
-                settle(&mut rt);
-                let [_, top, _, _] = place_of(&rt, "sign-in-problem");
-                let [_, above, _, height] = before[0];
-                assert_eq!(top >= above + height, fits, "{size:?}: {top}");
-                assert_eq!(page(&rt), before);
-            }
         }
 
         let mut rt = runtime();
@@ -2571,10 +2927,8 @@ mod tests {
     #[test]
     fn the_lowest_button_of_a_page_is_above_androids_buttons() {
         const ANDROID: f32 = 20.0;
-        let not_invited = News::SignedOut(Some(Trouble::NotInvited("tom".into())));
         for (news, key) in [
-            (News::SignedOut(None), "sign-in"),
-            (not_invited, "other-account"),
+            (guest(), "add"),
             (signed("anna"), "add"),
             (News::TooOld, "get-update"),
         ] {
@@ -2633,9 +2987,13 @@ mod tests {
         });
         settle(&mut rt);
         is_beside(&rt, "panel");
-        let photos = vec![local("w", 0, Status::Waiting)];
-        let added_to = Some("w".into());
-        tell(&mut rt, News::Local { photos, added_to });
+        let news = News::Everything {
+            walks: vec![],
+            local: vec![local("w", 0)],
+            added_to: Some("w".into()),
+            is_partial: false,
+        };
+        tell(&mut rt, news);
         let mut all = read(detail("w", 1));
         all.walk.id = "w".into();
         tell(&mut rt, server(all));
@@ -2772,31 +3130,32 @@ mod tests {
     #[test]
     fn signing_out_and_deleting_the_account_always_ask() {
         let mut rt = runtime();
-        let server = |local| News::Server {
-            account: Some(account(42, true)),
-            walks: vec![walk("a", 3)],
-            details: vec![],
-            local,
-        };
         let is_out = |command: &Command| matches!(command, Command::SignOut);
-        tell(&mut rt, server(vec![local("a", 1, Status::Waiting)]));
+        let mut walk = checkable();
+        walk.tickets[2].state = TicketState::Ready;
+        tell(&mut rt, server(walk));
+        tell(&mut rt, News::Account(account(42, true)));
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
         assert!(rt.find("budget").is_some() && rt.find("refused").is_none());
+        tell(&mut rt, News::Offline(Some("no route".into())));
         tap(&mut rt, "sign-out");
         settle(&mut rt);
         assert!(!commands(&rt).iter().any(is_out));
         // They exist nowhere else.
         let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("1 photo is not read yet. Your photos stay on this phone"));
+        assert!(
+            heard.contains("1 place is not sent yet. Your photos and places stay on this phone")
+        );
         tap(&mut rt, "cancel");
         settle(&mut rt);
         assert!(rt.find("ask").is_none());
         assert!(!commands(&rt).iter().any(is_out));
 
         // Also if nothing is left behind.
-        tell(&mut rt, server(vec![]));
+        tell(&mut rt, News::Offline(None));
+        tell(&mut rt, everything(vec![], vec![]));
         settle(&mut rt);
         tap(&mut rt, "sign-out");
         settle(&mut rt);
@@ -2812,7 +3171,7 @@ mod tests {
         assert!(matches!(commands(&rt)[..], [Command::DeleteAccount]));
 
         // The next one finds nothing of hers.
-        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, guest());
         tell(&mut rt, signed("tom"));
         settle(&mut rt);
         assert!(rt.find("loading").is_none() && *rt.state.pages.top() == Page::Home);
@@ -2842,35 +3201,24 @@ mod tests {
     #[test]
     fn a_refused_account_can_sign_in_again() {
         let mut rt = runtime();
-        let mut unsent = walk("a", 3);
-        unsent.ready_count = 2;
-        let mut server = |can_send| {
-            let news = News::Server {
-                account: Some(account(1, can_send)),
-                walks: vec![unsent.clone()],
-                details: vec![],
-                local: vec![],
-            };
-            tell(&mut rt, news);
+        let mut server_says = |can_send| {
+            tell(&mut rt, server(checkable()));
+            tell(&mut rt, News::Account(account(1, can_send)));
             settle(&mut rt);
             rt.find("refused").is_some()
         };
-        assert!(!server(true) && server(false));
+        assert!(!server_says(true) && server_says(false));
         tap(&mut rt, "sign-in-again");
-        assert!(matches!(commands(&rt)[..], [Command::SignIn]));
+        let all = commands(&rt);
+        assert!(matches!(all.last(), Some(Command::SignIn(None))));
     }
 
     #[test]
     fn the_panel_explains_that_the_budget_is_used_up() {
         let mut rt = runtime();
         let server_says = |account, rt: &mut Runtime<State>| {
-            let news = News::Server {
-                account: Some(account),
-                walks: vec![walk("a", 3)],
-                details: vec![detail("a", 3)],
-                local: vec![],
-            };
-            tell(rt, news);
+            tell(rt, server(detail("a", 3)));
+            tell(rt, News::Account(account));
             settle(rt);
         };
         server_says(account(1, true), &mut rt);
@@ -2900,13 +3248,8 @@ mod tests {
     /// The page about the mapper, as after opening it.
     fn open_account() -> Runtime<State> {
         let mut rt = runtime();
-        let server = News::Server {
-            account: Some(account(5, true)),
-            walks: vec![walk("a", 3)],
-            details: vec![],
-            local: vec![],
-        };
-        tell(&mut rt, server);
+        tell(&mut rt, everything(vec![], vec![]));
+        tell(&mut rt, News::Account(account(5, true)));
         settle(&mut rt);
         tap(&mut rt, "account");
         settle(&mut rt);
@@ -2964,7 +3307,7 @@ mod tests {
         assert!(matches!(commands(&rt)[..], [Command::TryPlanAgain]));
 
         // The next one on this phone sees nothing of it.
-        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, guest());
         assert_eq!(rt.state.plan, chatgpt::View::default());
     }
 
@@ -3012,14 +3355,9 @@ mod tests {
         detail.tickets[1].reading = ReadingState::Done;
         tell(&mut rt, plan(None));
         tell(&mut rt, first(Ai::ChatGpt));
-        let news = News::Server {
-            // Our budget is used up, but nobody uses it.
-            account: Some(account(0, true)),
-            walks: vec![walk("a", 2)],
-            details: vec![detail],
-            local: vec![],
-        };
-        tell(&mut rt, news);
+        tell(&mut rt, server(detail));
+        // Our budget is used up, but nobody uses it.
+        tell(&mut rt, News::Account(account(0, true)));
         settle(&mut rt);
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
@@ -3035,14 +3373,6 @@ mod tests {
         // Nobody needs the plan if another one comes first.
         tell(&mut rt, first(Ai::Pinhole));
         assert_eq!(rt.state.used_ai(), Some(Ai::Pinhole));
-        let off = Choice {
-            is_pinhole_on: false,
-            first: Ai::Pinhole,
-        };
-        tell(&mut rt, News::Plan(chatgpt::View::default()));
-        tell(&mut rt, News::Ai(off));
-        settle(&mut rt);
-        assert!(rt.find("limit").is_some());
     }
 
     #[test]
@@ -3054,13 +3384,7 @@ mod tests {
                 ticket.problem = problem.map(str::to_owned);
                 ticket.reading = reading;
             }
-            let news = News::Server {
-                account: Some(account(5, true)),
-                walks: vec![walk("a", 2)],
-                details: vec![detail],
-                local: vec![],
-            };
-            tell(rt, news);
+            tell(rt, server(detail));
             settle(rt);
         };
         let cap = Some("The AI service has reached its spending limit.");
@@ -3113,7 +3437,7 @@ mod tests {
             assert_eq!(*rt.state.pages.top(), Page::Home, "{answer}");
             assert_eq!(offers_ended(&rt), 1, "{answer}");
             // Not for whoever signs in next either.
-            tell(&mut rt, News::SignedOut(None));
+            tell(&mut rt, guest());
             tell(&mut rt, signed("tom"));
             tell(&mut rt, server(detail("b", 2)));
             settle(&mut rt);
@@ -3286,27 +3610,23 @@ mod tests {
         });
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("welcome").is_none());
-        let mut photos: Vec<_> = (0..4).map(|n| local("w", n, Status::Waiting)).collect();
-        let on_phone = |photos: &[LocalPhoto], added: bool| News::Local {
-            photos: photos.to_vec(),
-            added_to: added.then(|| "w".into()),
+        let photos: Vec<_> = (0..4).map(|n| local("w", n)).collect();
+        let on_phone = News::Everything {
+            walks: vec![],
+            local: photos.clone(),
+            added_to: Some("w".into()),
+            is_partial: false,
         };
-        tell(&mut rt, on_phone(&photos, true));
+        tell(&mut rt, on_phone);
         settle(&mut rt);
         let places: Vec<_> = (0..4)
             .map(|n| place_of(&rt, &format!("photo-w{n}")))
             .collect();
         assert_eq!(rt.state.number_in(Tab::Inbox), 0, "none can be checked yet");
-        photos[0].status = Status::Added;
-        tell(&mut rt, on_phone(&photos, false));
 
         // The first two have a result while the others are on their way.
-        let news = |detail: WalkDetail, local: &[LocalPhoto]| News::Server {
-            account: None,
-            walks: vec![detail.walk.clone()],
-            details: vec![detail],
-            local: local.to_vec(),
-        };
+        let news =
+            |detail: WalkDetail, local: &[LocalPhoto]| everything(vec![detail], local.to_vec());
         tell(&mut rt, news(read(detail("w", 2)), &photos[2..]));
         settle(&mut rt);
         let keys = ["ticket-t0", "ticket-t1", "photo-w2", "photo-w3"];
@@ -3339,12 +3659,7 @@ mod tests {
         for (n, ticket) in old.tickets.iter_mut().enumerate() {
             ticket.photos[0].sha256 = format!("old{n:02}");
         }
-        let news = News::Server {
-            account: None,
-            walks: vec![old.walk.clone()],
-            details: vec![old.clone()],
-            local: (0..3).map(|n| local("a", n, Status::Waiting)).collect(),
-        };
+        let news = everything(vec![old.clone()], (0..3).map(|n| local("a", n)).collect());
         tell(&mut rt, news);
         settle(&mut rt);
         (rt, old)
@@ -3479,13 +3794,11 @@ mod tests {
             walk_at("evening", "2026-12-24T19:00:00"),
             walk_at("morning", "2026-12-24T09:00:00"),
         ];
-        let mut listed: Vec<_> = walks.iter().map(|detail| detail.walk.clone()).collect();
-        listed.push(walk("far", 5));
-        let news = News::Server {
-            account: None,
-            walks: listed,
-            details: walks.to_vec(),
+        let news = News::Everything {
+            walks: walks.to_vec(),
             local: vec![],
+            added_to: None,
+            is_partial: true,
         };
         tell(&mut rt, news);
         settle(&mut rt);
@@ -3502,7 +3815,11 @@ mod tests {
             "shots-2026-12-20-0",
         ];
         assert_eq!(keys(&rt)[..5], all);
-        assert_eq!(keys(&rt)[5..], ["more-photos"], "one walk is not here yet");
+        assert_eq!(
+            keys(&rt)[5..],
+            ["more-photos"],
+            "those from before are not here yet"
+        );
 
         // The next photo can be from another walk.
         tap(&mut rt, "ticket-evening0");
@@ -3533,7 +3850,7 @@ mod tests {
                 Command::Thumbnails { photos, .. } => Some(photos),
                 _ => None,
             });
-            photos.flatten().map(|(sha256, _)| sha256).collect()
+            photos.flatten().collect()
         };
         let first = wanted(&rt);
         assert!(first.len() > 20 && first.len() < 100, "{}", first.len());
@@ -3599,12 +3916,7 @@ mod tests {
     #[test]
     fn a_photo_opens_over_the_list_and_a_fact_zooms_in() {
         let mut rt = runtime();
-        let server = |detail| News::Server {
-            account: None,
-            walks: vec![walk("a", 4)],
-            details: vec![detail],
-            local: vec![],
-        };
+        let server = |detail| everything(vec![detail], vec![]);
         tell(&mut rt, server(detail("a", 4)));
         settle(&mut rt);
         assert_eq!(rt.state.number_in(Tab::Inbox), 0, "all are being read");
@@ -3647,24 +3959,16 @@ mod tests {
         failed.tickets[0].reading = ReadingState::Failed;
         failed.tickets[0].stuck = true;
         failed.tickets[0].problem = Some("The AI service did not answer.".into());
-        tell(
-            &mut rt,
-            News::Server {
-                account: None,
-                walks: vec![walk("a", 1)],
-                details: vec![failed],
-                local: vec![],
-            },
-        );
+        tell(&mut rt, everything(vec![failed], vec![]));
         settle(&mut rt);
         tap(&mut rt, "ticket-t0");
         settle(&mut rt);
         tap(&mut rt, "retry");
         let sent: Vec<_> = rt.state.start.as_ref().unwrap().0.try_iter().collect();
-        assert!(matches!(&sent[..], [.., Command::Retry(id)] if id == "t0"));
+        assert!(matches!(&sent[..], [.., Command::Read(id)] if id == "t0"));
         assert!(
             sent.iter()
-                .any(|c| matches!(c, Command::Enlarge { photo_id, .. } if photo_id.as_deref() == Some("id-0")))
+                .any(|c| matches!(c, Command::Enlarge(sha256) if sha256 == "a0"))
         );
     }
 
@@ -3695,9 +3999,11 @@ mod tests {
         for blank in [0, 1] {
             tell(&mut rt, News::LeftOut(LeftOut { photos: 1, blank }));
         }
-        let done = News::Local {
-            photos: vec![],
+        let done = News::Everything {
+            walks: vec![checkable()],
+            local: vec![],
             added_to: Some("new".into()),
+            is_partial: false,
         };
         tell(&mut rt, done);
         settle(&mut rt);
@@ -3777,12 +4083,7 @@ mod tests {
     }
 
     fn server(detail: WalkDetail) -> News {
-        News::Server {
-            account: None,
-            walks: vec![detail.walk.clone()],
-            details: vec![detail],
-            local: vec![],
-        }
+        everything(vec![detail], vec![])
     }
 
     /// Does what the worker does with what is taken back, and returns how much that was.
@@ -4087,10 +4388,10 @@ mod tests {
         tell(&mut rt, News::Saved(Box::new(saved)));
         let ticket = rt.state.any_ticket("t0").unwrap();
         assert_eq!((ticket.revision, ticket.pending()), (9, 3));
-        // And a refused one is replaced by the next answer.
+        // And of one that was not possible, the real state comes with it.
         rt.update(|s, _| s.decide("t0", &["phone".into()], Decision::Rejected, None));
-        tell(&mut rt, News::NotSaved("t0".into()));
-        tell(&mut rt, server(checkable()));
+        let real = Box::new(checkable().tickets.remove(0));
+        tell(&mut rt, News::NotSaved("t0".into(), Some(real)));
         assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 3);
     }
 
@@ -4858,17 +5159,16 @@ mod tests {
         }
     }
 
-    /// As on a second phone: photos that were added on another one, the first of them not read yet.
+    /// As after updating a second phone: photos that were added on another one, the first of them not read yet.
     fn open_elsewhere() -> Runtime<State> {
         let mut rt = runtime();
         let mut walk = checkable();
-        for ticket in &mut walk.tickets {
-            ticket.photos[0].on_server = false;
-        }
         walk.tickets[0].state = TicketState::Working;
         walk.tickets[0].reading = ReadingState::Waiting;
         walk.tickets[0].facts.clear();
+        walk.tickets[0].photos[0].read_by = None;
         tell(&mut rt, server(walk));
+        tell(&mut rt, News::Here(Here::default()));
         settle(&mut rt);
         rt
     }
@@ -4883,9 +5183,10 @@ mod tests {
         tap(&mut rt, "ticket-t0");
         settle(&mut rt);
         let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("If another phone has it") && !heard.contains("Reading"));
+        assert!(
+            heard.contains("The photo itself is not on this phone") && !heard.contains("Reading")
+        );
         assert!(rt.find("no-picture").is_some() && rt.find("viewer").is_none());
-        // The other phone may be reading it right now, so this asks before.
         tap(&mut rt, "remove");
         settle(&mut rt);
         assert!(sent(&rt).is_empty());
@@ -4903,7 +5204,8 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("viewer").is_some() && rt.find("remove").is_none());
         let commands = rt.state.start.as_ref().unwrap().0.try_iter();
-        let shows = |command: &Command| matches!(command, Command::Enlarge { sha256, photo_id: None } if sha256 == "a0");
+        let shows =
+            |command: &Command| matches!(command, Command::Enlarge(sha256) if sha256 == "a0");
         assert!(commands.last().is_some_and(|command| shows(&command)));
         tap(&mut rt, "photo-back");
         settle(&mut rt);
@@ -4930,8 +5232,6 @@ mod tests {
             settle(&mut rt);
         }
         assert!(rt.find("viewer").is_some() && rt.find("small-copy").is_some());
-        let heard = rt.accessibility_json().to_string();
-        assert!(!heard.contains("needs a connection"), "{heard}");
     }
 
     #[test]
@@ -5001,7 +5301,7 @@ mod tests {
         // An older answer does not bring it back, but a refusal does.
         tell(&mut rt, server(checkable()));
         assert_eq!(rt.state.tickets("a").len(), 2);
-        tell(&mut rt, News::NotSaved("t0".into()));
+        tell(&mut rt, News::NotSaved("t0".into(), None));
         tell(&mut rt, server(checkable()));
         assert_eq!(rt.state.tickets("a").len(), 3);
     }
@@ -5320,7 +5620,7 @@ mod tests {
         );
 
         // Never again on this phone, whoever is signed in.
-        tell(&mut rt, News::SignedOut(None));
+        tell(&mut rt, guest());
         tell(&mut rt, signed("tom"));
         assert!(rt.state.knows_publishing);
     }
@@ -5560,11 +5860,11 @@ mod tests {
         assert_eq!((whose, &done.act), ((7, "a", "t0"), &Act::Done));
 
         // One of them is refused, so "Publish" would send something else.
-        tell(&mut rt, News::NotSaved("t0".into()));
+        tell(&mut rt, News::NotSaved("t0".into(), None));
         assert_eq!(steps_of(&rt), [("take back", done)]);
         assert!(rt.state.held.is_empty());
         for _ in 0..2 {
-            tell(&mut rt, News::NotSaved("t0".into()));
+            tell(&mut rt, News::NotSaved("t0".into(), None));
         }
         tell(&mut rt, server(checkable()));
         assert_eq!(rt.state.any_ticket("t0").unwrap().pending(), 3);
@@ -5575,7 +5875,7 @@ mod tests {
     fn unsent(order: u64, ticket_id: &str, act: Act) -> Decided {
         Decided {
             id: format!("id-{order}"),
-            osm_id: 7,
+            osm_id: 4,
             order,
             walk_id: "a".into(),
             ticket_id: ticket_id.into(),
@@ -5621,8 +5921,7 @@ mod tests {
         let mut rt = runtime();
         tell(&mut rt, signed("anna"));
         tell(&mut rt, News::Unsent(waiting));
-        tell(&mut rt, News::Remembered(walk.clone()));
-        // The server does not know of it yet either.
+        // It is not carried out yet.
         for _ in 0..2 {
             tell(&mut rt, server(walk.clone()));
             let ticket = rt.state.any_ticket("t0").unwrap();
@@ -5653,7 +5952,7 @@ mod tests {
         done.state = TicketState::Sent;
         tell(&mut rt, News::Saved(Box::new(done)));
         assert_eq!(state(&rt, "t2"), TicketState::Sent);
-        tell(&mut rt, News::NotSaved("t3".into()));
+        tell(&mut rt, News::NotSaved("t3".into(), None));
         tell(&mut rt, server(walk));
         assert!(rt.state.any_ticket("t3").is_some());
     }
@@ -5669,15 +5968,6 @@ mod tests {
         assert_eq!(state(&rt, "t2"), TicketState::Sent);
     }
 
-    #[test]
-    fn decisions_are_left_behind_only_without_a_connection() {
-        let mut rt = open_checkable();
-        rt.update(|s, _| s.decide("t0", &["name".into()], Decision::Accepted, None));
-        assert_eq!(rt.state.stranded(), 0, "it is saved in a moment");
-        tell(&mut rt, News::Offline(Some("no route".into())));
-        assert_eq!(rt.state.stranded(), 1);
-    }
-
     fn on(rt: &Runtime<State>) -> &str {
         match rt.state.pages.top() {
             Page::Photo { ticket_id, .. } => ticket_id,
@@ -5685,81 +5975,44 @@ mod tests {
         }
     }
 
-    /// Without a connection, on the photo whose place is to be chosen. The phone has large copies of
-    /// these photos.
+    /// On the photo whose place is to be chosen. The phone has large copies of these photos, and small ones of
+    /// all.
     fn open_offline(photos: &[&str]) -> Runtime<State> {
         let mut rt = open_checkable();
-        tell(&mut rt, News::Here(here(photos.iter().copied())));
+        let mut there = here(photos.iter().copied());
+        there.any.extend(["a0", "a1", "a2"].map(str::to_owned));
+        tell(&mut rt, News::Here(there));
         tell(&mut rt, News::Offline(Some("no route".into())));
         reach(&mut rt, "ticket-t1");
         rt
     }
 
     #[test]
-    fn a_photo_that_waits_for_a_connection_stops_nobody() {
+    fn checking_goes_on_without_a_connection() {
         let mut rt = open_offline(&["a0", "a1", "a2"]);
-        let button = place_of(&rt, "accept");
         tap(&mut rt, "accept");
         settle(&mut rt);
-        assert!(rt.find("saving").is_none());
-        assert_eq!(place_of(&rt, "next-photo"), button, "nothing moves");
-        // Not as long as there may be an answer in a moment.
-        tell(&mut rt, News::Offline(None));
+        let mut chosen = checkable().tickets.remove(1);
+        chosen.state = TicketState::NeedsReview;
+        chosen.place = checkable().tickets[2].place.clone();
+        tell(&mut rt, News::Saved(Box::new(chosen)));
         settle(&mut rt);
-        assert!(rt.find("saving").is_some() && rt.find("next-photo").is_none());
         assert_eq!(on(&rt), "t1");
-        tell(&mut rt, News::Offline(Some("no route".into())));
-        settle(&mut rt);
-        tap(&mut rt, "next-photo");
-        settle(&mut rt);
-        assert_eq!(on(&rt), "t2");
         tap(&mut rt, "done");
         settle(&mut rt);
-        assert_eq!(on(&rt), "t0");
-        for key in ["tick-name", "tick-phone", "tick-old-website", "done"] {
-            tap(&mut rt, key);
-            settle(&mut rt);
-        }
-        // The first one cannot go on, so it does not come again, but it can be opened.
-        assert_eq!(on(&rt), "");
-        let heard = rt.accessibility_json().to_string();
-        assert!(heard.contains("goes on once there is a connection"));
-        reach(&mut rt, "ticket-t1");
-        tap(&mut rt, "next-photo");
-        settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Home);
+        assert_eq!(on(&rt), "t2", "the next one is the next in the list");
     }
 
     #[test]
-    fn what_can_be_finished_without_a_connection_comes_first() {
-        // From the first one of the list, with all others still to do.
-        let after = |photos: &[&str], offline: bool| {
-            let mut rt = open_offline(photos);
-            rt.update(|s, tx| s.show_photo("a".into(), "t0".into(), tx));
-            if !offline {
-                tell(&mut rt, News::Offline(None));
-            }
-            let after = rt.state.after("t0").map(|ticket| ticket.id.clone());
-            // The connection comes and goes, and the mapper stays where they are.
-            for why in [None, Some("no route".to_owned()), None] {
-                tell(&mut rt, News::Offline(why));
-            }
-            settle(&mut rt);
-            assert_eq!(on(&rt), "t0");
-            after.unwrap()
-        };
-        assert_eq!(after(&["a0", "a1", "a2"], false), "t1", "as in the list");
-        assert_eq!(after(&["a0", "a1", "a2"], true), "t2");
-        assert_eq!(after(&["a0", "a1"], true), "t1", "none is ready");
-    }
-
-    #[test]
-    fn a_small_copy_says_so_only_without_a_connection() {
+    fn a_small_copy_says_so() {
         let mut rt = open_offline(&["a0"]);
         assert!(rt.find("small-copy").is_some());
         tell(&mut rt, News::Offline(None));
         settle(&mut rt);
-        assert!(rt.find("small-copy").is_none(), "it comes in a moment");
+        assert!(
+            rt.find("small-copy").is_some(),
+            "no connection brings the large one"
+        );
         let rt = open_offline(&["a1"]);
         assert!(rt.find("small-copy").is_none());
     }
@@ -5768,25 +6021,27 @@ mod tests {
     fn a_small_copy_is_explained_where_nothing_covers_it() {
         for scale in [0.85, 1.0, 1.15, 1.3, 2.0] {
             let mut rt = small_phone(scale);
+            let small = Here {
+                any: HashSet::from(["a0".to_owned()]),
+                ..Here::default()
+            };
+            tell(&mut rt, News::Here(small));
             tell(&mut rt, News::Offline(Some("no route".into())));
             settle(&mut rt);
             let (_, message) = ends(&rt, "photo-offline");
-            let heard = rt.accessibility_json().to_string();
-            // With large text, the line about the connection says it.
-            assert_eq!(heard.contains("so the photo is not sharp"), scale > 1.0);
-            assert_eq!(rt.find("small-copy").is_none(), scale > 1.0, "{scale}");
-            if scale <= 1.0 {
-                let (top, bottom) = ends(&rt, "small-copy");
-                assert!(message < top, "{scale}");
-                assert!(bottom - top < 50.0, "two lines at {scale}");
-                let button = rt.presented("full-photo").unwrap().0;
-                let hint = rt.presented("small-copy").unwrap().0;
-                assert!(button[0] + button[2] <= hint[0], "{button:?} {hint:?}");
+            if scale > 1.0 {
+                assert!(rt.find("small-copy").is_none(), "there is no room for both");
+                tell(&mut rt, News::Offline(None));
+                settle(&mut rt);
+            } else {
+                assert!(message < ends(&rt, "small-copy").0, "{scale}");
             }
+            let button = rt.presented("full-photo").unwrap().0;
+            let hint = rt.presented("small-copy").unwrap().0;
+            assert!(button[0] + button[2] <= hint[0], "{button:?} {hint:?}");
             tell(&mut rt, News::Here(here(["a0"])));
             settle(&mut rt);
-            let heard = rt.accessibility_json().to_string();
-            assert!(heard.contains(crate::screens::OFFLINE) && !heard.contains("not sharp"));
+            assert!(rt.find("small-copy").is_none());
         }
     }
 
@@ -6014,13 +6269,13 @@ mod tests {
         commands(&rt);
         tap(&mut rt, "open-source");
         settle(&mut rt);
-        // This phone has never seen the walk.
-        assert!(rt.find("photo-loading").is_some());
-        let shows = |all: &[Command], walk: Option<&str>| {
-            let is_it = |c: &Command| matches!(c, Command::Show(id) if id.as_deref() == walk);
-            all.iter().any(is_it)
-        };
-        assert!(shows(&commands(&rt), Some("a")));
+        // It was published from another phone.
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("not on this phone")
+        );
+        commands(&rt);
         // News about the list must not make the worker forget what the edit below waits for.
         rt.state.refresh_edits();
         assert_eq!(wishes(&rt), [[Wish::Detail(9), Wish::Newest]]);
@@ -6028,15 +6283,20 @@ mod tests {
         let mut walk = checkable();
         walk.tickets[2].state = TicketState::Sent;
         walk.tickets[2].map_url = Some("https://example.org/node/1".into());
-        tell(&mut rt, server(walk.clone()));
+        tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert!(rt.find("photo-loading").is_none() && rt.find("open-map").is_some());
+        tell(&mut rt, server(walk.clone()));
+        tap(&mut rt, "edit-menu");
+        settle(&mut rt);
+        tap(&mut rt, "open-source");
+        settle(&mut rt);
+        assert!(rt.find("open-map").is_some());
         assert!(
             rt.find("photo-remaining").is_none(),
             "nobody checks the walk now"
         );
         let large = |all: &[Command]| {
-            let is_large = |c: &&Command| matches!(c, Command::Enlarge { .. });
+            let is_large = |c: &&Command| matches!(c, Command::Enlarge(_));
             all.iter().filter(is_large).count()
         };
         assert_eq!(large(&commands(&rt)), 1, "only this photo");
@@ -6047,6 +6307,5 @@ mod tests {
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Edit(9));
         assert!(rt.find("menu").is_none(), "it is closed again");
-        assert!(shows(&commands(&rt), None));
     }
 }

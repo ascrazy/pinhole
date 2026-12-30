@@ -1,6 +1,28 @@
 # Data model
 
-For the [product flow](flow.md). It replaces the workflow and schema in sections 3 and 4 of the [backend plan](backend-plan.md). The [migrations](../migrations) have the whole schema.
+For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and the server only has accounts, budgets and what is published. The first part is about that. The second one is about the server's older tables.
+
+## On the phone
+
+One SQLite file for each owner, `<files>/user-<number>/pinhole.db` ([local.rs](../phone/src/local.rs)). Someone without an account has the number 0.
+
+| Table | Contents |
+| --- | --- |
+| `walks` | Photos that were added together. They share what surrounds them on the map. The app does not show walks |
+| `tickets` | One business on one photo, as a document with everything about it: [`Record`](../core/src/record.rs) |
+| `areas` | What is around the photos of a walk: businesses, houses and addresses, compressed. It is deleted once nothing of the walk is left to check |
+| `notes` | Whether the server's data was taken over |
+
+- **Durable:** each change is one transaction, which is on the disk (`synchronous = FULL`) before the app goes on.
+- **Its schema has a version** (`user_version`), with a step from each to the next. An app that finds a newer one leaves it alone and asks for the update. New fields in the document have defaults.
+- **A damaged file** is set aside as `damaged-…`, and the app starts a new one and says so.
+- **Whoever changes something** does it through one object with a lock. When someone else signs in, it is closed first, so a thread that is still busy cannot write anything any more.
+
+What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures-are)), `decisions/`, `answers/` of the mapper's own AI, and `ai.json` with their choice. Beside the folders are `owner.json`, which says whose is shown, and `servers.json`.
+
+## The server's tables
+
+The [migrations](../migrations) have the whole schema. An edit that a phone hands over becomes a walk, a ticket and an approval here, without a photo, facts or a reading. The tables for those are from before, and nothing is added to them any more.
 
 ```text
 walk ─── ticket ─┬─ photos ── readings ── facts
@@ -30,7 +52,6 @@ Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rule
 
 `users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
 
-What the server knows about a photo is stored once, even if two users add it. Each of them has a ticket with it and [a reading of their own](reading.md#what-the-server-checks), and it is deleted with the last one.
 
 | Table | Contents |
 | --- | --- |
@@ -48,7 +69,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | --- | --- |
 | `ai_budgets` | What someone has spent, and what they got on top of `ai_budget_per_user`. Without a row, that is nothing |
 | `ai_reservations` | One row for each request that runs right now, with its estimate |
-| `ai_answers` | Answers that were paid for, until there is a result. One for each task |
+| `ai_questions` | Answers that were paid for, by the ID that the phone made, until it has a result. `ai_answers` has those from before |
 
 **Reserve, then charge.** One write transaction checks the budget and sets the estimate aside, right before the request. So requests at the same time cannot use the same money. Afterwards, the real cost replaces the estimate. It can be a little higher, so a budget can be overspent by a fraction of a cent. Reading a photo needs enough for finding its place as well, and leaves enough for the photos that were read before and still wait for theirs.
 
@@ -60,19 +81,19 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | The service stopped in the middle | The estimate, at the stop or at the next start |
 | The end could not be written down | The estimate, after an hour |
 
-**Used up.** Photos stay in the queue, and phones do not get them. Places are searched without the AI, and the mapper chooses from the closest ones.
+**Used up.** Photos wait on the phone. Places are searched without the AI, and the mapper chooses from the closest ones.
 
-**Someone's own AI.** A phone that uses the mapper's own ChatGPT plan says so with every `POST /work`. It then gets photos whatever is left of the budget, and nothing is reserved or charged, because the question does not pass through the server.
+**Someone's own AI** costs nothing here, because the question does not pass through the server.
 
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
-Both tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting a photo, a ticket or an account changes nothing, and the same mapper is recognised after signing in again. A photo that two users have is read for each of them, and each pays for theirs.
+The first two tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting an account changes nothing, and the same mapper is recognised after signing in again.
 
 ## Ticket states
 
 | State | Shown as | Next |
 | --- | --- | --- |
-| `working` | Still reading | The phone reads the photo and finds its place, and the server takes the object if the match is clear |
+| `working` | Still reading or, without an AI, Choose the place | An AI reads the photo and finds its place, and the app takes the object if the match is clear |
 | `needs_choice` | Choose the place | The mapper answers the place question |
 | `needs_review` | Check the changes, or Just confirm | The mapper presses Publish |
 | `ready` | Sending, or Not sent yet | The app sends it. If OSM refuses it or the map has changed, it goes back to review |
@@ -81,11 +102,11 @@ Both tables use OpenStreetMap's number of the mapper and refer to nothing else. 
 
 *Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working` with a failed job (`no_location`), and can only be removed. `location_source` is `user` where the mapper set it when that was possible.
 
-Job kinds are `read_photos`, `find_place` and `fetch_object`, one at a time per ticket. [How they are done](reading.md).
+The phone uses the same states. What is left to do is the ticket's `task`: `read` or `find`. [How they are done](reading.md).
 
-## Schema
+## Schema of the server
 
-The new and changed tables, as designed. The migration is what counts.
+As designed for the time when the server had everything. The migrations are what counts.
 
 ```sql
 CREATE TABLE walks (
@@ -213,72 +234,49 @@ CREATE TABLE changes (
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
 - **Another name:** contact details, hours, brand and the like that the photo does not show become `remove` changes with the source `place_answer`, and so does the old type if the sign shows another one. If the name is rejected, they are rejected too, and wait again once it is accepted. Address and position stay.
 - **Closed places** are not supported for now: a photo of a door sign rarely shows that. The columns for the place answer still accept `renamed`, `taken_over` and `gone` from earlier versions, but nothing writes them.
-- **New rules:** when the service starts, open edits of older rules are made again. Decisions of the mapper stay where the suggestion is still the same.
+- **New rules:** when the app starts, open edits of older rules are made again. Decisions of the mapper stay where the suggestion is still the same.
+- **What the mapper writes** where nothing was suggested is a change with the source `user`. It wins over every suggestion for the same tag, also over one that comes later, and stays when everything is compared again. The type of a place is chosen from a list instead.
 - **Changing the place answer** builds a new edit from the same facts.
 
-## Phone and offline use
+## Files on the phone
 
 ### Where the pictures are
 
-**Only on the phone that added them.** The server gets a photo's hash, its size, and where and when it was taken. It never gets the picture, except inside a question for the Pinhole provider, which [passes through](reading.md#providers).
+**Only on the phone that added them.** An AI gets a smaller copy of a photo, inside a question. Pinhole's own [passes through our server](reading.md#providers).
 
-The app copies picked photos into its own storage first, because Android only lends them until the app is closed. It tells the server about them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
+The app copies picked photos into its own storage first, because Android only lends them until the app is closed. Then it makes a ticket for each. Both steps can be repeated.
 
 | Where | What | How long |
 | --- | --- | --- |
-| `outbox/` | The file as it was picked | Until the server knows the photo |
-| `photos/original-<hash>` | The same file, moved | Until it is read, and there is a large copy. If reading failed, it stays for another try |
+| `outbox/` | The file as it was picked | Until it has a ticket |
+| `photos/original-<hash>` | The same file, moved | Until it is read or published, and there is a large copy. If reading failed, it stays for another try |
 | `photos/large-<hash>.jpg` | At most 2000 pixels, enough for small letters | Until the photo or the account is removed |
 | `photos/small-<hash>.jpg` | At most 512 pixels, for the lists | The same |
 
-- **In the app's files, not in its cache,** in a folder of the mapper who added them ([photos.rs](../phone/src/photos.rs)). Android deletes them only with the app, or when somebody clears its storage. The app has no backup, so a new phone does not get them.
-- **Space:** about 0.6 MB for each photo that is read, and about 3 MB more until then. A thousand photos take about 0.6 GB.
+- **In the app's files, not in its cache** ([photos.rs](../phone/src/photos.rs)). Android deletes them only with the app, or when somebody clears its storage. The app has no backup, so a new phone does not get them.
+- **Space:** about 0.6 MB for each photo that is read, and about 3 MB more until then. Whoever has no AI keeps the original until the place is published or the photo is removed. A thousand photos take about 0.6 GB. What is around a walk takes some hundred kilobytes, until it is checked.
 - **A full disk:** photos that do not fit are not added, and the app says so. If only the large copy does not fit, the original stays.
-- **Removing a photo** deletes its files, too. If that happened on another phone, they go once the app has seen the new list of photos. It compares only with a list that is complete and newer than its last new photo.
-- **Signing out** keeps them, because they are nowhere else. They are shown again when the same mapper signs in. Nobody else who uses the phone sees them. **Deleting the account** deletes them.
-- **Names and folders need no server.** A photo is known by its hash, and a folder belongs to somebody by its name alone. So photos could also be there before anybody signs in, and be taken over later by moving the folder.
+- **Signing out** keeps everything, because it is nowhere else. **Deleting the account** deletes it.
 
-**On another phone,** the same mapper sees all places, facts and results, with a sign in the place of the picture. Adding the same file there brings the picture back, and makes no second ticket.
-
-**Photos from older versions of the app** were uploaded. The server [deletes their pictures](../src/forget.rs), and `photos.purged_at` says when. From then on, they are like photos of another phone. A phone still shows the copies that it happens to have in its cache, until Android empties that.
+**Photos from older versions of the app** were uploaded. The server [deleted their pictures](../src/forget.rs). A phone still shows the copies that it happens to have in its cache, until Android empties that. Adding the same file again brings the picture back, and makes no second ticket.
 
 While photos wait to be [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
-**Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
+### Decisions
 
-- A decision counts as saved once its file is on the disk. A thread that never waits for the network writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
-- "Publish" is saved at once as well, but sent only after the countdown. If the app is killed before that, it is sent after the next start. "Undo" deletes the file first, and only then shows the photo again.
-- After a restart, what is unsent is shown on top of what the phone remembers or the server says.
-- Each has an ID that stays the same when it is sent again, in the header `x-command-id`. `handled_commands` keeps the IDs of those that were carried out, by ticket, written in the same transaction as the change. A repeated one succeeds without doing anything. IDs are deleted with their ticket, and so with the account. Removing a ticket needs none: if it is gone, that is a success.
-- The answer says in `x-command-revision` to which revision the decision led. The next one in the queue expects that revision, so a change by someone else in between is still a conflict, also after a lost answer.
-- If the server refuses one, the later ones about the same ticket are given up as well, because they were made in the belief that it counts. "Publish" could send something else without it.
-- Signing out and a session that ends leave the files where they are, until the same mapper signs in again. Deleting the account deletes them.
+Each is a file first, in `decisions/` ([decisions.rs](../phone/src/decisions.rs)), and a moment later in the database.
 
-Both headers are optional, so older apps and older servers keep working, without the protection against lost answers.
-
-### Ready without a connection
-
-The pictures are there anyway. [ahead.rs](../phone/src/ahead.rs) fetches the rest of what is left to review, on a thread and a connection of its own. All of it is in the cache folder of whoever is signed in.
-
-- **What:** all walks with their tickets, because the home screen lists them by day, and those with something to check first. Then for each photo to check, in the order in which they are reviewed: the places around it and, if the server has the picture, its small and its large copy. At most 60 photos, which is about three walks. Small copies of other photos are fetched when they are close to the screen, and at most 120 are in memory.
-- **When:** only while the app is on the screen and nothing else is going on: no new photo, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
-- **Once:** a walk is fetched again only if its numbers in the list of walks have changed, and everything else only if it is not there. After a failure, it waits for 5 to 60 seconds, and leaves something out after three. When all is there, it asks for nothing, so the service on Fly.io can stop.
-- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Since 2026-12-29, the houses around each photo add 16 to 73 KB, depending on the city. Its originals have 57 MB, which were uploaded before. Now the phone sends less than a kilobyte about each photo and, for reading it, one copy to the AI.
-- **Cleaning up:** large copies that came from the server go once their photos are done, except for the 20 newest, and so do places and walks that nobody needs. That leaves at most about 50 MB. Android can empty the folder at any time.
-
-Reviewing offline for longer will need more. These come with it, as new tables:
-
-- `sync_feed`: one row per walk and ticket, with an ever-increasing number and a "deleted" mark. The phone asks for everything after the last number it saw.
-- `sync_source`: a database ID that changes when a backup is restored, which tells the phone to reload everything.
+- A decision counts as saved once its file is on the disk. A thread that waits for nothing else writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
+- "Publish" is saved at once as well, but carried out only after the countdown. If the app is killed before that, it is carried out after the next start. "Undo" deletes the file first, and only then shows the photo again.
+- Each has an ID. The ticket keeps the IDs of the last hundred that were carried out, in the same transaction as the change. So one whose file is still there is not carried out twice.
+- A decision says which revision of the ticket the mapper saw, and which decision it builds on. If the map has changed in between, it is refused, and so are the later ones that build on it, because "Publish" could send something else without it. What an AI finds out in the same moment does not count as a change.
 
 ## Finding the place
 
-1. One request to Overpass gets every business around all photos of the walk so far. `osm_areas` keeps it for 12 hours, and the list and map on the phone use it too, up to 300 metres from a photo. Photos that arrive later only cause a request for what is around them, and none if they were taken within about 30 metres of a known one.
+1. One request to Overpass gets every business around all photos of the walk so far. `areas` keeps it. An AI looks for a place only in what is less than 12 hours old, and the map shows it whatever its age, up to 300 metres from a photo. Photos that arrive later only cause a request for what is around them, and none if they were taken within about 30 metres of a known one.
 2. A decision model gets the text on the sign and the places within 250 metres. It returns a chance for each place, whether the name changed, and what kind of business it is. It gets neither the photo nor its position.
-3. The app settles the ticket if the best chance is at least 90% and the names agree. Without a name on the map, the phone number or website must agree instead.
-4. Otherwise the ticket waits in `needs_choice` with the likeliest places in `candidates`.
-
-`searches` keeps the model, its suggestion and the chance that no place fits, so that later walks show whether 90% is the right limit.
+3. The app [settles the ticket](reading.md#when-a-match-is-settled) if the match is clear.
+4. Otherwise it waits in `needs_choice` with the likeliest places.
 
 ### The address of a pin
 
@@ -289,19 +287,19 @@ A business on the map often has no address of its own. Whoever uses the map then
 3. That of a point inside the building or on its wall, such as an entrance. If there are several addresses, the closest one, and the app says that it is one of several.
 4. None: the pin is outside a building, or the map has no address for the building.
 
-The request in step 1 above also gets all buildings and addresses, and `osm_areas.houses_json` keeps them. The phone gets those within 300 metres together with the places, and looks for the address itself, so it changes while the pin moves, also without a connection. Beyond that distance, and for walks whose surroundings were read before 2026-12-29, the app says nothing. The address is only shown, never sent to OpenStreetMap.
+The request in step 1 above also gets all buildings and addresses. So the address changes while the pin moves, also without a connection. More than 300 metres from the photo, the app says nothing. The address is only shown, never sent to OpenStreetMap.
 
 ## Sending
 
-The backend sends every `ready` ticket by itself, one after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The approvals are the queue, so nothing gets lost when the service stops.
+The phone makes the finished edit, with an ID, and [hands it over](local-first.md#publishing). The backend sends each by itself, one after the other, in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The approvals are the queue, so nothing gets lost when the service stops.
 
-`changesets` has one row per attempt, `sends` says which approval it was for, and `results` says what is on the map now. `tickets.send_problem` is the code of what went wrong: why a ticket is still `ready`, or why it is back in review.
+`changesets` has one row per attempt, `sends` says which approval it was for, and `results` says what is on the map now. `approval_ends` says how each ended: that it was sent, or why it is back, and what the map says about the place now. The phone asks for that every two seconds while the app is on the screen, and every 15 if there is trouble.
 
 - A new place can replace an old one, which is then deleted in the same upload. The approval keeps the old one's tags as the mapper saw them. If they are different by now, or if the old one is gone, the mapper chooses again. The same happens if OpenStreetMap refuses, because the point is a corner of a building (`in_use`).
-- What was sent goes into the stored surroundings of all walks at once, so the next photo sees the map as it is.
-- Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept.
+- What was sent goes into what the phone knows around all its walks, so the next photo sees the map as it is.
+- Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept. What the mapper wrote themselves is kept as well.
 - Check dates never conflict. The later one stays.
-- If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused if the walk has added it before.
+- If another ticket has already changed the object in the same way, there is nothing left to send. A new place with the same name nearby is refused by the phone if the walk has added it before.
 - OpenStreetMap applies an upload completely or not at all. If its answer gets lost, the changeset is closed first, so that nothing can arrive late, and then OpenStreetMap says how many changes it has. The ticket is not sent again until that is known. An empty download alone proves nothing: downloads come from a copy of OpenStreetMap's database, which can be a little behind.
 - The database can know less than it should, after a crash or after going back to an older copy. A second change of an existing place does no harm, because its version is checked. A new place would be on the map twice. So before adding one, the app asks for the mapper's changesets that it made itself but does not know. It closes those that are still open, and looks for the same tags at the same position in those from there. If it finds them, the place counts as sent.
 - If someone changes an object between reading and uploading, it is read again, up to three times.

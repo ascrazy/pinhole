@@ -101,6 +101,10 @@ pub async fn take(
     site: Option<&str>,
     now: i64,
 ) -> Result<Fate> {
+    let mut tx = store.write().await?;
+    if let Some(fate) = fate_in(&mut tx, user_id, id, site).await? {
+        return Ok(fate);
+    }
     check(id, handover)?;
     let Handover {
         walk_id,
@@ -108,10 +112,6 @@ pub async fn take(
         payload,
         seen,
     } = handover;
-    let mut tx = store.write().await?;
-    if let Some(fate) = fate_in(&mut tx, user_id, id, site).await? {
-        return Ok(fate);
-    }
     if !walks::put(&mut tx, user_id, walk_id, None, now).await? {
         return Err(Error::NoWalk);
     }

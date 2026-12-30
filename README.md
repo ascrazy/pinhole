@@ -17,7 +17,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
-Add the photos from a walk, and the app keeps them on the phone, reads them with an AI model and finds each place in OpenStreetMap, and the backend suggests changes. [Who does what](docs/reading.md). You check them on the phone, and each place that is done goes to OpenStreetMap right away.
+Add the photos from a walk, and the app reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them, and each place that is done goes to OpenStreetMap right away. [All of that happens on the phone](docs/local-first.md), and needs no account until something is published. Without an AI, you say what is on each sign yourself.
 
 ## Setup
 
@@ -102,13 +102,13 @@ The app follows the font size that is set in Android. So a style such as `BODY` 
 ### Trying things out
 
 ```sh
-scripts/dev up                    # a backend with example data, from scratch
+scripts/dev up                    # a backend and everything around it, from scratch
 scripts/dev shot home.png         # a picture of the app, without an emulator
 scripts/dev phone                 # the app on an emulator, or "phone full" with all of Android
 scripts/dev down                  # stops everything and deletes the data
 ```
 
-Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. New phones in `shot` have the pictures of the example data, because the server does not. `PHOTOS=none scripts/dev shot home.png` shows how a second phone looks, and the emulator is one. The mapper there may connect a ChatGPT plan, which is a stand-in, too. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing out and in again works on the emulator, too, as the made-up mapper "Developer".
+Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. A new phone in `shot` has the example photos, and is signed in as the made-up mapper "Developer", whose AI has read them. `ACCOUNT=none scripts/dev shot home.png` shows the same photos to someone without an account and without an AI, and `PHOTOS=none` leaves them out. Both work for the emulator, too, which gets the photos when the app is installed, and reads them itself. A ChatGPT plan can be connected as well, which is a stand-in. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing in works on the emulator with `phone full`.
 
 `shot` can also tap before it takes the picture: `scripts/dev shot photo.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 170}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot home.png` shows the dark theme.
 
@@ -122,7 +122,7 @@ The emulator has a small Android, made for tests, which needs 3 GB of memory. It
 
 ### Without signing in
 
-For development, `pinhole dev-session` prints a session of a made-up mapper, who also gets all walks without an owner. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
+For development, `pinhole dev-session` prints a session of a made-up mapper. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
 
 ```sh
 PINHOLE_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
@@ -168,7 +168,7 @@ Only this script, the one for Fly.io and [releases](#releases) build an app for 
 
 ### Accounts
 
-People sign in with their OpenStreetMap account, and only those you invite get in. Each sees only their own photos, and what they finish is sent in their name. Without the three settings below, nobody can sign in.
+To publish or to use Pinhole AI, people sign in with their OpenStreetMap account, and only those you invite get in. What they finish is sent in their name. Without the three settings below, nobody can sign in.
 
 1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, register an application, or edit the one you have. Redirect URI: `<public_url>/auth/callback`, for example `https://pinhole.example.ts.net/auth/callback`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked.
 2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, `osm_client_id` to the application's client ID, and `public_url` to the address that phones use, without a slash at the end.
@@ -181,13 +181,13 @@ pinhole invites
 pinhole uninvite "Some Mapper"   # signs them out; everything about their photos stays
 ```
 
-An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
+Without an invitation, everything works except for publishing and Pinhole AI. An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
 
 **Updating from a version without accounts:** if the data folder has an `osm-token`, the service asks OpenStreetMap whose it is, invites that mapper and gives them all existing walks. The file is then deleted. A backup is made before the schema changes. Publish the new phone app as well: the old one cannot sign in.
 
 #### What the AI may cost
 
-Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Places can still be chosen from the list, added and published, only without a suggestion from the AI. Give someone more while the service runs, and their app goes on with the photos: within 15 seconds if it is open, and otherwise once they open it:
+Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Give someone more while the service runs, and their app goes on with the photos: within 15 seconds if it is open, and otherwise once they open it:
 
 ```sh
 pinhole give "Some Mapper" 0.50   # dollars, on top of what is left: about 400 photos
@@ -206,7 +206,7 @@ Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.
 
 ### Whom OpenStreetMap can contact
 
-The service gets the map and the places from servers that volunteers run. They want to know [whom to contact](https://operations.osmfoundation.org/policies/tiles/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap and Overpass then get it with every request, and nobody else does. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
+The service publishes to OpenStreetMap and reads from it. Whoever runs that wants to know [whom to contact](https://operations.osmfoundation.org/policies/api/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap then gets it with every request, and nobody else does. The phones get the map and the places themselves, and say which app they are and the address of your service instead. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
 
 ### On Fly.io
 

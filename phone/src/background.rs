@@ -39,7 +39,7 @@ struct Inner {
     now: Progress,
     /// Photos that were picked, and are not in the outbox yet.
     coming: usize,
-    /// Those that the server does not know yet.
+    /// Those that have no ticket yet.
     waiting: usize,
     /// Those that are read next, or need their place.
     reading: usize,
@@ -97,7 +97,7 @@ impl Transfer {
         });
     }
 
-    /// The server knows one more photo, and this many are left to tell. Now it has to be read. In between,
+    /// One more photo has a ticket, and this many still need one. Now it has to be read. In between,
     /// there is always something left to do. Otherwise, Android would stop the app.
     pub fn added(&self, waiting: usize) {
         self.change(|inner| {
@@ -107,19 +107,15 @@ impl Transfer {
         });
     }
 
-    /// How many photos have to be read, or need their place. If that is not complete, there are more.
-    pub fn reads(&self, left: usize, is_complete: bool) {
+    /// How many photos have to be read, or need their place.
+    pub fn reads(&self, left: usize) {
         self.change(|inner| {
-            inner.reading = if is_complete {
-                left
-            } else {
-                inner.reading.max(left)
-            };
+            inner.reading = left;
             inner.count();
         });
     }
 
-    /// How many photos the server does not know yet.
+    /// How many photos have no ticket yet.
     pub fn waits(&self, waiting: usize) {
         self.change(|inner| {
             inner.waiting = waiting;
@@ -218,11 +214,8 @@ mod tests {
         transfer.copied(3, 3);
         transfer.added(2);
         assert_eq!(now(&transfer), (3, 0), "it still has to be read");
-        // An answer from before that says that there is nothing to read.
-        transfer.reads(0, false);
-        assert_eq!(now(&transfer), (3, 0));
         transfer.added(1);
-        transfer.reads(1, true);
+        transfer.reads(1);
         assert_eq!(now(&transfer), (2, 1));
         // More photos join those that are on their way.
         transfer.picked(2);
@@ -232,7 +225,7 @@ mod tests {
             transfer.added(waiting);
         }
         assert_eq!(now(&transfer), (4, 1));
-        transfer.reads(0, true);
+        transfer.reads(0);
         assert_eq!(transfer.now().packed(), 0);
     }
 

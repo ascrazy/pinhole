@@ -1,6 +1,6 @@
 # The stand-in world
 
-`main.rs` answers instead of OpenStreetMap, Overpass, the map's tiles and the AI. `scripts/dev up` starts it with a backend, adds the photos and reads them as the app would, and makes the copies that a phone would have of them (`phone.rs`). Nothing in here is real: the shops are in the North Sea.
+`main.rs` answers instead of OpenStreetMap, Overpass, the map's tiles and the AI. `scripts/dev up` starts it with a backend, and the photos go where the app finds them (`phone.rs`). Nothing in here is real: the shops are in the North Sea.
 
 `openai.rs` answers instead of OpenAI, for connecting a ChatGPT plan. It refuses what OpenAI's documentation says is refused, and the phone's tests use it as well. `scripts/dev chatgpt limit` and the like change how the plan is doing.
 

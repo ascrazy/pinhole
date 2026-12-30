@@ -5,14 +5,17 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
+use pinhole_core::rules::hours::{as_on_sign, is_valid};
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
     PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
-    filled, floating, half, hours, link_row_on, loading, locked_send_button, menu_item, place_pin,
-    plain_button, rising, send_button, shortened, small, soft, tick,
+    filled, floating, half, hours,
+    icons::{PENCIL, PLUS},
+    link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, rising,
+    send_button, shortened, small, tick,
 };
 use rune::{
-    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
+    Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, icon, row, text,
 };
 
 use super::{
@@ -20,15 +23,16 @@ use super::{
     summary::{self, CORNER, EDGE, MARK, mark},
 };
 use crate::{
-    app::{Ask as Confirm, Look, Me, Menu, Page, State, Ui},
-    details::{Fate, details, lines},
-    facts::{Value, as_they_are},
+    app::{Ask as Confirm, Look, Me, Menu, State, Ui},
+    decisions::Act,
+    details::{Fate, Line, details, lines},
+    facts::{self, Value, as_they_are},
     map::Tile,
     review::{
-        Ask, Extra, Progress, Sent, Sorted, Step, compare_hours, hints, kind_of, name_of,
-        new_place, open_steps, place_details, sort, steps, title, to_accept, to_check,
+        Ask, Extra, Progress, Sent, Sorted, Step, WRITE, by_hand, can_write, compare_hours, hints,
+        kind_of, name_of, new_place, open_steps, place_details, sort, steps, title, to_accept,
+        to_check, to_write,
     },
-    server::Act,
 };
 
 /// Between the edges of the screen and the card, and between those of the card and its words.
@@ -171,10 +175,7 @@ pub(crate) fn place_height(size: TextSize) -> f32 {
 /// The `notice` scrolls with it.
 pub(crate) fn block(s: &State, ui: &Ui, ticket: &Ticket, notice: Option<El>) -> El {
     let t = &ui.theme;
-    let (is_list, content) = if s.waits(&ticket.id) {
-        let words = "Your choice is saved. This photo goes on once there is a connection.";
-        (false, soft(t, words))
-    } else if matches!(s.draft(&ticket.id).sent, Some(Sent::Place(..))) {
+    let (is_list, content) = if matches!(s.draft(&ticket.id).sent, Some(Sent::Place(..))) {
         (false, loading(t, &ui.kit, "Comparing with the map…"))
     } else if to_check(ticket) {
         (true, checking(s, t, ticket))
@@ -247,10 +248,6 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     let draft = s.draft(&ticket.id);
     let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
     let (key, content) = match step.ask {
-        _ if s.waits(&ticket.id) => {
-            let words = "Your choice is saved. This photo goes on once there is a connection.";
-            ("sent", soft(t, words))
-        }
         Ask::Place => return super::map::picker(s, ui, &ticket.id),
         Ask::Kind if step.changes.is_empty() || draft.all_kinds => {
             ("kinds", choose::kinds(s, ui, ticket, step))
@@ -267,7 +264,7 @@ pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .transition(appear(if key == "sent" { 0.0 } else { SLIDE }))
+        .transition(appear(SLIDE))
         .scroll_margin(8.0)
         .scroll(ScrollSpec::default());
     // Everything on the page has a key, or it would be new whenever something above it comes or goes.
@@ -494,12 +491,30 @@ fn editor(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
             &as_they_are(lines),
         ));
     }
-    content = content.children(alerts(t, step));
+    let is_written = step.id.starts_with(WRITE);
+    if !is_written {
+        content = content.children(alerts(t, step));
+    } else if step.id.ends_with("opening_hours") {
+        content = content.child(typed_hours(t, s.edits[0].text.trim()));
+    }
     // Hours without days.
     if let Some(Value::Text(words)) = step.sign.first().filter(|_| step.id == "hours") {
         content = content.child(small(t, format!("On the sign: {words}")).pt(4.0));
     }
     content
+}
+
+/// What opening hours mean that are being written, or how to write them.
+fn typed_hours(t: &Theme, tag: &str) -> El {
+    let key = "typed-hours";
+    if tag.is_empty() {
+        return small(t, "Such as Mo-Fr 09:00-17:00; Sa 10:00-14:00").key(key);
+    }
+    match as_on_sign(tag) {
+        Some(rules) => hours(t, HoursLook::Usual, &as_they_are(&facts::hours(&rules))).key(key),
+        None if is_valid(tag) => small(t, "OpenStreetMap understands this.").key(key),
+        None => small(t, "Not complete yet, such as Mo-Fr 09:00-17:00").key(key),
+    }
 }
 
 /// Everything about the place, with a button for each change. Rows stay where they are, whatever the
@@ -510,7 +525,7 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let all = lines(ticket);
     let rows = all.iter().map(|each| {
         let Some(step) = &each.step else {
-            return summary::line(t, each, None).key(each.key());
+            return maybe_written(t, ticket, each);
         };
         let button = each.is_question().then(|| {
             let (id, step_id) = (ticket.id.clone(), step.id.clone());
@@ -538,7 +553,68 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&step, tx))
     });
     let list = summary::rows().children(rows);
-    col().gap(10.0).child(list).children(rest(s, t, ticket))
+    col()
+        .gap(10.0)
+        .child(list)
+        .children(missing_details(t, ticket))
+        .children(rest(s, t, ticket))
+}
+
+/// What only the map says. If no AI has read the photo, the mapper can say something else.
+fn maybe_written(t: &Theme, ticket: &Ticket, each: &Line) -> El {
+    let (id, key) = (ticket.id.clone(), each.details[0].key.clone());
+    let is_kind = kinds::KEYS.contains(&key.as_str()) && by_hand(ticket, "type").is_some();
+    if !is_kind && !can_write(ticket, &key) {
+        return summary::line(t, each, None).key(each.key());
+    }
+    let pencil = el()
+        .size(36.0, 32.0)
+        .center()
+        .child(icon(&PENCIL, 13.0).color(t.text_secondary));
+    let line = summary::line(t, each, Some(pencil))
+        .key(each.key())
+        .press_scale(0.99);
+    line.on_press(move |s: &mut State, tx: &mut Tx| {
+        if is_kind {
+            s.open_step("type", tx);
+        } else {
+            s.open_writing(&id, &key, tx);
+        }
+    })
+}
+
+/// What a sign often says and nobody has read. Each opens a line to write it.
+fn missing_details(t: &Theme, ticket: &Ticket) -> Option<El> {
+    let keys = to_write(ticket);
+    if keys.is_empty() {
+        return None;
+    }
+    let heading = small(t, "Is there more on the sign?").pt(8.0);
+    let rows = keys.into_iter().map(|key| {
+        let id = ticket.id.clone();
+        let words = text(key).font(t.font(BODY)).color(t.text);
+        let plus = icon(&PLUS, 16.0).color(t.action_text);
+        row()
+            .key(format!("write-{key}"))
+            .label(format!("Add {key}"))
+            .w_full()
+            .min_h(t.size.high(46.0, BODY))
+            .px(EDGE)
+            .gap(12.0)
+            .items_center()
+            .radius(CORNER)
+            .press_scale(0.99)
+            .child(words.grow(1.0).min_w(0.0).truncate())
+            .child(plus)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_writing(&id, key, tx))
+    });
+    let all = col()
+        .key("missing-details")
+        .w_full()
+        .px(EDGE)
+        .pb(EDGE)
+        .gap(2.0);
+    Some(all.child(line(t)).child(heading).children(rows))
 }
 
 /// Around the row that has to be accepted before publishing.
@@ -811,7 +887,17 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
             cancel: "Keep it",
             effect: Effect::Destroy,
         },
-        _ => return Vec::new(),
+        Some(Confirm::SignIn(id)) if *id == ticket.id => Confirmation {
+            title: "Sign in to publish",
+            words: "What you publish is on OpenStreetMap under your name, so you need your account there. Then you \
+                    are back at this photo."
+                .to_owned(),
+            confirm: "Sign in with OpenStreetMap",
+            cancel: "Not now",
+            effect: Effect::Plain,
+        },
+        Some(Confirm::Reader(id)) if *id == ticket.id => return super::ai::reader(s, ui, id),
+        _ => return super::anywhere(s, ui),
     };
     let ask = s.ask.as_ref();
     ask.map_or_else(Vec::new, |ask| super::ask(ui, ask, asked))
@@ -843,8 +929,6 @@ fn last(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let id = ticket.id.clone();
     let main = if !to_check(ticket) {
         finished(s, t, ticket)?
-    } else if s.waits(&id) {
-        go_on(s, t, &id)
     } else {
         let draft = s.draft(&id);
         let open = open_steps(ticket, &draft);
@@ -866,7 +950,7 @@ fn last(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
 /// the bottom of the page, so the next one stays there and does not move into the block.
 fn keeps_button(s: &State, ticket: &Ticket) -> bool {
     let is_place = matches!(s.draft(&ticket.id).sent, Some(Sent::Place(..)));
-    to_check(ticket) && (is_place || s.waits(&ticket.id))
+    to_check(ticket) && is_place
 }
 
 /// The button below the block, if it is not at its end.
@@ -888,9 +972,6 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     let area = col().key("footer").w_full().px(MARGIN).pb(below).gap(8.0);
     let id = ticket.id.clone();
     let draft = s.draft(&ticket.id);
-    if s.waits(&ticket.id) {
-        return area.child(last_row(go_on(s, t, &ticket.id)));
-    }
     if draft.sent.is_some() {
         let main = disabled(button(t, "saving", "Saving…"));
         return area.child(last_row(main));
@@ -898,7 +979,7 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     if !s.editing.is_empty() {
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
         let main = button(t, "save-edit", "Save").on_press(save);
-        let cancel = |look: El| look.on_press(|s: &mut State| s.editing.clear());
+        let cancel = |look: El| look.on_press(State::stop_editing);
         // The keyboard leaves room for one row.
         if ui.keyboard > 0.0 {
             let cancel = cancel(plain_button(t, "cancel-edit", "Cancel"));
@@ -985,28 +1066,6 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
             area.child(others.children(reject)).child(last_row(main))
         }
     }
-}
-
-/// Leaves a photo that waits for a connection.
-fn go_on(s: &State, t: &Theme, ticket_id: &str) -> El {
-    let is_last = match s.page() {
-        Page::Photo { .. } => s.after(ticket_id).is_none(),
-        _ => true,
-    };
-    let words = if is_last {
-        "Back to the inbox"
-    } else {
-        "Next photo"
-    };
-    let main = button(t, "next-photo", words);
-    main.on_press(|s: &mut State, tx: &mut Tx| s.next_photo(tx))
-}
-
-/// The same below a photo without steps, whose place the server looks for.
-pub(crate) fn wait_elsewhere(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
-    let waits = s.offline.is_some() && s.is_saving(&ticket.id);
-    let area = col().w_full().px(MARGIN).pb(BELOW);
-    waits.then(|| area.child(last_row(go_on(s, &ui.theme, &ticket.id))))
 }
 
 /// What can still be done with a photo that the mapper has finished. What is done is on its way to

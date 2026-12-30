@@ -3,8 +3,8 @@
 
 use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, Confirmation, Effect, NAME, SMALL, Theme, alert, breaking, button,
-    half,
+    Alert, BODY, CARD_RADIUS, Confirmation, Effect, NAME, SMALL, TITLE, Theme, alert, breaking,
+    button, drawer, half,
     icons::{CHATGPT, LOGO, UP},
     loading, quiet_button, small, soft,
 };
@@ -106,7 +106,7 @@ pub(super) fn blocks(s: &State, ui: &Ui) -> Vec<El> {
     let t = &ui.theme;
     let has_both = s.ai.is_pinhole_on && s.plan.plan.is_some();
     let about = match s.used_ai() {
-        None => "Photos wait until one of these is on.",
+        None => "Without one, you say what is on each sign yourself.",
         Some(_) if has_both => "The first one reads your photos and finds their places.",
         Some(_) => "Reads your photos and finds their places.",
     };
@@ -188,6 +188,17 @@ fn budget_words(left: u32) -> (String, &'static str) {
 fn pinhole(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let is_on = s.ai.is_pinhole_on;
+    if !s.is_signed_in {
+        // The switch would promise something that needs more than a tap.
+        let sign_in = text("Sign in").font(t.font(BODY)).color(t.action_text);
+        let words = "Needs an account, by invitation";
+        let row = heading(s, t, Ai::Pinhole, words, Some(sign_in))
+            .key("pinhole-sign-in")
+            .label("Sign in to use Pinhole AI")
+            .press_scale(0.99)
+            .on_press(|s: &mut State| s.use_pinhole(None));
+        return block(t, "ai-pinhole").child(row);
+    }
     let words = match (is_on, s.used_ai()) {
         (false, _) => "Off",
         (true, Some(Ai::Pinhole)) => "In use",
@@ -334,13 +345,67 @@ pub(super) fn connect_question() -> Confirmation<'static> {
     }
 }
 
+/// Which AI should read a photo that the mapper checks by hand. Both lead to more than a tap can promise.
+pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
+    let t = &ui.theme;
+    let choice = |ai: Ai, key: &str, sign: El, about: &str| {
+        let id = ticket_id.to_owned();
+        row()
+            .key(key.to_owned())
+            .label(format!("{}. {about}", ai.name()))
+            .w_full()
+            .min_h(t.size.high(64.0, NAME))
+            .px(14.0)
+            .py(8.0)
+            .gap(12.0)
+            .items_center()
+            .radius(CARD_RADIUS)
+            .fill(t.control_track)
+            .press_scale(0.99)
+            .child(el().size(32.0, 32.0).center().child(sign))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(title(t, ai.name()))
+                    .child(small(t, about.to_owned())),
+            )
+            .on_press(move |s: &mut State| s.read_with(ai, &id))
+    };
+    let ours = if s.is_signed_in {
+        "From Pinhole, with a small budget"
+    } else {
+        "From Pinhole. Needs an account, by invitation"
+    };
+    let words = "An AI finds the place, and suggests what to change. What you entered yourself stays. It also reads \
+                 your other photos that you have not touched yet.";
+    let heading = "Which AI should read it?";
+    let head = text(heading).font(t.font(TITLE)).color(t.text);
+    let content = vec![
+        head.w_full().wrap(),
+        soft(t, words),
+        choice(
+            Ai::ChatGpt,
+            "reader-chatgpt",
+            icon(&CHATGPT, 28.0).color(t.text),
+            "Uses your own ChatGPT plan",
+        ),
+        choice(Ai::Pinhole, "reader-pinhole", icon(&LOGO, 32.0), ours),
+        quiet_button(t, "cancel", "Not now", t.text_secondary)
+            .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx)),
+    ];
+    let close = |s: &mut State, tx: &mut Tx| s.decline(tx);
+    drawer(t, "reader", ui.bottom, heading, close, content)
+}
+
 pub(super) fn disconnect_question(is_pinhole_on: bool) -> Confirmation<'static> {
     Confirmation {
         title: "Disconnect ChatGPT?",
         words: if is_pinhole_on {
             "Pinhole AI then reads your photos, also those that wait now.".into()
         } else {
-            "Pinhole AI is off, so photos then wait until you turn it on.".into()
+            "Photos that are not read yet are then for you to check without an AI.".into()
         },
         confirm: "Disconnect",
         cancel: "Keep it connected",

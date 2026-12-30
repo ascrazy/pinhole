@@ -27,7 +27,6 @@ const USED_UP: &str = "Your AI budget is used up, so photos wait. To go on, sign
 /// With a plan that comes second.
 const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go on, use ChatGPT first on the \
                                 page about your account.";
-const NO_AI: &str = "No AI is on, so photos wait. Turn one on, on the page about your account.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 const OFFERED: &str = "Show progress when you leave the app";
@@ -240,7 +239,8 @@ fn reason(s: &State, view: &View) -> Option<String> {
 fn waits_for_ai(s: &State) -> Option<String> {
     let plan = s.plan.plan.as_ref();
     match s.used_ai() {
-        None => Some(NO_AI.into()),
+        // Then the mapper checks them by hand.
+        None => None,
         Some(Ai::ChatGpt) => plan.and_then(ai::why),
         Some(Ai::Pinhole) => {
             s.account.as_ref().filter(|account| is_used_up(account))?;

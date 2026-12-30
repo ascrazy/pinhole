@@ -30,7 +30,8 @@ pub use work::{
 /// 1. People sign in.
 /// 2. The app reads the photos. Before, the backend did.
 /// 3. The app keeps the pictures. Before, it uploaded them.
-pub const GENERATION: u32 = 3;
+/// 4. The app keeps everything: places, decisions and what is left to do. Before, the backend did.
+pub const GENERATION: u32 = 4;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";

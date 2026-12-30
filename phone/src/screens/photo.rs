@@ -2,7 +2,7 @@
 //!
 //! Each number on the photo is where its fact was found.
 
-use pinhole_api::{Area, Photo, ReadingState, Ticket, TicketState};
+use pinhole_api::{Area, ReadingState, Ticket, TicketState};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
     SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, centered, empty, hours,
@@ -14,13 +14,11 @@ use rune::{
     row, text,
 };
 
-use super::{
-    OFFLINE, back, check, countdown, map::EDGE, messages_or, problem, waiting, waiting_page,
-};
+use super::{back, check, countdown, map::EDGE, messages, problem, waiting, waiting_page};
 use crate::{
     app::{Look, Page, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
-    review::{Step, steps, title, to_check},
+    review::{Step, is_by_hand, steps, title, to_check},
     viewer::{Focus, Placement, around},
     worker::Command,
 };
@@ -46,10 +44,6 @@ const TOP: f32 = 52.0;
 /// Between the edge of the card and its words.
 const INSIDE: f32 = 16.0;
 const NOT_HERE: &str = "This photo is not on this phone.";
-/// Stays with large text instead of the line about the connection and the one on the photo, because
-/// the photo has no room for both.
-pub(super) const OFFLINE_AND_SMALL: &str = "No connection, so the photo is not sharp";
-
 pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
     let page = el().w_full().h_full();
     // While it slides away, nothing on it changes or can be tapped.
@@ -57,7 +51,7 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         let finished = usize::from(to_check(ticket));
         return page
             .inert()
-            .child(content(s, ui, walk_id, Some(ticket), finished, None));
+            .child(content(s, ui, Some(ticket), finished, None));
     }
     let ticket = s.ticket(walk_id, ticket_id);
     // Android's own way back leaves an open tag first, too.
@@ -73,12 +67,10 @@ pub fn screen(s: &State, ui: &Ui, walk_id: &str, ticket_id: &str) -> El {
         page
     };
     let sending = countdown(s, ui, "photo").filter(|_| ui.keyboard == 0.0);
-    let is_small = ui.theme.size.is_large() && ticket.is_some_and(|ticket| is_blurred(s, ticket));
-    let offline = if is_small { OFFLINE_AND_SMALL } else { OFFLINE };
     let notices = el()
         .pin(Some(24.0), Some(ui.top + 62.0), Some(24.0), None)
-        .child(messages_or(s, ui, "photo", Some(offline)));
-    page.child(content(s, ui, walk_id, ticket, 0, sending))
+        .child(messages(s, ui, "photo", true));
+    page.child(content(s, ui, ticket, 0, sending))
         .child(notices)
         .children(ticket.and_then(|ticket| check::toast(s, ui, ticket)))
         .children(ticket.map_or_else(Vec::new, |ticket| check::more(s, ui, ticket)))
@@ -153,7 +145,6 @@ impl Shares {
 fn content(
     s: &State,
     ui: &Ui,
-    walk_id: &str,
     ticket: Option<&Ticket>,
     finished: usize,
     sending: Option<El>,
@@ -189,12 +180,12 @@ fn content(
     let page = col().w_full().h_full().gap(GAP).child(top);
     let empty_height = |height: f32| height.min(EMPTY * ui.width);
     let Some(ticket) = ticket else {
-        if !s.details.contains_key(walk_id) {
+        if s.is_partial {
             let later = "This photo appears here once there is a connection.";
             return page
                 .child(waiting_page(s, ui, "Loading the photo…", later).key("photo-loading"));
         }
-        return page.child(empty(t, None, "This photo is gone."));
+        return page.child(empty(t, None, "This photo is not on this phone."));
     };
     let rows = facts::rows(&ticket.facts);
     let photo = |pins: Vec<Pin>, area, height| {
@@ -222,10 +213,7 @@ fn content(
             .scroll(ScrollSpec::default())
             .child(below(s, ui, ticket, &rows));
         let height = TALL * ui.width;
-        return page
-            .child(photo(pins.collect(), None, height))
-            .child(facts)
-            .children(check::wait_elsewhere(s, ui, ticket));
+        return page.child(photo(pins.collect(), None, height)).child(facts);
     }
     let now = s.current_step(ticket);
     let now = now.as_ref();
@@ -275,13 +263,10 @@ fn content(
         .child(check::footer(s, ui, ticket, step))
 }
 
-/// Whether only the small copy of the photo is there, and the large one does not come.
+/// Whether only the small copy of the photo is there. That can be with those from an older version of the app.
 fn is_blurred(s: &State, ticket: &Ticket) -> bool {
-    let is_there = |photo: &Photo| photo.on_server && s.offline.is_none();
     let photo = ticket.photos.first();
-    photo.is_some_and(|photo| {
-        s.has_picture(photo) && !s.has_sharp(&photo.sha256) && !is_there(photo)
-    })
+    photo.is_some_and(|photo| s.has_picture(photo) && !s.has_sharp(&photo.sha256))
 }
 
 /// In the place of a photo that this phone does not have. It says whose sign it was, because that is needed to
@@ -387,14 +372,11 @@ fn viewer(
                 .child(mark(&pin.words, pin.chosen)),
         );
     }
-    let has_hint = is_blurred(s, ticket) && !ui.theme.size.is_large();
+    // With large text, the line about the connection needs the room.
+    let has_room = !ui.theme.size.is_large() || s.offline.is_none();
+    let has_hint = is_blurred(s, ticket) && has_room;
     let hint = has_hint.then(|| {
-        let on_server = photo.on_server;
-        let words = text(if on_server {
-            "Small copy. The sharp one needs a connection."
-        } else {
-            "Only a small copy is on this phone."
-        });
+        let words = text("Only a small copy is on this phone.");
         el().key("small-copy")
             // Beside the button. The line about the connection covers the upper end of the photo.
             .pin(Some(BESIDE), None, None, Some(EDGE))
@@ -415,6 +397,7 @@ fn viewer(
         .label("Photo")
         .child(whole)
         .children(hint)
+        .children(read_sign(s, ui, ticket))
         .click_slop(STILL)
         .on_press(State::tap_photo)
         .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
@@ -427,6 +410,44 @@ fn viewer(
             true
         })
         .child(expand(&ui.theme, &photo.sha256))
+}
+
+/// Offers to let an AI read a photo that the mapper checks by hand. It is on the photo, so it is in nobody's way.
+fn read_sign(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
+    if !is_by_hand(ticket) || !s.can_read(ticket) || ui.keyboard > 0.0 {
+        return None;
+    }
+    let t = &ui.theme;
+    let is_reading = ticket.reading == ReadingState::Reading;
+    let words = if is_reading {
+        "Reading…"
+    } else {
+        "Let an AI read this"
+    };
+    let button = el()
+        .key("read-sign")
+        .label(words)
+        .pin(None, None, Some(EDGE), Some(EDGE))
+        .min_h(TOOL)
+        .max_w(ui.width - 32.0 - BESIDE - EDGE)
+        .px(14.0)
+        .py(4.0)
+        .center()
+        .radius(TOOL / 2.0)
+        .fill(t.card)
+        .child(
+            text(words)
+                .font(t.font(SMALL))
+                .color(t.text)
+                .shrink()
+                .wrap(),
+        );
+    if is_reading {
+        return Some(button);
+    }
+    let id = ticket.id.clone();
+    let press = move |s: &mut State, tx: &mut Tx| s.read_sign(&id, tx);
+    Some(button.press_scale(0.97).on_press(press))
 }
 
 /// The button at the bottom left of a photo that shows it on the whole screen, as on the map.
@@ -488,7 +509,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
             .children(problem(t, ticket))
             .children(can_retry.then(|| {
                 button(t, "retry", "Try again")
-                    .on_press(move |s: &mut State| s.send(Command::Retry(id.clone())))
+                    .on_press(move |s: &mut State| s.send(Command::Read(id.clone())))
             }))
             .child(
                 quiet_button(t, "remove", "Remove this photo", t.danger_text).on_press(
@@ -500,8 +521,7 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     }
     if s.is_elsewhere(ticket) {
         let id = ticket.id.clone();
-        let words = "If another phone has it, it is read there while Pinhole is open. Otherwise, add the photo \
-                     again here, or remove this one.";
+        let words = "The photo itself is not on this phone. Add it again from your gallery, or remove this one.";
         return list
             .child(
                 text("This photo is not read yet")

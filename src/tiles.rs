@@ -14,23 +14,17 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use chrono::DateTime;
+use pinhole_core::tiles::Notes;
 use reqwest::{
     StatusCode,
-    header::{
-        AGE, CACHE_CONTROL, DATE, ETAG, EXPIRES, HeaderMap, HeaderName, IF_MODIFIED_SINCE,
-        IF_NONE_MATCH, LAST_MODIFIED,
-    },
+    header::{CACHE_CONTROL, IF_MODIFIED_SINCE, IF_NONE_MATCH},
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as Turn, Semaphore};
 
 use crate::remote::{self, RemoteError, Retry};
 
 /// From the whole world, because an edit can be that large, to single doors.
 const ZOOMS: std::ops::RangeInclusive<u8> = 0..=19;
-/// What the policy asks for if the server says nothing about it.
-const WEEK: u64 = 7 * 24 * 60 * 60;
 /// The folder shares its disk with the database. This is enough for about 5,000 tiles.
 const ROOM: u64 = 100_000_000;
 /// How many tiles are stored before looking whether there is still room.
@@ -72,16 +66,6 @@ pub struct Tile {
     notes: Notes,
 }
 
-/// What the server said about a tile. Times are in seconds since 1970.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Notes {
-    fresh_until: u64,
-    /// Until then, it can be shown while a newer one is fetched.
-    usable_until: u64,
-    etag: Option<String>,
-    last_modified: Option<String>,
-}
-
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap_or_default().as_secs()
@@ -107,48 +91,6 @@ impl Tile {
         bytes.push(b'\n');
         bytes.extend(&self.image);
         Ok(bytes)
-    }
-}
-
-impl Notes {
-    fn new(headers: &HeaderMap, now: u64) -> Self {
-        let text = |name: HeaderName| headers.get(name)?.to_str().ok();
-        let control = text(CACHE_CONTROL).unwrap_or_default().to_lowercase();
-        let rules: Vec<&str> = control.split(',').map(str::trim).collect();
-        let seconds = |name: &str| -> Option<u64> {
-            let mut values = rules.iter().filter_map(|rule| rule.split_once('='));
-            let (_, value) = values.find(|(known, _)| *known == name)?;
-            value.trim_matches('"').parse().ok()
-        };
-        let date = |name| {
-            let date = DateTime::parse_from_rfc2822(text(name)?).ok()?;
-            u64::try_from(date.timestamp()).ok()
-        };
-        let age = text(AGE).and_then(|age| age.parse().ok()).unwrap_or(0);
-        let expires = || {
-            // An invalid date means that it is old already.
-            text(EXPIRES).map(|_| {
-                let sent = date(DATE).unwrap_or(now);
-                date(EXPIRES).unwrap_or(0).saturating_sub(sent)
-            })
-        };
-        let always_ask = rules.contains(&"no-cache") || rules.contains(&"no-store");
-        let fresh_for = if always_ask {
-            0
-        } else {
-            match seconds("s-maxage").or_else(|| seconds("max-age")) {
-                Some(most) => most.saturating_sub(age),
-                None => expires().unwrap_or(WEEK),
-            }
-        };
-        let fresh_until = now.saturating_add(fresh_for);
-        let usable_for = seconds("stale-while-revalidate").filter(|_| !always_ask);
-        Self {
-            fresh_until,
-            usable_until: fresh_until.saturating_add(usable_for.unwrap_or(0)),
-            etag: text(ETAG).map(str::to_owned),
-            last_modified: text(LAST_MODIFIED).map(str::to_owned),
-        }
     }
 }
 
@@ -233,7 +175,8 @@ impl Tiles {
         let answer = remote::answer(request).await;
         self.learn(answer.as_ref().err());
         let answer = answer?;
-        let mut notes = Notes::new(&answer.headers, now());
+        let header = |name: &str| answer.headers.get(name)?.to_str().ok();
+        let notes = Notes::new(header, now());
         let control = answer.headers.get(CACHE_CONTROL);
         let keep = !control
             .and_then(|value| value.to_str().ok())
@@ -243,9 +186,7 @@ impl Tiles {
             return Ok((Tile { image, notes }, keep));
         }
         let known = known.ok_or_else(|| RemoteError::unavailable("nothing was asked for"))?;
-        notes.etag = notes.etag.or_else(|| known.notes.etag.clone());
-        let date = &known.notes.last_modified;
-        notes.last_modified = notes.last_modified.or_else(|| date.clone());
+        let notes = notes.after(known.notes.clone());
         let image = known.image.clone();
         Ok((Tile { image, notes }, keep))
     }
@@ -557,38 +498,6 @@ mod tests {
         for _ in 0..40 {
             assert!(fail(Some(403), None) <= 3600);
         }
-    }
-
-    #[test]
-    fn the_headers_say_how_long_a_tile_is_fresh() {
-        let notes = |all: &[(&'static str, &str)]| {
-            let mut headers = HeaderMap::new();
-            for (name, value) in all {
-                headers.insert(*name, value.parse().unwrap());
-            }
-            let notes = Notes::new(&headers, 1_000);
-            (notes.fresh_until - 1_000, notes.usable_until - 1_000)
-        };
-        // As tile.openstreetmap.org answered on 2026-12-25. The date is older than the answer.
-        let real = [
-            (
-                "cache-control",
-                "max-age=12513, stale-while-revalidate=604800, stale-if-error=604800",
-            ),
-            ("expires", "Thu, 24 Dec 2026 23:35:41 GMT"),
-            ("date", "Fri, 25 Dec 2026 22:36:09 GMT"),
-            ("age", "730"),
-        ];
-        assert_eq!(notes(&real), (11_783, 616_583));
-        let dates = [
-            ("expires", "Fri, 25 Dec 2026 23:36:09 GMT"),
-            ("date", "Fri, 25 Dec 2026 22:36:09 GMT"),
-        ];
-        assert_eq!(notes(&dates), (3_600, 3_600));
-        assert_eq!(notes(&[("expires", "0")]).0, 0);
-        let ask = "no-cache, max-age=9, stale-while-revalidate=9";
-        assert_eq!(notes(&[("cache-control", ask)]), (0, 0));
-        assert_eq!(notes(&[]).0, WEEK);
     }
 
     #[tokio::test]

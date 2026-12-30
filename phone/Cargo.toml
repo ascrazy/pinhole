@@ -34,6 +34,7 @@ kamadak-exif = "0.6"
 flate2 = "1"
 pinhole-ai = { path = "../ai" }
 pinhole-api = { path = "../api" }
+pinhole-core = { path = "../core" }
 pinhole-design = { path = "design" }
 rune = { workspace = true, features = ["default"] }
 rune-kit = { workspace = true, features = ["shell-layout"] }
@@ -43,6 +44,8 @@ sha2 = "0.11.3"
 thiserror = "2.0.24"
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls"] }
 uuid = { version = "1.30", features = ["v4", "v7"] }
+# The version whose SQLite is also in `pinhole`, which the tests use.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Only asks whether notifications may be shown.
@@ -51,9 +54,10 @@ rune-notify = { workspace = true }
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
 pinhole = { path = ".." }
+roxmltree = "0.21"
 tempfile = "3.27.0"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 [lints]
 workspace = true

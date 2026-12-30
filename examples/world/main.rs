@@ -14,14 +14,18 @@ use std::{
     f64::consts::PI,
     fs,
     io::Cursor,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use axum::{
     Form, Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
@@ -87,6 +91,8 @@ enum Mood {
 
 struct World {
     mood: Mutex<Mood>,
+    /// Nobody gets an answer, as in flight mode.
+    is_offline: AtomicBool,
     /// With a tiny copy of the photo, to recognise it.
     shops: Vec<(Shop, RgbImage)>,
     /// OpenStreetMap's objects by ID. All of them are nodes.
@@ -164,6 +170,7 @@ impl World {
         };
         Self {
             mood: Mutex::new(Mood::Well),
+            is_offline: AtomicBool::new(false),
             shops: shops.into_iter().map(with_photo).collect(),
             nodes: Mutex::new(nodes),
             changesets: Mutex::default(),
@@ -582,13 +589,25 @@ async fn allow(Form(allow): Form<Allow>) -> Response {
     (cookie, Redirect::to(&allow.back)).into_response()
 }
 
+async fn set_offline(State(world): State<Shared>, Path(is): Path<bool>) {
+    world.is_offline.store(is, Ordering::Relaxed);
+}
+
+async fn pass(State(world): State<Shared>, request: Request, next: Next) -> Response {
+    if world.is_offline.load(Ordering::Relaxed) && !request.uri().path().starts_with("/offline") {
+        // Ends the connection without an answer.
+        std::panic::resume_unwind(Box::new(()));
+    }
+    next.run(request).await
+}
+
 #[tokio::main]
 async fn main() {
     let arguments: Vec<_> = env::args().skip(1).collect();
-    if let [command, server, session, folder] = &arguments[..]
-        && command == "read"
+    if let [command, outbox] = &arguments[..]
+        && command == "photos"
     {
-        return phone::run(server.clone(), session.clone(), folder.as_ref()).await;
+        return phone::fill(outbox.as_ref());
     }
     let port: u16 = env::args()
         .nth(1)
@@ -607,6 +626,7 @@ async fn main() {
         .route("/ai/v1/chat/completions", post(read))
         .route("/ai/run", post(decide))
         .route("/mood/{mood}", post(set_mood))
+        .route("/offline/{is}", post(set_offline))
         .route("/overpass", post(search))
         .route("/tiles/{z}/{x}/{y}", get(tile))
         .route("/oauth2/authorize", get(authorize))
@@ -628,6 +648,7 @@ async fn main() {
         .route("/api/0.6/changesets.json", get(list))
         .route("/api/0.6/{kind}/{id}", get(object))
         .layer(DefaultBodyLimit::disable())
+        .layer(from_fn_with_state(Arc::clone(&world), pass))
         .with_state(world);
     let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     axum::serve(listener, routes).await.unwrap();

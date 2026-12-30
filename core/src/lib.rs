@@ -5,4 +5,5 @@ pub mod edit;
 pub mod places;
 pub mod record;
 pub mod rules;
+pub mod tiles;
 pub mod words;

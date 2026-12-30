@@ -176,7 +176,6 @@ impl State {
         if let Some(EditSource { walk_id, ticket_id }) = source {
             self.notice = None;
             // The phone may not know this walk yet, and then the photo follows.
-            self.send(Command::Show(Some(walk_id.clone())));
             self.show_photo(walk_id, ticket_id, tx);
         }
     }

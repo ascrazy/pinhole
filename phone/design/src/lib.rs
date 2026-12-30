@@ -15,7 +15,7 @@ mod theme;
 pub use components::{
     Alert, Tick, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
     filled, floating, half, icon_button, link_row, link_row_on, loading, locked_send_button,
-    menu_item, message, message_height, middle, option, page_title, plain_button, portrait,
+    menu_item, message, message_height, middle, nobody, option, page_title, plain_button, portrait,
     quiet_button, raised, send_button, shortened, small, soft, tick, warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};

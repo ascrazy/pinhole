@@ -205,7 +205,7 @@ fn valid(point: Option<Point>) -> Result<Point> {
 }
 
 /// Whether a value can be sent.
-fn check(key: &str, value: &str) -> Result<()> {
+pub fn check(key: &str, value: &str) -> Result<()> {
     if value.chars().count() > LONGEST {
         return Err(Error::Invalid(
             "OpenStreetMap accepts at most 255 characters",
@@ -336,6 +336,21 @@ impl Record {
         self.place.as_ref().is_some_and(|place| !place.by_app)
             || self.changes.iter().any(|decided| decided.by_user)
             || !self.by_hand.values.is_empty()
+    }
+
+    /// Which of two tickets with the same photo stays, if a mapper has both: the one that is further along,
+    /// or the newer one.
+    pub fn is_better_than(&self, other: &Self) -> bool {
+        let rank = |record: &Self| {
+            let progress = match record.state {
+                TicketState::Sent => 4,
+                TicketState::Ready => 3,
+                _ if record.is_touched() => 2,
+                _ => i32::from(!record.is_unread()),
+            };
+            (progress, record.updated_at)
+        };
+        rank(self) > rank(other)
     }
 
     // What the mapper does.
