@@ -229,7 +229,7 @@ fn the_mapper_decides_and_the_result_is_frozen() {
     assert_eq!(keys, expected);
     // From here on, it is on its way to the map.
     assert_eq!(record.reopen(7), Err(Error::AlreadySent));
-    assert_eq!(record.check_removable(), Err(Error::AlreadySent));
+    assert_eq!(record.check_removable(), Err(Error::Sending));
     assert!(record.skip(7).is_err());
     assert!(record.answer_place(&same(1), Some(&area), 7).is_err());
 }

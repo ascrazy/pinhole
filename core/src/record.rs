@@ -35,6 +35,8 @@ pub enum Error {
     /// The mapper saw another state of the ticket.
     Outdated,
     AlreadySent,
+    /// It is on its way to the map.
+    Sending,
     NothingToRetry,
     WrongState(TicketState),
     Undecided,
@@ -47,6 +49,7 @@ impl std::fmt::Display for Error {
         let words = match self {
             Self::Outdated => "it has changed in the meantime",
             Self::AlreadySent => "this place is on its way to OpenStreetMap or there already",
+            Self::Sending => "this place is on its way to OpenStreetMap",
             Self::NothingToRetry => "nothing has failed that could be tried again",
             Self::WrongState(state) => {
                 return write!(f, "not possible while the ticket is {}", state.as_str());
@@ -779,10 +782,10 @@ impl Record {
         Ok(())
     }
 
-    /// Whether the mapper can delete it. What they are done with stays.
+    /// Whether the mapper can delete it. What is on its way to the map stays until it is there.
     pub fn check_removable(&self) -> Result<()> {
-        if matches!(self.state, TicketState::Ready | TicketState::Sent) {
-            return Err(Error::AlreadySent);
+        if self.state == TicketState::Ready {
+            return Err(Error::Sending);
         }
         Ok(())
     }
