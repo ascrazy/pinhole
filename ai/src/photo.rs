@@ -431,7 +431,10 @@ mod tests {
         assert_eq!(photo.byte_size as usize, SIGN.len());
         assert_eq!((photo.mime_type, photo.location), (MimeType::Jpeg, at));
         assert!(photo.captured_local.is_some() && photo.captured_offset.is_some());
-        assert!(matches!(describe(b"GIF89a......", at), Err(ImageError::Unsupported)));
+        assert!(matches!(
+            describe(b"GIF89a......", at),
+            Err(ImageError::Unsupported)
+        ));
     }
 
     #[test]

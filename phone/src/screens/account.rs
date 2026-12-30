@@ -95,7 +95,7 @@ pub fn sign_in(s: &State, ui: &Ui, trouble: Option<&Trouble>) -> El {
         } else {
             el().w_full().h(room).children(words)
         };
-        let hint = "Your photos stay on this phone. Only an AI service gets them, to read them. What you \
+        let hint = "Your photos stay on this phone. Only an AI service sees them. What you \
                     send to the map is public, under your OpenStreetMap name.";
         (
             middle

@@ -643,7 +643,8 @@ async fn a_phone_with_its_own_ai_needs_no_budget() {
     let service = Service::new(0).await;
     service.add(2).await;
     let ask = async || {
-        let ask = json!({ "phone": MINE, "doing": [], "reads": 3, "finds": 1 });
+        let photos = [0, 1].map(|n| common::photo(n, PLACE).sha256);
+        let ask = json!({ "phone": MINE, "doing": [], "photos": photos, "reads": 3, "finds": 1 });
         let body = ask.to_string().into_bytes();
         let mut request = service.request("POST", "/work", common::BEARER, body);
         let headers = request.headers_mut();
@@ -762,7 +763,7 @@ async fn what_a_phone_reports_is_checked() {
     let other = json!({ "model": "openai/gpt-6", "messages": [] });
     assert_eq!(service.call("POST", &ask, &other).await.0, 422);
     assert_eq!(service.asked(), 0);
-    let nobody = json!({ "phone": "x", "doing": [], "reads": 1, "finds": 1 });
+    let nobody = json!({ "phone": "x", "doing": [], "photos": [], "reads": 1, "finds": 1 });
     assert_eq!(service.call("POST", "/work", &nobody).await.0, 422);
 
     service.read(&task).await;
