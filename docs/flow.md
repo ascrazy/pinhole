@@ -81,7 +81,9 @@ The app opens with the **inbox**. Its title is a button that opens the menu with
 
 **Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are compared with the map together.
 
-What floats at the bottom, such as messages and the countdown after "Publish", is beside the round button, which never moves.
+What floats at the bottom, such as messages and the countdown after "Publish", is beside the round button, which never moves, and only makes room for a selection.
+
+**Selecting photos.** A long tap on a photo selects it, and from then on a tap selects or unselects others instead of opening them. A bar at the bottom says how many are selected, and what can be done with all of them: "Skip" in the inbox, and "Delete" in every list, which asks once. Everything else that floats there disappears meanwhile, the round button as well, and comes back afterwards. Only "Undo" after "Publish" stays above the bar for its few seconds, because later is too late. The selection ends with the cross, the way back, another list, or the last photo that is unselected. Photos that are being read or are on their way to the map cannot be selected.
 
 ## New photos
 

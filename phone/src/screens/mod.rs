@@ -11,6 +11,7 @@ pub mod map;
 pub mod new_photos;
 pub mod photo;
 pub mod picture;
+mod selecting;
 mod summary;
 
 use pinhole_api::Ticket;
@@ -79,6 +80,7 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
             effect: Effect::Plain,
         },
         Ask::ConnectPlan(_) => ai::connect_question(),
+        Ask::RemoveSelected => return selecting::question(s, ui),
         _ => return Vec::new(),
     };
     ask(ui, question, asked)
