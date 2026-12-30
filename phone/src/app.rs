@@ -3213,7 +3213,7 @@ mod tests {
         // They exist nowhere else.
         let heard = rt.accessibility_json().to_string();
         assert!(heard.contains(
-            "1 place is not sent yet, and will wait until then. Your photos and places stay"
+            "1 place is not sent yet. It waits until you sign in again. Your photos and places"
         ));
         tap(&mut rt, "cancel");
         settle(&mut rt);

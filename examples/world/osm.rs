@@ -672,13 +672,24 @@ async fn authorize(State(osm): State<Shared>, request: axum::http::Uri) -> Respo
     if query.contains("&allow=yes") {
         return (StatusCode::SEE_OTHER, [(header::LOCATION, back)]).into_response();
     }
-    let button = "font-size:2rem;display:block;margin:2rem 0";
+    // Like the real one, with a form and a redirect. Browsers treat that in another way than a link.
+    let form = |back: &str, words: &str| {
+        format!(
+            "<form method=post><input type=hidden name=back value='{back}'>\
+             <button style='font-size:2rem;margin:1rem 0'>{words}</button></form>"
+        )
+    };
+    let (yes, no) = (form(&back, "Authorize"), form(&no, "Deny"));
     let page = format!(
         "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
-         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as {name}?</p>\
-         <a style='{button}' href='{back}'>Authorize</a><a style='{button}' href='{no}'>Deny</a>"
+         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as {name}?</p>{yes}{no}"
     );
     Html(page).into_response()
+}
+
+async fn answered(Form(form): Form<HashMap<String, String>>) -> Response {
+    let back = form["back"].clone();
+    (StatusCode::FOUND, [(header::LOCATION, back)]).into_response()
 }
 
 async fn token(State(osm): State<Shared>, Form(form): Form<HashMap<String, String>>) -> Response {
@@ -701,7 +712,7 @@ async fn keys(State(osm): State<Shared>) -> Json<Value> {
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>(osm: &Shared) -> Router<S> {
     Router::new()
-        .route("/oauth2/authorize", get(authorize))
+        .route("/oauth2/authorize", get(authorize).post(answered))
         .route("/oauth2/token", post(token))
         .route("/oauth2/revoke", post(revoke))
         .route("/oauth2/discovery/keys", get(keys))

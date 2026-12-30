@@ -282,9 +282,14 @@ fn question(s: &State, ui: &Ui, name: &str) -> Vec<El> {
             );
             let waiting = s.not_sent();
             if waiting > 0 {
-                let are = if waiting == 1 { "is" } else { "are" };
+                let (are, they) = match waiting {
+                    1 => ("is", "It waits"),
+                    _ => ("are", "They wait"),
+                };
                 let waiting = count(waiting, "place");
-                words = format!("{waiting} {are} not sent yet, and will wait until then. {words}");
+                words = format!(
+                    "{waiting} {are} not sent yet. {they} until you sign in again. {words}"
+                );
             }
             if s.plan.plan.is_some() {
                 words += " ChatGPT is disconnected.";

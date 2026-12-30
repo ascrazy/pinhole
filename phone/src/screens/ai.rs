@@ -348,16 +348,15 @@ pub(super) fn connect_question() -> Confirmation<'static> {
 /// What has to be clear before our server hears who the mapper is.
 pub(super) fn join_question(is_signed_in: bool) -> Confirmation<'static> {
     let asks = if is_signed_in {
-        "OpenStreetMap asks you once more, because that server has to know who you are. It cannot edit in your name."
+        "OpenStreetMap asks you once more"
     } else {
-        "You sign in with OpenStreetMap, because that server has to know who you are. It cannot edit in your name. \
-         Only this phone can, when you publish."
+        "you sign in with OpenStreetMap"
     };
     Confirmation {
         title: "Use Pinhole AI?",
         words: format!(
-            "It is by invitation for now, and has a small budget. Photos that are not read yet go through Pinhole's \
-             server to an AI. {asks}"
+            "It is by invitation for now, with a small budget. Photos that are not read yet go to an AI through \
+             Pinhole's server. That server has to know who you are, so {asks}. It cannot edit in your name."
         ),
         confirm: "Continue with OpenStreetMap",
         cancel: "Not now",

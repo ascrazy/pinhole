@@ -669,7 +669,7 @@ pub fn now_ms() -> i64 {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use pinhole_api::{Photo, Tags};
-    use pinhole_core::edit::ExportedWalk;
+    use pinhole_core::{edit::ExportedWalk, record::SentBy};
 
     use super::*;
 
@@ -763,6 +763,41 @@ pub(crate) mod tests {
         db.pragma_update(None, "user_version", 99).unwrap();
         drop(db);
         assert!(matches!(Local::open(folder.path()), Err(Error::TooNew)));
+    }
+
+    /// What version 0.2 left: another schema, and an edit that says nothing about who sends it.
+    #[test]
+    fn a_file_from_before_phones_published_themselves_is_understood() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut old = record("a", "w", "1");
+        old.state = TicketState::Ready;
+        let mut old = serde_json::to_value(old).unwrap();
+        let payload = serde_json::json!({ "format": 1, "object": "node/5", "version": 1, "location": null,
+                                          "changes": [] });
+        old["sending"] = serde_json::json!({ "id": "e", "payload": payload });
+        let db = Connection::open(folder.path().join(FILE)).unwrap();
+        db.execute_batch(SCHEMA[0]).unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute("INSERT INTO walks VALUES ('w', 5)", []).unwrap();
+        let sql = "INSERT INTO tickets VALUES ('a', 'w', ?1)";
+        db.execute(sql, [old.to_string()]).unwrap();
+        drop(db);
+
+        let local = Local::open(folder.path()).unwrap();
+        assert!(!local.was_damaged);
+        let record = local.record("a").unwrap();
+        let sending = record.on_its_way().unwrap();
+        assert_eq!((sending.by, sending.changeset), (SentBy::Server, None));
+        // Only for the edit that it is about, and only while that is on its way.
+        assert!(local.goes_into("a", "another", 7).is_err());
+        local.goes_into("a", "e", 7).unwrap();
+        local
+            .change("a", |record| Ok(record.sent(None, 9)))
+            .unwrap();
+        assert!(local.goes_into("a", "e", 8).is_err());
+        let local = Local::open(folder.path()).unwrap();
+        assert_eq!(local.of_changeset(7).unwrap().as_deref(), Some("a"));
+        assert_eq!(local.of_changeset(8).unwrap(), None);
     }
 
     #[test]
