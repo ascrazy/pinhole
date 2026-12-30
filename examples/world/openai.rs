@@ -8,11 +8,6 @@ use std::{
     time::Duration,
 };
 
-use aws_lc_rs::{
-    rand::SystemRandom,
-    rsa::KeySize,
-    signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair},
-};
 use axum::{
     Form, Json, Router,
     body::Bytes,
@@ -30,6 +25,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::sleep;
 use uuid::Uuid;
+
+use super::signer::Signer;
 
 /// How the plan is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -64,7 +61,7 @@ pub(crate) struct OpenAi {
     inner: Mutex<Inner>,
     models: Box<dyn Models>,
     /// Signs who someone is.
-    key: RsaKeyPair,
+    key: Signer,
 }
 
 pub(crate) struct Inner {
@@ -114,7 +111,7 @@ impl OpenAi {
                 revoked: 0,
             }),
             models: Box::new(models),
-            key: RsaKeyPair::generate(KeySize::Rsa2048).unwrap(),
+            key: Signer::new(),
         })
     }
 
@@ -241,40 +238,11 @@ impl OpenAi {
         let scopes = scopes.filter(|scope| allows_plan || !scope.starts_with("chatgpt."));
         let mut tokens = self.give_access();
         tokens["scope"] = json!(scopes.collect::<Vec<_>>().join(" "));
-        tokens["id_token"] = json!(self.sign(&json!({
+        tokens["id_token"] = json!(self.key.sign(&json!({
             "iss": ask["issuer"], "aud": [ask["client_id"]], "exp": 9_999_999_999_i64,
             "nonce": ask["nonce"], "sub": subject, "email": format!("{subject}@example.org"),
         })));
         Json(tokens).into_response()
-    }
-
-    fn sign(&self, claims: &Value) -> String {
-        let part = |value: &Value| BASE64_URL_SAFE_NO_PAD.encode(value.to_string());
-        let signed = format!(
-            "{}.{}",
-            part(&json!({ "alg": "RS256", "kid": "k" })),
-            part(claims)
-        );
-        let mut signature = vec![0; self.key.public_modulus_len()];
-        let random = SystemRandom::new();
-        self.key
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &random,
-                signed.as_bytes(),
-                &mut signature,
-            )
-            .unwrap();
-        format!("{signed}.{}", BASE64_URL_SAFE_NO_PAD.encode(signature))
-    }
-
-    fn keys(&self) -> Value {
-        // Two whole numbers after each other, of which the first always has 2048 bits here.
-        let public = self.key.public_key().as_ref();
-        let (n, e) = (&public[9..265], &public[267..]);
-        let number = |bytes: &[u8]| BASE64_URL_SAFE_NO_PAD.encode(bytes);
-        json!({ "keys": [{ "kty": "RSA", "alg": "RS256", "kid": "k", "n": number(n),
-                           "e": number(e) }] })
     }
 
     fn revoke(&self, form: &HashMap<String, String>) -> StatusCode {
@@ -438,7 +406,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>(openai: &Shared) -> Route
         )
         .route(
             "/.well-known/jwks.json",
-            get(async move || Json(keys.keys())),
+            get(async move || Json(keys.key.keys())),
         )
         .route(
             "/api/accounts/oauth/revoke",

@@ -4,7 +4,6 @@
 //! and hears neither whose plan it is nor why it does not work. Each mapper has a plan of their own here, by
 //! their number on OpenStreetMap, so nobody uses the plan of someone who was signed in before.
 
-mod identity;
 mod openai;
 pub mod sign_in;
 
@@ -18,6 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use pinhole_core::identity::{self, Expected, Identity};
 use rune::credentials::Credentials;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +26,6 @@ use crate::{
     provider::{Trouble, Why},
     server, session,
 };
-use identity::{Expected, Identity};
 use openai::{Failure, OpenAi};
 use sign_in::{Attempt, Known, Problem, Return};
 use uuid::Uuid;
@@ -194,11 +193,7 @@ impl ChatGpt {
 
     /// For the app as it was built.
     pub fn of_this_app(credentials: Credentials) -> Self {
-        let port = server::ADDRESS.rsplit(':').next();
-        let port = port
-            .and_then(|port| port.parse::<u16>().ok())
-            .unwrap_or(8700);
-        let stand_in = format!("http://127.0.0.1:{}/openai", port.wrapping_add(1));
+        let stand_in = format!("{}/openai", server::stand_in());
         Self::new((!ASKS_OPENAI).then_some(stand_in.as_str()), credentials)
     }
 
@@ -489,7 +484,9 @@ impl ChatGpt {
         let record = Record {
             client_id: Some(client_id),
             subject: Some(identity.subject),
-            email: Some(identity.email),
+            email: identity
+                .email
+                .or_else(|| Some("your ChatGPT account".into())),
             tokens,
             stop: None,
             without_plan,

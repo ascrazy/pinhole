@@ -1,5 +1,6 @@
-//! What a phone needs, which keeps its photos, tickets and decisions itself: the AI, publishing, and once
-//! everything that was here before. See docs/reading.md.
+//! What a phone needs, which keeps its photos, tickets and decisions itself: the AI, how those edits get on that
+//! were handed over before phones sent them themselves, and once everything that was here before. See
+//! docs/reading.md.
 //!
 //! Slow questions are answered with 202 before a proxy gives up on them, and the phone asks again.
 
@@ -11,11 +12,11 @@ use axum::{
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, post},
 };
 use http_body_util::{BodyExt, Limited};
 use pinhole_ai::cloudflare::Use;
-use pinhole_core::edit::{AiOffer, Export, Fate, Handover, Servers};
+use pinhole_core::edit::{AiOffer, Export, Fate, Published, Servers};
 use serde::Deserialize;
 use tokio::time::timeout;
 use tower_http::{compression::CompressionLayer, decompression::RequestDecompressionLayer};
@@ -24,16 +25,15 @@ use uuid::Uuid;
 use super::{
     Shared,
     auth::{Viewer, not_signed_in},
-    error::{Body, Params, Problem},
+    error::{Params, Problem},
 };
 use crate::{
-    app::now,
     export,
     flights::Flight,
     handover,
     relay::{Outcome, Question, Refusal, Relay},
     remote::{RemoteError, Retry},
-    store::{budgets, questions, users},
+    store::{budgets, questions, sending, users},
 };
 
 /// How long a request waits for a result. Cloudflare's proxy gives up after 100 seconds, and the phone
@@ -51,13 +51,15 @@ pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/ai", get(offer))
         .route("/ai/{id}", ask.get(answer).delete(forget))
-        .route("/publish/{id}", put(hand_over).get(fate))
+        .route("/changesets", get(changesets))
         .route("/export", get(everything).layer(CompressionLayer::new()))
 }
 
-/// For everyone, also without an account. There is nothing in it about anybody.
+/// For everyone, also without a session: nothing about anybody, and how an edit gets on for whoever knows its ID.
 pub(crate) fn public_routes() -> Router<Shared> {
-    Router::new().route("/servers", get(servers))
+    Router::new()
+        .route("/servers", get(servers))
+        .route("/publish/{id}", get(fate))
 }
 
 async fn servers(State(context): State<Shared>) -> Json<Servers> {
@@ -245,27 +247,20 @@ async fn forget(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn hand_over(
-    State(context): State<Shared>,
-    viewer: Viewer,
-    Path(id): Path<String>,
-    Body(body): Body<Handover>,
-) -> Result<Json<Fate>, Problem> {
-    let site = context.osm_url.as_deref();
-    let fate = handover::take(&context.store, &viewer.id, &id, &body, site, now()).await?;
-    context.send.notify_one();
-    Ok(Json(fate))
-}
-
 async fn fate(
     State(context): State<Shared>,
-    viewer: Viewer,
     Path(id): Path<String>,
 ) -> Result<Json<Fate>, Problem> {
     let site = context.osm_url.as_deref();
-    Ok(Json(
-        handover::fate(&context.store, &viewer.id, &id, site).await?,
-    ))
+    Ok(Json(handover::fate(&context.store, &id, site).await?))
+}
+
+async fn changesets(
+    State(context): State<Shared>,
+    viewer: Viewer,
+) -> Result<Json<Vec<Published>>, Problem> {
+    let mut tx = context.store.read().await?;
+    Ok(Json(sending::published(&mut tx, &viewer.id).await?))
 }
 
 async fn everything(

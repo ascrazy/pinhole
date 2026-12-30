@@ -84,11 +84,6 @@ impl From<app::Error> for Problem {
     fn from(error: app::Error) -> Self {
         let detail = error.to_string();
         match error {
-            app::Error::NoWalk | app::Error::NoTicket => Self::not_found(&detail),
-            app::Error::InvalidValue(_) => {
-                Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_value", detail)
-            }
-            app::Error::SentElsewhere => Self::new(StatusCode::CONFLICT, "sent_elsewhere", detail),
             app::Error::NoHandover => Self::new(StatusCode::NOT_FOUND, "no_handover", detail),
             app::Error::Sending => Self::new(StatusCode::CONFLICT, "sending", detail),
             app::Error::Database(error) => error.into(),

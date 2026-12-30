@@ -28,7 +28,8 @@ pub use work::{Match, Models, Nearby, NewFact};
 /// 2. The app reads the photos. Before, the backend did.
 /// 3. The app keeps the pictures. Before, it uploaded them.
 /// 4. The app keeps everything: places, decisions and what is left to do. Before, the backend did.
-pub const GENERATION: u32 = 4;
+/// 5. The app signs in with OpenStreetMap and publishes by itself. Before, the backend did.
+pub const GENERATION: u32 = 5;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
@@ -123,13 +124,12 @@ text_enum!(
     }
 );
 
-/// `GET /account`: whoever is signed in.
+/// `GET /account`: whoever uses Pinhole AI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// OpenStreetMap's number for this mapper, which never changes.
     pub osm_id: i64,
     pub name: String,
-    pub profile_url: Option<String>,
     /// About how many photos the mapper's AI budget was enough for so far, and how many in all. Older
     /// apps take them for photos in 24 hours, and explain that there are no more once both are equal.
     pub photos_read: u32,
@@ -138,18 +138,17 @@ pub struct Account {
     /// from a server before there were budgets.
     #[serde(default)]
     pub photos_left: Option<u32>,
-    /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
-    pub can_send: bool,
 }
 
-/// `POST /auth/session`, outside of `/api/v1`: the last step of signing in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `POST /session`: who someone is that wants to use Pinhole AI. The server gets no permission to do anything in
+/// their name.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FinishSignIn {
-    /// From the address that opened the app.
-    pub code: String,
-    /// The secret whose SHA-256 the app sent at the start.
-    pub verifier: String,
+pub struct Introduce {
+    /// A note that OpenStreetMap has signed, for this app and for a moment.
+    pub id_token: String,
+    /// The secret whose SHA-256 is in it as `nonce`.
+    pub secret: String,
 }
 
 /// The app sends `token` with every request, as `Authorization: Bearer`.

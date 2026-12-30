@@ -6,7 +6,9 @@
 #![allow(clippy::unwrap_used)]
 
 mod openai;
+mod osm;
 mod phone;
+mod signer;
 
 use std::{
     collections::BTreeMap,
@@ -22,17 +24,17 @@ use std::{
 };
 
 use axum::{
-    Form, Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderMap, StatusCode, header},
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{StatusCode, header},
     middleware::{Next, from_fn_with_state},
-    response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post, put},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use image::{Rgb, RgbImage, imageops::FilterType};
 use openai::OpenAi;
-use roxmltree::{Document, Node};
+use osm::OpenStreetMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::sleep};
@@ -95,45 +97,7 @@ struct World {
     is_offline: AtomicBool,
     /// With a tiny copy of the photo, to recognise it.
     shops: Vec<(Shop, RgbImage)>,
-    /// OpenStreetMap's objects by ID. All of them are nodes.
-    nodes: Mutex<BTreeMap<i64, Value>>,
-    changesets: Mutex<Vec<Changeset>>,
-}
-
-/// All of them belong to the made-up mapper.
-struct Changeset {
-    created_at: String,
-    tags: BTreeMap<String, String>,
-    is_open: bool,
-    /// What was uploaded.
-    contents: String,
-}
-
-fn tags(node: Node) -> BTreeMap<String, String> {
-    let tags = node.descendants();
-    tags.filter_map(|tag| Some((tag.attribute("k")?.into(), tag.attribute("v")?.into())))
-        .collect()
-}
-
-impl Changeset {
-    /// As OpenStreetMap's API shows it.
-    fn view(&self, id: usize) -> Value {
-        let contents = Document::parse(&self.contents).unwrap();
-        let nodes = || {
-            contents
-                .descendants()
-                .filter(|node| node.has_tag_name("node"))
-        };
-        let all = |key| nodes().filter_map(move |node| node.attribute(key)?.parse::<f64>().ok());
-        let least = |key| all(key).reduce(f64::min);
-        let most = |key| all(key).reduce(f64::max);
-        json!({
-            "id": id, "uid": 1, "created_at": self.created_at, "open": self.is_open,
-            "changes_count": nodes().count(), "tags": self.tags,
-            "min_lat": least("lat"), "min_lon": least("lon"),
-            "max_lat": most("lat"), "max_lon": most("lon"),
-        })
-    }
+    osm: Arc<OpenStreetMap>,
 }
 
 type Shared = Arc<World>;
@@ -149,16 +113,16 @@ fn difference(a: &RgbImage, b: &RgbImage) -> u32 {
 }
 
 impl World {
-    fn new() -> Self {
+    /// `site` is its own address.
+    fn new(site: &str) -> Self {
         let shops: Vec<Shop> =
             serde_json::from_str(&fs::read_to_string(format!("{FOLDER}/shops.json")).unwrap())
                 .unwrap();
-        let mut nodes = BTreeMap::new();
+        let osm = OpenStreetMap::new(site, (1, "Developer"));
         for (id, shop) in (1..).zip(&shops) {
             if let Some(tags) = &shop.map {
                 let lat = PLACE.0 + shop.north.unwrap_or(0.0) / METRES_PER_DEGREE;
-                nodes.insert(
-                    id,
+                osm.lock().put(
                     json!({ "type": "node", "id": id, "version": 1, "lat": lat, "lon": PLACE.1,
                             "tags": tags }),
                 );
@@ -172,8 +136,7 @@ impl World {
             mood: Mutex::new(Mood::Well),
             is_offline: AtomicBool::new(false),
             shops: shops.into_iter().map(with_photo).collect(),
-            nodes: Mutex::new(nodes),
-            changesets: Mutex::default(),
+            osm,
         }
     }
 
@@ -385,7 +348,7 @@ fn houses() -> Vec<Value> {
 
 /// Overpass finds everything, wherever it is asked to look.
 async fn search(State(world): State<Shared>, query: String) -> Json<Value> {
-    let nodes = world.nodes.lock().unwrap();
+    let nodes = world.osm.lock().objects.clone();
     let asks_for_houses = query.contains("[building]");
     let houses = asks_for_houses.then(houses).into_iter().flatten();
     let all = nodes.values().cloned().chain(houses);
@@ -422,171 +385,8 @@ async fn tile(Path((z, x, y)): Path<(u8, u32, String)>) -> Response {
     (headers, png.into_inner()).into_response()
 }
 
-async fn object(State(world): State<Shared>, Path((_, id)): Path<(String, String)>) -> Response {
-    let id = id.trim_end_matches(".json").parse().unwrap_or(0);
-    match world.nodes.lock().unwrap().get(&id) {
-        Some(node) => Json(json!({ "elements": [node] })).into_response(),
-        None => StatusCode::GONE.into_response(),
-    }
-}
-
-async fn create(State(world): State<Shared>, body: String) -> String {
-    let mut changesets = world.changesets.lock().unwrap();
-    changesets.push(Changeset {
-        created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        tags: tags(Document::parse(&body).unwrap().root()),
-        is_open: true,
-        contents: r#"<osmChange version="0.6"/>"#.into(),
-    });
-    changesets.len().to_string()
-}
-
-async fn close(State(world): State<Shared>, Path(id): Path<usize>) {
-    if let Some(changeset) = world.changesets.lock().unwrap().get_mut(id.wrapping_sub(1)) {
-        changeset.is_open = false;
-    }
-}
-
-#[derive(Deserialize)]
-struct Filter {
-    open: Option<bool>,
-    /// West, south, east and north.
-    bbox: Option<String>,
-}
-
-/// Newest first.
-async fn list(State(world): State<Shared>, Query(filter): Query<Filter>) -> Json<Value> {
-    let area = filter.bbox.map(|area| {
-        let sides = area.split(',').map(|side| side.parse::<f64>().unwrap());
-        sides.collect::<Vec<_>>()
-    });
-    let is_there = |shown: &Value| {
-        area.as_ref().is_none_or(|area| {
-            // One without changes is nowhere.
-            let side = |key: &str| shown[key].as_f64().unwrap_or(f64::NAN);
-            side("min_lon") < area[2]
-                && side("max_lon") > area[0]
-                && side("min_lat") < area[3]
-                && side("max_lat") > area[1]
-        })
-    };
-    let changesets = world.changesets.lock().unwrap();
-    let found = changesets
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, changeset)| filter.open.is_none_or(|open| changeset.is_open == open))
-        .map(|(n, changeset)| changeset.view(n + 1))
-        .filter(is_there);
-    Json(json!({ "changesets": found.collect::<Vec<_>>() }))
-}
-
-async fn show(State(world): State<Shared>, Path(id): Path<String>) -> Response {
-    let id: usize = id.trim_end_matches(".json").parse().unwrap_or(0);
-    match world.changesets.lock().unwrap().get(id.wrapping_sub(1)) {
-        Some(changeset) => Json(json!({ "changeset": changeset.view(id) })).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-async fn upload(State(world): State<Shared>, Path(id): Path<usize>, body: String) -> Response {
-    sleep(Duration::from_millis(500)).await;
-    let document = Document::parse(&body).unwrap();
-    let mut changesets = world.changesets.lock().unwrap();
-    let Some(changeset) = changesets.get_mut(id.wrapping_sub(1)).filter(|c| c.is_open) else {
-        return (StatusCode::CONFLICT, "The changeset was closed").into_response();
-    };
-    let mut nodes = world.nodes.lock().unwrap();
-    let mut results = String::new();
-    // The download shows the numbers and versions from after the upload.
-    let mut contents = body.clone();
-    for block in document
-        .root_element()
-        .children()
-        .filter(|c| c.is_element())
-    {
-        for node in block.children().filter(|c| c.is_element()) {
-            let number = |key| node.attribute(key)?.parse::<i64>().ok();
-            let old = number("id").unwrap();
-            let version = nodes
-                .get(&old)
-                .map_or(0, |known| known["version"].as_i64().unwrap());
-            if old > 0 && number("version") != Some(version) {
-                return (StatusCode::CONFLICT, "Version mismatch").into_response();
-            }
-            if block.has_tag_name("delete") {
-                nodes.remove(&old);
-                println!("deleted node {old}");
-                results += &format!(r#"<node old_id="{old}"/>"#);
-                continue;
-            }
-            let new = if old > 0 {
-                old
-            } else {
-                nodes.keys().max().unwrap() + 1
-            };
-            let tags = tags(node);
-            contents = contents.replace(
-                &format!(r#"id="{old}" version="{version}""#),
-                &format!(r#"id="{new}" version="{}""#, version + 1),
-            );
-            println!("node {new}, version {}: {tags:?}", version + 1);
-            let position = |key| {
-                node.attribute(key)
-                    .and_then(|text| text.parse::<f64>().ok())
-            };
-            nodes.insert(
-                new,
-                json!({ "type": "node", "id": new, "version": version + 1,
-                        "lat": position("lat"), "lon": position("lon"), "tags": tags }),
-            );
-            results += &format!(
-                r#"<node old_id="{old}" new_id="{new}" new_version="{}"/>"#,
-                version + 1
-            );
-        }
-    }
-    changeset.contents = contents;
-    format!(r#"<diffResult version="0.6">{results}</diffResult>"#).into_response()
-}
-
-async fn download(State(world): State<Shared>, Path(id): Path<usize>) -> Response {
-    let changesets = world.changesets.lock().unwrap();
-    match changesets.get(id.wrapping_sub(1)) {
-        Some(changeset) => changeset.contents.clone().into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct Authorize {
-    redirect_uri: String,
-    state: String,
-}
-
-/// Asks for permission. Like OpenStreetMap, it goes straight back for those who gave it before.
-async fn authorize(Query(ask): Query<Authorize>, headers: HeaderMap) -> Response {
-    let back = format!("{}?code=example&state={}", ask.redirect_uri, ask.state);
-    if headers.contains_key(header::COOKIE) {
-        return Redirect::to(&back).into_response();
-    }
-    let page = format!(
-        "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
-         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as Developer?</p>\
-         <form method=post action='/oauth2/allow'><input type=hidden name=back value='{back}'>\
-         <button style='font-size:2rem'>Authorize</button></form>"
-    );
-    Html(page).into_response()
-}
-
-#[derive(Deserialize)]
-struct Allow {
-    back: String,
-}
-
-async fn allow(Form(allow): Form<Allow>) -> Response {
-    let cookie = [(header::SET_COOKIE, "allowed=yes; Path=/oauth2")];
-    (cookie, Redirect::to(&allow.back)).into_response()
+async fn set_osm(State(world): State<Shared>, Path(mood): Path<osm::Mood>) {
+    world.osm.set_mood(mood);
 }
 
 async fn set_offline(State(world): State<Shared>, Path(is): Path<bool>) {
@@ -613,7 +413,7 @@ async fn main() {
         .nth(1)
         .and_then(|port| port.parse().ok())
         .expect("a port");
-    let world = Arc::new(World::new());
+    let world = Arc::new(World::new(&format!("http://127.0.0.1:{port}")));
     let openai = OpenAi::new(Plan(Arc::clone(&world)));
     openai.lock().slowness = Duration::from_secs(2);
     let plan = Arc::clone(&openai);
@@ -629,24 +429,8 @@ async fn main() {
         .route("/offline/{is}", post(set_offline))
         .route("/overpass", post(search))
         .route("/tiles/{z}/{x}/{y}", get(tile))
-        .route("/oauth2/authorize", get(authorize))
-        .route("/oauth2/allow", post(allow))
-        .route(
-            "/oauth2/token",
-            post(async || Json(json!({ "access_token": "fake" }))),
-        )
-        .route("/oauth2/revoke", post(async || ()))
-        .route(
-            "/api/0.6/user/details.json",
-            get(async || Json(json!({ "user": { "id": 1, "display_name": "Developer" } }))),
-        )
-        .route("/api/0.6/changeset/create", put(create))
-        .route("/api/0.6/changeset/{id}/upload", post(upload))
-        .route("/api/0.6/changeset/{id}/close", put(close))
-        .route("/api/0.6/changeset/{id}/download", get(download))
-        .route("/api/0.6/changeset/{id}", get(show))
-        .route("/api/0.6/changesets.json", get(list))
-        .route("/api/0.6/{kind}/{id}", get(object))
+        .route("/osm/{mood}", post(set_osm))
+        .merge(osm::routes(&world.osm))
         .layer(DefaultBodyLimit::disable())
         .layer(from_fn_with_state(Arc::clone(&world), pass))
         .with_state(world);

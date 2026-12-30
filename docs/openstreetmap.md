@@ -45,6 +45,8 @@ The businesses of a busy place in Berlin were 390 KB. With all buildings and add
 
 ## Edits
 
+Since 2026-12-30, the phone sends them itself, and anyone with an OpenStreetMap account can publish.
+
 [API usage policy](https://operations.osmfoundation.org/policies/api/), [API](https://wiki.openstreetmap.org/wiki/API_v0.6), [automated edits](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct), [organised editing](https://osmfoundation.org/wiki/Organised_Editing_Guidelines).
 
 | | Rule | How |
@@ -53,7 +55,9 @@ The businesses of a busy place in Berlin were 390 KB. With all buildings and add
 | Must | Nothing personal | Tags and a comment about the place. No photo and no position of the mapper |
 | Should | `created_by`, and a comment | `Pinhole <version>`, `source=survey`, and what changed, "as on its sign" |
 | Should | The mapper writes the comment, not the app | **Not met**: the app writes it. See the open questions |
-| Ours | Ask for few permissions | `read_prefs` to know who it is, and `write_api` |
+| Must | Show why someone may not edit, and lead to the website (403) | A blocked account gets a button to openstreetmap.org. The wiki asks for that |
+| Must | Wait if there were too many changes (429). New accounts have 1,000 an hour | As long as OpenStreetMap says, also if the mapper taps |
+| Ours | Ask for few permissions | `openid` and `read_prefs` to know who it is, and `write_api` |
 | Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again, and a new place is looked for among the mapper's edits with this app before it is added. That takes two short requests for each new place |
 
 ## Your edits
@@ -66,11 +70,11 @@ The app shows what the mapper has changed, from the same API as above and under 
 | Must | At most 2 downloads at once | One, whoever asks. The other one is left for sending places |
 | Must | A user agent with name and version | The same as for tiles, with the contact |
 
-The newest 50 edits are one request, and so are 50 older ones when the list is scrolled to its end. Opening an edit takes two to five requests, once until the app is closed. An edit with more than 1000 objects is not downloaded.
+Each phone asks for itself, with its own address. The newest 50 edits are one request, and so are 50 older ones when the list is scrolled to its end. Opening an edit takes two to five requests, once until the app is closed. An edit with more than 1000 objects is not downloaded.
 
 **Automated edits** (ours): the code of conduct covers changes "without review individually by the person controlling the edits". Here, a model only suggests, and the mapper sees each place with its photo and sends it with its own tap. So it does not apply. It would, if there were a button for all places at once, if places were sent without a tap, or if mappers confirmed without looking. Checking dates (`check_date`) are added by the app, and are true because the mapper has just confirmed what the photo shows.
 
-**Organised editing** (ours): the guidelines, which are no policy, are about "sizeable, substantial, coordinated editing initiatives" of several people. A few invited people who map their own streets are not one. If someone tells people what to map, or pays them, they are.
+**Organised editing** (ours): the guidelines, which are no policy, are about "sizeable, substantial, coordinated editing initiatives" of several people. People who map their own streets are not one, however many use the app. If someone tells people what to map, or pays them, they are.
 
 ## Licence and name
 
@@ -79,7 +83,7 @@ The newest 50 edits are one request, and so are 50 older ones when the list is s
 | | Rule | How |
 | --- | --- | --- |
 | Must | Credit OpenStreetMap, with a way to the licence | On each map (a [short form](#map-tiles) behind a place), on the account page and in the README, linked to the copyright page |
-| Must | Share a database made from the data under the same licence, if it is made public | It is not public. Each phone keeps places near its photos, and the server what was edited. Do not publish the database without that licence |
+| Must | Share a database made from the data under the same licence, if it is made public | It is not public. Each phone keeps places near its photos. Do not publish the database without that licence |
 | Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. |
 
 What the model reads comes from the mapper's own photo of a sign, not from another map. It is sent the names and tags of places nearby, which the licence allows.
@@ -90,7 +94,7 @@ What the model reads comes from the mapper's own photo of a sign, not from anoth
 - **Overpass:** our own instance, a paid one, or [OpenStreetMap France's](https://overpass.openstreetmap.fr/k/) with a key, which is meant for preparing edits. The public one must not be the backend of an app for everyone. `overpass_url` in the settings changes it for all phones within a day.
 - **Contact:** a public page and address that someone reads.
 - **Your edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
-- **Edits:** tell the community first, and watch what new mappers send. Consider one changeset for several places of a walk.
+- **Edits:** anyone can publish since 2026-12-30. OpenStreetMap has no approval for editors, but expects that whoever makes one stays reachable and reacts when edits go wrong. So before many people use it: tell the community, add Pinhole to the wiki's list of editors, and look now and then at what is sent with it, for example by its `created_by` in [OSMCha](https://osmcha.org/). Consider a hint for people without experience, one changeset for several places of a walk, and a way to end publishing in versions that turn out to be wrong: today, only `GENERATION` does that, and only for those who use Pinhole AI.
 
 ## Open questions
 

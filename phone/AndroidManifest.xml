@@ -23,12 +23,14 @@
         <package android:name="com.openai.chatgpt" />
     </queries>
 
-    <!-- No backup: the app's storage holds the mapper's photos, which stay on this phone. -->
+    <!-- No backup, and nothing is copied to a new phone: the app's storage holds the mapper's photos and permissions,
+         which stay on this phone. From Android 12 on, both have to be said. -->
     <application
         android:label="Pinhole"
         android:icon="@mipmap/icon"
         android:theme="@style/App"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_backup"
         android:hasCode="true">
         <!-- Lends a photo to the app that the mapper shares it with. -->
         <provider
@@ -55,12 +57,13 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:theme="@style/Invisible">
-            <!-- The browser comes back here after signing in. src/session.rs has the address, too. -->
+            <!-- The browser comes back here after signing in with OpenStreetMap. src/osm.rs has the address, too, and
+                 so has the application that is registered there. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="me.ascrazy.pinhole" android:host="signed-in" />
+                <data android:scheme="me.ascrazy.pinhole" android:host="openstreetmap" />
             </intent-filter>
             <!-- The same after signing in with ChatGPT. src/chatgpt/sign_in.rs has the address, too. -->
             <intent-filter>
@@ -72,6 +75,10 @@
         </activity>
         <service
             android:name="me.ascrazy.pinhole.WorkJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <service
+            android:name="me.ascrazy.pinhole.SendJob"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
         <service

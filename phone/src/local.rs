@@ -15,7 +15,7 @@ use std::{
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use pinhole_api::{ObjectId, TicketState};
 use pinhole_core::{
-    edit::Export,
+    edit::{Export, Published},
     places::{Element, Point, overpass::Area},
     record::{self, Record},
 };
@@ -24,7 +24,8 @@ use serde::{Serialize, de::DeserializeOwned};
 
 const FILE: &str = "pinhole.db";
 /// The steps from an empty file to the newest schema. Never change one that was released, only add more.
-const SCHEMA: [&str; 1] = ["
+const SCHEMA: [&str; 2] = [
+    "
 CREATE TABLE walks (                -- photos that were added together
   id          TEXT PRIMARY KEY,
   created_at  INTEGER NOT NULL
@@ -44,9 +45,21 @@ CREATE TABLE notes (                -- what else has to be remembered
   name   TEXT PRIMARY KEY,
   value  TEXT NOT NULL
 ) STRICT;
-"];
+",
+    "
+CREATE TABLE changesets (           -- edits on OpenStreetMap that are from here
+  osm_id     INTEGER PRIMARY KEY,
+  ticket_id  TEXT NOT NULL          -- which may be deleted
+) STRICT;
+",
+];
 /// What the server had was taken over.
 const IMPORTED: &str = "imported";
+/// The mapper signed in here for the first time after phones began to keep everything, so nothing of theirs is
+/// missing.
+const NEW_HERE: &str = "new here";
+/// Which edits the server has sent is known.
+const KNOWS_CHANGESETS: &str = "knows changesets";
 /// Some metres more than what is around a photo, in degrees.
 const MARGIN: f64 = 0.02;
 
@@ -61,6 +74,9 @@ pub enum Error {
     /// Someone else uses the app now.
     #[error("it is closed")]
     Closed,
+    /// The edit is not on its way any more.
+    #[error("it is not on its way any more")]
+    Over,
     /// A newer version of the app has used it.
     #[error("a newer version of the app has saved this")]
     TooNew,
@@ -176,6 +192,14 @@ fn put_record(tx: &Transaction, record: &Record) -> Result<()> {
         "INSERT INTO tickets (id, walk_id, record) VALUES (?1, ?2, ?3)
          ON CONFLICT (id) DO UPDATE SET walk_id = excluded.walk_id, record = excluded.record",
         params![record.id, record.walk_id, serde_json::to_string(record)?],
+    )?;
+    Ok(())
+}
+
+fn put_changeset(tx: &Transaction, changeset: i64, ticket_id: &str) -> Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO changesets (osm_id, ticket_id) VALUES (?1, ?2)",
+        params![changeset, ticket_id],
     )?;
     Ok(())
 }
@@ -312,6 +336,41 @@ impl Local {
         step: impl FnOnce(&mut Record) -> record::Result<T>,
     ) -> std::result::Result<(Record, T), Trouble> {
         self.change_among(id, |record, _| step(record))
+    }
+
+    /// Writes down that the upload of an edit goes into this changeset. An error if that is not possible any more,
+    /// and then nothing may be uploaded.
+    pub fn goes_into(&self, ticket_id: &str, edit_id: &str, changeset: i64) -> Result<()> {
+        let mut inner = self.lock();
+        let mut record = inner.records.get(ticket_id).ok_or(Error::Over)?.clone();
+        if !record.goes_into(edit_id, Some(changeset)) {
+            return Err(Error::Over);
+        }
+        let tx = inner.db()?.transaction()?;
+        put_record(&tx, &record)?;
+        put_changeset(&tx, changeset, ticket_id)?;
+        tx.commit()?;
+        inner.records.insert(ticket_id.to_owned(), record);
+        Ok(())
+    }
+
+    /// Remembers which tickets these edits on OpenStreetMap are from.
+    pub fn add_changesets(&self, all: &[Published]) -> Result<()> {
+        let mut inner = self.lock();
+        let tx = inner.db()?.transaction()?;
+        for one in all {
+            put_changeset(&tx, one.changeset, &one.ticket_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The ticket that an edit on OpenStreetMap is from.
+    pub fn of_changeset(&self, changeset: i64) -> Result<Option<String>> {
+        let mut inner = self.lock();
+        let sql = "SELECT ticket_id FROM changesets WHERE osm_id = ?1";
+        let found = inner.db()?.query_row(sql, [changeset], |row| row.get(0));
+        Ok(found.optional()?)
     }
 
     /// The same for a step that has to know the other tickets of the walk.
@@ -477,8 +536,31 @@ impl Local {
         Ok(found.optional()?)
     }
 
+    fn set_note(&self, name: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
+        self.lock().db()?.execute(sql, [name])?;
+        Ok(())
+    }
+
     pub fn is_imported(&self) -> Result<bool> {
         Ok(self.note(IMPORTED)?.is_some())
+    }
+
+    pub fn set_new_here(&self) -> Result<()> {
+        self.set_note(NEW_HERE)
+    }
+
+    /// Whether the server may have photos of theirs from before that are not here.
+    pub fn may_miss_some(&self) -> Result<bool> {
+        Ok(!self.is_imported()? && self.note(NEW_HERE)?.is_none())
+    }
+
+    pub fn knows_changesets(&self) -> Result<bool> {
+        Ok(self.note(KNOWS_CHANGESETS)?.is_some())
+    }
+
+    pub fn set_knows_changesets(&self) -> Result<()> {
+        self.set_note(KNOWS_CHANGESETS)
     }
 
     /// Takes over everything that the server had, once. Of two tickets with the same photo, the better one
@@ -587,7 +669,7 @@ pub fn now_ms() -> i64 {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use pinhole_api::{Photo, Tags};
-    use pinhole_core::edit::ExportedWalk;
+    use pinhole_core::{edit::ExportedWalk, record::SentBy};
 
     use super::*;
 
@@ -681,6 +763,44 @@ pub(crate) mod tests {
         db.pragma_update(None, "user_version", 99).unwrap();
         drop(db);
         assert!(matches!(Local::open(folder.path()), Err(Error::TooNew)));
+    }
+
+    /// What version 0.2 left: another schema, and an edit that says nothing about who sends it.
+    #[test]
+    fn a_file_from_before_phones_published_themselves_is_understood() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut old = record("a", "w", "1");
+        old.state = TicketState::Ready;
+        let mut old = serde_json::to_value(old).unwrap();
+        let payload = serde_json::json!({ "format": 1, "object": "node/5", "version": 1, "location": null,
+                                          "changes": [] });
+        old["sending"] = serde_json::json!({ "id": "e", "payload": payload });
+        let db = Connection::open(folder.path().join(FILE)).unwrap();
+        db.execute_batch(SCHEMA[0]).unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute("INSERT INTO walks VALUES ('w', 5)", []).unwrap();
+        let sql = "INSERT INTO tickets VALUES ('a', 'w', ?1)";
+        db.execute(sql, [old.to_string()]).unwrap();
+        drop(db);
+
+        let local = Local::open(folder.path()).unwrap();
+        assert!(!local.was_damaged);
+        let record = local.record("a").unwrap();
+        let sending = record.on_its_way().unwrap();
+        assert_eq!((sending.by, sending.changeset), (SentBy::Server, None));
+        // Only for the edit that it is about, and only while that is on its way.
+        assert!(local.goes_into("a", "another", 7).is_err());
+        local.goes_into("a", "e", 7).unwrap();
+        local
+            .change("a", |record| {
+                record.sent(None, 9);
+                Ok(())
+            })
+            .unwrap();
+        assert!(local.goes_into("a", "e", 8).is_err());
+        let local = Local::open(folder.path()).unwrap();
+        assert_eq!(local.of_changeset(7).unwrap().as_deref(), Some("a"));
+        assert_eq!(local.of_changeset(8).unwrap(), None);
     }
 
     #[test]

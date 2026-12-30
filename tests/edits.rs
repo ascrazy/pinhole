@@ -1,36 +1,25 @@
-//! What the app shows of a mapper's edits, from a fake OpenStreetMap.
+//! What the app shows of a mapper's edits, from a fake OpenStreetMap. Phones read it with the same code.
 #![allow(clippy::unwrap_used)]
-
-mod common;
 
 use std::{
     collections::HashMap,
-    net::SocketAddr,
     sync::{Arc, Mutex},
 };
 
 use axum::{
     Json, Router,
-    body::Body,
-    extract::{ConnectInfo, Path, Query, State},
-    http::{Request, StatusCode},
+    extract::{Path, Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
-use common::BEARER;
-use http_body_util::BodyExt;
-use pinhole::{
-    api::{self, Context},
-    config::Config,
-};
-use pinhole_api::{Deed, EditDetail, Edits, Problem};
-use serde::de::DeserializeOwned;
+use pinhole::osm::{Client, history::History};
+use pinhole_api::{Deed, EditDetail};
+use pinhole_core::{edits, remote::RemoteError};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tower::ServiceExt;
 
-/// The account's number in [`common`], and someone else's.
+/// An account's number, and someone else's.
 const MINE: i64 = 7;
 const OTHER: i64 = 8;
 
@@ -101,10 +90,9 @@ async fn nodes(
 }
 
 struct Service {
-    _dir: TempDir,
-    router: Router,
     fake: Fake,
     site: String,
+    history: History<Client>,
 }
 
 impl Service {
@@ -119,33 +107,16 @@ impl Service {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
-        let (dir, store) = common::store().await;
-        let config = Config {
-            osm_url: Some(site.clone()),
-            ..Config::default()
-        };
-        let context = Context::new(Arc::new(store), &config).unwrap();
+        let history = History::new(&site, Client::new().unwrap());
         Self {
-            _dir: dir,
-            router: api::router(Arc::new(context)),
             fake,
             site,
+            history,
         }
     }
 
-    async fn call<T: DeserializeOwned>(&self, path: &str) -> (u16, T) {
-        let request = Request::get(format!("/api/v1/{path}"))
-            .header("host", "localhost")
-            .header("authorization", BEARER);
-        let mut request = request.body(Body::empty()).unwrap();
-        let address: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        request.extensions_mut().insert(ConnectInfo(address));
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status().as_u16();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let text = String::from_utf8_lossy(&body).into_owned();
-        let answer = serde_json::from_slice(&body);
-        (status, answer.unwrap_or_else(|e| panic!("{e}: {text}")))
+    async fn detail(&self, id: i64) -> Result<Option<EditDetail>, RemoteError> {
+        edits::detail(&self.history, &self.site, MINE, id).await
     }
 }
 
@@ -171,10 +142,10 @@ async fn all_edits_of_the_account_can_be_paged_through() {
         let other = changeset(5000, OTHER, 200, 1, json!({}));
         world.changesets.push(other);
     }
-    let (mut ids, mut before, mut pages) = (Vec::new(), String::new(), 0);
+    let (mut ids, mut before, mut pages) = (Vec::new(), None, 0);
     loop {
-        let (status, page): (_, Edits) = service.call(&format!("edits{before}")).await;
-        assert_eq!(status, 200);
+        let page = edits::page(&service.history, &service.site, MINE, before).await;
+        let page = page.unwrap();
         if pages == 0 {
             let newest = &page.edits[0];
             assert_eq!(newest.comment.as_deref(), Some("Edit 119"));
@@ -190,7 +161,7 @@ async fn all_edits_of_the_account_can_be_paged_through() {
         }
         pages += 1;
         let Some(next) = page.next else { break };
-        before = format!("?before={next}");
+        before = Some(next.parse().unwrap());
     }
     // Everything of mine, except the one without a change.
     let expected: Vec<i64> = (1000..1120).rev().filter(|id| *id != 1005).collect();
@@ -229,8 +200,8 @@ async fn an_edit_shows_what_was_there_before() {
             world.versions.insert(name.into(), version);
         }
     }
-    let (status, detail): (_, EditDetail) = service.call("edits/1").await;
-    assert_eq!((status, detail.bare_points, detail.left_out), (200, 1, 0));
+    let detail = service.detail(1).await.unwrap().unwrap();
+    assert_eq!((detail.bare_points, detail.left_out), (1, 0));
     let [tea, florist] = &detail.objects[..] else {
         panic!("{:?}", detail.objects)
     };
@@ -245,17 +216,13 @@ async fn an_edit_shows_what_was_there_before() {
     assert_eq!(florist.tags["shop"], "florist");
 
     // An import is not even fetched.
-    let (_, import): (_, EditDetail) = service.call("edits/3").await;
+    let import = service.detail(3).await.unwrap().unwrap();
     assert_eq!((import.objects.len(), import.left_out), (0, 9000));
     assert_eq!(import.edit.comment, None);
 
-    for path in ["edits/2", "edits/4", "edits/x"] {
-        let (status, problem): (_, Problem) = service.call(path).await;
-        assert_eq!(
-            (status, problem.code.as_str()),
-            (404, "not_found"),
-            "{path}"
-        );
+    // Someone else's, and one that does not exist.
+    for id in [2, 4] {
+        assert_eq!(service.detail(id).await.unwrap(), None);
     }
 }
 
@@ -263,8 +230,7 @@ async fn an_edit_shows_what_was_there_before() {
 async fn trouble_at_openstreetmap_has_a_name() {
     let service = Service::new().await;
     service.fake.lock().unwrap().is_down = true;
-    let (status, problem): (_, Problem) = service.call("edits").await;
-    assert_eq!((status, problem.code.as_str()), (502, "edits_unavailable"));
-    let (status, problem): (_, Problem) = service.call("edits?before=yesterday").await;
-    assert_eq!((status, problem.code.as_str()), (400, "malformed_request"));
+    let error = edits::page(&service.history, &service.site, MINE, None).await;
+    let error = error.unwrap_err();
+    assert_eq!((error.status, error.code), (Some(502), "unavailable"));
 }

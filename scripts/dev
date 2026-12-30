@@ -17,7 +17,9 @@ scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (
                                             keeps what the app saved for the next picture with that name.
                                             A new phone has the example photos, and an account that has read
                                             them. With ACCOUNT=none, nobody is signed in, and no AI has read
-                                            them. With PHOTOS=none, there are none, as after installing it
+                                            them. With ACCOUNT=before, the mapper has not signed in again since
+                                            phones publish themselves, and with ACCOUNT=osm, our server does
+                                            not know them. With PHOTOS=none, there are none, as after installing it
 scripts/dev phone [full]                    start an emulator, and install and open the app on it. Its
                                             Android is small, without a status bar, notifications or a
                                             real browser. "full" has them, and needs more memory
@@ -32,6 +34,11 @@ scripts/dev chatgpt <mood>                  the same for the mapper's own ChatGP
                                             "limit" (reached), "limit_until" (and it says until when),
                                             "ended" (disconnected in ChatGPT), "not_allowed",
                                             "unsupported", "down", "refuses" or "breaks_off"
+scripts/dev osm <mood>                      how OpenStreetMap does from now on: "well", "upload_lost" (the next
+                                            upload never arrives, and nothing afterwards), "answer_lost" (it
+                                            arrives, and only the answer is missing), "overtaken" (someone
+                                            else renames all places right before), "blocked", "withdrawn"
+                                            (the mapper took the permission back) or "down"
 scripts/dev log                             what the backend and the stand-in say
 scripts/dev list                            what runs, for all worktrees
 scripts/dev down                            stop everything of this worktree and delete its data
@@ -97,6 +104,12 @@ chatgpt() {
     curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/chatgpt/$1"
 }
 
+osm() {
+    [ $# = 1 ] || usage
+    need_world
+    curl --silent --show-error --fail --request POST "http://127.0.0.1:$((port + 1))/osm/$1"
+}
+
 # Then every request of the app fails at once, as in flight mode.
 offline() {
     need_world
@@ -152,7 +165,9 @@ need_world() {
 app() {
     local home=$1 session=()
     shift
-    [ "${ACCOUNT:-}" = none ] || session=("PINHOLE_SESSION=$(cat "$state/session")")
+    [ "${ACCOUNT:-}" = none ] || [ "${ACCOUNT:-}" = osm ] ||
+        session+=("PINHOLE_SESSION=$(cat "$state/session")")
+    [ "${ACCOUNT:-}" = none ] || [ "${ACCOUNT:-}" = before ] || session+=(PINHOLE_PERMIT=fake)
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none "${session[@]}" \
         "$root/phone/target/debug/pinhole-phone" --realtime --size 411x880 "$@" 2>"$state/shot.log" ||
@@ -169,7 +184,7 @@ example() {
         # The app reads them once. Otherwise, every first picture would show it doing so.
         if [ ! -d "$state/example" ]; then
             "$state/bin/world" photos "$state/example.partial/data/pinhole/user-1/outbox"
-            app "$state/example.partial" --at 40 --snap "$state/example.png"
+            ACCOUNT='' app "$state/example.partial" --at 40 --snap "$state/example.png"
             mv "$state/example.partial" "$state/example"
         fi
         mkdir -p "$1"
@@ -304,7 +319,7 @@ phone() {
         "$adb" -s "$serial" shell "am start -W me.ascrazy.pinhole/.PinholeActivity" >/dev/null
     else
         "$adb" -s "$serial" shell "am start -W -a android.intent.action.VIEW \
-            -d 'me.ascrazy.pinhole://signed-in?session=$(cat "$state/session")'" >/dev/null
+            -d 'me.ascrazy.pinhole://openstreetmap?session=$(cat "$state/session")'" >/dev/null
     fi
     echo "The app runs on $serial."
 }
@@ -337,7 +352,7 @@ down() {
 command=${1:-}
 shift || usage
 case "$command" in
-    up | shot | phone | tap | ai | chatgpt | offline | online | list | down) "$command" "$@" ;;
+    up | shot | phone | tap | ai | chatgpt | osm | offline | online | list | down) "$command" "$@" ;;
     screen)
         [ $# = 1 ] || usage
         on_phone exec-out screencap -p >"$1"

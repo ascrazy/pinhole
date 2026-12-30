@@ -1,5 +1,4 @@
-//! Accounts: users, invitations, sessions and sign-ins on their way. Secrets are only stored as
-//! hashes, or encrypted.
+//! Accounts: users, invitations and sessions. Secrets are only stored as hashes, or encrypted.
 
 use sqlx::SqliteConnection;
 
@@ -8,8 +7,6 @@ pub struct User {
     pub id: String,
     pub osm_id: i64,
     pub name: String,
-    /// Whether their OpenStreetMap token still works, as far as we know.
-    pub can_send: bool,
 }
 
 /// Invites someone by the name on their OpenStreetMap profile. False if they were invited before.
@@ -105,14 +102,9 @@ pub async fn put(
 }
 
 pub async fn get(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<User>> {
-    sqlx::query_as!(
-        User,
-        r#"SELECT id, osm_id, name, osm_token IS NOT NULL AS "can_send: bool"
-           FROM users WHERE id = ?1"#,
-        id
-    )
-    .fetch_optional(db)
-    .await
+    sqlx::query_as!(User, "SELECT id, osm_id, name FROM users WHERE id = ?1", id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn by_name(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Option<String>> {
@@ -121,7 +113,7 @@ pub async fn by_name(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Opti
         .await
 }
 
-/// Stores a new token, and lets everything that waited for it go on.
+/// Stores a token, and lets everything that waited for it go on. Only development and tests still do.
 pub async fn set_token(db: &mut SqliteConnection, id: &str, sealed: &[u8]) -> sqlx::Result<()> {
     sqlx::query!("UPDATE users SET osm_token = ?2 WHERE id = ?1", id, sealed)
         .execute(&mut *db)
@@ -146,6 +138,24 @@ pub async fn drop_token(db: &mut SqliteConnection, id: &str, sealed: &[u8]) -> s
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Those whose token the server has and does not need any more, because nothing of theirs is waiting to be sent.
+pub async fn with_idle_token(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!(
+        "SELECT u.id FROM users u WHERE u.osm_token IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM walks w JOIN tickets t ON t.walk_id = w.id
+             WHERE w.user_id = u.id AND t.state = 'ready')
+         ORDER BY u.id"
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn count_tokens(db: &mut SqliteConnection) -> sqlx::Result<i64> {
+    sqlx::query_scalar!("SELECT count(*) FROM users WHERE osm_token IS NOT NULL")
+        .fetch_one(db)
+        .await
 }
 
 pub async fn token(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<Vec<u8>>> {
@@ -234,104 +244,12 @@ pub async fn end_session(db: &mut SqliteConnection, token_sha256: &str) -> sqlx:
     Ok(())
 }
 
-/// Removes what is too old, and all but the newest sign-ins that are still on their way.
-pub async fn tidy(
-    db: &mut SqliteConnection,
-    now: i64,
-    used_since: i64,
-    most_logins: u32,
-) -> sqlx::Result<()> {
-    sqlx::query!("DELETE FROM logins WHERE expires_at < ?1", now)
-        .execute(&mut *db)
-        .await?;
-    sqlx::query!("DELETE FROM login_codes WHERE expires_at < ?1", now)
-        .execute(&mut *db)
-        .await?;
+/// Ends sessions that nobody has used for long.
+pub async fn tidy(db: &mut SqliteConnection, used_since: i64) -> sqlx::Result<()> {
     sqlx::query!("DELETE FROM sessions WHERE used_at < ?1", used_since)
-        .execute(&mut *db)
+        .execute(db)
         .await?;
-    sqlx::query!(
-        "DELETE FROM logins WHERE rowid IN (
-             SELECT rowid FROM logins ORDER BY rowid DESC LIMIT -1 OFFSET ?1)",
-        most_logins
-    )
-    .execute(db)
-    .await?;
     Ok(())
-}
-
-pub async fn add_login(
-    db: &mut SqliteConnection,
-    state_sha256: &str,
-    challenge: &str,
-    verifier: &str,
-    expires_at: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO logins (state_sha256, challenge, verifier, expires_at)
-         VALUES (?1, ?2, ?3, ?4)",
-        state_sha256,
-        challenge,
-        verifier,
-        expires_at
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// The app's challenge and our verifier. Works once.
-pub async fn take_login(
-    db: &mut SqliteConnection,
-    state_sha256: &str,
-    now: i64,
-) -> sqlx::Result<Option<(String, String)>> {
-    let login = sqlx::query!(
-        "DELETE FROM logins WHERE state_sha256 = ?1 RETURNING challenge, verifier, expires_at",
-        state_sha256
-    )
-    .fetch_optional(db)
-    .await?;
-    Ok(login
-        .filter(|login| login.expires_at >= now)
-        .map(|login| (login.challenge, login.verifier)))
-}
-
-pub async fn add_code(
-    db: &mut SqliteConnection,
-    code_sha256: &str,
-    challenge: &str,
-    user_id: &str,
-    expires_at: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO login_codes (code_sha256, challenge, user_id, expires_at)
-         VALUES (?1, ?2, ?3, ?4)",
-        code_sha256,
-        challenge,
-        user_id,
-        expires_at
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// The app's challenge and the user. Works once.
-pub async fn take_code(
-    db: &mut SqliteConnection,
-    code_sha256: &str,
-    now: i64,
-) -> sqlx::Result<Option<(String, String)>> {
-    let code = sqlx::query!(
-        "DELETE FROM login_codes WHERE code_sha256 = ?1 RETURNING challenge, user_id, expires_at",
-        code_sha256
-    )
-    .fetch_optional(db)
-    .await?;
-    Ok(code
-        .filter(|code| code.expires_at >= now)
-        .map(|code| (code.challenge, code.user_id)))
 }
 
 /// Whether something of theirs may be on its way to the map at this moment.

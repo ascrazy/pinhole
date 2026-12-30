@@ -34,6 +34,12 @@ fn before(backend: &Backend) {
     }
 }
 
+fn all_uploads(backend: &Backend) -> Vec<String> {
+    let osm = backend.osm.lock();
+    let all = osm.changesets.iter().flat_map(|one| one.uploads.clone());
+    all.collect()
+}
+
 /// A ticket in there, or a decision.
 fn id(n: u32) -> String {
     format!("0193f0c2-0000-7000-8000-000000000{n}")
@@ -54,7 +60,7 @@ fn everything_from_before_is_there_and_goes_on() {
     let [sent, on_its_way, half, skipped, to_choose, unread] =
         [101, 102, 103, 104, 105, 106].map(id);
     // Nothing is sent before the update.
-    world.change(|world| world.osm = 503);
+    backend.osm.lock().status = Some(503);
 
     // The mapper had chosen another name and "Publish" without a connection. The first one had arrived, and only
     // the answer was lost.
@@ -117,14 +123,16 @@ fn everything_from_before_is_there_and_goes_on() {
     let published = all.iter().find(|ticket| ticket.id == sent).unwrap();
     assert!(published.map_url.as_ref().unwrap().ends_with("/node/1001"));
     // OpenStreetMap is back. Each of the two goes there once.
-    world.change(|world| world.osm = 200);
+    backend.osm.lock().status = None;
+    // The server would try again by itself, some minutes later.
+    backend.wake.notify_one();
     let all = phone.until("both are sent", |all| {
         [&on_its_way, &half]
             .iter()
             .all(|id| state(all, id) == Some(TicketState::Sent))
     });
     assert_eq!(all.len(), 7);
-    let uploads = world.get(|world| world.uploads.clone());
+    let uploads = all_uploads(&backend);
     let with = |name: &str| {
         uploads
             .iter()

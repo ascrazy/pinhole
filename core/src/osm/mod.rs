@@ -4,29 +4,28 @@ pub mod history;
 pub mod login;
 mod xml;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
 use pinhole_api::{ObjectId, ObjectType, Tags};
 use serde::Deserialize;
 
 use crate::{
     places::{Element, Point},
-    remote::{self, RemoteError},
+    remote::{Method, RemoteError, Request, Web},
 };
 use history::History;
 pub use xml::{Changed, Uploaded, change_document};
 
 /// The site on which people edit, and whose accounts count.
-const LIVE: &str = "https://www.openstreetmap.org";
-/// In the data folder, from before there were accounts.
-pub const TOKEN_FILE: &str = "osm-token";
+pub const LIVE: &str = "https://www.openstreetmap.org";
+const XML: &str = "text/xml";
 
-pub struct Osm {
-    client: reqwest::Client,
+pub struct Osm<W> {
+    web: W,
     api: String,
     token: String,
     /// What was sent before.
-    pub history: History,
+    pub history: History<W>,
 }
 
 /// A complete object. Whoever changes it must send all of it back.
@@ -112,22 +111,37 @@ fn api(site: &str) -> String {
     format!("{host}/api/0.6")
 }
 
-impl Osm {
-    pub fn new(site: &str, token: &str) -> anyhow::Result<Self> {
-        let client = remote::osm_client(Duration::from_secs(60))?;
+impl<W: Web> Osm<W> {
+    /// Edits in the name of whoever this token belongs to.
+    pub fn new(site: &str, token: &str, web: W) -> Self {
         let api = api(site.trim_end_matches('/'));
-        Ok(Self {
-            history: History::with(client.clone(), api.clone()),
-            client,
+        Self {
+            history: History::with(web.clone(), api.clone()),
+            web,
             api,
             token: token.trim().to_owned(),
-        })
+        }
+    }
+
+    async fn change(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<Vec<u8>, RemoteError> {
+        let request = Request {
+            method,
+            url: format!("{}/changeset/{path}", self.api),
+            token: Some(self.token.clone()),
+            body: body.map(|body| (XML, body)),
+        };
+        self.web.send(request).await
     }
 
     /// The object as it is now, or None if it was deleted.
     pub async fn read(&self, object: ObjectId) -> Result<Option<Object>, RemoteError> {
-        let request = self.client.get(format!("{}/{object}.json", self.api));
-        let body = match remote::bytes(request).await {
+        let request = Request::get(format!("{}/{object}.json", self.api));
+        let body = match self.web.send(request).await {
             Err(error) if matches!(error.status, Some(404 | 410)) => return Ok(None),
             body => body?,
         };
@@ -145,14 +159,8 @@ impl Osm {
         &self,
         tags: &BTreeMap<&str, String>,
     ) -> Result<i64, RemoteError> {
-        let request = self
-            .client
-            .put(format!("{}/changeset/create", self.api))
-            .bearer_auth(&self.token)
-            .header("content-type", "text/xml")
-            .body(xml::changeset(tags));
-        let body = remote::bytes(request).await?;
-        std::str::from_utf8(&body)
+        let body = self.change(Method::Put, "create", Some(xml::changeset(tags)));
+        std::str::from_utf8(&body.await?)
             .ok()
             .and_then(|id| id.trim().parse().ok())
             .ok_or_else(|| RemoteError::unavailable("no changeset number"))
@@ -164,22 +172,14 @@ impl Osm {
         changeset: i64,
         document: String,
     ) -> Result<Vec<Uploaded>, RemoteError> {
-        let request = self
-            .client
-            .post(format!("{}/changeset/{changeset}/upload", self.api))
-            .bearer_auth(&self.token)
-            .header("content-type", "text/xml")
-            .body(document);
-        xml::uploaded(&remote::bytes(request).await?)
+        let path = format!("{changeset}/upload");
+        xml::uploaded(&self.change(Method::Post, &path, Some(document)).await?)
     }
 
     /// Nothing can be added to it afterwards, not even by a request that is still on its way.
     pub async fn close(&self, changeset: i64) -> Result<(), RemoteError> {
-        let request = self
-            .client
-            .put(format!("{}/changeset/{changeset}/close", self.api))
-            .bearer_auth(&self.token);
-        match remote::bytes(request).await {
+        let path = format!("{changeset}/close");
+        match self.change(Method::Put, &path, None).await {
             // It was closed before.
             Err(error) if error.status == Some(409) => Ok(()),
             answer => answer.map(drop),

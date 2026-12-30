@@ -1,37 +1,28 @@
-//! Signing in, and who is asking.
+//! Who may use Pinhole AI, and who is asking.
 
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Request, State},
     http::{StatusCode, header, request::Parts},
     middleware::Next,
-    response::{Html, IntoResponse, Redirect, Response},
+    response::Response,
     routing::{delete, get, post},
 };
 use pinhole_api as json;
-use serde::Deserialize;
 
 use super::{
     Shared,
-    error::{Body, Params, Problem},
+    error::{Body, Problem},
 };
 use crate::{
     accounts::Error,
     app::now,
-    osm::login::form,
     store::{budgets, users},
 };
 
-/// Opens the app, which alone knows what to do with the rest of the address.
-const APP: &str = "me.ascrazy.pinhole://signed-in";
-
 /// For those who are not signed in yet.
 pub(crate) fn public_routes() -> Router<Shared> {
-    Router::new()
-        .route("/auth/start", get(start))
-        .route("/auth/callback", get(callback))
-        .route("/auth/logo.svg", get(super::download::logo))
-        .route("/auth/session", post(finish))
+    Router::new().route("/session", post(introduce))
 }
 
 pub(crate) fn routes() -> Router<Shared> {
@@ -46,7 +37,6 @@ impl From<Error> for Problem {
         let (status, code) = match error {
             Error::NotSetUp => (StatusCode::SERVICE_UNAVAILABLE, "sign_in_not_set_up"),
             Error::Expired => (StatusCode::BAD_REQUEST, "sign_in_expired"),
-            Error::Denied => (StatusCode::FORBIDDEN, "denied"),
             Error::NotInvited(_) => (StatusCode::FORBIDDEN, "not_invited"),
             Error::Remote(_) => (StatusCode::BAD_GATEWAY, "osm_unavailable"),
             Error::Internal(error) => return Self::internal(&format!("{error:#}")),
@@ -102,90 +92,14 @@ pub(crate) async fn guard(
     Ok(next.run(request).await)
 }
 
-#[derive(Deserialize)]
-struct Start {
-    challenge: String,
-}
-
-async fn start(
+/// Who someone is, with a note that OpenStreetMap has signed. We get no permission from them.
+async fn introduce(
     State(context): State<Shared>,
-    Params(start): Params<Start>,
-) -> Result<Redirect, Problem> {
-    // The base64 of a SHA-256.
-    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
-    if start.challenge.len() != 43 || !start.challenge.bytes().all(is_plain) {
-        return Err(Problem::malformed("not a challenge"));
-    }
-    let page = context.accounts.start(&start.challenge, now()).await?;
-    Ok(Redirect::to(&page))
-}
-
-#[derive(Deserialize)]
-struct Callback {
-    #[serde(default)]
-    state: String,
-    code: Option<String>,
-}
-
-async fn callback(State(context): State<Shared>, Params(back): Params<Callback>) -> Response {
-    let arrived = context
-        .accounts
-        .arrive(&back.state, back.code.as_deref(), now())
-        .await;
-    let (words, query) = match &arrived {
-        Ok(code) => {
-            // What waited for this can go to the map now.
-            context.send.notify_one();
-            ("You are signed in.", form(&[("code", code)]))
-        }
-        Err(Error::NotInvited(name)) => (
-            "Pinhole is invite-only for now.",
-            form(&[("problem", "not_invited"), ("name", name)]),
-        ),
-        Err(Error::Denied) => ("You did not allow access.", form(&[("problem", "denied")])),
-        Err(Error::Expired) => (
-            "This sign-in is not valid any more.",
-            form(&[("problem", "expired")]),
-        ),
-        Err(error) => {
-            tracing::error!(error = %error, detail = ?error, "a sign-in failed");
-            ("Something went wrong.", form(&[("problem", "failed")]))
-        }
-    };
-    way_back(words, &format!("{APP}?{query}"))
-}
-
-/// Browsers may not open an app without a tap, so there is also a button.
-fn way_back(words: &str, address: &str) -> Response {
-    let address = address.replace('&', "&amp;");
-    let page = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width\">\n\
-         <meta http-equiv=\"refresh\" content=\"0;url={address}\">\n<title>Pinhole</title>\n\
-         <style>body {{ font: 18px system-ui; margin: 4rem 1.5rem; text-align: center; \
-         background: #f0f1f4; color: #1b1c20 }} a {{ display: block; margin: 2rem auto; \
-         max-width: 20rem; padding: 1rem; border-radius: 14px; background: #1b1c20; \
-         color: #fff; font-weight: 600; text-decoration: none }}</style>\n\
-         <img src=\"/auth/logo.svg\" width=\"96\" height=\"96\" alt=\"\">\n<p>{words}</p>\n\
-         <a href=\"{address}\">Back to Pinhole</a>\n</html>\n"
-    );
-    let headers = [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        ),
-    ];
-    (headers, Html(page)).into_response()
-}
-
-async fn finish(
-    State(context): State<Shared>,
-    Body(body): Body<json::FinishSignIn>,
+    Body(body): Body<json::Introduce>,
 ) -> Result<Json<json::SignedIn>, Problem> {
     let accounts = &context.accounts;
-    let session = accounts.finish(&body.code, &body.verifier, now()).await?;
+    let session = accounts.introduce(&body.id_token, &body.secret, now());
+    let session = session.await?;
     Ok(Json(json::SignedIn {
         token: session.token,
         osm_id: session.osm_id,
@@ -205,11 +119,9 @@ async fn account(
     let left = balance.photos_left(&context.budget);
     let limit = context.budget.photos(balance.total);
     Ok(Json(json::Account {
-        profile_url: context.profile(&user.name),
         photos_read: limit.saturating_sub(left),
         photos_limit: limit,
         photos_left: Some(left),
-        can_send: user.can_send,
         osm_id: user.osm_id,
         name: user.name,
     }))
