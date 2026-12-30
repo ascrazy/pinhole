@@ -568,7 +568,9 @@ async fn upload(
         return refusal;
     }
     if let Some(status) = inner.upload_status {
-        return (StatusCode::from_u16(status).unwrap(), "No").into_response();
+        // Too many changes: it says for how long that lasts.
+        let wait = (status == 429).then_some([(header::RETRY_AFTER, "3")]);
+        return (StatusCode::from_u16(status).unwrap(), wait, "No").into_response();
     }
     if std::mem::take(&mut inner.is_overtaken) {
         let names: Vec<_> = inner.objects.keys().cloned().collect();

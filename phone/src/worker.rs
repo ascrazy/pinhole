@@ -45,7 +45,7 @@ use crate::{
     photos::{Here, Photos},
     publisher::{self, Publisher},
     reading::Reading,
-    server::{Error, Server},
+    server::{Error, Refusal, Server},
     session::{self, Attempt, Trouble, read_dev_link, read_link},
     thumbnails,
 };
@@ -732,17 +732,22 @@ impl Worker {
         // Whoever only publishes is none of our server's business, unless it still has something of theirs.
         let mut trouble = None;
         let mut session = None;
+        let mut is_too_old = false;
         if attempt.for_pinhole || self.left_some_with_the_server(mapper.id) {
             match self.introduce(tokens.id_token.as_deref(), &attempt.secret) {
                 Ok(new) => session = Some(new),
-                Err(Trouble::NotInvited(_)) => {
+                Err(refusal) if refusal.status == 426 => is_too_old = true,
+                Err(refusal) if refusal.code == "not_invited" => {
                     trouble = Some(Trouble::NotInvited(mapper.name.clone()));
                 }
-                Err(other) => trouble = Some(other),
+                Err(_) => trouble = Some(Trouble::NoPinhole),
             }
         }
         Attempt::end(&self.home.files);
         self.signed_in(mapper, &tokens.access, session, attempt.ticket_id);
+        if is_too_old {
+            return self.wait_for_update();
+        }
         // Someone who only wanted to publish can.
         if let Some(trouble) = trouble.filter(|_| attempt.for_pinhole) {
             self.not_signed_in(trouble);
@@ -760,12 +765,9 @@ impl Worker {
     }
 
     /// Tells our server who the mapper is.
-    fn introduce(&self, id_token: Option<&str>, secret: &str) -> Result<SignedIn, Trouble> {
-        let Some(id_token) = id_token else {
-            return Err(Trouble::Failed(
-                "OpenStreetMap did not say who you are".into(),
-            ));
-        };
+    fn introduce(&self, id_token: Option<&str>, secret: &str) -> Result<SignedIn, Refusal> {
+        // Without one, the server refuses.
+        let id_token = id_token.unwrap_or_default();
         let server = Server::for_signing_in(&self.home.address);
         let mut answer = server.introduce(id_token, secret);
         if answer.as_ref().is_err_and(|error| error.status == 0) {
@@ -774,10 +776,7 @@ impl Worker {
             thread::sleep(FIRST_PAUSE);
             answer = server.introduce(id_token, secret);
         }
-        answer.map_err(|refusal| match refusal.code.as_str() {
-            "not_invited" => Trouble::NotInvited(String::new()),
-            _ => Trouble::NoPinhole,
-        })
+        answer
     }
 
     /// Someone has signed in. `session` is a new one with our server, if they want to use Pinhole AI.

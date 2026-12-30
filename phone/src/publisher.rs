@@ -187,6 +187,10 @@ impl Desk {
             if ordered {
                 pause = FIRST_PAUSE;
                 next = Some(Instant::now());
+                if self.rests_until.is_some_and(|rest| rest > Instant::now()) {
+                    // Android need not keep the app awake for that.
+                    self.transfer.sending_fails();
+                }
                 continue;
             }
             self.rests_until = None;

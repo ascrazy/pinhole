@@ -792,7 +792,10 @@ pub(crate) mod tests {
         assert!(local.goes_into("a", "another", 7).is_err());
         local.goes_into("a", "e", 7).unwrap();
         local
-            .change("a", |record| Ok(record.sent(None, 9)))
+            .change("a", |record| {
+                record.sent(None, 9);
+                Ok(())
+            })
             .unwrap();
         assert!(local.goes_into("a", "e", 8).is_err());
         let local = Local::open(folder.path()).unwrap();

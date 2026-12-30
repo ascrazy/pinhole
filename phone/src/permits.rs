@@ -3,6 +3,7 @@
 //! in a log. See docs/publishing.md.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
@@ -27,6 +28,8 @@ pub struct Permits {
     site: Site,
     files: PathBuf,
     turn: Mutex<()>,
+    /// Those that OpenStreetMap has refused. Even if the phone could not delete one, it is not tried again.
+    refused: Mutex<HashSet<String>>,
 }
 
 impl Permits {
@@ -36,6 +39,7 @@ impl Permits {
             site,
             files: files.to_owned(),
             turn: Mutex::default(),
+            refused: Mutex::default(),
         }
     }
 
@@ -45,6 +49,11 @@ impl Permits {
 
     /// The token of this mapper. None if they have to sign in, or if this phone cannot read it any more.
     pub fn of(&self, osm_id: i64) -> Option<String> {
+        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        self.saved(osm_id).filter(|token| !refused.contains(token))
+    }
+
+    fn saved(&self, osm_id: i64) -> Option<String> {
         #[cfg(not(target_os = "android"))]
         if session::is_developer(osm_id)
             && let Ok(token) = std::env::var("PINHOLE_PERMIT")
@@ -70,9 +79,11 @@ impl Permits {
     /// OpenStreetMap does not accept it any more. By now, there may be a newer one.
     pub fn is_over(&self, osm_id: i64, token: &str) {
         let _turn = self.lock();
-        if self.of(osm_id).as_deref() == Some(token) {
+        if self.saved(osm_id).as_deref() == Some(token) {
             self.delete(osm_id);
         }
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        refused.insert(token.to_owned());
     }
 
     fn delete(&self, osm_id: i64) {

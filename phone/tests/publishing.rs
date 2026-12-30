@@ -4,7 +4,11 @@
 
 mod common;
 
-use std::{collections::BTreeMap, thread, time::Duration};
+use std::{
+    collections::BTreeMap,
+    thread,
+    time::{Duration, Instant},
+};
 
 use common::{Backend, Phone, osm::Cut, permit, permit_of, until};
 use pinhole_api::{Ticket, TicketState};
@@ -400,6 +404,31 @@ fn a_blocked_account_waits_and_need_not_sign_in_again() {
     backend.osm.lock().is_blocked = false;
     phone.send(Command::Visible(true));
     phone.until_one(TicketState::Sent);
+}
+
+#[test]
+fn openstreetmap_is_left_alone_for_as_long_as_it_wants() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    backend.osm.reset(&before.objects);
+    backend.osm.lock().upload_status = Some(429);
+    let record = std::slice::from_ref(&before.case("hours").record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    phone.until("it says so", |all| {
+        let words = all[0].problem.as_deref().unwrap_or_default();
+        words.contains("wants a break")
+    });
+    let refused = Instant::now();
+    backend.osm.lock().upload_status = None;
+    // Whatever the mapper does.
+    while refused.elapsed() < Duration::from_secs(2) {
+        phone.send(Command::Visible(true));
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(backend.osm.lock().uploads(), 0);
+    phone.until_one(TicketState::Sent);
+    assert!(refused.elapsed() > Duration::from_millis(2500));
 }
 
 #[test]
