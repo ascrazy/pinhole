@@ -24,13 +24,13 @@ A **ticket** is one business seen on one walk. Every new photo starts its own ti
 | Name-mismatch check blocks approval | Another name is a change that the mapper decides about | One question instead of two |
 | Five steps of waiting in the ticket state | One `working` state | The screens only show "still reading" |
 
-Unchanged: `photos`, `photo_blobs`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
+Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
 
 ## Accounts
 
 `users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
 
-A picture is stored once, even if two users add it. Each of them has a ticket with it and [a reading of their own](reading.md#what-the-server-checks), and it is deleted with the last one.
+What the server knows about a photo is stored once, even if two users add it. Each of them has a ticket with it and [a reading of their own](reading.md#what-the-server-checks), and it is deleted with the last one.
 
 | Table | Contents |
 | --- | --- |
@@ -218,9 +218,31 @@ CREATE TABLE changes (
 
 ## Phone and offline use
 
-The app saves picked photos in its own storage first and uploads them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
+### Where the pictures are
 
-While photos wait to be uploaded or [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
+**Only on the phone that added them.** The server gets a photo's hash, its size, and where and when it was taken. It never gets the picture, except inside a question for the Pinhole provider, which [passes through](reading.md#providers).
+
+The app copies picked photos into its own storage first, because Android only lends them until the app is closed. It tells the server about them when it can. It creates a walk under its own ID, and the backend recognises a photo it already has, so both requests are safe to repeat.
+
+| Where | What | How long |
+| --- | --- | --- |
+| `outbox/` | The file as it was picked | Until the server knows the photo |
+| `photos/original-<hash>` | The same file, moved | Until it is read, and there is a large copy. If reading failed, it stays for another try |
+| `photos/large-<hash>.jpg` | At most 2000 pixels, enough for small letters | Until the photo or the account is removed |
+| `photos/small-<hash>.jpg` | At most 512 pixels, for the lists | The same |
+
+- **In the app's files, not in its cache,** in a folder of the mapper who added them ([photos.rs](../phone/src/photos.rs)). Android deletes them only with the app, or when somebody clears its storage. The app has no backup, so a new phone does not get them.
+- **Space:** about 0.6 MB for each photo that is read, and about 3 MB more until then. A thousand photos take about 0.6 GB.
+- **A full disk:** photos that do not fit are not added, and the app says so. If only the large copy does not fit, the original stays.
+- **Removing a photo** deletes its files, too. If that happened on another phone, they go once the app has seen the new list of photos. It compares only with a list that is complete and newer than its last new photo.
+- **Signing out** keeps them, because they are nowhere else. They are shown again when the same mapper signs in. Nobody else who uses the phone sees them. **Deleting the account** deletes them.
+- **Names and folders need no server.** A photo is known by its hash, and a folder belongs to somebody by its name alone. So photos could also be there before anybody signs in, and be taken over later by moving the folder.
+
+**On another phone,** the same mapper sees all places, facts and results, with a sign in the place of the picture. Adding the same file there brings the picture back, and makes no second ticket.
+
+**Photos from older versions of the app** were uploaded. `photo_blobs` has them, and `on_server` says so in a ticket. Every phone can still show and read them. If the server does not have them any more, they are like photos of another phone.
+
+While photos wait to be [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
 **Decisions** wait on the phone until the server has them, one file each ([decisions.rs](../phone/src/decisions.rs)), in a folder of the mapper who made them.
 
@@ -236,14 +258,13 @@ Both headers are optional, so older apps and older servers keep working, without
 
 ### Ready without a connection
 
-[ahead.rs](../phone/src/ahead.rs) fetches what is left to review, on a thread and a connection of its own. All of it is in the cache folder of whoever is signed in.
+The pictures are there anyway. [ahead.rs](../phone/src/ahead.rs) fetches the rest of what is left to review, on a thread and a connection of its own. All of it is in the cache folder of whoever is signed in.
 
-- **What:** all walks with their tickets, because the home screen lists them by day, and those with something to check first. Then for each photo to check, in the order in which they are reviewed: the small copy, the places around it, and the large copy. At most 60 photos, which is about three walks. Small copies of other photos are fetched when they are close to the screen, and at most 120 are in memory.
-- **When:** only while the app is on the screen and nothing else is going on: no upload, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
+- **What:** all walks with their tickets, because the home screen lists them by day, and those with something to check first. Then for each photo to check, in the order in which they are reviewed: the places around it and, if the server has the picture, its small and its large copy. At most 60 photos, which is about three walks. Small copies of other photos are fetched when they are close to the screen, and at most 120 are in memory.
+- **When:** only while the app is on the screen and nothing else is going on: no new photo, no decision to send, nothing to fetch for the screen. If the mapper opens another photo meanwhile, a download that is less than half done is given up.
 - **Once:** a walk is fetched again only if its numbers in the list of walks have changed, and everything else only if it is not there. After a failure, it waits for 5 to 60 seconds, and leaves something out after three. When all is there, it asks for nothing, so the service on Fly.io can stop.
-- **Large copies made here:** the phone makes them from the photos that it uploads, as the server would. So they are only downloaded if the photos came from another phone, or if the upload was faster.
-- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Since 2026-12-29, the houses around each photo add 16 to 73 KB, depending on the city. Its originals, which were uploaded before, have 57 MB. The server needs about 0.3 seconds of a desktop computer's processor for each copy, one at a time.
-- **Cleaning up:** large copies of photos that are done go, except for the 20 newest, and so do places and walks that nobody needs. That leaves at most about 50 MB. Android can empty the folder at any time.
+- **Cost, measured with 40 real photos:** a large copy has 0.55 MB on average and at most 0.72. If all of them have to be downloaded, a walk of 21 photos takes about 12 MB, and another 2 MB at most for the places. Since 2026-12-29, the houses around each photo add 16 to 73 KB, depending on the city. Its originals have 57 MB, which were uploaded before. Now the phone sends less than a kilobyte about each photo and, for reading it, one copy to the AI.
+- **Cleaning up:** large copies that came from the server go once their photos are done, except for the 20 newest, and so do places and walks that nobody needs. That leaves at most about 50 MB. Android can empty the folder at any time.
 
 Reviewing offline for longer will need more. These come with it, as new tables:
 

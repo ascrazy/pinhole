@@ -29,9 +29,11 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
-The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos wait on the phone and upload later, and a small note says so. Photos added before are skipped.
+The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. Photos added before are skipped.
 
-**A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither uploaded nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added. The server refuses such photos as well, for older apps.
+**The photos stay on the phone.** Our server gets where and when each was taken and what the sign says, but not the picture. Only the AI gets it, to read it. So another phone of the same mapper shows places and results, with a sign in the place of the picture. A photo that is not read yet says there that another phone may still read it, and can be added again or removed. ([Details](data-model.md#where-the-pictures-are))
+
+**A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither kept nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added.
 
 "Add photos" uses Android's photo picker, which needs no permission, and asks it to keep the location. That works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)). The picker lets the mapper decide about it, and [needs](https://developer.android.com/training/data-storage/shared/photo-picker/standard) Android 17 QPR1, or Android 13 with recent system updates. Otherwise, Android writes zeros instead of the location, in every photo. A camera without a signal can do that too, so the message only says how Android's picker works, and not that it was the reason.
 
@@ -44,8 +46,8 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 - **Everyone for themselves:** nobody sees the walks or photos of others. If two mappers add the same picture, each gets their own ticket.
 - **OpenStreetMap refuses the account:** for example because the mapper withdrew the permission. The home screen says how many places wait, and offers to sign in again. Everything else still works.
 - **AI budget used up:** the panel with the new photos says that they are read once the mapper gets more. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
-- **Signing out** always asks. The question also says if photos are not uploaded yet, or if there is no connection and decisions are not sent yet. Both stay on the phone until the same mapper signs in again.
-- **Deleting the account** always asks. It deletes all walks and photos, but nothing on OpenStreetMap. What was spent on the AI still counts after signing in again.
+- **Signing out** always asks. The question says that all photos stay on this phone until the same mapper signs in again, and also if some are not read yet, or if there is no connection and decisions are not sent yet.
+- **Deleting the account** always asks. It deletes all photos from the server and from this phone, but nothing in the gallery or on OpenStreetMap. Pictures on another phone of the mapper go when they sign in there again. What was spent on the AI still counts after signing in again.
 
 ## Your edits
 
@@ -69,15 +71,15 @@ The app opens with the **inbox**. Its title is a button that opens the menu with
 - **Done**: what the mapper finished. What could not be sent has an orange dot, and so have the title and the menu, whichever list is open, so that nobody misses it. The photo says why.
 - **Skipped**: can be checked after all, which moves a photo back to the inbox.
 
-**Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are uploaded and compared with the map together.
+**Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are compared with the map together.
 
 What floats at the bottom, such as messages and the countdown after "Publish", is beside the round button, which never moves.
 
 ## New photos
 
-New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until they are uploaded, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is uploaded, green for what is read. A tap on it shows them larger. It stays until all photos have a result, and then says for a few seconds how many are ready.
+New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. A tap on it shows them larger. It stays until all photos have a result, and then says for a few seconds how many are ready. Photos that only another phone can read are not among them.
 
-From Android 14 on, uploads and reading go on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. Swiping the app away while it is on the screen stops both until it is opened again. Then they go on by themselves. Older Android versions stop them soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
+From Android 14 on, reading goes on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, but the app does not ask to show any, so only those who allow them in the settings see it. It says how many photos are ready. Swiping the app away while it is on the screen stops reading until it is opened again. Then it goes on by itself. Older Android versions stop it soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
 
 If photos wait for another reason, such as the spending limit of the AI service, the panel says that too.
 
@@ -112,7 +114,7 @@ In a lift or a staircase, checking goes on. While there is a connection, the app
 - **The map** has its pins, but no background, and there is none behind the place either. OpenStreetMap does not allow apps to fetch that ahead.
 - **After choosing a place,** the photo has to wait, because the server compares the sign with the map. The card says so, and the main button leads to the next photo. In the inbox, it is dark again.
 - **The next photo** is one that can be finished now. Those that need the server come after them, and those that already wait do not come again until there is a connection. The lists keep their order, and nothing changes on the screen when the connection comes or goes for a moment.
-- **A photo that is only there as a small copy** says so.
+- **A photo that is only there as a small copy** says so. That can only happen with photos that an older version of the app uploaded.
 
 ## Publishing
 

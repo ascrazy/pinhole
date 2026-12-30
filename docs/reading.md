@@ -6,8 +6,8 @@ How a photo becomes facts and a place. The phone drives it: it decides what to a
 
 | Phone | Server |
 | --- | --- |
-| Prepares the picture for the model | Stores photos, tickets and results |
-| Builds both questions and understands the answers, with the code in [`ai/`](../ai/src/lib.rs) | Hands out what is left to do, so that no two phones do the same |
+| [Keeps the photos](data-model.md#where-the-pictures-are), and prepares the picture for the model | Keeps tickets and results, and what it was told about the photos |
+| Builds both questions and understands the answers, with the code in [`ai/`](../ai/src/lib.rs) | Hands out what is left to do, so that no two phones do the same, and only to a phone that can do it |
 | Decides when to try again, and when to give up | Remembers that, also when no phone is running |
 | Goes on in the background | Gets the map around a walk from Overpass |
 | Reports facts and chances | Checks them, compares them with the map, and [settles clear matches](#when-a-match-is-settled) |
@@ -20,7 +20,7 @@ A provider answers two questions: what is on this photo, and which of these plac
 | | Pinhole | [ChatGPT](../phone/src/chatgpt.rs) |
 | --- | --- | --- |
 | Who has it | Everyone, and it can be switched off | Whoever signs in with ChatGPT |
-| Where questions go | To our server, which passes them to Cloudflare AI Gateway | From the phone straight to OpenAI |
+| Where questions go | To our server, which passes them to Cloudflare AI Gateway. The picture in it is stored nowhere: not in the database, a log or a backup, and not in the gateway's log | From the phone straight to OpenAI |
 | Who pays | The mapper's [budget](data-model.md#budgets-for-the-ai) with us | The mapper's plan, which has one allowance for this app, Codex and others |
 | Reads photos | `vision_model` in the settings | `gpt-6.2-sol` |
 | Finds places | `decision_model` in the settings | `gpt-6-luna` |
@@ -77,7 +77,7 @@ Neither rule notices a new branch that is not on the map yet, if exactly one oth
 
 ```text
 phone                                   server                          AI gateway
-  │ POST /walks/{id}/photos ─────────────▶ stores it, queues "read"
+  │ POST /walks/{id}/photos ─────────────▶ notes where and when, queues "read"
   │ POST /work ──────────────────────────▶ hands it out for 3 minutes
   │ prepares the picture                 │
   │ POST /work/{id}/answer ──────────────▶ checks, reserves ───────────▶
@@ -97,7 +97,7 @@ phone                                   server                          AI gatew
 | `GET /work/{id}/places` | The facts and the places nearby |
 | `POST /work/{id}/reading`, `/place` | Stores a result |
 | `POST /work/{id}/failed` | Why it did not work, and when to try again, if at all |
-| `GET /photos/{id}/for-reading` | The picture as the model gets it, for a phone that does not have the photo any more |
+| `GET /photos/{id}/for-reading` | The picture as the model gets it, if an older version of the app uploaded it |
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
 
@@ -105,8 +105,8 @@ phone                                   server                          AI gatew
 
 [reading.rs](../phone/src/reading.rs) does up to three photos and one place at a time. It saves nothing about them, because the server knows what is left.
 
-- **When it asks for work:** after the start, after each upload and each result, when a pause is over, and whenever the list of walks has photos in progress while it does nothing.
-- **The picture** is made from the original, which stays in the cache folder until the photo is read, for at most 30 photos. If it is not there, such as on a new phone, it comes from the server as the model gets it.
+- **When it asks for work:** after the start, after each new photo and each result, when a pause is over, and whenever the list of walks has photos in progress while it does nothing.
+- **The picture** is made from the original, which stays on the phone until the photo is read.
 - **Without a connection,** it keeps its tasks and tries again until there is one.
 
 | What went wrong | What the phone does |
@@ -118,7 +118,7 @@ phone                                   server                          AI gatew
 | The photo is damaged, or was refused | Gives up |
 | The budget is used up | Photos wait. Places are listed without a suggestion |
 
-**In the background,** the [job](../phone/android/src/Work.kt) that keeps uploads going also covers reading, from Android 14 on. Tried on the emulator with Android 16:
+**In the background,** a [job](../phone/android/src/Work.kt) keeps reading going, from Android 14 on. Tried on the emulator with Android 16:
 
 | | Reading goes on |
 | --- | --- |
@@ -143,6 +143,10 @@ A task is a row in `jobs`. Each ticket has at most one that is not over.
 
 **Phones that are gone.** With every `POST /work`, a phone lists the tasks that it works on. They stay with it for three more minutes, and so does a task that it asks about. Whatever else it once got is free again at once, so an app that was closed goes on right after it is opened. Tasks of another phone are free after the three minutes. A result that arrives later still counts, unless the task is over by then.
 
+**Only a phone that has the photo reads it.** With every `POST /work`, a phone lists the hashes of the photos that it could read. It only gets those, and any photo that an older version of the app uploaded. Everyone can find places, because that needs no picture. So a second phone cannot get a task that it can't do, and `left` and `again_in_ms` say nothing about such tasks. The server does not remember which phone has what, so a photo that is added to a second phone can be read there at once.
+
+**A photo that no phone has** waits in the queue, and nothing counts against it. Every other phone says "This photo is not on this phone" and that it can be added again or removed. The app cannot know whether the phone that has it will come back.
+
 **An app that ends each time.** If phones have started a task ten times and never reported anything, it fails, because it is probably the reason.
 
 ## Nothing is paid twice
@@ -161,6 +165,7 @@ The answer to a question belongs to its task, whoever asks:
 Every task, question and result belongs to whoever is signed in. For everyone else, there is no such task.
 
 - **Questions:** only the two models that the settings name, in their usual format without anything extra. At most 8 MB with one JPEG in it and 32 KB of words, and at most 8000 tokens for the answer. Someone could still ask something else with their own budget. That is accepted, because everyone is invited and has little of it.
+- **Photos:** a hash, a size, a place on Earth and a time. The server cannot check more, because it never sees the picture.
 - **Results:** known kinds of facts, texts of limited length, possible opening hours, and areas inside the photo. Chances only count for places that are around the photo.
 
-**Results are private.** A picture that two mappers have is stored once, but each of them has it read, and sees only that. Otherwise a changed app could show others something false. Readings from before that were made by the server, so they stay for everyone who has the photo.
+**Results are private.** Two mappers can have the same picture, but each of them has it read, and sees only that. Otherwise a changed app could show others something false. Readings from before that were made by the server, so they stay for everyone who has the photo.
