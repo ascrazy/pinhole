@@ -17,9 +17,10 @@ use super::{
     auth::{Viewer, not_signed_in},
     error::{Params, Problem},
 };
+use pinhole_core::edits;
+
 use crate::{
-    edits,
-    osm::history::History,
+    osm::{Client, history::History},
     remote::RemoteError,
     store::{sending, users},
 };
@@ -50,7 +51,7 @@ impl From<RemoteError> for Problem {
 async fn source<'a>(
     context: &'a Shared,
     viewer: &Viewer,
-) -> Result<(&'a History, &'a str, i64), Problem> {
+) -> Result<(&'a History<Client>, &'a str, i64), Problem> {
     let (Some(history), Some(site)) = (&context.history, &context.osm_url) else {
         return Err(Problem::not_found("this server knows no OpenStreetMap"));
     };

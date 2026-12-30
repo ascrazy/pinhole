@@ -1605,12 +1605,16 @@ dependencies = [
 name = "pinhole-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "opening-hours-syntax",
  "pinhole-ai",
  "pinhole-api",
+ "roxmltree",
  "serde",
  "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

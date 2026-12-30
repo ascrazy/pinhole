@@ -33,7 +33,7 @@ use crate::{
     budget::Budget,
     config::Config,
     gateway::Gateway,
-    osm::{self, history::History},
+    osm::{self, Client, history::History},
     relay::Relay,
     store::{Store, backup},
 };
@@ -56,7 +56,7 @@ pub struct Context {
     /// Whom phones ask about the map.
     servers: Servers,
     /// Of the same site.
-    history: Option<History>,
+    history: Option<History<Client>>,
     budget: Budget,
 }
 
@@ -109,7 +109,10 @@ impl Context {
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             moved: config.moved,
-            history: config.osm_url.as_deref().map(History::new).transpose()?,
+            history: match &config.osm_url {
+                Some(site) => Some(History::new(site, Client::new()?)),
+                None => None,
+            },
             osm_url: config.osm_url.clone(),
             servers: Servers {
                 overpass_url: config.overpass_url.clone(),

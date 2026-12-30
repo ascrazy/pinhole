@@ -18,8 +18,8 @@ use crate::{
     app::{self, millis, new_id},
     config::Config,
     osm::{
-        TOKEN_FILE,
-        login::{self, Login, Mapper, challenge},
+        Client, TOKEN_FILE,
+        login::{Login, Mapper, challenge},
     },
     store::{Store, Tx, users},
     vault::Vault,
@@ -40,7 +40,7 @@ const MOST_LOGINS: u32 = 10_000;
 pub struct Accounts {
     store: Arc<Store>,
     vault: Vault,
-    login: Option<Login>,
+    login: Option<Login<Client>>,
 }
 
 /// Why nobody was signed in.
@@ -125,7 +125,12 @@ impl Accounts {
         let login = match (&config.osm_url, &config.osm_client_id, &config.public_url) {
             (Some(site), Some(client_id), Some(url)) => {
                 let redirect = format!("{}/auth/callback", url.trim_end_matches('/'));
-                Some(Login::new(site, client_id, redirect)?)
+                Some(Login::new(
+                    site,
+                    client_id.trim(),
+                    &redirect,
+                    Client::new()?,
+                ))
             }
             _ => None,
         };
@@ -140,7 +145,7 @@ impl Accounts {
         self.login.is_some()
     }
 
-    fn login(&self) -> Result<&Login, Error> {
+    fn login(&self) -> Result<&Login<Client>, Error> {
         self.login.as_ref().ok_or(Error::NotSetUp)
     }
 
@@ -153,7 +158,7 @@ impl Accounts {
         let expires_at = now + millis(LOGIN);
         users::add_login(&mut tx, &hash(&state), app_challenge, &verifier, expires_at).await?;
         tx.commit().await?;
-        Ok(login.page(&state, &verifier))
+        Ok(login.page(&state, &verifier, &state))
     }
 
     /// Takes in someone who comes back from OpenStreetMap, and returns the code for the app.
@@ -166,8 +171,8 @@ impl Accounts {
         let (app_challenge, verifier) = known.ok_or(Error::Expired)?;
         let code = code.ok_or(Error::Denied)?;
         let remote = |error: crate::remote::RemoteError| Error::Remote(error.detail);
-        let token = login.token(code, &verifier).await.map_err(remote)?;
-        let mapper = login::owner(login.site(), &token).await.map_err(remote)?;
+        let token = login.tokens(code, &verifier).await.map_err(remote)?.access;
+        let mapper = login.owner(&token).await.map_err(remote)?;
 
         let mut tx = self.store.write().await?;
         if !users::use_invite(&mut tx, mapper.id, &mapper.name).await? {
@@ -299,7 +304,8 @@ impl Accounts {
             }
         };
         let token = token.trim();
-        let mapper = login::owner(site, token)
+        let mapper = Login::new(site, "", "", Client::new()?)
+            .owner(token)
             .await
             .map_err(|error| anyhow::anyhow!("whose token is it? {}", error.detail))?;
         let mut tx = self.store.write().await?;
