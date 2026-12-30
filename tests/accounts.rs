@@ -16,7 +16,7 @@ use axum::{
     Form, Json, Router,
     body::Body,
     extract::{ConnectInfo, State},
-    http::Request,
+    http::{Request, StatusCode},
     routing::{get, post},
 };
 use common::{BEARER, ME, WALK};
@@ -26,6 +26,7 @@ use pinhole::{
     api::{self, Context},
     app,
     config::Config,
+    give_back,
     osm::login::challenge,
     store::{Store, users},
     vault::Vault,
@@ -43,6 +44,7 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Who is signed in on the fake site, and which tokens were given back.
 struct World {
+    is_down: bool,
     mapper: (i64, &'static str),
     signer: Signer,
     /// How often someone asked for its keys.
@@ -58,12 +60,13 @@ async fn keys(State(fake): State<Fake>) -> Json<Value> {
     Json(world.signer.keys())
 }
 
-async fn revoke(
-    State(fake): State<Fake>,
-    Form(form): Form<HashMap<String, String>>,
-) -> Json<Value> {
-    fake.lock().unwrap().revoked.push(form["token"].clone());
-    Json(json!({}))
+async fn revoke(State(fake): State<Fake>, Form(form): Form<HashMap<String, String>>) -> StatusCode {
+    let mut world = fake.lock().unwrap();
+    if world.is_down {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    world.revoked.push(form["token"].clone());
+    StatusCode::OK
 }
 
 struct Service {
@@ -78,6 +81,7 @@ struct Service {
 impl Service {
     async fn new() -> Self {
         let fake = Arc::new(Mutex::new(World {
+            is_down: false,
             mapper: (0, ""),
             signer: Signer::new(),
             asked: 0,
@@ -416,6 +420,40 @@ async fn an_account_is_deleted_with_everything_in_it() {
     ] {
         assert_eq!(service.count(table).await, 0, "{table}");
     }
+}
+
+#[tokio::test]
+async fn permissions_are_given_back_once_nobody_needs_them() {
+    let service = Service::new().await;
+    common::before(&service.store, ME).await;
+    service.invite("Anna").await;
+    service.mapper(42, "Anna");
+    let anna = service.sign_in().await;
+    for osm_id in [7, 42] {
+        service.had_permission(osm_id).await;
+    }
+    let accounts = Accounts::new(Arc::clone(&service.store), &service.config).unwrap();
+    let once = async || give_back::once(&service.store, &accounts).await.unwrap();
+    // While OpenStreetMap does not answer, nobody can say that one is over.
+    service.fake.lock().unwrap().is_down = true;
+    assert_eq!(once().await, 2);
+    service.fake.lock().unwrap().is_down = false;
+    // One of my places is still waiting here.
+    assert_eq!(once().await, 1);
+    assert_eq!(service.fake.lock().unwrap().revoked, ["token-of-42"]);
+    let mut tx = service.store.write().await.unwrap();
+    sqlx::query("UPDATE tickets SET state = 'sent' WHERE state = 'ready'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(once().await, 0);
+    assert_eq!(
+        service.fake.lock().unwrap().revoked,
+        ["token-of-42", "token-of-7"]
+    );
+    // Pinhole AI does not need it.
+    assert_eq!(service.account(&anna).await.osm_id, 42);
 }
 
 #[tokio::test]

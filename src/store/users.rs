@@ -140,6 +140,24 @@ pub async fn drop_token(db: &mut SqliteConnection, id: &str, sealed: &[u8]) -> s
     Ok(())
 }
 
+/// Those whose token the server has and does not need any more, because nothing of theirs is waiting to be sent.
+pub async fn with_idle_token(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!(
+        "SELECT u.id FROM users u WHERE u.osm_token IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM walks w JOIN tickets t ON t.walk_id = w.id
+             WHERE w.user_id = u.id AND t.state = 'ready')
+         ORDER BY u.id"
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn count_tokens(db: &mut SqliteConnection) -> sqlx::Result<i64> {
+    sqlx::query_scalar!("SELECT count(*) FROM users WHERE osm_token IS NOT NULL")
+        .fetch_one(db)
+        .await
+}
+
 pub async fn token(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<Vec<u8>>> {
     let token = sqlx::query_scalar!("SELECT osm_token FROM users WHERE id = ?1", id)
         .fetch_optional(db)

@@ -58,7 +58,6 @@ Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rule
 | --- | --- |
 | `invites` | Who may come in: by name at first, and by number from the first sign-in on |
 | `sessions` | One per phone, as a hash. Over after 180 days without use, or at once when the invitation is taken back |
-| `logins`, `login_codes` | Not used any more. People who were signing in through the server |
 
 The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted, and from before phones published themselves. If OpenStreetMap refuses it, it is deleted, and that user's places [go back to their phone](publishing.md#who-sends-it).
 
