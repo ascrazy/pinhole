@@ -176,7 +176,12 @@ pub const KINDS: &[(&str, &str)] = &[
     ("amenity=cafe", "coffee, tea or bubble tea to drink there"),
     ("amenity=car_wash", ""),
     ("amenity=childcare", ""),
+    ("amenity=cinema", ""),
     ("amenity=clinic", "several doctors or treatments"),
+    (
+        "amenity=community_centre",
+        "local centre for events, courses and meetings",
+    ),
     ("amenity=dancing_school", ""),
     ("amenity=dentist", ""),
     ("amenity=doctors", "practice of one or a few doctors"),
@@ -190,11 +195,13 @@ pub const KINDS: &[(&str, &str)] = &[
     ("amenity=language_school", ""),
     ("amenity=library", ""),
     ("amenity=music_school", ""),
+    ("amenity=nightclub", ""),
     (
         "amenity=parcel_locker",
         "machine to pick up and send parcels, without staff",
     ),
     ("amenity=pharmacy", ""),
+    ("amenity=place_of_worship", "church, mosque or temple"),
     ("amenity=post_office", ""),
     ("amenity=pub", ""),
     ("amenity=restaurant", "table service"),
@@ -228,6 +235,28 @@ pub const KINDS: &[(&str, &str)] = &[
     ("tourism=hotel", ""),
     ("tourism=museum", ""),
 ];
+
+/// Whether these are tags like `shop=beauty beauty=nails`, of which the first says what a place is. It
+/// does not have to be one of the common kinds.
+pub fn is_kind(kind: &str) -> bool {
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text.len() <= 60
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-;:".contains(c))
+    };
+    let mut seen = Vec::new();
+    kind.split(' ').all(|tag| {
+        tag.split_once('=').is_some_and(|(key, value)| {
+            let is_new = !seen.contains(&key);
+            seen.push(key);
+            is_new && plain(key) && plain(value)
+        })
+    }) && tags(kind)
+        .next()
+        .is_some_and(|(key, _)| KEYS.contains(&key))
+}
 
 /// The tags of a kind, such as `shop=beauty beauty=nails`.
 pub fn tags(kind: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -278,6 +307,29 @@ mod tests {
             place_tag(&[("shop".to_owned(), "yes".to_owned())].into()).as_deref(),
             Some("shop=yes")
         );
+    }
+
+    #[test]
+    fn kinds_are_tags_that_say_what_a_place_is() {
+        for good in [
+            "shop=massage",
+            "shop=beauty beauty=nails",
+            "shop=e-cigarette",
+        ] {
+            assert!(is_kind(good), "{good}");
+        }
+        for bad in [
+            "",
+            "shop",
+            "shop=",
+            "name=Bakery",
+            "shop=Bakery",
+            "shop=a  b=c",
+            "building=yes",
+            "shop=tea shop=coffee",
+        ] {
+            assert!(!is_kind(bad), "{bad}");
+        }
     }
 
     #[test]

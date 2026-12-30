@@ -7,7 +7,8 @@ use rune::{El, Tx, col, row, text};
 use super::check::{heading, inside};
 use crate::{
     app::{State, Ui},
-    review::{Step, find_kinds},
+    kinds,
+    review::Step,
 };
 
 /// How many entries of a long list are shown. The rest is found by typing.
@@ -67,20 +68,29 @@ pub(crate) fn kinds(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     let fits = t.size.width_of(hint, INPUT) <= inside(ui) - 24.0;
     let hint = if fits { hint } else { "Search" };
     let mut list = question(t, &step.title, "What is it?").child(search(s, t, hint));
-    let found = find_kinds(&s.filter.text);
-    for (kind, meaning) in found.iter().take(MOST) {
+    let found = kinds::find(&s.filter.text);
+    let unknown = kinds::unknown(&s.filter.text);
+    let nothing = found.is_empty() && unknown.is_none();
+    let count = found.len();
+    let choice = |kind: String, more: &str| {
         let id = ticket.id.clone();
-        let kind: &'static str = kind;
-        let more = (!meaning.is_empty()).then_some(*meaning);
-        list = list.child(
-            answer(t, format!("kind-{kind}"), kind, more)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_kind(&id, kind, tx)),
-        );
+        let more = (!more.is_empty()).then_some(more);
+        answer(t, format!("kind-{kind}"), &kind, more)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.choose_kind(&id, &kind, tx))
+    };
+    for kind in found.into_iter().take(MOST) {
+        list = list.child(choice(kind.tags, kind.meaning));
     }
-    if found.is_empty() {
+    if let Some(kind) = unknown {
+        list = list.child(choice(
+            kind,
+            "Not a type the app knows. Check the spelling.",
+        ));
+    }
+    if nothing {
         list = list.child(soft(t, "Nothing found. Try another word."));
     }
-    more(t, list, found.len())
+    more(t, list, count)
 }
 
 fn more(t: &Theme, list: El, found: usize) -> El {
