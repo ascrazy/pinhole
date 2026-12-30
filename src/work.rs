@@ -245,7 +245,7 @@ pub async fn place_found(
     let area = area.ok_or(Error::InvalidValue("ask for the places first"))?;
     let facts = readings::facts_of_ticket(tx, ticket_id).await?;
     let near = Near::of(&area, point);
-    let all = near.places.len() + near.left_out;
+    let all = near.places.len() + near.left_out.len();
     let get = |object| {
         let mut places = near.places.iter();
         places.find(|(place, _)| place.object == object)
@@ -272,7 +272,13 @@ pub async fn place_found(
     };
     candidates.truncate(SHOWN);
     let best = candidates.first().map(|(place, ..)| *place);
-    let verdict = found.map(|found| matcher::verdict(found, &facts, best.map(|place| &place.tags)));
+    let verdict = found.map(|found| {
+        let is_other = |place: &&Element| best.is_none_or(|best| best.object != place.object);
+        let around = near.places.iter().chain(&near.left_out);
+        let others = around.map(|(place, _)| place).filter(is_other);
+        let others = others.map(|place| &place.tags);
+        matcher::verdict(found, &facts, best.map(|place| &place.tags), others)
+    });
     let search_id = new_id();
     let search = NewSearch {
         id: &search_id,

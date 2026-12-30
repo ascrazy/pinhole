@@ -4,9 +4,15 @@ use pinhole_api::{Fact, Match, Owner, PlaceAnswer, Tags};
 
 use crate::rules::text::{self, Likeness};
 
-/// From here on, the app settles an ordinary match by itself. In the comparison, no match at or
+/// From here on, the app settles an ordinary match of Jev by itself. In the comparison, no match at or
 /// above this was wrong.
 const SURE: f64 = 0.90;
+
+/// Whether a model measures its chances. All others only state how sure they are, and one was 99% sure
+/// of the wrong branch of a chain.
+fn measures_chances(model: &str) -> bool {
+    model.starts_with("typesafe/jev-")
+}
 
 /// What follows from a match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +63,19 @@ fn contact_agrees(facts: &[Fact], tags: &Tags) -> bool {
         })
 }
 
-/// Decides what to suggest, and whether the mapper has to confirm it.
-pub fn verdict(found: &Match, facts: &[Fact], best: Option<&Tags>) -> Verdict {
+/// Whether the sign can mean this place: the names agree or, without one on the map, the contacts.
+fn agrees(facts: &[Fact], tags: &Tags) -> bool {
+    names_agree(facts, tags).unwrap_or_else(|| contact_agrees(facts, tags))
+}
+
+/// Decides what to suggest, and whether the mapper has to confirm it. `others` are all other places
+/// around the photo, also those that the model finds unlikely.
+pub fn verdict<'a>(
+    found: &Match,
+    facts: &[Fact],
+    best: Option<&Tags>,
+    mut others: impl Iterator<Item = &'a Tags>,
+) -> Verdict {
     let chance = found.places.first().map_or(0.0, |(_, chance)| *chance);
     let Some(tags) = best.filter(|_| chance >= found.none_chance) else {
         return Verdict {
@@ -66,18 +83,18 @@ pub fn verdict(found: &Match, facts: &[Fact], best: Option<&Tags>) -> Verdict {
             settled: false,
         };
     };
-    match names_agree(facts, tags) {
-        // It may have a new name, or another business may be there now.
-        Some(false) => Verdict {
-            answer: PlaceAnswer::Same,
-            settled: false,
-        },
-        agree => Verdict {
-            answer: PlaceAnswer::Same,
-            settled: chance >= SURE
-                && !found.renamed
-                && (agree == Some(true) || contact_agrees(facts, tags)),
-        },
+    // With another name on the map, it may have a new one, or another business may be there now.
+    let settled = !found.renamed
+        && agrees(facts, tags)
+        && if measures_chances(&found.model) {
+            chance >= SURE
+        } else {
+            // It may be another branch of the same chain.
+            !others.any(|other| agrees(facts, other))
+        };
+    Verdict {
+        answer: PlaceAnswer::Same,
+        settled,
     }
 }
 
@@ -110,7 +127,7 @@ mod tests {
 
     fn found(chance: f64, renamed: bool) -> Match {
         Match {
-            model: "m".into(),
+            model: "typesafe/jev-1.14.0".into(),
             places: vec![("node/1".parse().unwrap(), chance)],
             none_chance: 1.0 - chance,
             renamed,
@@ -131,6 +148,10 @@ mod tests {
             settled: false,
         };
         use PlaceAnswer::{New, Same};
+        // Another place with that name does not matter to a measured chance.
+        let verdict = |found: &Match, facts: &[Fact], best: Option<&Tags>| {
+            verdict(found, facts, best, [&same].into_iter())
+        };
         assert_eq!(
             verdict(&found(0.95, false), &sign, Some(&same)),
             settled(Same)
@@ -156,5 +177,38 @@ mod tests {
             verdict(&found(0.99, false), &sign, Some(&nameless)),
             settled(Same)
         );
+    }
+
+    #[test]
+    fn a_stated_chance_settles_nothing() {
+        let sign = [fact("name", "Żabka"), fact("phone", "799 111 997")];
+        let gpt = |chance, renamed| Match {
+            model: pinhole_ai::chatgpt::FINDS.into(),
+            none_chance: 0.0,
+            ..found(chance, renamed)
+        };
+        let settles = |found: &Match, best: &Tags, others: &[&Tags]| {
+            let verdict = verdict(found, &sign, Some(best), others.iter().copied());
+            assert_eq!(verdict.answer, PlaceAnswer::Same);
+            verdict.settled
+        };
+        let shop = tags(&[("name", "Żabka"), ("shop", "convenience")]);
+        let bakery = tags(&[("name", "Bakkerij"), ("shop", "bakery")]);
+        let nameless = tags(&[("shop", "convenience")]);
+        let by_phone = tags(&[("shop", "convenience"), ("phone", "+48 799 111 997")]);
+        // However sure it is, only the names count.
+        assert!(settles(&gpt(0.2, false), &shop, &[&bakery, &nameless]));
+        assert!(!settles(&gpt(0.99, false), &shop, &[&bakery, &shop]));
+        assert!(!settles(&gpt(0.99, false), &shop, &[&by_phone]));
+        assert!(!settles(&gpt(0.99, true), &shop, &[]));
+        assert!(!settles(&gpt(0.99, false), &bakery, &[]));
+        assert!(!settles(&gpt(0.99, false), &nameless, &[]));
+        assert!(settles(&gpt(0.99, false), &by_phone, &[&bakery]));
+        // A model that nobody has tested is no exception.
+        let unknown = Match {
+            model: "m".into(),
+            ..found(1.0, false)
+        };
+        assert!(!settles(&unknown, &shop, &[&shop]));
     }
 }

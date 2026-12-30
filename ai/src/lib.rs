@@ -2,8 +2,9 @@
 //! no server, no database and no Android in here, and nothing that sends a request.
 //!
 //! [`photo`], [`read`] and [`find`] are the same for every model. [`cloudflare`] has the formats of the
-//! models behind Cloudflare AI Gateway.
+//! models behind Cloudflare AI Gateway, and [`chatgpt`] those of the models on someone's own ChatGPT plan.
 
+pub mod chatgpt;
 pub mod cloudflare;
 pub mod find;
 pub mod photo;

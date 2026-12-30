@@ -36,17 +36,16 @@ pub struct Surroundings {
     turn: Arc<Semaphore>,
 }
 
-/// The places that may be on a photo, closest first, and how many more there are.
+/// The places that may be on a photo, closest first, and those that are too many for the model.
 pub struct Near {
     pub places: Vec<(Element, f64)>,
-    pub left_out: usize,
+    pub left_out: Vec<(Element, f64)>,
 }
 
 impl Near {
     pub fn of(area: &Area, point: Point) -> Self {
         let mut places = places::near(&area.places, point, NEAR);
-        let left_out = places.len().saturating_sub(MOST);
-        places.truncate(MOST);
+        let left_out = places.split_off(places.len().min(MOST));
         Self { places, left_out }
     }
 

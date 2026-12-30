@@ -10,17 +10,29 @@ How a photo becomes facts and a place. The phone drives it: it decides what to a
 | Builds both questions and understands the answers, with the code in [`ai/`](../ai/src/lib.rs) | Hands out what is left to do, so that no two phones do the same |
 | Decides when to try again, and when to give up | Remembers that, also when no phone is running |
 | Goes on in the background | Gets the map around a walk from Overpass |
-| Reports facts and chances | Checks them, compares them with the map, and [settles clear matches](../src/places/matcher.rs) |
+| Reports facts and chances | Checks them, compares them with the map, and [settles clear matches](#when-a-match-is-settled) |
 | | Is the Pinhole provider, with its budgets |
 
 ## Providers
 
 A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../phone/src/provider.rs). There is only one, **Pinhole**: our server, which passes the question to Cloudflare AI Gateway and charges the mapper's [budget](data-model.md#budgets-for-the-ai). Everyone has it, so the app offers no choice.
 
-What another provider, such as someone's own ChatGPT plan, will need, and is left open on purpose:
+Another provider, such as someone's own ChatGPT plan, will also have to save its answers. Pinhole keeps a paid answer on the server, while another provider's only exists on the phone until the result is reported.
 
-- **Its own answers after a cut-off.** Pinhole keeps a paid answer on the server. Another provider's answer only exists on the phone, which then has to save it before it reports the result.
-- **Its own rule for settling a match.** Ours trusts the chance that Jev gives. A GPT model was [99% sure of a wrong place](https://github.com/ascrazy/pinhole/pull/88). The report has the name of the model, so the server can tell them apart.
+## When a match is settled
+
+The model says which place it is. Then the [server decides](../src/places/matcher.rs) whether the mapper has to confirm that. The report has the name of the model, because not every model can be trusted in the same way.
+
+In any case, the sign and the map have to agree on the name or, if the map has none, on the phone number or website. And the place must not have a new name. Besides that:
+
+| Model | Settled if |
+| --- | --- |
+| Jev | Its chance is at least 90% |
+| Any other, such as `gpt-6-luna` | No other place within 250 metres could be meant by the same name |
+
+Jev measures its chances. A GPT model only states how sure it is, and was 99% sure of the wrong branch of a chain. In [a comparison](https://github.com/ascrazy/pinhole/pull/88) with 21 photos, the second rule was as safe as the first one, and asked about as often. What it always asks about is a chain with several branches nearby.
+
+Neither rule notices a new branch that is not on the map yet, if exactly one other branch is nearby.
 
 ## One photo
 

@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use pinhole_api::{Fact, Match, Nearby, NewFact, kinds::KINDS};
+use pinhole_api::{Fact, Match, Nearby, NewFact};
 use serde_json::{Map, Value, json};
 
 use crate::{
     Unusable,
-    find::{self, KIND, NO_PLACE, PLACE, RELATION, RELATIONS},
+    find::{self, KIND, NO_PLACE, NONE, OTHER, PLACE, RELATION, RELATIONS, id},
     read::{self, PROMPT, QUESTION},
 };
 
@@ -16,8 +16,6 @@ use crate::{
 pub const MAX_OUTPUT_TOKENS: u32 = 8000;
 /// The longest request that the backend passes on. Photos are made small enough for it.
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-const NONE: &str = "none";
-const OTHER: &str = "other";
 
 /// What a request is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,11 +125,6 @@ pub fn photo_read(model: &str, answer: &Value) -> Result<Vec<NewFact>, Unusable>
     }
 }
 
-/// Of equal length, so that they sort by distance like the places.
-fn id(n: usize) -> String {
-    format!("p{n:03}")
-}
-
 fn choice<'a>(instructions: &str, options: impl IntoIterator<Item = (&'a str, &'a str)>) -> Value {
     let criteria: Map<_, _> = options
         .into_iter()
@@ -148,29 +141,19 @@ pub fn find_place(model: &str, facts: &[Fact], places: &[Nearby]) -> Option<Valu
         return None;
     }
     let ids: Vec<_> = (1..=places.len()).map(id).collect();
-    let line = |place: &Nearby| find::describe(&place.tags, place.distance_m);
-    let listed: Map<_, _> = ids
-        .iter()
-        .zip(places)
-        .map(|(id, place)| (id.clone(), line(place).into()))
-        .collect();
     let names = places
         .iter()
         .map(|place| place.tags.get("name").map_or("(no name)", String::as_str));
     let options = ids.iter().map(String::as_str).zip(names);
-    let kinds = KINDS.iter().map(|(tag, meaning)| {
-        let value = tag.split_once('=').map_or(*tag, |(_, value)| value);
-        (*tag, if meaning.is_empty() { value } else { meaning })
-    });
     let mut questions = json!({
-        "kind": choice(KIND, kinds.chain([(OTHER, "None of these kinds fits.")])),
+        "kind": choice(KIND, find::kinds()),
     });
     if !places.is_empty() {
         questions["place"] = choice(PLACE, options.chain([(NONE, NO_PLACE)]));
         questions["relation"] = choice(RELATION, RELATIONS);
     }
     Some(json!({ "model": model, "input": {
-        "state": { "sign": sign, "places": listed }, "questions": questions,
+        "state": { "sign": sign, "places": find::listed(places) }, "questions": questions,
     }}))
 }
 
@@ -204,9 +187,6 @@ pub fn place_found(model: &str, answer: &Value, places: &[Nearby]) -> Result<Mat
         places: found,
         none_chance: chances.get(NONE).copied().unwrap_or(0.0).clamp(0.0, 1.0),
         renamed: answers["relation"]["choice"] == "renamed",
-        kind: KINDS
-            .iter()
-            .any(|(known, _)| *known == kind)
-            .then(|| kind.to_owned()),
+        kind: find::known_kind(kind),
     })
 }
