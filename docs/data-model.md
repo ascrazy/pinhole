@@ -240,7 +240,7 @@ The app copies picked photos into its own storage first, because Android only le
 
 **On another phone,** the same mapper sees all places, facts and results, with a sign in the place of the picture. Adding the same file there brings the picture back, and makes no second ticket.
 
-**Photos from older versions of the app** were uploaded. `photo_blobs` has them, and `on_server` says so in a ticket. Every phone can still show and read them. If the server does not have them any more, they are like photos of another phone.
+**Photos from older versions of the app** were uploaded. The server [deletes their pictures](../src/forget.rs), and `photos.purged_at` says when. From then on, they are like photos of another phone. A phone still shows the copies that it happens to have in its cache, until Android empties that.
 
 While photos wait to be [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 

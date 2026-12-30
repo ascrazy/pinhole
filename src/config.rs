@@ -47,9 +47,6 @@ pub struct Config {
     pub osm_client_id: Option<String>,
     /// Where browsers reach this service, such as `https://my-server.example.ts.net`.
     pub public_url: Option<String>,
-    /// Whether the original of a photo that an older version of the app uploaded stays after its places
-    /// are on the map. Otherwise, a smaller copy replaces it.
-    pub keep_originals: bool,
     /// Holds versions of the phone app, which are then offered under `/app/`.
     pub app_dir: Option<PathBuf>,
     /// Whether the service runs somewhere else now, and this one only offers the phone app. Apps
@@ -70,7 +67,6 @@ impl Default for Config {
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             app_dir: None,
-            keep_originals: true,
             moved: false,
             osm_url: None,
             osm_client_id: None,
@@ -121,7 +117,6 @@ mod tests {
         assert_eq!(example.data_dir, defaults.data_dir);
         assert_eq!(example.bind, defaults.bind);
         assert_eq!(example.public, defaults.public);
-        assert_eq!(example.keep_originals, defaults.keep_originals);
         assert_eq!(example.vision_model, defaults.vision_model);
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);

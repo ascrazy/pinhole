@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM photo_blobs WHERE photo_id = (SELECT min(photo_id) FROM photo_blobs)\n         RETURNING photo_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "photo_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photo_blobs",
+            "name": "photo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "751959e3bfead679e309a1d7576ad875147ba24d88ad312dd909e2d893f73d19"
+}
