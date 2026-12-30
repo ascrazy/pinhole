@@ -118,6 +118,32 @@ async fn write_copy(source: &Path, partial: &Path) -> Result<(), BackupError> {
     }
 }
 
+/// Deletes copies from before an update of the schema that are older than this, and says how many.
+pub fn remove_older(target: &Path, age: Duration) -> std::io::Result<usize> {
+    let files = match fs::read_dir(target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        files => files?,
+    };
+    let mut count = 0;
+    for file in files {
+        let file = file?;
+        let name = file.file_name();
+        let is_ours = name
+            .to_string_lossy()
+            .starts_with("before-update-of-schema-");
+        let is_old = file
+            .metadata()?
+            .modified()?
+            .elapsed()
+            .is_ok_and(|past| past > age);
+        if is_ours && is_old {
+            fs::remove_file(file.path())?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// Deletes only files named like our own backups.
 fn remove_old(target: &Path, keep: usize) -> Result<(), BackupError> {
     let mut backups = Vec::new();

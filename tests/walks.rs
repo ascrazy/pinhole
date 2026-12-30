@@ -18,12 +18,11 @@ use pinhole::{
     api::{self, Context},
     app,
     config::Config,
-    shrink,
-    store::photos,
+    forget,
+    store::{backup, photos},
 };
 use pinhole_api::{AddedPhoto, Problem, TicketState, WalkDetail, Walks};
 use serde::de::DeserializeOwned;
-use sqlx::AssertSqlSafe;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -428,18 +427,6 @@ async fn a_stored_photo_that_is_too_large_now_can_still_be_seen() {
     let small = api.call("GET", &path("thumbnail"), "").await;
     assert_eq!(shown.body, small.body);
 
-    let mut tx = api.context.store.write().await.unwrap();
-    sqlx::query(
-        "UPDATE tickets SET state = 'sent', place_answer = 'same', place_answered_by = 'user',
-             target_type = 'node', target_id = 1",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let mut kept = HashSet::new();
-    let shrunk = shrink::all(&api.context.store, &mut kept).await.unwrap();
-    assert_eq!((shrunk, kept.contains(&added.photo_id)), (0, true));
     let original = api.call("GET", &path("original"), "").await;
     assert_eq!(original.body, picture);
 }
@@ -678,80 +665,84 @@ async fn an_unused_service_stops_only_after_its_work() {
 }
 
 #[tokio::test]
-async fn originals_are_replaced_once_everything_on_them_is_on_the_map() {
+async fn uploaded_pictures_are_deleted_and_nothing_else() {
     let api = Api::new().await;
     api.call("PUT", &format!("/walks/{WALK}"), "{}").await;
-    let added = api.upload(WALK, SIGN).await;
-    let other = api.upload(WALK, &png(1)).await;
-    // Of this one, the server has nothing that it could make smaller.
-    let phones = api.add(WALK, &png(2)).await.json::<AddedPhoto>();
-    let run = async |sql: String| {
-        let mut tx = api.context.store.write().await.unwrap();
-        sqlx::query(AssertSqlSafe(sql))
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-    };
-    let sent = async |ticket: &str| {
-        run(format!(
-            "UPDATE tickets SET state = 'sent', place_answer = 'same', place_answered_by = 'user',
-                 target_type = 'node', target_id = 1 WHERE id = '{ticket}'"
-        ))
-        .await;
-    };
-    // A second business on the first photo.
-    run(format!(
-        "INSERT INTO ticket_photos VALUES ('{}', '{}', 1, NULL)",
-        other.ticket_id, added.photo_id
-    ))
-    .await;
-    let image = async |size: &str| {
-        let path = format!("/photos/{}/{size}", added.photo_id);
-        api.call("GET", &path, "").await
-    };
-    let shown = image("large").await.body;
+    for shade in 0..20 {
+        let added = api.add(WALK, &png(shade)).await.json::<AddedPhoto>();
+        let large = [&png(shade)[..], &[shade; 300_000]].concat();
+        common::upload(&api.context.store, &added.photo_id, &large).await;
+    }
+    api.add(WALK, SIGN).await;
+    let store = &api.context.store;
+    let before = api.walk(WALK).await;
     let count = async || {
-        let mut tx = api.context.store.read().await.unwrap();
+        let mut tx = store.read().await.unwrap();
         photos::pictures(&mut tx).await.unwrap()
     };
     let all = count().await;
-    assert_eq!((all.photos, all.mappers), (2, 1));
-    assert_eq!((all.unread, all.to_check), (2, 0));
-    assert!(all.bytes as usize > SIGN.len());
-    sent(&added.ticket_id).await;
     assert_eq!(
-        shrink::all(&api.context.store, &mut HashSet::new())
+        (all.photos, all.mappers, all.unread, all.to_check),
+        (20, 1, 20, 0)
+    );
+    let size = async || {
+        let sql = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
+        let mut tx = store.read().await.unwrap();
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(&mut *tx)
             .await
-            .unwrap(),
+            .unwrap()
+    };
+    assert!(size().await > 6_000_000);
+
+    assert_eq!(forget::all(store).await.unwrap(), 20);
+    assert_eq!((count().await.photos, count().await.bytes), (0, 0));
+    assert!(size().await < 1_000_000, "the disk has the space back");
+    // Everything else about them stays.
+    let mut after = api.walk(WALK).await;
+    for ticket in &mut after.tickets {
+        let photo = &mut ticket.photos[0];
+        assert!(!photo.on_server);
+        let path = format!("/photos/{}/thumbnail", photo.id);
+        assert_eq!(api.call("GET", &path, "").await.problem().0, 410);
+        photo.on_server = before.tickets.iter().any(|known| {
+            known.photos.contains(&pinhole_api::Photo {
+                on_server: true,
+                ..photo.clone()
+            })
+        });
+    }
+    assert_eq!(after, before);
+    // They are still recognised, and a second start finds nothing to do.
+    assert!(api.add(WALK, &png(1)).await.json::<AddedPhoto>().duplicate);
+    assert_eq!(forget::all(store).await.unwrap(), 0);
+}
+
+#[test]
+fn old_copies_from_before_an_update_are_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    for (name, days) in [
+        ("before-update-of-schema-7-old.db", 15),
+        ("before-update-of-schema-8-new.db", 13),
+        ("other.db", 99),
+    ] {
+        let file = std::fs::File::create(folder.path().join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - day * days)
+            .unwrap();
+    }
+    assert_eq!(backup::remove_older(folder.path(), 14 * day).unwrap(), 1);
+    assert!(
+        !folder
+            .path()
+            .join("before-update-of-schema-7-old.db")
+            .exists()
+    );
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    assert_eq!(
+        backup::remove_older(&folder.path().join("none"), day).unwrap(),
         0
     );
-    assert_eq!(image("original").await.body, SIGN);
-
-    sent(&other.ticket_id).await;
-    sent(&phones.ticket_id).await;
-    assert_eq!(
-        shrink::all(&api.context.store, &mut HashSet::new())
-            .await
-            .unwrap(),
-        2
-    );
-    assert_eq!(
-        shrink::all(&api.context.store, &mut HashSet::new())
-            .await
-            .unwrap(),
-        0
-    );
-    let copy = image("original").await;
-    assert_eq!(copy.headers["content-type"], "image/jpeg");
-    assert!(copy.body == shown && image("large").await.body == shown);
-    assert!(SIGN.windows(4).any(|part| part == b"Exif"));
-    assert!(!shown.windows(4).any(|part| part == b"Exif"));
-
-    // The photo is still known, by the hash of its original.
-    let again = api.add(WALK, SIGN).await;
-    assert_eq!(again.status, StatusCode::OK);
-    assert_eq!(again.json::<AddedPhoto>().photo_id, added.photo_id);
 }
 
 #[tokio::test]

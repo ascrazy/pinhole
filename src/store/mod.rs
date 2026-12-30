@@ -163,6 +163,21 @@ impl Store {
         self.reader.begin().await
     }
 
+    /// Gives a few megabytes that nothing uses any more back to the disk. False if there are none.
+    pub async fn shrink_a_bit(&self) -> sqlx::Result<bool> {
+        let unused =
+            || sqlx::query_scalar::<_, i64>("PRAGMA freelist_count").fetch_one(&self.writer);
+        let before = unused().await?;
+        if before == 0 {
+            return Ok(false);
+        }
+        sqlx::query("PRAGMA incremental_vacuum(1000)")
+            .fetch_all(&self.writer)
+            .await?;
+        // A database without this ability would stay as it is forever.
+        Ok(unused().await? < before)
+    }
+
     pub async fn close(self) {
         self.reader.close().await;
         self.writer.close().await;

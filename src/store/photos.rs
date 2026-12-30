@@ -174,44 +174,19 @@ pub async fn pictures(db: &mut SqliteConnection) -> sqlx::Result<Pictures> {
     .await
 }
 
-/// Photos whose original is still here, although everything on them is on the map.
-pub async fn to_shrink(db: &mut SqliteConnection) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar!(
-        "SELECT id FROM photos p WHERE shrunk_at IS NULL
-           AND EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id)
-           AND EXISTS (SELECT 1 FROM ticket_photos WHERE photo_id = p.id)
-           AND NOT EXISTS (SELECT 1 FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
-                           WHERE tp.photo_id = p.id AND t.state <> 'sent')
-         ORDER BY id"
+/// Deletes one of the pictures, and notes that the photo had one. False if there was none left.
+pub async fn forget_one(db: &mut SqliteConnection, now: i64) -> sqlx::Result<bool> {
+    let id = sqlx::query_scalar!(
+        "DELETE FROM photo_blobs WHERE photo_id = (SELECT min(photo_id) FROM photo_blobs)
+         RETURNING photo_id"
     )
-    .fetch_all(db)
-    .await
-}
-
-/// Puts a smaller copy, a JPEG, in the place of the original.
-pub async fn shrink(
-    db: &mut SqliteConnection,
-    id: &str,
-    copy: &[u8],
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "UPDATE photo_blobs SET original = ?2 WHERE photo_id = ?1",
-        id,
-        copy
-    )
-    .execute(&mut *db)
+    .fetch_optional(&mut *db)
     .await?;
-    sqlx::query!(
-        "UPDATE photos SET mime_type = ?2, byte_size = ?3, shrunk_at = ?4 WHERE id = ?1",
-        id,
-        MimeType::Jpeg.as_str(),
-        i64::try_from(copy.len()).unwrap_or(i64::MAX),
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
+    let Some(id) = id else { return Ok(false) };
+    sqlx::query!("UPDATE photos SET purged_at = ?2 WHERE id = ?1", id, now)
+        .execute(db)
+        .await?;
+    Ok(true)
 }
 
 /// Deletes photos of a deleted ticket that no other ticket uses. Of the others, it deletes what was only
