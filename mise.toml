@@ -14,3 +14,20 @@ shellcheck = "0.12.0"
 [settings]
 lockfile = true
 lockfile_platforms = ["linux-x64", "macos-arm64"]
+
+# Cargo's folders grow to 20 GB per worktree. Keeps everything else in target/, such as screenshots, APKs and signing
+# keys, and a folder that Cargo is building in. T3 Code runs this when a thread settles.
+[tasks.clean-build]
+description = "Delete what Cargo built in this worktree"
+shell = "bash -euo pipefail -c"
+run = '''
+find . -type f -name .cargo-lock -path '*/target/*' -print0 |
+    while IFS= read -r -d '' lock; do
+        folder=${lock%/*}
+        if flock --nonblock "$lock" rm -rf "$folder"; then
+            echo "Deleted $folder"
+        else
+            echo "Kept $folder, which is in use"
+        fi
+    done
+'''
