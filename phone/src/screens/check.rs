@@ -210,19 +210,18 @@ pub(crate) fn block(s: &State, ui: &Ui, ticket: &Ticket, notice: Option<El>) -> 
     let all = col()
         .key("block")
         .w_full()
-        .px(SIDE)
-        .pt(PAGE_GAP)
         .pb(if keeps_button { 0.0 } else { BELOW })
         .gap(PAGE_GAP)
         .children(notice)
         .child(card);
-    col()
+    let area = col()
         .key(format!("area-{}-all", ticket.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        // Up to the photo, so that what scrolls away goes below its edge.
-        .mt(-PAGE_GAP)
+        // What scrolls away ends below the gap after the photo, in the shape of the card. At the bottom, the
+        // page goes on.
+        .clip_corners([CARD_RADIUS, CARD_RADIUS, 0.0, 0.0])
         // Back from a tag, it comes from the other side.
         .transition(appear(-SLIDE))
         // What the toast is about must not be below it.
@@ -232,7 +231,14 @@ pub(crate) fn block(s: &State, ui: &Ui, ticket: &Ticket, notice: Option<El>) -> 
             8.0
         })
         .scroll(ScrollSpec::default())
-        .child(all)
+        .child(all);
+    col()
+        .key("below")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SIDE)
+        .child(area)
 }
 
 /// The open tag. It takes all the room there is.

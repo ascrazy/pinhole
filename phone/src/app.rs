@@ -2618,6 +2618,11 @@ mod tests {
             rt.update(|_, tx| tx.scroll_to_y("area-t0-all", 1.0e6));
             settle(&mut rt);
             assert_eq!(ends(&rt, "viewer"), photo, "the photo stays");
+            assert_eq!(
+                ends(&rt, "area-t0-all").0,
+                photo.1 + 8.0,
+                "and so does the gap"
+            );
             assert_eq!(ends(&rt, "last-row").1, ends(&rt, "card").1 - 8.0);
             if scrolls {
                 assert_eq!(below(&rt, "card", height), MARGIN);
