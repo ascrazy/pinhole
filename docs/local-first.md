@@ -114,11 +114,3 @@ So **both addresses can be changed without an update of the app**: `GET /servers
 | An app from before the update | It is told to update. What it saved is taken over |
 | Many phones behind one address of a mobile network | Overpass counts them as one and may refuse. The phone waits, longer each time |
 | Someone changes the clock | Only how long the map around a walk counts as new depends on it |
-
-## Pull requests
-
-1. The rules move into `core/`, and this document. Nothing changes.
-2. Tickets as documents in `core/`, tested against the server.
-3. The server gets `/ai`, `/publish`, `/export` and `/servers`. Nobody uses them yet.
-4. **The switch**: the app keeps everything itself, and opens without an account. `GENERATION` 4, so everyone has to update.
-5. What the server no longer needs is removed, also the code for pictures. Its rows stay.

@@ -222,7 +222,7 @@ jobs:
         working-directory: phone
         run: mise exec -- ../deploy/build-app.sh
       - name: Collect
-        run: install -D -t dist phone/target/publish/*/pinhole-0.1.${{ steps.app.outputs.version }}-unsigned.apk
+        run: install -D -t dist phone/target/publish/*/pinhole-0.2.${{ steps.app.outputs.version }}-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app

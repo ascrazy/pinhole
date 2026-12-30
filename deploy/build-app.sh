@@ -22,7 +22,7 @@ version=$(in_manifest versionName)
 if [ "$code" = 1 ]; then
     version=$(deploy/app-version.sh)
     code=${version%%-*}
-    version=0.1.$version
+    version=0.2.$version
 fi
 folder=$PWD/phone/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
 apk=$folder/pinhole-$version-unsigned.apk

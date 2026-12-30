@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 base=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # Counts commits, so it needs the whole history.
-PINHOLE_VERSION=0.1.$(git rev-list --count HEAD)
+PINHOLE_VERSION=0.2.$(git rev-list --count HEAD)
 export PINHOLE_VERSION
 cargo build --release --locked
 
