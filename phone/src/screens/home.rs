@@ -15,8 +15,8 @@ use rune_kit::{Kit, Spinner};
 use super::{
     account::{opener, refused},
     countdown, message_room_in, messages_about_photos,
+    new_photos::{self, Look, with_stage},
     photo::no_picture,
-    uploads::{self, Look, with_stage},
     waiting_page,
 };
 use crate::{
@@ -55,9 +55,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         let stages = s.stages();
         let view = s.batch.view(&stages, s.copying());
         if s.batch.is_done {
-            uploads::good_news(t, &view)
+            new_photos::good_news(t, &view)
         } else {
-            uploads::panel(s, ui, &view, bars_width(ui))
+            new_photos::panel(s, ui, &view, bars_width(ui))
         }
     });
     // The panel says it itself.
@@ -88,7 +88,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             Some(MARGIN),
         )
         .gap(GAP)
-        .child(messages_about_photos(s, ui, "home", !says_offline))
+        .child(messages_about_photos(s, ui, !says_offline))
         .children(countdown(s, ui, "home"))
         .children(panel);
     let add = el().pin(None, None, Some(MARGIN), Some(MARGIN)).child(
@@ -110,7 +110,7 @@ fn bars_width(ui: &Ui) -> f32 {
 /// The end of every list, so that nothing that floats covers a photo for good.
 fn room(s: &State, ui: &Ui) -> f32 {
     let panel = if s.has_batch() {
-        uploads::panel_room(s, ui, bars_width(ui))
+        new_photos::panel_room(s, ui, bars_width(ui))
     } else {
         0.0
     };

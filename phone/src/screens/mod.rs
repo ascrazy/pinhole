@@ -8,10 +8,10 @@ pub mod edits;
 pub mod home;
 pub mod locked;
 pub mod map;
+pub mod new_photos;
 pub mod photo;
 pub mod picture;
 mod summary;
-pub mod uploads;
 
 use pinhole_api::Ticket;
 use pinhole_design::{
@@ -75,26 +75,21 @@ fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
     )
 }
 
-/// The same as [`messages`] on the pages from which photos are added, with those that were left out. That
+/// The same as [`messages`] on the home screen, with the photos that were left out. That
 /// stays until it is tapped, whatever else happens.
-fn messages_about_photos(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {
+fn messages_about_photos(s: &State, ui: &Ui, with_offline: bool) -> El {
     let words = (s.left_out.photos > 0).then(|| left_out(s.left_out));
     let left_out = words.map(|words| {
-        message(
-            &ui.theme,
-            &format!("{page}-left-out"),
-            &words,
-            Some(ui.theme.danger),
-        )
-        .label(format!("Hide: {words}"))
-        .on_press(|s: &mut State| s.left_out = LeftOut::default())
+        message(&ui.theme, "home-left-out", &words, Some(ui.theme.danger))
+            .label(format!("Hide: {words}"))
+            .on_press(|s: &mut State| s.left_out = LeftOut::default())
     });
     col()
         .w_full()
         .gap(MESSAGE_GAP)
         .items_center()
         .children(left_out)
-        .child(messages(s, ui, page, with_offline))
+        .child(messages(s, ui, "home", with_offline))
 }
 
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the

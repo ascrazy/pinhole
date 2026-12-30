@@ -1,22 +1,18 @@
-//! New photos until they are read: a panel that floats above the inbox, and a page with all of them, which
-//! a tap on the panel opens.
+//! New photos until they are read: a panel that floats above the inbox, and how each of them looks there.
 
 use pinhole_api::TicketState;
 use pinhole_design::{
-    BODY, CARD_RADIUS, MARGIN, NAME, Style, TOP_GAP, TextSize, Theme, empty, floating, icons::NEXT,
-    page_title, raised, shortened, soft,
+    BODY, CARD_RADIUS, NAME, Style, TextSize, Theme, floating, raised, shortened, soft,
 };
-use rune::{Align, Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{ai, back, countdown, message_room, messages_about_photos, photo::expand, rising};
+use super::{ai, rising};
 use crate::{
     ai::Ai,
     app::{State, Ui},
     batch::{Stage, View},
-    cells::Cell,
     labels::count,
-    review::Tab,
     worker::is_used_up,
 };
 
@@ -24,9 +20,6 @@ use crate::{
 const PANEL: f32 = 70.0;
 /// Between the edge of the panel and its words.
 const INSIDE: f32 = 14.0;
-/// The sign on the panel that it opens a page, and the space before it.
-const SIGN: f32 = 16.0;
-const SIGN_GAP: f32 = 6.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "No connection, 88 photos wait";
 const USED_UP: &str = "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT on the page \
@@ -43,16 +36,6 @@ const OFFER: f32 = 48.0;
 const OFFER_SIDE: f32 = 14.0;
 const OFFER_TOP: f32 = 6.0;
 const OFFER_EDGE: f32 = 8.0;
-/// A photo on the page.
-const LARGE: Look = Look {
-    radius: 12.0,
-    mark: 26.0,
-    from_edge: 8.0,
-    disc: 44.0,
-};
-const COLUMNS: usize = 2;
-/// Width over height, as phones take photos when they are held upright.
-const SHAPE: f32 = 3.0 / 4.0;
 
 /// How the state of a photo is drawn on it.
 pub(super) struct Look {
@@ -65,104 +48,10 @@ pub(super) struct Look {
     pub disc: f32,
 }
 
-/// All photos that came together, large enough to see what is on them.
-pub fn screen(s: &State, ui: &Ui) -> El {
-    let t = &ui.theme;
-    let mut page = col()
-        .w_full()
-        .h_full()
-        .gap(TOP_GAP)
-        .child(row().w_full().child(back(t, "uploads", Tab::Inbox.title())))
-        .child(page_title(t, "New photos"));
-
-    if s.has_batch() {
-        let stages = s.stages();
-        let view = s.batch.view(&stages, s.copying());
-        let mut grid = row().w_full().gap(8.0).equal_columns(COLUMNS);
-        for (cell, stage) in &view.photos {
-            grid = grid.child(large(s, ui, cell, *stage));
-        }
-        for n in 0..view.copying {
-            grid = grid.child(
-                el().key(format!("large-copying-{n}"))
-                    .w_full()
-                    .aspect_ratio(SHAPE)
-                    .radius(LARGE.radius)
-                    .fill(t.control_track),
-            );
-        }
-        page = page
-            .child(
-                col()
-                    .key("uploads-progress")
-                    .w_full()
-                    .px(MARGIN)
-                    .pb(6.0)
-                    .gap(10.0)
-                    .child(heading(s, ui, &view, ui.width - 2.0 * MARGIN, true))
-                    .children(reason(s, &view).map(|words| soft(t, words)))
-                    .child(bar(t, &view)),
-            )
-            .child(
-                col()
-                    .key("uploads-grid")
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(ScrollSpec::default())
-                    .child(
-                        col()
-                            .w_full()
-                            .px(MARGIN)
-                            .pb(MARGIN + message_room(ui))
-                            .child(grid),
-                    ),
-            );
-    } else {
-        page = page.child(empty(t, None, "No photos are on their way."));
-    }
-    // The line above the photos says it itself while they wait.
-    let says_offline = s.has_batch() && !s.batch.is_done;
-    el().w_full().h_full().child(page).child(
-        col()
-            .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
-            .gap(8.0)
-            .child(messages_about_photos(s, ui, "uploads", !says_offline))
-            .children(countdown(s, ui, "uploads")),
-    )
-}
-
-/// A photo on the page. All of it can be seen, whatever its shape.
-fn large(s: &State, ui: &Ui, cell: &Cell, stage: Stage) -> El {
-    let photo = el()
-        .key(format!("large-{}", cell.sha256))
-        .label(format!("Photo, {}", stage.words()))
-        .w_full()
-        .aspect_ratio(SHAPE)
-        .radius(LARGE.radius)
-        .fill(ui.theme.control_track);
-    let photo = match s.thumbnails.get(&cell.sha256) {
-        Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fit),
-        None => photo,
-    };
-    let sha256 = cell.sha256.clone();
-    with_stage(&ui.theme, &ui.kit, photo, stage, &LARGE)
-        .child(expand(
-            &ui.theme,
-            &format!("full-{}", cell.sha256),
-            &cell.sha256,
-        ))
-        .on_visible(move |s: &mut State, is_visible, _| {
-            if is_visible {
-                s.want_thumbnails([(sha256.clone(), None)]);
-            }
-        })
-}
-
 /// What the panel takes at the end of the list, which is `width` wide.
 pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
-    let grown = line_height(ui, width_inside(width)) - TextSize::NORMAL.line(BODY);
+    let grown = line_height(ui, width - 2.0 * INSIDE) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
     let offered = if s.may_offer() {
         offer_height(ui, width)
@@ -183,11 +72,6 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     room + (10.0 + more.min(resting_height(ui))).max(offered)
 }
 
-/// Width of the line that says what happens, on a panel that is `width` wide.
-fn width_inside(width: f32) -> f32 {
-    width - 2.0 * INSIDE - SIGN_GAP - SIGN
-}
-
 /// Height of the line that says what happens. With large text there is always room for a second line if that can
 /// be necessary, because the words change while photos are read.
 fn line_height(ui: &Ui, width: f32) -> f32 {
@@ -201,32 +85,18 @@ fn line_height(ui: &Ui, width: f32) -> f32 {
 }
 
 /// How far the photos on their way have come, `width` wide. The photos themselves are in the list, so it
-/// shows none. A tap anywhere on it opens their page.
+/// shows none.
 pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let t = &ui.theme;
-    let heading = heading(s, ui, view, width_inside(width), false)
-        .grow(1.0)
-        .min_w(0.0);
     let progress = col()
-        .key("uploads")
-        .label(format!("Show new photos: {}", words(s, view)))
         .w_full()
+        .px(INSIDE)
         .py(13.0)
         .gap(10.0)
-        .press_scale(0.99);
-    let progress = opens_page(progress)
-        .child(
-            row()
-                .w_full()
-                .px(INSIDE)
-                .gap(SIGN_GAP)
-                .items_center()
-                .child(heading)
-                .child(icon(&NEXT, SIGN).color(t.text_secondary).opacity(0.6)),
-        )
+        .child(heading(s, ui, view, width - 2.0 * INSIDE))
         .children(reason(s, view).map(|words| {
             let words = soft(t, words);
-            let place = col().w_full().px(INSIDE).key("limit");
+            let place = col().w_full().key("limit");
             if !t.size.is_large() {
                 return place.child(words);
             }
@@ -236,10 +106,16 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
                 .scroll(ScrollSpec::default())
                 .child(words)
         }))
-        .child(col().w_full().px(INSIDE).child(bar(t, view)));
-    // The offer has buttons of its own, so it is not inside the one that opens the page.
+        .child(bar(t, view));
+    // Without this, a tap would reach the photo below. It is no button to those who cannot see it.
+    let shield = el()
+        .key("panel-shield")
+        .a11y_hidden()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|_: &mut State| {});
     raised(t, col().key("panel").w_full().radius(CARD_RADIUS))
         .transition(rising())
+        .child(shield)
         .child(progress)
         .children(offers(s, view).then(|| offer(t)))
 }
@@ -301,44 +177,25 @@ fn offer_height(ui: &Ui, width: f32) -> f32 {
     words.max(size.high(OFFER, BODY)) + OFFER_EDGE
 }
 
-/// Without this, a tap would reach what is below the panel.
-fn opens_page(panel: El) -> El {
-    panel.on_press(|s: &mut State, tx: &mut Tx| s.open_uploads(tx))
-}
-
 /// What happens now.
 fn words(s: &State, view: &View) -> String {
-    if view.finished == view.total {
-        view.result()
-    } else if rests(s, view) {
+    if rests(s, view) {
         waiting(view.queued())
     } else {
         view.title(s.offline.is_some())
     }
 }
 
-/// What happens now, in a place that is `width` wide, and how many photos are ready if there is room.
-fn heading(s: &State, ui: &Ui, view: &View, width: f32, says_ready: bool) -> El {
+/// What happens now, in a place that is `width` wide.
+fn heading(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let t = &ui.theme;
-    let mut heading = row().w_full().justify_between().gap(8.0).child(shortened(
-        t,
-        text(words(s, view))
-            .font(t.font(BODY))
-            .color(t.text)
-            .shrink(),
-    ));
+    let words = text(words(s, view)).font(t.font(BODY)).color(t.text);
+    let heading = row().w_full().child(shortened(t, words.shrink()));
     if t.size.is_large() {
-        heading = heading.h(line_height(ui, width));
+        heading.h(line_height(ui, width))
+    } else {
+        heading
     }
-    let ready = view.finished - view.failed;
-    if says_ready && ready > 0 && view.finished < view.total {
-        heading = heading.child(
-            text(format!("{ready} ready"))
-                .font(t.font(BODY))
-                .color(t.text_secondary),
-        );
-    }
-    heading
 }
 
 /// How much is read, and how much of that is finished.
@@ -349,7 +206,14 @@ fn bar(t: &Theme, view: &View) -> El {
             .radius(3.0)
             .fill(color)
     };
-    el().key("uploads-bar")
+    el().key("panel-bar")
+        .role("progressbar")
+        .label(format!(
+            "{} of {} ready",
+            view.finished - view.failed,
+            count(view.total, "photo")
+        ))
+        .range_value(f64::from(finished), 0.0, 1.0)
         .w_full()
         .h(6.0)
         .radius(3.0)
@@ -459,13 +323,13 @@ pub(super) fn with_stage(t: &Theme, kit: &Kit, photo: El, stage: Stage, look: &L
     }
 }
 
-/// Takes the panel's place for a moment.
+/// Takes the panel's place for a moment. A tap hides it at once.
 pub fn good_news(t: &Theme, view: &View) -> El {
     let words = format!("✓ {}", view.result());
     let card = floating(
         row()
-            .key("uploads-done")
-            .label(format!("Show new photos: {}", view.result()))
+            .key("photos-ready")
+            .label(format!("Hide: {}", view.result()))
             .w_full()
             .min_h(t.size.high(52.0, NAME))
             .px(12.0)
@@ -474,7 +338,8 @@ pub fn good_news(t: &Theme, view: &View) -> El {
             .radius(CARD_RADIUS)
             .fill(t.done),
     );
-    opens_page(card).transition(rising()).child(
+    let card = card.on_press(|s: &mut State, tx: &mut Tx| s.hide_good_news(tx));
+    card.transition(rising()).child(
         text(words)
             .font(t.font(NAME))
             .color(Color::WHITE)

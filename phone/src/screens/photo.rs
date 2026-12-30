@@ -426,13 +426,13 @@ fn viewer(
             s.pinch_photo((size, shape), shown, at, pinch.delta);
             true
         })
-        .child(expand(&ui.theme, "full-photo", &photo.sha256))
+        .child(expand(&ui.theme, &photo.sha256))
 }
 
 /// The button at the bottom left of a photo that shows it on the whole screen, as on the map.
-pub fn expand(t: &Theme, key: &str, sha256: &str) -> El {
+fn expand(t: &Theme, sha256: &str) -> El {
     let sha256 = sha256.to_owned();
-    map_tool(t, key, "Full photo", &EXPAND, false)
+    map_tool(t, "full-photo", "Full photo", &EXPAND, false)
         .pin(Some(EDGE), None, None, Some(EDGE))
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_picture(sha256.clone(), tx))
 }

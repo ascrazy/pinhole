@@ -40,7 +40,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, account, edits, home, locked, map, photo, picture, uploads},
+    screens::{OFFLINE, account, edits, home, locked, map, new_photos, photo, picture},
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
@@ -55,8 +55,6 @@ pub enum Page {
     Edits,
     /// One of those edits, by its number.
     Edit(i64),
-    /// The photos that are on their way.
-    Uploads,
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -506,7 +504,7 @@ impl State {
         }
         self.track();
         self.follow();
-        if matches!(self.pages.top(), Page::Home | Page::Uploads) {
+        if *self.pages.top() == Page::Home {
             // Rows move to their new places instead of jumping there.
             tx.animated();
         }
@@ -556,7 +554,7 @@ impl State {
         // Whoever leaves it alone until their photos are ready does not want it.
         if !self.batch.is_done {
             let view = self.batch.view(&stages, copying);
-            self.has_offered |= self.has_batch() && uploads::offers(self, &view);
+            self.has_offered |= self.has_batch() && new_photos::offers(self, &view);
         } else if self.has_offered {
             self.end_offer();
         }
@@ -603,12 +601,11 @@ impl State {
         !self.batch.is_empty() || self.copying() > 0
     }
 
-    /// Opens the page with the photos that are on their way.
-    pub fn open_uploads(&mut self, tx: &mut Tx) {
-        // A second tap while the page slides in must not open it twice.
-        if *self.pages.top() == Page::Home {
-            self.menu = None;
-            NavigationStack::push(&mut self.pages, Page::Uploads, tx);
+    /// The mapper has seen that their photos are ready.
+    pub fn hide_good_news(&mut self, tx: &mut Tx) {
+        if self.batch.is_done {
+            self.batch = Batch::default();
+            tx.animated();
         }
     }
 
@@ -662,7 +659,7 @@ impl State {
         }
     }
 
-    /// The same for any photo, also for a new one.
+    /// The same for any photo.
     fn enlarge_picture(&self, sha256: String) {
         if !self.large.iter().any(|(known, _)| *known == sha256) {
             let photo_id = self.photo(&sha256).and_then(on_server);
@@ -679,7 +676,7 @@ impl State {
     /// Shows a photo on the whole screen.
     pub fn open_picture(&mut self, sha256: String, tx: &mut Tx) {
         // A second tap while the page slides in must not open it twice.
-        if !matches!(self.pages.top(), Page::Photo { .. } | Page::Uploads) {
+        if !matches!(self.pages.top(), Page::Photo { .. }) {
             return;
         }
         // The keyboard would cover the photo. What was written stays.
@@ -1058,11 +1055,6 @@ impl State {
 
     /// Whether the good news about photos was on the screen for long enough.
     fn is_batch_over(&mut self, now: f64, tx: &mut Tx) -> bool {
-        // Their page shows them for as long as it is open.
-        if self.pages.entries().contains(&Page::Uploads) {
-            self.batch.shown_at = None;
-            return false;
-        }
         let left = *self.batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
         if left > 0.0 {
             tx.wake_after(Duration::from_secs_f64(left));
@@ -2212,11 +2204,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Edit",
                     edits::detail(s, &ui, *id),
                 ),
-                Page::Uploads => (
-                    "uploads-page".to_owned(),
-                    "Uploads",
-                    uploads::screen(s, &ui),
-                ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
                     "Photo",
@@ -2645,7 +2632,7 @@ mod tests {
             s.picked.insert("w".into(), 1);
         });
         settle(&mut rt);
-        is_beside(&rt, "uploads");
+        is_beside(&rt, "panel");
         let photos = vec![local("w", 0, Status::Waiting)];
         let added_to = Some("w".into());
         tell(&mut rt, News::Local { photos, added_to });
@@ -2655,7 +2642,7 @@ mod tests {
         for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
-        is_beside(&rt, "uploads-done");
+        is_beside(&rt, "photos-ready");
     }
 
     #[test]
@@ -2888,7 +2875,7 @@ mod tests {
         };
         server_says(account(1, true), &mut rt);
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
+        assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
         server_says(account(0, true), &mut rt);
         assert!(rt.find("limit").is_some());
         // A server from before there were budgets.
@@ -3035,7 +3022,7 @@ mod tests {
         tell(&mut rt, news);
         settle(&mut rt);
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some() && rt.find("limit").is_none());
+        assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
         let limit = Stop::Limit {
             until: None,
             again_at: 0,
@@ -3122,7 +3109,7 @@ mod tests {
             }
             tap(&mut rt, answer);
             settle(&mut rt);
-            assert!(rt.find("offer").is_none() && rt.find("uploads").is_some());
+            assert!(rt.find("offer").is_none() && rt.find("panel").is_some());
             assert_eq!(*rt.state.pages.top(), Page::Home, "{answer}");
             assert_eq!(offers_ended(&rt), 1, "{answer}");
             // Not for whoever signs in next either.
@@ -3130,18 +3117,13 @@ mod tests {
             tell(&mut rt, signed("tom"));
             tell(&mut rt, server(detail("b", 2)));
             settle(&mut rt);
-            assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+            assert!(rt.find("panel").is_some() && rt.find("offer").is_none());
         }
     }
 
     #[test]
     fn an_offer_that_is_left_alone_goes_with_its_photos() {
         let mut rt = open_offer();
-        tap(&mut rt, "uploads");
-        settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Uploads);
-        tap(&mut rt, "uploads-back");
-        settle(&mut rt);
         assert!(rt.find("offer").is_some());
         assert_eq!(offers_ended(&rt), 0);
         tell(&mut rt, server(read(detail("a", 2))));
@@ -3149,7 +3131,7 @@ mod tests {
         settle(&mut rt);
         tell(&mut rt, server(detail("b", 2)));
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+        assert!(rt.find("panel").is_some() && rt.find("offer").is_none());
     }
 
     #[test]
@@ -3160,7 +3142,7 @@ mod tests {
             let mut rt = open_offer();
             rt.update(|s, _| change(s));
             settle(&mut rt);
-            assert!(rt.find("uploads").is_some() && rt.find("offer").is_none());
+            assert!(rt.find("panel").is_some() && rt.find("offer").is_none());
         }
         // Something is more important. The offer waits, also if these photos are ready before it.
         let mut rt = runtime();
@@ -3303,7 +3285,7 @@ mod tests {
             s.picked.insert("w".into(), 4);
         });
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some() && rt.find("welcome").is_none());
+        assert!(rt.find("panel").is_some() && rt.find("welcome").is_none());
         let mut photos: Vec<_> = (0..4).map(|n| local("w", n, Status::Waiting)).collect();
         let on_phone = |photos: &[LocalPhoto], added: bool| News::Local {
             photos: photos.to_vec(),
@@ -3330,18 +3312,18 @@ mod tests {
         let keys = ["ticket-t0", "ticket-t1", "photo-w2", "photo-w3"];
         assert_eq!(keys.map(|key| place_of(&rt, key)).to_vec(), places);
         assert_eq!(rt.state.number_in(Tab::Inbox), 2);
-        assert!(rt.find("uploads").is_some() && rt.find("uploads-done").is_none());
+        assert!(rt.find("panel").is_some() && rt.find("photos-ready").is_none());
 
         // The good news goes away by itself.
         tell(&mut rt, news(read(detail("w", 4)), &[]));
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(rt.find("uploads-done").is_some());
+        assert!(rt.find("photos-ready").is_some());
         let keys = ["ticket-t0", "ticket-t1", "ticket-t2", "ticket-t3"];
         assert_eq!(keys.map(|key| place_of(&rt, key)).to_vec(), places);
         settle(&mut rt);
-        assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
+        assert!(rt.find("photos-ready").is_none() && rt.find("panel").is_none());
     }
 
     /// Three new photos, next to others with a result.
@@ -3369,59 +3351,71 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_anywhere_on_the_panel_shows_all_new_photos() {
+    fn a_tap_on_the_panel_does_not_reach_the_photo_below() {
         let (mut rt, _) = open_with_new();
-        let [left, top, width, height] = place_of(&rt, "uploads");
+        let [left, top, width, height] = place_of(&rt, "panel");
         let is_below = |n| {
             let place = rt.presented(&format!("ticket-more{n}"));
             place.is_some_and(|([_, y, _, h], ..)| y < top + height && y + h > top)
         };
         assert!((0..24).any(is_below), "a tap could reach a photo below");
+        let middle = left + width / 2.0;
         for (x, y) in [
             (left + 2.0, top + height / 2.0),
-            (left + width / 2.0, top + 4.0),
-            (left + width / 2.0, top + height - 4.0),
-            rt.find("uploads-bar").unwrap(),
+            (middle, top + 4.0),
+            (middle, top + height - 4.0),
+            rt.find("panel-bar").unwrap(),
         ] {
-            // Twice, which must not open it twice.
-            for _ in 0..2 {
-                rt.pointer_down(x, y);
-                rt.pointer_up(x, y);
-                rt.frame(1.0 / 60.0);
-            }
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
             settle(&mut rt);
-            assert_eq!(*rt.state.pages.top(), Page::Uploads, "{x}, {y}");
-            assert_eq!(rt.state.pages.entries().len(), 2);
-            assert!(rt.find("large-a0").is_some());
-            tap(&mut rt, "uploads-back");
-            settle(&mut rt);
-            assert_eq!(*rt.state.pages.top(), Page::Home);
+            assert_eq!(*rt.state.pages.top(), Page::Home, "{x}, {y}");
         }
+        // Nobody hears of a button that does nothing.
+        let bar = heard(&rt, "panel-bar");
+        assert_eq!(bar.role(), Role::ProgressIndicator);
+        assert_eq!(bar.label(), Some("0 of 3 photos ready"));
+        let nodes = rt.accessibility_tree().nodes;
+        let mut panel = nodes
+            .iter()
+            .filter(|(_, n)| n.author_id().is_some_and(|key| key.starts_with("panel")));
+        assert!(panel.all(|(_, n)| !n.supports_action(Press::Click)));
     }
 
     #[test]
-    fn the_page_with_new_photos_stays_when_all_are_ready() {
-        let (mut rt, mut all) = open_with_new();
-        tap(&mut rt, "uploads");
+    fn long_words_on_the_panel_can_be_scrolled() {
+        let mut rt = runtime_of((360.0, 640.0));
+        rt.set_system_text_scale(2.0);
+        rt.state.account = Some(account(0, true));
+        tell(&mut rt, server(detail("a", 2)));
         settle(&mut rt);
-        let before = place_of(&rt, "large-a0");
+        let [left, top, width, height] = place_of(&rt, "limit");
+        let (x, y) = (left + width / 2.0, top + height - 10.0);
+        rt.touch(1, TouchPhase::Started, x, y, 10.0);
+        for step in 1..=8 {
+            let time = 10.0 + f64::from(step) / 60.0;
+            rt.touch(1, TouchPhase::Moved, x, y - 10.0 * step as f32, time);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.touch(1, TouchPhase::Ended, x, y - 80.0, 10.2);
+        settle(&mut rt);
+        assert!(rt.scroll_offset_f64("limit").unwrap().1 > 20.0);
+    }
+
+    #[test]
+    fn a_tap_hides_that_all_photos_are_ready() {
+        let (mut rt, mut all) = open_with_new();
         let mut new = read(detail("a", 3)).tickets;
         for (n, ticket) in new.iter_mut().enumerate() {
             ticket.id = format!("new{n}");
         }
         all.tickets.extend(new);
         tell(&mut rt, server(all));
-        settle(&mut rt);
-        pass(&mut rt, 6.0);
-        assert!(rt.state.batch.is_done);
-        assert_eq!(place_of(&rt, "large-a0"), before, "nothing moves");
-
-        // Back on the home screen, the good news is there for as long as always.
-        tap(&mut rt, "uploads-back");
         pass(&mut rt, 1.0);
-        assert!(rt.find("uploads-done").is_some());
-        pass(&mut rt, 5.0);
-        assert!(rt.find("uploads-done").is_none() && rt.find("uploads").is_none());
+        tap(&mut rt, "photos-ready");
+        pass(&mut rt, 1.0);
+        assert!(rt.find("photos-ready").is_none() && rt.find("panel").is_none());
+        assert_eq!(*rt.state.pages.top(), Page::Home);
     }
 
     #[test]
@@ -3441,7 +3435,7 @@ mod tests {
             };
             assert!(right(&rt, "lists") <= place_of(&rt, "account")[0]);
             let add = place_of(&rt, "add");
-            for key in ["uploads", "home-notice"] {
+            for key in ["panel", "home-notice"] {
                 assert!(right(&rt, key) <= add[0], "{key} at {scale}");
             }
             let days = place_of(&rt, "ticket-t0");
@@ -3708,7 +3702,7 @@ mod tests {
         tell(&mut rt, done);
         settle(&mut rt);
         let heard = rt.accessibility_json().to_string();
-        assert!(rt.find("uploads").is_none() && heard.contains("2 photos have no"));
+        assert!(rt.find("panel").is_none() && heard.contains("2 photos have no"));
         // Other news does not replace it.
         tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
         settle(&mut rt);
@@ -4820,40 +4814,6 @@ mod tests {
     }
 
     #[test]
-    fn a_photo_on_its_way_fills_the_screen_and_gets_sharp() {
-        let (mut rt, mut all) = open_with_new();
-        tap(&mut rt, "uploads");
-        settle(&mut rt);
-        let asked = |rt: &Runtime<State>| -> Vec<_> {
-            let commands = rt.state.start.as_ref().unwrap().0.try_iter();
-            commands
-                .filter_map(|command| match command {
-                    Command::Enlarge { sha256, photo_id } => Some((sha256, photo_id)),
-                    _ => None,
-                })
-                .collect()
-        };
-        asked(&rt);
-        tap(&mut rt, "full-a0");
-        settle(&mut rt);
-        assert!(matches!(rt.state.pages.top(), Page::Picture { sha256 } if sha256 == "a0"));
-        assert_eq!(asked(&rt), [("a0".into(), None)], "made on this phone");
-        // The server hears of it, which changes nothing about the picture.
-        tell(&mut rt, News::Here(here(["a0"])));
-        assert_eq!(asked(&rt).len(), 1, "once");
-        let mut new = detail("a", 1).tickets;
-        new[0].id = "new".into();
-        new[0].photos[0].on_server = false;
-        all.tickets.extend(new);
-        tell(&mut rt, server(all.clone()));
-        tell(&mut rt, server(all));
-        assert!(asked(&rt).is_empty());
-        tap(&mut rt, "picture-back");
-        settle(&mut rt);
-        assert_eq!(*rt.state.pages.top(), Page::Uploads);
-    }
-
-    #[test]
     fn a_double_tap_comes_closer() {
         let mut rt = open_map();
         let start = rt.state.map;
@@ -4917,7 +4877,7 @@ mod tests {
     fn a_photo_that_only_another_phone_can_read_says_so_and_can_be_removed() {
         let mut rt = open_elsewhere();
         // This phone has nothing to do, so nothing is on its way.
-        assert!(rt.find("uploads").is_none());
+        assert!(rt.find("panel").is_none());
         let heard = rt.accessibility_json().to_string();
         assert!(heard.contains("not on this phone") && heard.contains("without its picture"));
         tap(&mut rt, "ticket-t0");
@@ -4947,7 +4907,7 @@ mod tests {
         assert!(commands.last().is_some_and(|command| shows(&command)));
         tap(&mut rt, "photo-back");
         settle(&mut rt);
-        assert!(rt.find("uploads").is_some());
+        assert!(rt.find("panel").is_some());
     }
 
     #[test]
