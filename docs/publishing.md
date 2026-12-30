@@ -96,14 +96,16 @@ So:
 | "Publish" that waits for a connection | The phone sends it, once the mapper has signed in |
 | Apps from before | Are told to update. What they saved is taken over |
 
-Afterwards, a [separate change](#what-goes-later) gives the server's tokens back to OpenStreetMap and deletes them.
+Some days later, the server [gives its tokens back](#what-the-server-gives-back).
+
+### What the server gives back
+
+Each token that the server still has is ended at OpenStreetMap, and only then deleted ([give_back.rs](../src/give_back.rs)). It waits as long as the server has to send something for that mapper, or as long as OpenStreetMap does not answer. Phones have other tokens, because they ask for one permission more, so nobody has to sign in again.
 
 ### What goes later
 
-Once no edit is waiting on the server any more:
+Once no token is left:
 
-- All stored tokens, after they were given back to OpenStreetMap, and the key for them
-- The server's code for sending, and `GET /publish/{id}`
-- The tables for people who are signing in
+- The code for this and for sending on the server, `GET /publish/{id}`, the key for the tokens and their column
 
 The rows from before the phones kept everything are another question. They are the only copy for someone who has not updated yet.

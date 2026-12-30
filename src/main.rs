@@ -7,6 +7,7 @@ use pinhole::{
     config::Config,
     forget,
     gateway::Gateway,
+    give_back,
     send::{self, Courier},
     store::{self, Store, backup, budgets, database_path, photos, users},
     vault::Vault,
@@ -277,6 +278,8 @@ async fn start_work(
         };
         tasks.spawn(courier.run());
     }
+    let accounts = Arc::clone(&context.accounts);
+    tasks.spawn(give_back::run(Arc::clone(store), accounts));
     tasks.spawn(forget::run(Arc::clone(store)));
     Ok(tasks)
 }

@@ -282,6 +282,26 @@ impl Accounts {
         }
     }
 
+    /// Ends someone's token at OpenStreetMap, and then deletes it. Without an answer from there, it stays for the
+    /// next try.
+    pub async fn give_back(&self, user_id: &str) -> sqlx::Result<()> {
+        let Some((token, sealed)) = self.token(user_id).await? else {
+            return Ok(());
+        };
+        let login = self.issuer.as_ref().and_then(|issuer| issuer.login().ok());
+        let Some(login) = login else {
+            return Ok(());
+        };
+        match login.revoke(&token).await {
+            Err(error) if error.status.is_none_or(|status| status >= 500) => {
+                tracing::warn!(detail = error.detail, "could not give back a token");
+                Ok(())
+            }
+            // If it is refused, there is nothing left to end.
+            _ => self.refused(user_id, &sealed).await,
+        }
+    }
+
     /// Remembers that a token does not work.
     pub async fn refused(&self, user_id: &str, sealed: &[u8]) -> sqlx::Result<()> {
         let mut tx = self.store.write().await?;
