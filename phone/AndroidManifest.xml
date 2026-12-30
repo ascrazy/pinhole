@@ -15,7 +15,7 @@
     <!-- Signing in with ChatGPT ends at a port of this phone, so the app has to stay awake behind the browser. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- The app never asks for it, but whoever wants to see them can allow it in the settings. -->
+    <!-- For the progress of new photos. The app offers it once, and works the same without it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- "Ask in ChatGPT" opens it. Android hides other apps from this one otherwise. -->

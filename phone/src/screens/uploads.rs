@@ -37,6 +37,12 @@ const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go
 const NO_AI: &str = "No AI is on, so photos wait. Turn one on, on the page about your account.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
+const OFFERED: &str = "Show progress when you leave the app";
+/// The least height of the offer's buttons, the space around their words, and around both.
+const OFFER: f32 = 48.0;
+const OFFER_SIDE: f32 = 14.0;
+const OFFER_TOP: f32 = 6.0;
+const OFFER_EDGE: f32 = 8.0;
 /// A photo on the page.
 const LARGE: Look = Look {
     radius: 12.0,
@@ -158,6 +164,11 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
     let grown = line_height(ui, width_inside(width)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
+    let offered = if s.may_offer() {
+        offer_height(ui, width)
+    } else {
+        0.0
+    };
     let words = if let Some(words) = waits_for_ai(s) {
         words
     } else if let Some(problem) = trouble(s) {
@@ -165,10 +176,11 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     } else if s.only_in_front {
         KEEP_OPEN.into()
     } else {
-        return room;
+        return room + offered;
     };
     let more = size.height_of(&words, BODY, width - 2.0 * INSIDE);
-    room + 10.0 + more.min(resting_height(ui))
+    // The panel has one or the other.
+    room + (10.0 + more.min(resting_height(ui))).max(offered)
 }
 
 /// Width of the line that says what happens, on a panel that is `width` wide.
@@ -195,19 +207,14 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let heading = heading(s, ui, view, width_inside(width), false)
         .grow(1.0)
         .min_w(0.0);
-    let card = raised(
-        t,
-        col()
-            .key("uploads")
-            .label(format!("Show uploads: {}", words(s, view)))
-            .w_full()
-            .py(13.0)
-            .gap(10.0)
-            .radius(CARD_RADIUS)
-            .press_scale(0.99),
-    );
-    opens_page(card)
-        .transition(rising())
+    let progress = col()
+        .key("uploads")
+        .label(format!("Show uploads: {}", words(s, view)))
+        .w_full()
+        .py(13.0)
+        .gap(10.0)
+        .press_scale(0.99);
+    let progress = opens_page(progress)
         .child(
             row()
                 .w_full()
@@ -229,7 +236,69 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
                 .scroll(ScrollSpec::default())
                 .child(words)
         }))
-        .child(col().w_full().px(INSIDE).child(bar(t, view)))
+        .child(col().w_full().px(INSIDE).child(bar(t, view)));
+    // The offer has buttons of its own, so it is not inside the one that opens the page.
+    raised(t, col().key("panel").w_full().radius(CARD_RADIUS))
+        .transition(rising())
+        .child(progress)
+        .children(offers(s, view).then(|| offer(t)))
+}
+
+/// Whether the panel offers to show the progress in a notification. Not while it has to say something
+/// more important.
+pub fn offers(s: &State, view: &View) -> bool {
+    s.may_offer() && reason(s, view).is_none()
+}
+
+/// Android's own question only comes after a tap on this.
+fn offer(t: &Theme) -> El {
+    let button = |key: &str, label: &str, words: &str, color: Color| {
+        el().key(key.to_owned())
+            .label(label.to_owned())
+            .min_h(t.size.high(OFFER, BODY))
+            .px(OFFER_SIDE)
+            .py(OFFER_TOP)
+            .center()
+            .press_scale(0.98)
+            .child(
+                text(words.to_owned())
+                    .font(t.font(BODY))
+                    .color(color)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
+            )
+    };
+    let yes = button("offer-yes", OFFERED, OFFERED, t.text)
+        .grow(1.0)
+        .min_w(0.0)
+        .radius(12.0)
+        .fill(t.control_track)
+        .on_press(|s: &mut State, tx: &mut Tx| s.accept_offer(tx));
+    let no = button(
+        "offer-no",
+        "No, don't show progress",
+        "No",
+        t.text_secondary,
+    )
+    .on_press(|s: &mut State, tx: &mut Tx| s.decline_offer(tx));
+    row()
+        .key("offer")
+        .w_full()
+        .px(OFFER_EDGE)
+        .pb(OFFER_EDGE)
+        .items_center()
+        .child(yes)
+        .child(no)
+}
+
+/// How much higher the offer makes a panel that is `width` wide.
+fn offer_height(ui: &Ui, width: f32) -> f32 {
+    let size = ui.theme.size;
+    let no = size.width_of("No", BODY) + 2.0 * OFFER_SIDE;
+    let words = width - 2.0 * OFFER_EDGE - no - 2.0 * OFFER_SIDE;
+    let words = size.height_of(OFFERED, BODY, words) + 2.0 * OFFER_TOP;
+    words.max(size.high(OFFER, BODY)) + OFFER_EDGE
 }
 
 /// Without this, a tap would reach what is below the panel.

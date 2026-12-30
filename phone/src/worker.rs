@@ -72,6 +72,9 @@ pub enum Command {
     TakeBack(Decided),
     /// The mapper confirmed what publishing means, so this phone does not ask again.
     KnowsPublishing,
+    /// The mapper answered the offer to show the progress in a notification, or left it alone, so this
+    /// phone does not make it again.
+    EndOffer,
     /// List all places around a ticket's photo, which was taken here.
     Places {
         ticket_id: String,
@@ -199,6 +202,8 @@ pub enum News {
     Ai(Choice),
     /// Someone on this phone has confirmed what publishing means.
     KnowsPublishing,
+    /// This phone has not offered yet to show the progress in a notification.
+    MayOffer,
     /// The server only works with newer versions of the app. Photos wait until the update.
     TooOld,
     /// Who is signed in now.
@@ -303,6 +308,11 @@ fn knows_publishing(files: &Path) -> PathBuf {
     files.join("knows-publishing")
 }
 
+/// The same for the offer to show the progress in a notification, once that is over.
+fn was_offered(files: &Path) -> PathBuf {
+    files.join("was-offered-progress")
+}
+
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for the
 /// network.
 ///
@@ -352,6 +362,7 @@ fn keep(
             Command::Add { photos, .. } => transfer.picked(photos.len()),
             // Without the file, the app only asks once more.
             Command::KnowsPublishing => cache::write(&knows_publishing(files), &[]),
+            Command::EndOffer => cache::write(&was_offered(files), &[]),
             _ => {}
         }
         if next.send(command).is_err() {
@@ -447,6 +458,9 @@ impl Worker {
         let transfer = Arc::clone(&home.transfer);
         if knows_publishing(&files).exists() {
             tell(News::KnowsPublishing);
+        }
+        if !was_offered(&files).exists() {
+            tell(News::MayOffer);
         }
         let worker = thread::spawn(move || Self::start(home, &next));
         keep(&files, &cache, commands, &saved, &tell, &transfer);
@@ -1086,7 +1100,7 @@ impl Worker {
                     self.acts.push_back(decided);
                 }
             }
-            Command::Hold(_) | Command::KnowsPublishing => {}
+            Command::Hold(_) | Command::KnowsPublishing | Command::EndOffer => {}
             Command::TakeBack(decided) => self.acts.retain(|known| known.id != decided.id),
             Command::Places { ticket_id, at } => {
                 // What is saved can be out of date, but not by much.

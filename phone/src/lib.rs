@@ -18,6 +18,7 @@ pub mod home;
 pub mod kinds;
 pub mod labels;
 pub mod map;
+pub mod notifications;
 pub mod outbox;
 pub mod provider;
 pub mod question;
