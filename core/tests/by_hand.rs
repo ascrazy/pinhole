@@ -372,7 +372,11 @@ fn only_what_is_on_its_way_comes_back() {
     record.decide(&write("name", "Tea & Co"), 4).unwrap();
     record.done("e".into(), [], 5).unwrap();
     assert_eq!(record.reopen(6), Err(Error::AlreadySent));
-    assert_eq!(record.check_removable(), Err(Error::AlreadySent));
+    assert_eq!(record.check_removable(), Err(Error::Sending));
+    let mut sent = record.clone();
+    sent.sent(Some("https://example.org/node/1".into()), 6);
+    assert_eq!(sent.reopen(7), Err(Error::AlreadySent));
+    assert_eq!(sent.check_removable(), Ok(()));
     let mut now = area().places[0].clone();
     now.tags.insert("name".into(), "Tea Two".into());
     record.check_again(Some(&now), CHANGED, 6);

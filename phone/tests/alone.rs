@@ -406,6 +406,21 @@ fn an_edit_is_published_once_whatever_happens_to_the_connection() {
     assert_eq!(world.uploads(), 1);
     let approvals = backend.number("SELECT count(*) FROM approvals");
     assert_eq!(approvals, 1);
+
+    // Then its photo can go, and what is on the map stays.
+    let ticket = phone.until_one(TicketState::Sent);
+    phone.act(&ticket, Act::Remove);
+    phone.hears("it is removed", |news| match news {
+        News::Removed(id) => (id == ticket.id).then_some(()),
+        _ => None,
+    });
+    phone.stop();
+    let phone = backend.phone("phone");
+    // Without its photo, only the next one is there.
+    phone.add(1..2);
+    let left = phone.until_ready(1);
+    assert!(left.len() == 1 && left[0].id != ticket.id);
+    assert_eq!(world.uploads(), 1);
 }
 
 #[test]

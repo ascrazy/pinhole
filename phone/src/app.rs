@@ -1401,11 +1401,9 @@ impl State {
     /// Whether this photo is on the screen and not on its way to the map.
     fn can_remove(&self, ticket_id: &str) -> bool {
         self.is_open(ticket_id)
-            && self.any_ticket(ticket_id).is_some_and(|ticket| {
-                to_check(ticket)
-                    || ticket.state == TicketState::Skipped
-                    || self.is_elsewhere(ticket)
-            })
+            && self
+                .any_ticket(ticket_id)
+                .is_some_and(|ticket| review::can_remove(ticket) || self.is_elsewhere(ticket))
     }
 
     /// Deletes a photo for good. It asks before that, unless the photo could not be read, because then
@@ -5283,7 +5281,7 @@ mod tests {
         // The question goes away with what it was about.
         ask(&mut rt);
         let mut gone = checkable();
-        gone.tickets[0].state = TicketState::Sent;
+        gone.tickets[0].state = TicketState::Ready;
         tell(&mut rt, server(gone));
         assert_eq!(rt.state.ask, None);
         tell(&mut rt, server(checkable()));
@@ -5423,7 +5421,6 @@ mod tests {
 
         reach(&mut rt, "ticket-t2");
         assert!(rt.find("open-map").is_some());
-        assert!(rt.find("photo-menu").is_none(), "it cannot be taken back");
         tap(&mut rt, "photo-back");
         settle(&mut rt);
         assert_eq!(
@@ -5452,6 +5449,38 @@ mod tests {
             heard(&rt, "lists").label(),
             Some("Done, 3. Show another list")
         );
+    }
+
+    #[test]
+    fn a_photo_that_is_on_the_map_can_be_removed() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        walk.tickets[2].state = TicketState::Sent;
+        walk.tickets[2].map_url = Some("https://example.org/node/1".into());
+        tell(&mut rt, server(walk.clone()));
+        settle(&mut rt);
+        switch(&mut rt, 1);
+        reach(&mut rt, "ticket-t2");
+        tap(&mut rt, "photo-menu");
+        settle(&mut rt);
+        for key in ["skip", "ask-chatgpt"] {
+            assert!(rt.find(key).is_none(), "there is nothing left to decide");
+        }
+        tap(&mut rt, "remove");
+        settle(&mut rt);
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("stays on OpenStreetMap"));
+        assert_eq!(sent(&rt), []);
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(sent(&rt), [Act::Remove]);
+        assert_eq!(
+            (rt.state.pages.top(), rt.state.tab),
+            (&Page::Home, Tab::Done)
+        );
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        assert!(rt.state.ticket("a", "t2").is_none() && rt.find("ticket-t2").is_none());
     }
 
     /// The last photo of the walk, with all of it recorded.

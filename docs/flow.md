@@ -132,7 +132,7 @@ Everything up to "Publish" works, because it is all on the phone: adding photos,
 
 There is no list of finished places to send later, and no question about a comment: the app writes one, such as "Update the opening hours of Lira, as on its sign". Each place is a changeset of its own.
 
-**What is done is locked.** Until the place is on the map, nothing can be done with its photo. Otherwise, a change could overtake the upload, and the app would have to publish a second version. Once it is on the map, the photo has a link to the place on openstreetmap.org. Reverting an edit in the app may come later.
+**What is done is locked.** Until the place is on the map, nothing can be done with its photo. Otherwise, a change could overtake the upload, and the app would have to publish a second version. Once it is on the map, the photo has a link to the place on openstreetmap.org, and its menu can remove the photo from the phone. It asks first, and says that what was published stays on OpenStreetMap. Reverting an edit in the app may come later.
 
 Only what OpenStreetMap has is said to be on the map. Until then, also during the countdown, an empty inbox counts it as "not sent yet".
 
