@@ -12,7 +12,7 @@ use crate::{
     app::{State, on_server},
     batch::{Stage, stage},
     labels::{day_name, day_of},
-    review::{Tab, captured, rank, reason, sort_by_day, title, to_check},
+    review::{Tab, captured, rank, reason, sort_newest_first, title, to_check},
     worker::Command,
 };
 
@@ -78,7 +78,7 @@ impl State {
     /// The tickets of all walks, in the order of the lists.
     pub fn sorted_tickets(&self) -> Vec<&Ticket> {
         let mut all: Vec<_> = self.all_tickets().collect();
-        sort_by_day(&mut all);
+        sort_newest_first(&mut all);
         all
     }
 
@@ -151,7 +151,7 @@ impl State {
                     read_by: None,
                 },
             }));
-            // As in `sort_by_day`. The time and the hash of a photo stay the same from picking it to
+            // As in `sort_newest_first`. The time and the hash of a photo stay the same from picking it to
             // its result, so it keeps its place.
             fn place<'a>(found: &'a Found) -> impl Ord + 'a {
                 let Shot {

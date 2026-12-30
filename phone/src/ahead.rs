@@ -22,7 +22,7 @@ use pinhole_api::{Location, Places, Ticket, TicketState, Walk, WalkDetail};
 
 use crate::{
     photos::Photos,
-    review::{sort_by_day, to_check},
+    review::{sort_newest_first, to_check},
     server::{Error, Server},
 };
 
@@ -131,7 +131,7 @@ pub fn plan(
     for walks in [first, rest] {
         let details: Vec<_> = walks.iter().filter_map(|walk| recall(&walk.id)).collect();
         let mut tickets: Vec<_> = details.iter().flat_map(|detail| &detail.tickets).collect();
-        sort_by_day(&mut tickets);
+        sort_newest_first(&mut tickets);
         // What is still being read will have to be checked soon.
         let is_coming = |ticket: &Ticket| ticket.state == TicketState::Working;
         let ready = tickets.iter().filter(|ticket| to_check(ticket));
