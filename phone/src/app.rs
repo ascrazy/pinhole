@@ -36,7 +36,7 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, account, edits, home, locked, map, photo, uploads},
+    screens::{OFFLINE, account, edits, home, locked, map, photo, picture, uploads},
     server::{self, Act},
     session::Trouble,
     viewer::Focus,
@@ -59,6 +59,10 @@ pub enum Page {
     },
     Map {
         ticket_id: String,
+    },
+    /// A photo on the whole screen, by its hash.
+    Picture {
+        sha256: String,
     },
 }
 
@@ -181,6 +185,8 @@ pub struct State {
     pub by_hand: Option<Focus>,
     /// The photo when the finger touched it, and how far the finger was when it began to drag.
     grabbed_photo: Option<(Focus, Option<(f32, f32)>)>,
+    /// The same as `by_hand` for the photo on the whole screen. Without it, all of the photo is visible.
+    pub picture_by_hand: Option<Focus>,
     /// The details that the summary shows. None for all.
     pub only: Option<Fate>,
     /// Photos on their way.
@@ -287,6 +293,7 @@ impl State {
             look: Look::default(),
             by_hand: None,
             grabbed_photo: None,
+            picture_by_hand: None,
             only: None,
             batch: Batch::default(),
             progress: 0.0,
@@ -449,6 +456,7 @@ impl State {
             tx.scroll_into_view("sign-in-problem");
         }
         let missing = self.missing_photo();
+        let picture = self.missing_picture();
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
@@ -457,6 +465,10 @@ impl State {
         if let Some((walk_id, ticket_id)) = missing {
             self.want_thumbnail_of(&ticket_id);
             self.enlarge(&walk_id, &ticket_id);
+        }
+        // The server has it now, so there is a sharp copy.
+        if let Some(sha256) = picture.filter(|sha256| self.photo(sha256).is_some()) {
+            self.enlarge_picture(sha256);
         }
         self.track();
         self.follow();
@@ -546,18 +558,61 @@ impl State {
             .into_iter()
             .flatten()
             .filter_map(|ticket| ticket.photos.first())
-            .map(|photo| (photo.sha256.clone(), photo.id.clone()))
+            .map(|photo| photo.sha256.clone())
             .collect();
-        for (sha256, photo_id) in photos {
-            if !self.large.iter().any(|(known, _)| *known == sha256) {
-                self.send(Command::Enlarge { sha256, photo_id });
-            }
+        for sha256 in photos {
+            self.enlarge_picture(sha256);
+        }
+    }
+
+    /// The same for any photo, also for one that only this phone has.
+    fn enlarge_picture(&self, sha256: String) {
+        if !self.large.iter().any(|(known, _)| *known == sha256) {
+            let photo_id = self.photo(&sha256).map(|photo| photo.id.clone());
+            self.send(Command::Enlarge { sha256, photo_id });
+        }
+    }
+
+    /// What the server knows about a photo.
+    pub fn photo(&self, sha256: &str) -> Option<&pinhole_api::Photo> {
+        let mut photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
+        photos.find(|photo| photo.sha256 == sha256)
+    }
+
+    /// Shows a photo on the whole screen.
+    pub fn open_picture(&mut self, sha256: String, tx: &mut Tx) {
+        // A second tap while the page slides in must not open it twice.
+        if !matches!(self.pages.top(), Page::Photo { .. } | Page::Uploads) {
+            return;
+        }
+        // The keyboard would cover the photo. What was written stays.
+        tx.blur();
+        self.menu = None;
+        self.grabbed_photo = None;
+        self.picture_by_hand = None;
+        self.enlarge_picture(sha256.clone());
+        NavigationStack::push(&mut self.pages, Page::Picture { sha256 }, tx);
+    }
+
+    /// The page on the screen, or the one below a photo on the whole screen, which goes on as if it were
+    /// visible, so that nothing on it has changed when the mapper returns.
+    pub fn page(&self) -> &Page {
+        let mut pages = self.pages.entries().iter().rev();
+        let page = pages.find(|page| !matches!(page, Page::Picture { .. }));
+        page.unwrap_or_else(|| self.pages.top())
+    }
+
+    /// The photo on the whole screen, if only this phone has it so far.
+    fn missing_picture(&self) -> Option<String> {
+        match self.pages.top() {
+            Page::Picture { sha256 } if self.photo(sha256).is_none() => Some(sha256.clone()),
+            _ => None,
         }
     }
 
     /// The photo on the screen, by its walk and ticket, if the phone does not know it yet.
     fn missing_photo(&self) -> Option<(String, String)> {
-        match self.pages.top() {
+        match self.page() {
             Page::Photo { walk_id, ticket_id } if self.ticket(walk_id, ticket_id).is_none() => {
                 Some((walk_id.clone(), ticket_id.clone()))
             }
@@ -601,10 +656,19 @@ impl State {
         });
     }
 
+    /// Where the mapper moved the photo to that they see.
+    fn hand(&mut self) -> &mut Option<Focus> {
+        if matches!(self.pages.top(), Page::Picture { .. }) {
+            &mut self.picture_by_hand
+        } else {
+            &mut self.by_hand
+        }
+    }
+
     /// One finger on the photo. `shown` is what it shows by itself. Taps are not handled here.
     pub fn drag_photo(&mut self, viewer: Viewer, shown: Focus, drag: &Drag, tx: &mut Tx) {
         let (size, shape) = viewer;
-        let now = self.by_hand.unwrap_or(shown);
+        let now = self.hand().unwrap_or(shown);
         match drag.phase {
             Phase::Down => self.grabbed_photo = Some((now, None)),
             Phase::Move => {
@@ -617,7 +681,8 @@ impl State {
                 // From here on, so that the photo does not jump to the finger.
                 let (x, y) = *start.get_or_insert((drag.dx, drag.dy));
                 let by = (drag.dx - x, drag.dy - y);
-                self.by_hand = Some(grabbed.moved(size, shape, by, 1.0, (0.0, 0.0)));
+                let moved = grabbed.moved(size, shape, by, 1.0, (0.0, 0.0));
+                *self.hand() = Some(moved);
             }
             Phase::Up => {
                 let grabbed = self.grabbed_photo.take();
@@ -625,7 +690,7 @@ impl State {
                 let [vx, vy] = drag.velocity;
                 if has_moved && !drag.cancelled && vx.hypot(vy) > FLING {
                     let by = (vx * GLIDE, vy * GLIDE);
-                    self.by_hand = Some(now.moved(size, shape, by, 1.0, (0.0, 0.0)));
+                    *self.hand() = Some(now.moved(size, shape, by, 1.0, (0.0, 0.0)));
                     tx.motion(Spring::new(0.6, 0.0));
                 }
             }
@@ -645,8 +710,8 @@ impl State {
         let before = std::mem::replace(&mut self.pinched, at);
         let Some(at) = at else { return };
         let by = before.map_or((0.0, 0.0), |before| (at.0 - before.0, at.1 - before.1));
-        let now = self.by_hand.unwrap_or(shown);
-        self.by_hand = Some(now.moved(size, shape, by, (1.0 + delta).max(0.1), at));
+        let now = self.hand().unwrap_or(shown);
+        *self.hand() = Some(now.moved(size, shape, by, (1.0 + delta).max(0.1), at));
     }
 
     /// The step that has the screen for itself: the one that the mapper opened, or the question which
@@ -685,7 +750,7 @@ impl State {
         if is_over {
             self.ask = None;
         }
-        let Page::Photo { ticket_id, .. } = self.pages.top() else {
+        let Page::Photo { ticket_id, .. } = self.page() else {
             return;
         };
         let step = self
@@ -834,7 +899,11 @@ impl State {
     /// Whether this phone has the photo in a size in which small letters can be read.
     pub fn is_sharp(&self, ticket: &Ticket) -> bool {
         let photo = ticket.photos.first();
-        photo.is_none_or(|photo| self.on_phone.contains(&photo.sha256))
+        photo.is_none_or(|photo| self.has_sharp(&photo.sha256))
+    }
+
+    pub fn has_sharp(&self, sha256: &str) -> bool {
+        self.on_phone.contains(sha256)
     }
 
     /// Opens the photo that is to be checked next, or goes back to the list after the last one.
@@ -1139,7 +1208,7 @@ impl State {
     }
 
     fn is_open(&self, ticket_id: &str) -> bool {
-        matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id)
+        matches!(self.page(), Page::Photo { ticket_id: open, .. } if open == ticket_id)
     }
 
     /// Whether this photo is on the screen and not on its way to the map.
@@ -1399,7 +1468,7 @@ impl State {
 
     /// Only the visible map owns the viewport during a page transition.
     pub fn size_map(&mut self, id: &str, inline: bool, size: (f32, f32), text: TextSize) {
-        let active = match self.pages.top() {
+        let active = match self.page() {
             Page::Photo { ticket_id, .. } => inline && ticket_id == id,
             Page::Map { ticket_id, .. } => !inline && ticket_id == id,
             _ => false,
@@ -1425,7 +1494,7 @@ impl State {
             .iter()
             .find(|place| Some(place.object) == object)
         {
-            let room = if matches!(self.pages.top(), Page::Photo { .. }) {
+            let room = if matches!(self.page(), Page::Photo { .. }) {
                 map::preview_room(self.map_size, self.map_text)
             } else {
                 let address = self.address_of(ticket_id, place);
@@ -1727,8 +1796,7 @@ impl State {
 
     /// The ticket of a page that slides away, as it was.
     pub fn leaving(&self, ticket_id: &str) -> Option<&Ticket> {
-        let is_open =
-            matches!(self.pages.top(), Page::Photo { ticket_id: open, .. } if open == ticket_id);
+        let is_open = self.is_open(ticket_id);
         self.leaving.get(ticket_id).filter(|_| !is_open)
     }
 
@@ -1983,6 +2051,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // checked, the keyboard only counts for a line that is being written.
         keyboard: match s.pages.top() {
             Page::Photo { .. } if !s.is_writing() => 0.0,
+            Page::Picture { .. } => 0.0,
             _ => cx.keyboard_inset_target(),
         },
     };
@@ -2028,6 +2097,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     format!("map-page-{ticket_id}"),
                     "Map",
                     map::screen(s, &ui, ticket_id),
+                ),
+                Page::Picture { sha256 } => (
+                    format!("picture-page-{sha256}"),
+                    "Photo",
+                    picture::screen(s, &ui, sha256),
                 ),
             };
             // The map lies below the clock.
@@ -3158,7 +3232,7 @@ mod tests {
         assert!(matches!(&sent[..], [.., Command::Retry(id)] if id == "t0"));
         assert!(
             sent.iter()
-                .any(|c| matches!(c, Command::Enlarge { photo_id, .. } if photo_id == "id-0"))
+                .any(|c| matches!(c, Command::Enlarge { photo_id, .. } if photo_id.as_deref() == Some("id-0")))
         );
     }
 
@@ -4232,6 +4306,115 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_fills_the_screen_and_the_page_below_stays_as_it_was() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tap(&mut rt, "detail-name");
+        settle(&mut rt);
+        // From the whole photo, or it is close already.
+        tap(&mut rt, "viewer");
+        settle(&mut rt);
+        pinch_the_photo(&mut rt);
+        let photo = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+        let before = (rt.state.by_hand, photo(&rt, "viewer-photo"));
+        let (x, y) = rt.find("full-photo").unwrap();
+        // Twice, which must not open it twice.
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Picture { sha256 } if sha256 == "a0"));
+        assert_eq!(rt.state.pages.entries().len(), 3);
+
+        // All of it, until fingers move it.
+        let whole = photo(&rt, "picture-photo");
+        assert!(whole[0] >= 0.0 && whole[0] + whole[2] <= 390.5, "{whole:?}");
+        assert!((whole[2] - 390.0).abs() < 1.0 || (whole[3] - 844.0).abs() < 1.0);
+        rt.touch(1, TouchPhase::Started, 150.0, 400.0, 1.00);
+        rt.frame(1.0 / 60.0);
+        rt.touch(2, TouchPhase::Started, 240.0, 400.0, 1.02);
+        rt.frame(1.0 / 60.0);
+        for step in 1..=20 {
+            let (by, time) = (step as f32 * 4.0, 1.02 + f64::from(step) * 0.01);
+            rt.touch(1, TouchPhase::Moved, 150.0 - by, 400.0, time);
+            rt.touch(2, TouchPhase::Moved, 240.0 + by, 400.0, time);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.touch(2, TouchPhase::Ended, 320.0, 400.0, 1.3);
+        rt.touch(1, TouchPhase::Ended, 70.0, 400.0, 1.3);
+        settle(&mut rt);
+        assert!(photo(&rt, "picture-photo")[2] > whole[2] * 1.5);
+        tap(&mut rt, "picture");
+        settle(&mut rt);
+        assert_eq!(photo(&rt, "picture-photo"), whole);
+
+        // News does not disturb the page below.
+        tell(&mut rt, server(checkable()));
+        settle(&mut rt);
+        tap(&mut rt, "picture-back");
+        settle(&mut rt);
+        assert_eq!((rt.state.by_hand, photo(&rt, "viewer-photo")), before);
+        assert!(rt.find("step-back").is_some(), "still in the same step");
+    }
+
+    #[test]
+    fn writing_goes_on_after_a_look_at_the_whole_photo() {
+        let mut rt = open_checkable();
+        tap(&mut rt, "ticket-t0");
+        settle(&mut rt);
+        tap(&mut rt, "detail-name");
+        settle(&mut rt);
+        let ticket = rt.state.any_ticket("t0").unwrap().clone();
+        let step = rt.state.current_step(&ticket).unwrap();
+        rt.update(move |s, tx| s.start_editing(&step, tx));
+        settle(&mut rt);
+        assert!(rt.state.is_writing());
+        rt.update(|s, _| s.edits[0].text = "Half a na".into());
+        tap(&mut rt, "full-photo");
+        settle(&mut rt);
+        assert!(!rt.state.is_writing(), "the keyboard is gone");
+        tap(&mut rt, "picture-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.edits[0].text, "Half a na");
+        assert!(rt.find("edit-0").is_some());
+    }
+
+    #[test]
+    fn a_photo_on_its_way_fills_the_screen_and_gets_sharp() {
+        let (mut rt, mut all) = open_uploading();
+        tap(&mut rt, "uploads");
+        settle(&mut rt);
+        let asked = |rt: &Runtime<State>| -> Vec<_> {
+            let commands = rt.state.start.as_ref().unwrap().0.try_iter();
+            commands
+                .filter_map(|command| match command {
+                    Command::Enlarge { sha256, photo_id } => Some((sha256, photo_id)),
+                    _ => None,
+                })
+                .collect()
+        };
+        asked(&rt);
+        tap(&mut rt, "full-a0");
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Picture { sha256 } if sha256 == "a0"));
+        assert_eq!(asked(&rt), [("a0".into(), None)], "made on this phone");
+        // Then the server has it.
+        let mut new = detail("a", 1).tickets;
+        new[0].id = "new".into();
+        all.tickets.extend(new);
+        tell(&mut rt, server(all.clone()));
+        tell(&mut rt, server(all));
+        let photo_id = rt.state.photo("a0").unwrap().id.clone();
+        assert_eq!(asked(&rt), [("a0".into(), Some(photo_id))], "once");
+        tap(&mut rt, "picture-back");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Uploads);
+    }
+
+    #[test]
     fn a_double_tap_comes_closer() {
         let mut rt = open_map();
         let start = rt.state.map;
@@ -5113,7 +5296,10 @@ mod tests {
             if scale <= 1.0 {
                 let (top, bottom) = ends(&rt, "small-copy");
                 assert!(message < top, "{scale}");
-                assert!(bottom - top < 30.0, "one line at {scale}");
+                assert!(bottom - top < 50.0, "two lines at {scale}");
+                let button = rt.presented("full-photo").unwrap().0;
+                let hint = rt.presented("small-copy").unwrap().0;
+                assert!(button[0] + button[2] <= hint[0], "{button:?} {hint:?}");
             }
             tell(&mut rt, News::OnPhone(HashSet::from(["a0".to_owned()])));
             settle(&mut rt);

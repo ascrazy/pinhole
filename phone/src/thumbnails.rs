@@ -74,6 +74,18 @@ pub fn make(photos: Vec<Waiting>, folder: &Path, tell: &Tell) {
     });
 }
 
+/// Makes the large copy of one photo at once, for `path`, because the mapper looks at it.
+pub fn enlarge(photo: Waiting, path: PathBuf, tell: &Tell) {
+    let tell = Arc::clone(tell);
+    std::thread::spawn(move || {
+        let large = fs::read(&photo.path).ok();
+        if let Some(large) = large.and_then(|photo| shrink(&photo, LARGE_EDGE)) {
+            cache::write(&path, &large);
+            tell(News::Large(photo.sha256, path, large));
+        }
+    });
+}
+
 fn shrink(photo: &[u8], edge: u32) -> Option<Vec<u8>> {
     let mut decoder = ImageReader::new(Cursor::new(photo))
         .with_guessed_format()

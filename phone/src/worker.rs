@@ -52,10 +52,11 @@ pub enum Command {
         osm_id: i64,
         photos: Vec<(String, Option<String>)>,
     },
-    /// Fetch a large copy of a photo, by its hash and ID.
+    /// Fetch a large copy of a photo, by its hash and ID. Without an ID, the server does not have the
+    /// photo yet, so the copy is made here.
     Enlarge {
         sha256: String,
-        photo_id: String,
+        photo_id: Option<String>,
     },
     /// Something the mapper decided. It is saved before anything else happens with it.
     Act(Decided),
@@ -952,6 +953,14 @@ impl Worker {
                         self.awaited.insert(sha256);
                     }
                     Err(_) => {
+                        let Some(photo_id) = photo_id else {
+                            let mut here = self.waiting.iter().chain(&self.uploads.current);
+                            if let Some(photo) = here.find(|photo| photo.sha256 == sha256) {
+                                thumbnails::enlarge(photo.clone(), path, &self.tell);
+                            }
+                            // Nothing here needs the server.
+                            return;
+                        };
                         if self.awaited.is_empty() {
                             self.ahead.hurry();
                         }
