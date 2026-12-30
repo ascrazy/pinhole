@@ -1,14 +1,15 @@
 //! Checking a photo on one page: the place, everything the map says about it, and a button for each
-//! change. A tap on a change opens it with all the room there is. The main button never moves.
+//! change, all in one block that scrolls. A tap on a change opens it with all the room there is, and its
+//! main button never moves.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN,
-    NAME, PIN, PlaceKind, ROW_RADIUS, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking,
-    button, disabled, field, floating, half, hours, link_row_on, loading, locked_send_button,
-    menu_item, place_pin, plain_button, rising, send_button, shortened, small, soft, tick,
+    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
+    PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
+    filled, floating, half, hours, link_row_on, loading, locked_send_button, menu_item, place_pin,
+    plain_button, rising, send_button, shortened, small, soft, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, row, text,
@@ -16,7 +17,7 @@ use rune::{
 
 use super::{
     choose, dots, menu, problem,
-    summary::{self, EDGE, MARK, mark},
+    summary::{self, CORNER, EDGE, MARK, mark},
 };
 use crate::{
     app::{Ask as Confirm, Look, Me, Menu, Page, State, Ui},
@@ -32,7 +33,7 @@ use crate::{
 
 /// Between the edges of the screen and the card, and between those of the card and its words.
 const SIDE: f32 = 16.0;
-/// The room below the main button. It is the same for all steps.
+/// The room below the main button of a step, and below the block. It is the same for all steps.
 pub(crate) const BELOW: f32 = MARGIN;
 /// The same above the keyboard. That is no edge of the screen, and what is being written needs the
 /// room.
@@ -41,13 +42,11 @@ pub(crate) const ABOVE_KEYBOARD: f32 = 8.0;
 const FADE: (f32, f32) = (40.0, 20.0);
 /// How far a new step slides in.
 const SLIDE: f32 = 28.0;
+/// Between the parts of the page.
+pub(crate) const PAGE_GAP: f32 = 8.0;
 
-/// Which place it is, above what the map says about it. A tap opens the map with all of them.
-pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> Option<El> {
-    if now.is_some() {
-        return None;
-    }
-    let t = &ui.theme;
+/// Which place it is, at the top of what the map says about it. A tap opens the map with all of them.
+fn place(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let sent = s.draft(&ticket.id).sent;
     let known = ticket.place.as_ref();
     let object = known.and_then(|place| place.object);
@@ -101,11 +100,14 @@ pub(crate) fn place(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> 
     let map = quiet_map(s, t, ticket);
     let mut block = link_row_on(t, "place", label, Some(map), Some(pin), words)
         .min_h(place_height(t.size))
-        .py(8.0);
+        .py(8.0)
+        // The card around it has the corners.
+        .radius(0.0);
     if can_change {
         block = block.on_press(move |s: &mut State, tx: &mut Tx| s.open_step("place", tx));
     }
-    Some(el().key("place-row").w_full().px(SIDE).child(block))
+    let row = col().key("place-row").w_full();
+    Some(row.child(block).child(line(t)))
 }
 
 /// The map behind the place, which is below the pin. The card looks fine without it, until it is there
@@ -152,7 +154,7 @@ fn quiet_map(s: &State, t: &Theme, ticket: &Ticket) -> El {
     };
     el().key("place-back")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .clip_rounded(ROW_RADIUS)
+        .clip_rounded(0.0)
         .on_layout(|s: &mut State, [_, _, w, h]| s.size_card((w, h)))
         .children(tiles.into_iter().map(square))
         .children(fades.map(fade))
@@ -164,53 +166,109 @@ pub(crate) fn place_height(size: TextSize) -> f32 {
     (size.line(NAME) + size.line(SMALL) + 17.0).max(64.0)
 }
 
-/// The open tag, or the list of them. It takes all the room there is.
-pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
+/// All about the place in one block: which one it is, its tags, and what to do with them. The block
+/// scrolls as a whole and ends where its content does, so the main button comes after the last tag.
+/// The `notice` scrolls with it.
+pub(crate) fn block(s: &State, ui: &Ui, ticket: &Ticket, notice: Option<El>) -> El {
     let t = &ui.theme;
-    let draft = s.draft(&ticket.id);
-    let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
-    let (key, content) = match now {
-        _ if s.waits(&ticket.id) => {
-            let words = "Your choice is saved. This photo goes on once there is a connection.";
-            ("sent", soft(t, words))
-        }
-        Some(step) if step.ask == Ask::Place => return super::map::picker(s, ui, &ticket.id),
-        Some(step) if step.ask == Ask::Kind && (step.changes.is_empty() || draft.all_kinds) => {
-            ("kinds", choose::kinds(s, ui, ticket, step))
-        }
-        Some(step) if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
-        Some(step) => (step.id.as_str(), fact(t, ticket, step, is_new)),
-        None if matches!(draft.sent, Some(Sent::Place(..))) => {
-            ("sent", loading(t, &ui.kit, "Comparing with the map…"))
-        }
-        None if to_check(ticket) => ("all", checking(s, t, ticket)),
-        None => ("all", recorded(s, t, ticket)),
+    let (is_list, content) = if s.waits(&ticket.id) {
+        let words = "Your choice is saved. This photo goes on once there is a connection.";
+        (false, soft(t, words))
+    } else if matches!(s.draft(&ticket.id).sent, Some(Sent::Place(..))) {
+        (false, loading(t, &ui.kit, "Comparing with the map…"))
+    } else if to_check(ticket) {
+        (true, checking(s, t, ticket))
+    } else {
+        (true, recorded(s, t, ticket))
     };
-    let is_list = now.is_none() && to_check(ticket) && key == "all";
+    let keeps_button = keeps_button(s, ticket);
+    let has_rows_first = is_list && to_check(ticket);
     let content = content
-        .key(format!("step-{}-{key}", ticket.id))
+        .key("block-content")
         .w_full()
-        .px(if key == "all" { SIDE - EDGE } else { SIDE })
+        .px(if is_list { 0.0 } else { SIDE - EDGE })
         // The rows of the list have space inside.
-        .pt(if is_list { SIDE - EDGE } else { SIDE })
-        .pb(if is_list { toast_room(ui) } else { SIDE });
+        .pt(if has_rows_first { 0.0 } else { SIDE - EDGE });
+    let inside = col()
+        .key("block-inside")
+        .w_full()
+        .padding(EDGE)
+        .gap(EDGE)
+        .child(content)
+        .children(last(s, t, ticket).filter(|_| !keeps_button).map(|main| {
+            // The corners of the rows above it.
+            last_row(main.radius(CORNER))
+        }));
+    let card = col()
+        .key("card")
+        .w_full()
+        .radius(CARD_RADIUS)
+        .clip_rounded(CARD_RADIUS)
+        .fill(t.card)
+        .children(place(s, t, ticket))
+        .child(inside);
+    let all = col()
+        .key("block")
+        .w_full()
+        .pb(if keeps_button { 0.0 } else { BELOW })
+        .gap(PAGE_GAP)
+        .children(notice)
+        .child(card);
     let area = col()
-        .key(format!("area-{}-{key}", ticket.id))
+        .key(format!("area-{}-all", ticket.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        // Back to the list, it comes from the other side.
-        .transition(appear(match key {
-            "sent" => 0.0,
-            "all" => -SLIDE,
-            _ => SLIDE,
-        }))
+        // What scrolls away ends below the gap after the photo, in the shape of the card. At the bottom, the
+        // page goes on.
+        .clip_corners([CARD_RADIUS, CARD_RADIUS, 0.0, 0.0])
+        // Back from a tag, it comes from the other side.
+        .transition(appear(-SLIDE))
         // What the toast is about must not be below it.
         .scroll_margin(if s.missing().is_some() {
             toast_room(ui)
         } else {
             8.0
         })
+        .scroll(ScrollSpec::default())
+        .child(all);
+    col()
+        .key("below")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SIDE)
+        .child(area)
+}
+
+/// The open tag. It takes all the room there is.
+pub(crate) fn card(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
+    let t = &ui.theme;
+    let draft = s.draft(&ticket.id);
+    let is_new = ticket.place.as_ref().is_some_and(|p| p.object.is_none());
+    let (key, content) = match step.ask {
+        _ if s.waits(&ticket.id) => {
+            let words = "Your choice is saved. This photo goes on once there is a connection.";
+            ("sent", soft(t, words))
+        }
+        Ask::Place => return super::map::picker(s, ui, &ticket.id),
+        Ask::Kind if step.changes.is_empty() || draft.all_kinds => {
+            ("kinds", choose::kinds(s, ui, ticket, step))
+        }
+        _ if !s.editing.is_empty() => ("edit", editor(s, ui, ticket, step)),
+        _ => (step.id.as_str(), fact(t, ticket, step, is_new)),
+    };
+    let content = content
+        .key(format!("step-{}-{key}", ticket.id))
+        .w_full()
+        .padding(SIDE);
+    let area = col()
+        .key(format!("area-{}-{key}", ticket.id))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .transition(appear(if key == "sent" { 0.0 } else { SLIDE }))
+        .scroll_margin(8.0)
         .scroll(ScrollSpec::default());
     // Everything on the page has a key, or it would be new whenever something above it comes or goes.
     col()
@@ -480,14 +538,14 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| s.open_step(&step, tx))
     });
     let list = summary::rows().children(rows);
-    col().gap(10.0).child(list).child(rest(s, t, ticket))
+    col().gap(10.0).child(list).children(rest(s, t, ticket))
 }
 
 /// Around the row that has to be accepted before publishing.
 fn outline(t: &Theme) -> El {
     el().key("missing")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(12.0)
+        .radius(CORNER)
         .border(2.0, t.waiting)
         .transition(Transition::opacity())
 }
@@ -497,12 +555,12 @@ const TOAST_GAP: f32 = 8.0;
 const TOAST_SIDE: f32 = 14.0;
 const TOAST_TOP: f32 = 12.0;
 
-/// What the toast covers at the end of the list. The list always ends with this room, so that its
-/// last row can be seen, and nothing jumps when the toast comes and goes.
+/// What the toast covers at the end of the page. The button after the list is about as high, so that the
+/// last row can always be seen.
 fn toast_room(ui: &Ui) -> f32 {
     let width = ui.width - 2.0 * (SIDE + TOAST_GAP + TOAST_SIDE);
     let words = ui.theme.size.height_of(&to_accept(88), BODY, width);
-    words + 2.0 * (TOAST_TOP + TOAST_GAP)
+    BELOW + words + 2.0 * TOAST_TOP + TOAST_GAP
 }
 
 /// Says what has to be done before publishing, for a moment after a tap on the locked button.
@@ -513,12 +571,11 @@ pub(crate) fn toast(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
         return None;
     }
     let t = &ui.theme;
-    let below = BELOW + t.size.high(BUTTON_HEIGHT, NAME) + 8.0 + TOAST_GAP;
     let words = text(to_accept(open)).font(t.font(BODY)).color(t.bg);
     let side = Some(SIDE + TOAST_GAP);
     let toast = row()
         .key("toast")
-        .pin(side, None, side, Some(below))
+        .pin(side, None, side, Some(BELOW))
         .px(TOAST_SIDE)
         .py(TOAST_TOP)
         .justify_center()
@@ -528,11 +585,15 @@ pub(crate) fn toast(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
     Some(floating(toast).transition(rising()))
 }
 
-/// What else is on the sign.
-fn rest(s: &State, t: &Theme, ticket: &Ticket) -> El {
+/// What else is on the sign, if anything.
+fn rest(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let Sorted { extras, unused, .. } = sort(ticket);
-    let mut rest = col().w_full().px(EDGE).gap(4.0);
-    if to_check(ticket) && !extras.is_empty() {
+    let has_extras = to_check(ticket) && !extras.is_empty();
+    if !has_extras && unused.is_empty() {
+        return None;
+    }
+    let mut rest = col().w_full().px(EDGE).pb(EDGE).gap(4.0);
+    if has_extras {
         rest = rest
             .child(line(t))
             .child(small(t, "Also on the sign").pt(8.0));
@@ -544,7 +605,7 @@ fn rest(s: &State, t: &Theme, ticket: &Ticket) -> El {
         let words = format!("Not used: {}", unused.join("; "));
         rest = rest.child(line(t)).child(small(t, words).pt(8.0));
     }
-    rest
+    Some(rest)
 }
 
 /// The place as it is after the edit, once the mapper is done with it.
@@ -586,7 +647,7 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
         .gap(10.0)
         .child(top)
         .child(list)
-        .child(rest(s, t, ticket))
+        .children(rest(s, t, ticket))
 }
 
 /// How many details have the same fate. A tap shows only those.
@@ -777,9 +838,47 @@ fn no_buttons() -> El {
     col().key("footer").w_full().pb(BELOW - 8.0)
 }
 
+/// What to do next. Nothing, as long as an edit is on its way.
+fn last(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
+    let id = ticket.id.clone();
+    let main = if !to_check(ticket) {
+        finished(s, t, ticket)?
+    } else if s.waits(&id) {
+        go_on(s, t, &id)
+    } else {
+        let draft = s.draft(&id);
+        let open = open_steps(ticket, &draft);
+        if draft.sent.is_some() {
+            disabled(button(t, "saving", "Saving…"))
+        } else if open > 0 {
+            let why = format!("{open} left to accept");
+            locked_send_button(t, "locked", "Publish", &why)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_open(&id, tx))
+        } else {
+            send_button(t, "done", "Publish")
+                .on_press(move |s: &mut State, tx: &mut Tx| s.publish(&id, tx))
+        }
+    };
+    Some(main)
+}
+
+/// Whether a place was just chosen and nothing can be compared with it yet. The button on the map was at
+/// the bottom of the page, so the next one stays there and does not move into the block.
+fn keeps_button(s: &State, ticket: &Ticket) -> bool {
+    let is_place = matches!(s.draft(&ticket.id).sent, Some(Sent::Place(..)));
+    to_check(ticket) && (is_place || s.waits(&ticket.id))
+}
+
+/// The button below the block, if it is not at its end.
+pub(crate) fn below_block(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
+    let main = last(s, &ui.theme, ticket).filter(|_| keeps_button(s, ticket))?;
+    let area = col().key("footer").w_full().px(MARGIN).pb(BELOW);
+    Some(area.child(last_row(main)))
+}
+
 /// The buttons of the open step. The main one is always in the same place, and the others are above
 /// it.
-pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) -> El {
+pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, step: &Step) -> El {
     let t = &ui.theme;
     let below = if ui.keyboard > 0.0 {
         ABOVE_KEYBOARD
@@ -788,29 +887,14 @@ pub(crate) fn footer(s: &State, ui: &Ui, ticket: &Ticket, now: Option<&Step>) ->
     };
     let area = col().key("footer").w_full().px(MARGIN).pb(below).gap(8.0);
     let id = ticket.id.clone();
-    if !to_check(ticket) {
-        return finished(s, t, ticket).map_or_else(no_buttons, |main| area.child(main));
-    }
     let draft = s.draft(&ticket.id);
     if s.waits(&ticket.id) {
-        return area.child(go_on(s, t, &ticket.id));
+        return area.child(last_row(go_on(s, t, &ticket.id)));
     }
     if draft.sent.is_some() {
         let main = disabled(button(t, "saving", "Saving…"));
         return area.child(last_row(main));
     }
-    let Some(step) = now else {
-        let open = open_steps(ticket, &draft);
-        if open > 0 {
-            let why = format!("{open} left to accept");
-            let main = locked_send_button(t, "locked", "Publish", &why)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.show_open(&id, tx));
-            return area.child(last_row(main));
-        }
-        let main = send_button(t, "done", "Publish")
-            .on_press(move |s: &mut State, tx: &mut Tx| s.publish(&id, tx));
-        return area.child(last_row(main));
-    };
     if !s.editing.is_empty() {
         let save = move |s: &mut State, tx: &mut Tx| s.save_edits(&id, tx);
         let main = button(t, "save-edit", "Save").on_press(save);
@@ -915,30 +999,28 @@ fn go_on(s: &State, t: &Theme, ticket_id: &str) -> El {
         "Next photo"
     };
     let main = button(t, "next-photo", words);
-    last_row(main.on_press(|s: &mut State, tx: &mut Tx| s.next_photo(tx)))
+    main.on_press(|s: &mut State, tx: &mut Tx| s.next_photo(tx))
 }
 
 /// The same below a photo without steps, whose place the server looks for.
 pub(crate) fn wait_elsewhere(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
     let waits = s.offline.is_some() && s.is_saving(&ticket.id);
     let area = col().w_full().px(MARGIN).pb(BELOW);
-    waits.then(|| area.child(go_on(s, &ui.theme, &ticket.id)))
+    waits.then(|| area.child(last_row(go_on(s, &ui.theme, &ticket.id))))
 }
 
 /// What can still be done with a photo that the mapper has finished. What is done is on its way to
 /// the map, so nothing can be done with it until it is there.
 fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
+    // The usual colour of such a button is that of the card.
+    let quiet = |key, words| filled(t, key, words, t.bg, t.text);
     if let Some(url) = ticket.map_url.clone() {
-        let look = plain_button(t, "open-map", "See it on OpenStreetMap").w_full();
-        return Some(
-            row()
-                .w_full()
-                .child(look.on_press(move |s: &mut State, tx: &mut Tx| {
-                    if tx.open_url(&url).is_err() {
-                        s.notice = Some(format!("No browser could open {url}"));
-                    }
-                })),
-        );
+        let look = quiet("open-map", "See it on OpenStreetMap");
+        return Some(look.on_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.open_url(&url).is_err() {
+                s.notice = Some(format!("No browser could open {url}"));
+            }
+        }));
     }
     if ticket.state != TicketState::Skipped {
         return None;
@@ -946,6 +1028,5 @@ fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     let words = "Check it after all";
     let id = ticket.id.clone();
     let words = if s.is_saving(&id) { "Saving…" } else { words };
-    let main = plain_button(t, "reopen", words).on_press(move |s: &mut State| s.reopen(&id));
-    Some(last_row(main))
+    Some(quiet("reopen", words).on_press(move |s: &mut State| s.reopen(&id)))
 }
