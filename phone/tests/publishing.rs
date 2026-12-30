@@ -329,6 +329,38 @@ fn a_second_phone_with_the_same_place_adds_nothing() {
 }
 
 #[test]
+fn a_photo_that_is_on_the_map_can_go_and_its_edit_stays_known() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    let case = before.case("a new place");
+    backend.osm.reset(&before.objects);
+    let credentials = Credentials::memory();
+    let record = std::slice::from_ref(&case.record);
+    let phone = phone_with(&backend, "phone", &credentials, record);
+    publish(&phone);
+    let ticket = phone.until_one(TicketState::Sent);
+    phone.act(&ticket, Act::Remove);
+    phone.hears("it is removed", |news| match news {
+        News::Removed(id) => (id == ticket.id).then_some(()),
+        _ => None,
+    });
+    phone.stop();
+
+    // After a restart, it is still gone, and nothing more was sent.
+    let phone = backend.open("phone", credentials);
+    is_signed_in(&phone, 1, true);
+    phone.stop();
+    let local = Local::open(&backend.files("phone").join("user-1")).unwrap();
+    assert!(local.records().is_empty() && local.walks().is_empty());
+    // Otherwise, the next new place could be taken for this one.
+    let is_from_it = |n| local.of_changeset(n).unwrap() == Some(ticket.id.clone());
+    assert!((5001..5010).any(is_from_it));
+    let osm = backend.osm.lock();
+    assert_eq!(osm.uploads(), 1);
+    assert_eq!(plain(&osm.objects), plain(&case.map));
+}
+
+#[test]
 fn a_withdrawn_permission_loses_nothing() {
     let backend = Backend::start(1.0);
     let before = before();

@@ -78,6 +78,11 @@ pub fn to_check(ticket: &Ticket) -> bool {
     )
 }
 
+/// Whether the mapper can remove the photo from its menu. What is on its way to the map stays until it is there.
+pub fn can_remove(ticket: &Ticket) -> bool {
+    to_check(ticket) || matches!(ticket.state, TicketState::Skipped | TicketState::Sent)
+}
+
 /// What the ID of a step starts with that is only there because the mapper writes a detail themselves.
 pub const WRITE: &str = "write-";
 /// What mappers write down first from a sign. The rest is in other editors.

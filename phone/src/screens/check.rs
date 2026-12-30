@@ -32,9 +32,9 @@ use crate::{
     facts::{self, Value, as_they_are},
     map::Tile,
     review::{
-        Ask, Extra, Progress, Sent, Sorted, Step, WRITE, by_hand, can_write, compare_hours, hints,
-        kind_of, name_of, new_place, open_steps, place_details, sort, steps, title, to_accept,
-        to_check, to_write,
+        Ask, Extra, Progress, Sent, Sorted, Step, WRITE, by_hand, can_remove, can_write,
+        compare_hours, hints, kind_of, name_of, new_place, open_steps, place_details, sort, steps,
+        title, to_accept, to_check, to_write,
     },
 };
 
@@ -852,8 +852,7 @@ fn other_row() -> El {
 
 /// Opens the menu of the photo. It is there as long as something in the menu can be done.
 pub(crate) fn menu_button(t: &Theme, ticket: &Ticket) -> Option<El> {
-    let is_open = to_check(ticket) || ticket.state == TicketState::Skipped;
-    is_open.then(|| dots(t, "photo-menu", Menu::Photo))
+    can_remove(ticket).then(|| dots(t, "photo-menu", Menu::Photo))
 }
 
 /// The menu of the photo, below its button.
@@ -863,10 +862,12 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     }
     let t = &ui.theme;
     let (id, skipped, removed) = (ticket.id.clone(), ticket.id.clone(), ticket.id.clone());
-    let mut items = vec![
-        menu_item(t, "ask-chatgpt", "Ask in ChatGPT", t.text)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)),
-    ];
+    let mut items = Vec::new();
+    // What is on the map needs no advice any more.
+    if ticket.state != TicketState::Sent {
+        let ask = menu_item(t, "ask-chatgpt", "Ask in ChatGPT", t.text);
+        items.push(ask.on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)));
+    }
     if to_check(ticket) {
         let skip = menu_item(t, "skip", "Skip this photo", t.text);
         items.push(skip.on_press(move |s: &mut State, tx: &mut Tx| {
@@ -884,8 +885,12 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
         Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s),
         Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
             title: "Remove this photo?",
-            words: "It is deleted from Pinhole, with everything you decided about it. This cannot be undone."
-                .to_owned(),
+            words: if ticket.state == TicketState::Sent {
+                "It is deleted from Pinhole. What you published stays on OpenStreetMap. This cannot be undone."
+            } else {
+                "It is deleted from Pinhole, with everything you decided about it. This cannot be undone."
+            }
+            .to_owned(),
             confirm: "Remove this photo",
             cancel: "Keep it",
             effect: Effect::Destroy,
