@@ -10,6 +10,8 @@ pub struct User {
     pub name: String,
     /// Whether their OpenStreetMap token still works, as far as we know.
     pub can_send: bool,
+    /// Whether the app may use their own ChatGPT plan.
+    pub may_use_chatgpt: bool,
 }
 
 /// Invites someone by the name on their OpenStreetMap profile. False if they were invited before.
@@ -40,12 +42,37 @@ pub async fn uninvite(db: &mut SqliteConnection, name: &str) -> sqlx::Result<boo
     Ok(removed.rows_affected() == 1)
 }
 
-/// Everyone who is invited, and OpenStreetMap's number for them if they have signed in.
-pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Option<i64>)>> {
-    sqlx::query!("SELECT name, osm_id FROM invites ORDER BY name")
-        .map(|row| (row.name, row.osm_id))
-        .fetch_all(db)
-        .await
+pub struct Invite {
+    pub name: String,
+    /// OpenStreetMap's number for them, if they have signed in.
+    pub osm_id: Option<i64>,
+    pub may_use_chatgpt: bool,
+}
+
+/// Everyone who is invited.
+pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<Invite>> {
+    sqlx::query_as!(
+        Invite,
+        r#"SELECT name, osm_id, chatgpt AS "may_use_chatgpt: bool" FROM invites ORDER BY name"#
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Decides whether the app may use someone's own ChatGPT plan. False if they are not invited.
+pub async fn allow_chatgpt(
+    db: &mut SqliteConnection,
+    name: &str,
+    is_allowed: bool,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query!(
+        "UPDATE invites SET chatgpt = ?2 WHERE name = ?1",
+        name,
+        is_allowed
+    )
+    .execute(db)
+    .await?;
+    Ok(changed.rows_affected() == 1)
 }
 
 /// OpenStreetMap's number for someone who has signed in. Their present name counts before the one they
@@ -107,7 +134,9 @@ pub async fn put(
 pub async fn get(db: &mut SqliteConnection, id: &str) -> sqlx::Result<Option<User>> {
     sqlx::query_as!(
         User,
-        r#"SELECT id, osm_id, name, osm_token IS NOT NULL AS "can_send: bool"
+        r#"SELECT id, osm_id, name, osm_token IS NOT NULL AS "can_send: bool",
+                  EXISTS (SELECT 1 FROM invites i WHERE i.osm_id = users.osm_id AND i.chatgpt)
+                      AS "may_use_chatgpt: bool"
            FROM users WHERE id = ?1"#,
         id
     )

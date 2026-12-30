@@ -54,6 +54,15 @@ enum Command {
     Uninvite { name: String },
     /// List who is invited, and what is left of their AI budget.
     Invites,
+    /// Let someone use their own ChatGPT plan in the app instead of their AI budget. Safe while the
+    /// service runs.
+    Chatgpt {
+        /// The name that they were invited by.
+        name: String,
+        /// Take it back. Their app then uses the AI budget again.
+        #[arg(long)]
+        off: bool,
+    },
     /// Give someone more to spend on the AI, on top of what is left. Safe while the service runs,
     /// which then goes on with their photos.
     Give {
@@ -107,16 +116,28 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Invites => {
             let mut db = database(&config).await?;
             let budget = config.budget()?;
-            for (name, osm_id) in users::invites(&mut db).await? {
-                let note = match osm_id {
+            for invite in users::invites(&mut db).await? {
+                let mut note = match invite.osm_id {
                     Some(id) => {
                         let left = budgets::balance(&mut db, id, &budget).await?;
                         format!("about {} photos left", left.photos_left(&budget))
                     }
                     None => "not signed in yet".into(),
                 };
-                println!("{name} ({note})");
+                if invite.may_use_chatgpt {
+                    note += ", may use ChatGPT";
+                }
+                println!("{} ({note})", invite.name);
             }
+        }
+        Command::Chatgpt { name, off } => {
+            let mut db = database(&config).await?;
+            if !users::allow_chatgpt(&mut db, name.trim(), !off).await? {
+                eprintln!("{name} is not invited");
+                return Ok(ExitCode::FAILURE);
+            }
+            let can = if off { "cannot" } else { "can" };
+            println!("{name} {can} use their own ChatGPT plan now.");
         }
         Command::Give { name, dollars } => {
             let amount = budget::from_dollars(dollars)?;

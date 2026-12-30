@@ -39,13 +39,15 @@ const LONGEST_PAUSE: u64 = 24 * 60 * 60 * 1000;
 /// How many places the mapper sees first.
 const SHOWN: usize = 6;
 
-/// Hands out what one phone of a user can do now.
+/// Hands out what one phone of a user can do now. With `own_ai`, it wants to ask an AI of its own, for
+/// which our budget and models do not matter.
 pub async fn hand_out(
     store: &Store,
     user_id: &str,
     ask: &AskForWork,
     budget: &Budget,
     models: Models,
+    own_ai: bool,
     now: i64,
 ) -> Result<Work> {
     if Uuid::parse_str(&ask.phone).is_err() {
@@ -54,7 +56,10 @@ pub async fn hand_out(
     let mut tx = store.write().await?;
     let until = now + millis(LEASE);
     jobs::renew(&mut tx, user_id, &ask.phone, &ask.doing, until, now).await?;
-    let used_up = match users::get(&mut tx, user_id).await? {
+    let user = users::get(&mut tx, user_id).await?;
+    let own_ai = own_ai && user.as_ref().is_some_and(|user| user.may_use_chatgpt);
+    let used_up = match user {
+        _ if own_ai => false,
         Some(user) => {
             let balance = budgets::balance(&mut tx, user.osm_id, budget).await?;
             balance.is_used_up(budget)
@@ -111,6 +116,7 @@ pub async fn hand_out(
         again_in_ms: next.and_then(|at| u64::try_from(at - now).ok()),
         tasks,
         models,
+        own_ai,
     })
 }
 

@@ -35,7 +35,7 @@ use pinhole::{
     },
     work,
 };
-use pinhole_ai::{cloudflare, photo};
+use pinhole_ai::{chatgpt, cloudflare, photo};
 use pinhole_api::{
     Account, AskForWork, Failed, FoundPlace, NewReading, PlaceAnswer, Task, Ticket, TicketState,
     ToFind, WalkDetail, Work,
@@ -557,6 +557,70 @@ async fn photos_wait_while_the_budget_is_used_up() {
     budgets::give(&mut tx, 7, 1_000_000).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(service.work(MINE, &[]).await.tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn a_phone_with_its_own_ai_needs_no_budget() {
+    let service = Service::new(0).await;
+    service.add(2).await;
+    let ask = async || {
+        let ask = json!({ "phone": MINE, "doing": [], "reads": 3, "finds": 1 });
+        let body = ask.to_string().into_bytes();
+        let mut request = service.request("POST", "/work", common::BEARER, body);
+        let headers = request.headers_mut();
+        headers.insert(pinhole_api::OWN_AI_HEADER, "chatgpt".parse().unwrap());
+        let (status, work) = service.send(request).await;
+        assert_eq!(status, 200, "{work}");
+        serde_json::from_value::<Work>(work).unwrap()
+    };
+    // Whoever runs the server has not allowed it, so the budget counts.
+    let work = ask().await;
+    assert_eq!((work.tasks.len(), work.left, work.own_ai), (0, 0, false));
+    let account = service.account(common::BEARER).await;
+    assert_eq!(account.may_use_chatgpt, Some(false));
+
+    let mut tx = service.store.write().await.unwrap();
+    assert!(!users::allow_chatgpt(&mut tx, "Nobody", true).await.unwrap());
+    assert!(users::allow_chatgpt(&mut tx, "Mapper", true).await.unwrap());
+    tx.commit().await.unwrap();
+    let account = service.account(common::BEARER).await;
+    assert_eq!(account.may_use_chatgpt, Some(true));
+    let work = ask().await;
+    assert_eq!((work.tasks.len(), work.left, work.own_ai), (2, 2, true));
+    // Without the header, nothing is different for them.
+    assert_eq!(service.work(OTHER, &[]).await.tasks.len(), 0);
+
+    // It is the phone that knows why a photo waits.
+    let [first, second] = &work.tasks[..] else {
+        panic!("{work:?}")
+    };
+    let waits = pinhole_api::OWN_AI_WAITS;
+    assert_eq!(service.fail(second, waits, Some(0), false).await, 204);
+    let tickets = service.tickets().await;
+    let ticket = tickets.iter().find(|t| t.id == second.ticket_id).unwrap();
+    assert_eq!((ticket.problem.as_deref(), ticket.stuck), (None, false));
+
+    let mut reading = service.reading(first, &chat(&sign().to_string()));
+    reading["model"] = json!(chatgpt::READS);
+    let path = |task: &Task, step: &str| format!("/work/{}/{step}", task.id);
+    let read = path(first, "reading");
+    assert_eq!(service.call("POST", &read, &reading).await.0, 204);
+    let work = ask().await;
+    let find = work.tasks.iter().find(|task| task.photo.is_none()).unwrap();
+    let (_, places) = service
+        .call("GET", &path(find, "places"), &Value::Null)
+        .await;
+    let to_find: ToFind = serde_json::from_value(places).unwrap();
+    let answer = r#"{"kind":"shop=bakery","place":"p001","relation":"same","sure":40}"#;
+    let found = chatgpt::place_found(answer, &to_find.places).unwrap();
+    let found = json!(FoundPlace { found: Some(found) });
+    let place = path(find, "place");
+    assert_eq!(service.call("POST", &place, &found).await.0, 204);
+    let tickets = service.tickets().await;
+    let ticket = tickets.iter().find(|t| t.id == find.ticket_id).unwrap();
+    // The name settles it, whatever the model says about its own certainty.
+    assert!(ticket.place.as_ref().unwrap().by_app);
+    assert_eq!((service.asked(), service.spent().await), (0, 0));
 }
 
 #[tokio::test]

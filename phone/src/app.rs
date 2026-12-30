@@ -2343,6 +2343,7 @@ mod tests {
             photos_read: 100 - photos_left,
             photos_limit: 100,
             photos_left: Some(photos_left),
+            may_use_chatgpt: Some(false),
             can_send,
         }
     }

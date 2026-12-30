@@ -99,6 +99,8 @@ A task is a row in `jobs`. Each ticket has at most one that is not over.
 | `succeeded` | The next task is queued, or the ticket is ready for the mapper | – |
 | `failed` | The app gave up. The photo says why | "Try again" makes a new task |
 
+**A phone with an AI of its own** says so in the header `x-own-ai`. If the mapper [may use one](../README.md#their-own-chatgpt-plan), the answer has `own_ai`, and photos do not wait for the budget. While that AI cannot go on, the phone gives its tasks back with the code `own_ai_waits`. The server then shows no problem with the photo, because only the phone knows why.
+
 **Phones that are gone.** With every `POST /work`, a phone lists the tasks that it works on. They stay with it for three more minutes, and so does a task that it asks about. Whatever else it once got is free again at once, so an app that was closed goes on right after it is opened. Tasks of another phone are free after the three minutes. A result that arrives later still counts, unless the task is over by then.
 
 **An app that ends each time.** If phones have started a task ten times and never reported anything, it fails, because it is probably the reason.

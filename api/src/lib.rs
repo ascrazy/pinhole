@@ -39,6 +39,15 @@ pub const GENERATION_HEADER: &str = "x-app-generation";
 /// older servers refuse fields that they do not know.
 pub const COMMAND_HEADER: &str = "x-command-id";
 
+/// The header with which `POST /work` says that this phone asks an AI of its own, whatever its value is.
+/// Then the AI budget does not matter. It is no field of the body, because older servers refuse fields that
+/// they do not know.
+pub const OWN_AI_HEADER: &str = "x-own-ai";
+
+/// The code of [`Failed`] for a task that waits until the mapper's own AI goes on. The app says why, so
+/// the server shows no problem.
+pub const OWN_AI_WAITS: &str = "own_ai_waits";
+
 /// The server refuses larger photos, so the app does not even send them.
 pub const MAX_PHOTO_BYTES: usize = 25 * 1024 * 1024;
 
@@ -166,6 +175,10 @@ pub struct Account {
     /// from a server before there were budgets.
     #[serde(default)]
     pub photos_left: Option<u32>,
+    /// Whether whoever runs the server lets this mapper use their own ChatGPT plan. None from an older
+    /// server.
+    #[serde(default)]
+    pub may_use_chatgpt: Option<bool>,
     /// False if OpenStreetMap refused the account, so the mapper has to sign in again.
     pub can_send: bool,
 }

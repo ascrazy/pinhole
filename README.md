@@ -201,6 +201,15 @@ OpenStreetMap tokens are encrypted in the database. The key is `token-key` in th
 
 To try it on `https://master.apis.dev.openstreetmap.org`, use another data folder. That site has its own accounts, and its map does not know your places: new ones would count as sent, and all others would come back to be checked again.
 
+#### Their own ChatGPT plan
+
+Some mappers may use their own ChatGPT plan for the AI instead of their budget. Then it costs you nothing. Nobody can until you allow it, because OpenAI has not said whether an app with a server like this one may offer it:
+
+```sh
+pinhole chatgpt "Some Mapper"         # by the name in "pinhole invites"
+pinhole chatgpt "Some Mapper" --off   # their app uses the AI budget again
+```
+
 ### Whom OpenStreetMap can contact
 
 The service gets the map and the places from servers that volunteers run. They want to know [whom to contact](https://operations.osmfoundation.org/policies/tiles/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap and Overpass then get it with every request, and nobody else does. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.

@@ -292,6 +292,7 @@ impl Desk {
                 left,
                 again_in_ms,
                 models,
+                own_ai: _,
             } = match self.look(&ask) {
                 Ok(work) => work,
                 // The worker notices as well, and starts over or waits for an update.
