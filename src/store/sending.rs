@@ -147,20 +147,6 @@ pub async fn current(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result
     row.map(approved).transpose()
 }
 
-/// Everything in a walk that is sent or will be.
-pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<Vec<Approved>> {
-    let rows = sqlx::query_as!(
-        Row,
-        "SELECT a.id AS approval_id, t.id AS ticket_id, t.walk_id, a.payload_json
-         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
-         WHERE t.walk_id = ?1 AND t.state IN ('ready', 'sent') ORDER BY a.approved_at, a.id",
-        walk_id
-    )
-    .fetch_all(db)
-    .await?;
-    rows.into_iter().map(approved).collect()
-}
-
 /// Starts a changeset for an approval. Nothing is uploaded yet.
 pub async fn add_changeset(
     db: &mut SqliteConnection,
@@ -308,21 +294,6 @@ pub async fn objects_of_walk(
     .await
 }
 
-/// Deletes what the mapper approved before for a ticket that came back.
-pub async fn forget(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "DELETE FROM sends
-         WHERE approval_id IN (SELECT id FROM approvals WHERE ticket_id = ?1)",
-        ticket_id
-    )
-    .execute(&mut *db)
-    .await?;
-    sqlx::query!("DELETE FROM approvals WHERE ticket_id = ?1", ticket_id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// Records that an approval is on the map. Without a changeset, it was there already.
 pub async fn add_result(
     db: &mut SqliteConnection,
@@ -344,4 +315,26 @@ pub async fn add_result(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Why the last edit of a ticket came back, and how its place is on the map, if it has no newer one.
+pub async fn unseen(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<(String, Option<Element>)>> {
+    let row = sqlx::query!(
+        r#"SELECT n.why AS "why!", n.object_json FROM edits e
+           JOIN approvals a ON a.edit_id = e.id AND a.withdrawn_at IS NOT NULL
+           JOIN approval_ends n ON n.approval_id = a.id
+           WHERE e.ticket_id = ?1 AND e.status = 'open' AND n.why IN ('changed', 'in_use')
+           ORDER BY a.approved_at DESC, a.id DESC LIMIT 1"#,
+        ticket_id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(|row| {
+        let now_there = row.object_json.as_deref().map(from_json).transpose()?;
+        Ok((row.why, now_there))
+    })
+    .transpose()
 }

@@ -381,11 +381,12 @@ impl Backend {
         })
     }
 
-    pub(crate) fn change(&self, sql: &'static str) {
+    pub(crate) fn change(&self, sql: impl Into<String>) {
+        let sql = sqlx::AssertSqlSafe(sql.into());
         self.runtime.block_on(async {
             let data = self.folder.path().join("server");
             let mut db = store::connect(&data).await.unwrap();
-            sqlx::query(sql).execute(&mut db).await.unwrap();
+            sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
         });
     }
 

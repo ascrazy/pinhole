@@ -4,12 +4,8 @@ mod auth;
 mod download;
 mod edits;
 mod error;
-mod map;
 mod phone;
 mod site;
-mod tickets;
-mod walks;
-mod work;
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -26,7 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use pinhole_api::{GENERATION, GENERATION_HEADER, ObjectId};
+use pinhole_api::{GENERATION, GENERATION_HEADER};
 use pinhole_core::edit::Servers;
 use serde::Serialize;
 use tokio::sync::Notify;
@@ -38,14 +34,8 @@ use crate::{
     config::Config,
     gateway::Gateway,
     osm::{self, history::History},
-    overpass::Overpass,
     relay::Relay,
-    store::{
-        Store, backup,
-        jobs::{self, QueueStatus},
-    },
-    surroundings::Surroundings,
-    tiles::Tiles,
+    store::{Store, backup},
 };
 use error::Problem;
 
@@ -54,13 +44,10 @@ pub struct Context {
     pub accounts: Arc<Accounts>,
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
-    tiles: Arc<Tiles>,
     /// The requests of people who are signed in.
     pub activity: Arc<Activity>,
     /// Asks the AI for phones.
     pub relay: Relay,
-    /// What is around the photos of a walk.
-    pub surroundings: Surroundings,
     access: Access,
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
@@ -113,16 +100,10 @@ impl Context {
         gateway: Option<Gateway>,
     ) -> anyhow::Result<Self> {
         let activity = Arc::<Activity>::default();
-        let tiles = Tiles::new(&config.tiles_url, store.dir().join("tiles"))?;
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
-            tiles: Arc::new(tiles),
             send: Arc::default(),
             relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,
-            surroundings: Surroundings::new(
-                Arc::clone(&store),
-                Overpass::new(&config.overpass_url)?,
-            ),
             activity,
             access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),
@@ -146,10 +127,6 @@ impl Context {
         let site = self.osm_url.as_deref()?.trim_end_matches('/');
         Some(format!("{site}/user/{}", osm::login::encode(name)))
     }
-
-    fn page(&self, object: ObjectId) -> Option<String> {
-        Some(osm::page(self.osm_url.as_deref()?, object))
-    }
 }
 
 pub type Shared = Arc<Context>;
@@ -170,11 +147,7 @@ pub fn router(context: Shared) -> Router {
         });
         (moved, Router::new())
     } else {
-        let api = walks::routes()
-            .merge(tickets::routes())
-            .merge(map::routes())
-            .merge(work::routes())
-            .merge(edits::routes())
+        let api = edits::routes()
             .merge(auth::routes())
             .merge(phone::routes())
             .layer(session.clone())
@@ -324,21 +297,17 @@ async fn log(request: Request, next: Next) -> Response {
 struct Health {
     status: &'static str,
     version: &'static str,
-    jobs: QueueStatus,
-    oldest_due_at: Option<String>,
     last_backup_at: Option<String>,
     free_disk_bytes: Option<u64>,
 }
 
 async fn health(State(context): State<Shared>) -> Result<Json<Health>, Problem> {
-    let mut tx = context.store.read().await?;
-    let jobs = jobs::status(&mut tx).await?;
+    // Fails if the database does not answer.
+    drop(context.store.read().await?);
     let disk = rustix::fs::statvfs(context.store.dir()).ok();
     Ok(Json(Health {
         status: "ok",
         version: crate::VERSION,
-        oldest_due_at: jobs.oldest_due_at.map(rfc3339),
-        jobs,
         last_backup_at: backup::last_backup(context.store.dir()).map(rfc3339),
         free_disk_bytes: disk.map(|disk| disk.f_bavail * disk.f_frsize),
     }))

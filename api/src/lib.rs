@@ -18,10 +18,7 @@ pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use taken::{Clock, Taken};
 pub use text::UnknownValue;
-pub use work::{
-    AskForWork, Failed, FoundPlace, Match, Models, Nearby, NewFact, NewReading, Task, ToFind,
-    ToRead, Work,
-};
+pub use work::{Match, Models, Nearby, NewFact};
 
 /// The backend asks apps with a smaller number to update. Raise it together with a change that older
 /// apps cannot deal with, and add a line here. Two branches that both do so then conflict, instead of
@@ -36,23 +33,8 @@ pub const GENERATION: u32 = 4;
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
 
-/// The header with the ID of a decision, a UUID that stays the same when the app sends it again. What
-/// was carried out already then succeeds without doing anything. It is no field of the body, because
-/// older servers refuse fields that they do not know.
-pub const COMMAND_HEADER: &str = "x-command-id";
-
-/// The header with which `POST /work` says that this phone asks an AI of its own, whatever its value is.
-/// Then the AI budget does not matter. It is no field of the body, because older servers refuse fields that
-/// they do not know.
-pub const OWN_AI_HEADER: &str = "x-own-ai";
-
-/// The code of [`Failed`] for a task that waits until the mapper's own AI goes on. The app says why, so
-/// the server shows no problem.
+/// How the server marked a photo that waited for the mapper's own AI, while it still kept what is left to do.
 pub const OWN_AI_WAITS: &str = "own_ai_waits";
-
-/// The header of the answer to a decision with the ticket's revision right after it was carried out.
-/// The ticket itself can be newer.
-pub const REVISION_HEADER: &str = "x-command-revision";
 
 /// An object's tags in OpenStreetMap.
 pub type Tags = BTreeMap<String, String>;
@@ -141,24 +123,6 @@ text_enum!(
     }
 );
 
-/// `PUT /walks/{id}`. The phone chooses the ID, a UUID, so a walk can start offline.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PutWalk {
-    /// Without a title, a walk is named by its day and time. Leaving this out later keeps the
-    /// current title, so repeating the first request changes nothing.
-    pub title: Option<String>,
-}
-
-/// `GET /walks`, newest first. Walks without photos are left out.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Walks {
-    pub walks: Vec<Walk>,
-    /// Whose walks they are.
-    #[serde(default)]
-    pub account: Option<Account>,
-}
-
 /// `GET /account`: whoever is signed in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
@@ -228,7 +192,7 @@ pub struct Cover {
     pub captured_local: Option<String>,
 }
 
-/// `GET /walks/{id}`.
+/// A walk with everything in it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkDetail {
     pub walk: Walk,
@@ -254,7 +218,7 @@ pub struct Ticket {
     pub problem_is_error: bool,
     /// What the photos show. Empty until they are read.
     pub facts: Vec<Fact>,
-    /// True if the background work gave up. `POST /tickets/{id}/retry` starts it again.
+    /// True if the background work gave up. "Try again" starts it again.
     #[serde(default)]
     pub stuck: bool,
     /// Which place it might be. None until the app has looked.
@@ -327,7 +291,7 @@ pub struct Place {
     pub hours: Option<Vec<HoursRule>>,
 }
 
-/// `GET /tickets/{id}/places`, closest first.
+/// Everything on the map around a photo, closest first.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Places {
     pub places: Vec<Place>,
@@ -439,7 +403,7 @@ impl Change {
     }
 }
 
-/// `POST /tickets/{id}/place`.
+/// The mapper says which place it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerPlace {
@@ -459,7 +423,7 @@ pub struct AnswerPlace {
     pub kind: Option<String>,
 }
 
-/// `POST /tickets/{id}/decision`.
+/// The mapper decides about one detail.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decide {
@@ -469,14 +433,6 @@ pub struct Decide {
     /// Another value than the suggested one.
     #[serde(default)]
     pub value: Option<String>,
-}
-
-/// `POST /tickets/{id}/done`, `/skip` and `/reopen`. What is done is sent to OpenStreetMap right away,
-/// and cannot be changed any more. Only what was skipped can be reopened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AtRevision {
-    pub expected_revision: i64,
 }
 
 /// Something a photo shows, as the vision model read it.
@@ -547,14 +503,9 @@ pub struct Photo {
     /// The model that read it for this mapper. None until then, or from an older server.
     #[serde(default)]
     pub read_by: Option<String>,
-    /// Whether the server has the picture, because an older version of the app uploaded it. Otherwise,
-    /// only the phones have it to which it was added.
-    #[serde(default)]
-    pub on_server: bool,
 }
 
-/// `POST /walks/{id}/photos`: all that the server gets to know about a photo. The picture itself stays
-/// on the phone.
+/// What a photo is and says about itself, without the picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewPhoto {
@@ -568,16 +519,6 @@ pub struct NewPhoto {
     pub location: Location,
     pub captured_local: Option<String>,
     pub captured_offset: Option<String>,
-}
-
-/// Answer to `POST /walks/{id}/photos`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AddedPhoto {
-    pub photo_id: String,
-    pub ticket_id: String,
-    /// The walk that has the photo. For a duplicate, this may be an earlier walk.
-    pub walk_id: String,
-    pub duplicate: bool,
 }
 
 /// Any error, as `application/problem+json`.

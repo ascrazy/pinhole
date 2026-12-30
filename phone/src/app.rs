@@ -2511,7 +2511,6 @@ mod tests {
                 captured_local: Some(EVENING.into()),
                 captured_offset: None,
                 read_by: Some("m".into()),
-                on_server: false,
             }],
             reading: ReadingState::Waiting,
             problem: None,

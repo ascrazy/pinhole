@@ -600,7 +600,6 @@ pub(crate) mod tests {
             captured_local: None,
             captured_offset: None,
             read_by: None,
-            on_server: false,
         };
         let (id, walk_id) = (id.to_owned(), walk_id.to_owned());
         Record::new(id, walk_id, photo, (52.0, 21.0), "q".into(), 1)

@@ -116,7 +116,6 @@ fn add(local: &Local, photo: &Waiting, copies: &Photos) -> Result<bool, Trouble>
         captured_local: new.captured_local,
         captured_offset: new.captured_offset,
         read_by: None,
-        on_server: false,
     };
     let at = (location.lat, location.lon);
     let record = Record::new(new_id(), walk.id.clone(), described, at, new_id(), now_ms());

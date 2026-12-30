@@ -1043,7 +1043,6 @@ pub mod tests {
             captured_local: time.map(str::to_owned),
             captured_offset: None,
             read_by: None,
-            on_server: true,
         };
         Ticket {
             photos: vec![photo],

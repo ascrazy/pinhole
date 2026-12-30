@@ -1,10 +1,7 @@
 //! What the server knows about photos. The pictures are on the phones, except for those in `photo_blobs`,
 //! which older versions of the app uploaded.
 
-use pinhole_api::{MimeType, NewPhoto};
 use sqlx::SqliteConnection;
-
-use super::Text;
 
 #[derive(Debug, Clone)]
 pub struct Photo {
@@ -17,41 +14,6 @@ pub struct Photo {
     pub captured_offset: Option<String>,
     /// The model that read it for this ticket.
     pub read_by: Option<String>,
-    pub on_server: bool,
-}
-
-pub async fn insert(
-    db: &mut SqliteConnection,
-    id: &str,
-    photo: &NewPhoto,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, exif_lat, exif_lon,
-             captured_local, captured_offset, imported_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        id,
-        &photo.sha256,
-        photo.mime_type.as_str(),
-        photo.byte_size,
-        photo.width,
-        photo.height,
-        photo.location.lat,
-        photo.location.lon,
-        &photo.captured_local,
-        &photo.captured_offset,
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// The ID of the photo with this hash.
-pub async fn find_by_hash(db: &mut SqliteConnection, sha256: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar!("SELECT id FROM photos WHERE sha256 = ?1", sha256)
-        .fetch_optional(db)
-        .await
 }
 
 /// The photos of every ticket in a walk.
@@ -60,8 +22,7 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
         Photo,
         r#"SELECT tp.ticket_id, p.id, p.sha256, p.width AS "width: u32",
                 p.height AS "height: u32", p.captured_local, p.captured_offset,
-                r.model AS "read_by?",
-                EXISTS (SELECT 1 FROM photo_blobs WHERE photo_id = p.id) AS "on_server: bool"
+                r.model AS "read_by?"
          FROM tickets t
          JOIN ticket_photos tp ON tp.ticket_id = t.id
          JOIN photos p ON p.id = tp.photo_id
@@ -71,79 +32,6 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
     )
     .fetch_all(db)
     .await
-}
-
-pub async fn ids_of_ticket(
-    db: &mut SqliteConnection,
-    ticket_id: &str,
-) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar!(
-        "SELECT photo_id FROM ticket_photos WHERE ticket_id = ?1",
-        ticket_id
-    )
-    .fetch_all(db)
-    .await
-}
-
-/// Photos of a ticket that were not read for it yet, by ID and hash.
-pub async fn unread(
-    db: &mut SqliteConnection,
-    ticket_id: &str,
-) -> sqlx::Result<Vec<(String, String)>> {
-    sqlx::query!(
-        "SELECT p.id, p.sha256 FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
-         WHERE tp.ticket_id = ?1 AND tp.reading_id IS NULL ORDER BY tp.position",
-        ticket_id
-    )
-    .map(|row| (row.id, row.sha256))
-    .fetch_all(db)
-    .await
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Size {
-    Thumbnail,
-    Original,
-}
-
-#[derive(Debug)]
-pub struct ImageData {
-    pub mime_type: Text<MimeType>,
-    /// None if only phones have it.
-    pub bytes: Option<Vec<u8>>,
-    /// Whether a smaller copy took the place of the original.
-    pub shrunk: bool,
-}
-
-pub async fn image(
-    db: &mut SqliteConnection,
-    id: &str,
-    size: Size,
-) -> sqlx::Result<Option<ImageData>> {
-    match size {
-        Size::Thumbnail => {
-            sqlx::query_as!(
-                ImageData,
-                r#"SELECT 'image/jpeg' AS "mime_type: Text<MimeType>", b.thumbnail AS "bytes?",
-                          p.shrunk_at IS NOT NULL AS "shrunk: bool"
-                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"#,
-                id
-            )
-            .fetch_optional(db)
-            .await
-        }
-        Size::Original => {
-            sqlx::query_as!(
-                ImageData,
-                r#"SELECT p.mime_type AS "mime_type: Text<MimeType>", b.original AS "bytes?",
-                          p.shrunk_at IS NOT NULL AS "shrunk: bool"
-                   FROM photos p LEFT JOIN photo_blobs b ON b.photo_id = p.id WHERE p.id = ?1"#,
-                id
-            )
-            .fetch_optional(db)
-            .await
-        }
-    }
 }
 
 /// What the server still has of what older versions of the app uploaded.

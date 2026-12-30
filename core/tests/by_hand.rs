@@ -53,7 +53,6 @@ fn record() -> Record {
         captured_local: Some("2026-12-24T10:00:00".into()),
         captured_offset: None,
         read_by: None,
-        on_server: false,
     };
     Record::new("t".into(), "w".into(), photo, HERE, "q".into(), 1)
 }

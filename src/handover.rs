@@ -112,7 +112,7 @@ pub async fn take(
         payload,
         seen,
     } = handover;
-    if !walks::put(&mut tx, user_id, walk_id, None, now).await? {
+    if !walks::put(&mut tx, user_id, walk_id, now).await? {
         return Err(Error::NoWalk);
     }
     match tickets::get(&mut tx, ticket_id).await? {
@@ -141,9 +141,16 @@ pub async fn take(
     let snapshot_id = snapshot_id.as_deref().filter(|_| payload.object.is_some());
     tickets::set_place(&mut tx, ticket_id, &placed, snapshot_id, now).await?;
     edits::supersede(&mut tx, ticket_id, now).await?;
-    edits::insert(&mut tx, ticket_id, snapshot_id, edit::VERSION, &[], now).await?;
-    let edit_id = edits::current(&mut tx, ticket_id).await?;
-    let edit_id = edit_id.ok_or(Error::NoTicket)?;
+    let edit_id = new_id();
+    edits::insert(
+        &mut tx,
+        &edit_id,
+        ticket_id,
+        snapshot_id,
+        edit::VERSION,
+        now,
+    )
+    .await?;
     edits::approve(&mut tx, id, ticket_id, &edit_id, payload, now).await?;
     tickets::set_send_problem(&mut tx, ticket_id, None).await?;
     tickets::set_state(&mut tx, ticket_id, TicketState::Ready, now).await?;

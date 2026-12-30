@@ -10,8 +10,6 @@ use pinhole_api::{
     kinds,
 };
 
-/// Change the number with the query.
-pub const QUERY_VERSION: i64 = 3;
 /// Points closer together than this share one search.
 const SHARED: f64 = 50.0;
 

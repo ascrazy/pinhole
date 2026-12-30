@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use pinhole_ai::find;
-use pinhole_api::ReadingState;
+use pinhole_api::{ReadingState, TicketState};
 use pinhole_core::{
     edit::{Export, ExportedWalk},
     record::{Decided, Handled, Placed, Record, Sending, Task, Work},
@@ -67,7 +67,7 @@ async fn tickets_of(tx: &mut Tx, walk_id: &str, site: Option<&str>) -> sqlx::Res
             .get(id)
             .zip(site)
             .map(|(object, site)| osm::page(site, *object));
-        all.push(Record {
+        let mut record = Record {
             photos: own
                 .map(|photo| pinhole_api::Photo {
                     id: photo.id,
@@ -77,7 +77,6 @@ async fn tickets_of(tx: &mut Tx, walk_id: &str, site: Option<&str>) -> sqlx::Res
                     captured_local: photo.captured_local,
                     captured_offset: photo.captured_offset,
                     read_by: photo.read_by,
-                    on_server: false,
                 })
                 .collect(),
             task: tasks.remove(id),
@@ -112,7 +111,13 @@ async fn tickets_of(tx: &mut Tx, walk_id: &str, site: Option<&str>) -> sqlx::Res
             id: ticket.id,
             walk_id: ticket.walk_id,
             updated_at: ticket.updated_at,
-        });
+        };
+        if let Some((why, now_there)) = sending::unseen(tx, &record.id).await? {
+            // It came back after phones began to make the edits, and nobody has looked at it since.
+            record.state = TicketState::Ready;
+            record.check_again(now_there.as_ref(), &why, record.updated_at);
+        }
+        all.push(record);
     }
     // One without a photo was only handed over, by a phone that has it.
     all.retain(|record| !record.photos.is_empty());

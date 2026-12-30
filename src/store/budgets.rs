@@ -6,7 +6,6 @@
 
 use sqlx::SqliteConnection;
 
-use super::users;
 use crate::budget::{Budget, Use};
 
 /// What came of asking for a request.
@@ -56,24 +55,8 @@ impl Balance {
     }
 }
 
+/// If so many photos were read and still need their place.
 pub async fn balance(
-    db: &mut SqliteConnection,
-    osm_id: i64,
-    budget: &Budget,
-) -> sqlx::Result<Balance> {
-    let searches = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "searches!: i64" FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-         JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
-         WHERE u.osm_id = ?1 AND j.kind = 'find_place' AND j.status IN ('queued', 'running')"#,
-        osm_id
-    )
-    .fetch_one(&mut *db)
-    .await?;
-    balance_with(db, osm_id, budget, searches).await
-}
-
-/// The same, if so many photos were read and still need their place.
-pub async fn balance_with(
     db: &mut SqliteConnection,
     osm_id: i64,
     budget: &Budget,
@@ -96,24 +79,9 @@ pub async fn balance_with(
     })
 }
 
-/// Sets the estimate for a request aside, for the owner of a job. Call it in a write, right before
-/// the request, so that requests at the same time cannot use the same money.
+/// Sets the estimate for a request aside. Get the balance in the same write, right before the request, so
+/// that requests at the same time cannot use the same money.
 pub async fn reserve(
-    db: &mut SqliteConnection,
-    job_id: &str,
-    budget: &Budget,
-    kind: Use,
-    now: i64,
-) -> sqlx::Result<Reserved> {
-    let Some(osm_id) = users::osm_id_of_job(db, job_id).await? else {
-        return Ok(Reserved::UsedUp);
-    };
-    let balance = balance(db, osm_id, budget).await?;
-    reserve_from(db, osm_id, &balance, budget, kind, now).await
-}
-
-/// The same for anyone whose balance is known. Get that in the same write.
-pub async fn reserve_from(
     db: &mut SqliteConnection,
     osm_id: i64,
     balance: &Balance,

@@ -1,8 +1,7 @@
 //! The Pinhole provider: passes what a phone asks on to the AI gateway, and charges the mapper's budget.
 //!
 //! A question has an ID that the phone makes, and there is one answer for each. It is kept until the phone
-//! has made something of it. So nothing is paid twice if the phone is cut off, and asks again. Questions of
-//! older apps belong to a task of the server instead.
+//! has made something of it. So nothing is paid twice if the phone is cut off, and asks again.
 
 use std::{sync::Arc, time::Duration};
 
@@ -24,7 +23,7 @@ use crate::{
     gateway::Gateway,
     remote::{RemoteError, Retry},
     store::{
-        Store, Tx, answers,
+        Store, Tx,
         budgets::{self, Reserved},
         questions,
     },
@@ -53,23 +52,16 @@ pub type Outcome = Result<Arc<str>, Refusal>;
 
 /// Which question it is, and who pays for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Question {
-    /// A task that the server handed out.
-    Task(String),
-    Own {
-        osm_id: i64,
-        id: String,
-        /// How many photos of this mapper were read and still need their place, for which the budget is kept.
-        waiting: u32,
-    },
+pub struct Question {
+    pub osm_id: i64,
+    pub id: String,
+    /// How many photos of this mapper were read and still need their place, for which the budget is kept.
+    pub waiting: u32,
 }
 
 impl Question {
     fn key(&self) -> String {
-        match self {
-            Self::Task(id) => id.clone(),
-            Self::Own { osm_id, id, .. } => format!("{osm_id}/{id}"),
-        }
+        format!("{}/{}", self.osm_id, self.id)
     }
 }
 
@@ -83,7 +75,7 @@ pub struct Relay {
     gateway: Option<Gateway>,
     pub budget: Budget,
     pub models: Models,
-    /// By task.
+    /// By [`Question::key`].
     flights: Arc<Flights<Outcome>>,
     room: Arc<Semaphore>,
 }
@@ -129,11 +121,7 @@ impl Relay {
         }
     }
 
-    pub fn running(&self, task: &str) -> Option<Flight<Outcome>> {
-        self.flights.get(task)
-    }
-
-    pub fn running_question(&self, question: &Question) -> Option<Flight<Outcome>> {
+    pub fn running(&self, question: &Question) -> Option<Flight<Outcome>> {
         self.flights.get(&question.key())
     }
 
@@ -192,34 +180,18 @@ struct Asked {
 
 impl Asked {
     async fn known(&self, tx: &mut Tx) -> sqlx::Result<Option<String>> {
-        match &self.which {
-            Question::Task(id) => answers::get(tx, id).await,
-            Question::Own { osm_id, id, .. } => questions::get(tx, *osm_id, id).await,
-        }
+        questions::get(tx, self.which.osm_id, &self.which.id).await
     }
 
     async fn reserve(&self, tx: &mut Tx) -> sqlx::Result<Reserved> {
-        let (budget, now) = (&self.budget, now());
-        match &self.which {
-            Question::Task(id) => budgets::reserve(tx, id, budget, self.kind, now).await,
-            Question::Own {
-                osm_id, waiting, ..
-            } => {
-                let searches = i64::from(*waiting);
-                let balance = budgets::balance_with(tx, *osm_id, budget, searches).await?;
-                budgets::reserve_from(tx, *osm_id, &balance, budget, self.kind, now).await
-            }
-        }
+        let (osm_id, budget) = (self.which.osm_id, &self.budget);
+        let balance = budgets::balance(tx, osm_id, budget, self.which.waiting.into()).await?;
+        budgets::reserve(tx, osm_id, &balance, budget, self.kind, now()).await
     }
 
     async fn keep(&self, tx: &mut Tx, answer: &str, tokens: Tokens) -> sqlx::Result<()> {
-        match &self.which {
-            Question::Task(id) => answers::add(tx, id, answer, tokens, now()).await,
-            Question::Own { osm_id, id, .. } => {
-                questions::tidy(tx, now() - millis(KEPT)).await?;
-                questions::add(tx, *osm_id, id, answer, tokens, now()).await
-            }
-        }
+        questions::tidy(tx, now() - millis(KEPT)).await?;
+        questions::add(tx, self.which.osm_id, &self.which.id, answer, tokens, now()).await
     }
 
     async fn answer(&self, question: Vec<u8>) -> anyhow::Result<Outcome> {

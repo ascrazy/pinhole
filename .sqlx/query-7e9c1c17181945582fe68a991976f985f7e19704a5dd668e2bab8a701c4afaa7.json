@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT n.why AS \"why!\", n.object_json FROM edits e\n           JOIN approvals a ON a.edit_id = e.id AND a.withdrawn_at IS NOT NULL\n           JOIN approval_ends n ON n.approval_id = a.id\n           WHERE e.ticket_id = ?1 AND e.status = 'open' AND n.why IN ('changed', 'in_use')\n           ORDER BY a.approved_at DESC, a.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "why!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approval_ends",
+            "name": "why"
+          }
+        }
+      },
+      {
+        "name": "object_json",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approval_ends",
+            "name": "object_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "7e9c1c17181945582fe68a991976f985f7e19704a5dd668e2bab8a701c4afaa7"
+}

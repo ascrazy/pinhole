@@ -6,21 +6,9 @@ mod common;
 
 use std::{fs, time::Duration};
 
-use common::{Backend, SIGN, png, until};
-use pinhole::{
-    app,
-    review::{self, Answer, Command as Decision_},
-    store::{self, places, users},
-    work,
-};
-use pinhole_ai::{
-    photo::{describe, hash},
-    read,
-};
-use pinhole_api::{
-    AskForWork, Decide, Decision, NewReading, PlaceAnswer, Taken, Ticket, TicketState,
-};
-use pinhole_core::places::{Element, overpass::Area};
+use common::{Backend, png, until};
+use pinhole_ai::photo::hash;
+use pinhole_api::{Decide, Decision, Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
     decisions::{Act, Decided, Decisions},
@@ -30,151 +18,25 @@ use pinhole_phone::{
 
 const WALK: &str = "0193f0c2-0000-7000-8000-000000000001";
 
-/// What the server did for older apps.
-struct Old<'a> {
-    backend: &'a Backend,
-    user: String,
+/// Gives the server what it had for this mapper, and their phone the pictures of the same photos.
+fn before(backend: &Backend) {
+    let rows = include_str!("../../tests/data/before.sql");
+    let user = "(SELECT id FROM users WHERE osm_id = 1)";
+    let rows = rows.replace("'the-user'", user);
+    backend.change(format!(
+        "PRAGMA defer_foreign_keys = ON; BEGIN; {rows}; COMMIT;"
+    ));
+    let folder = backend.files("phone").join("user-1/photos");
+    fs::create_dir_all(&folder).unwrap();
+    for shade in 1..=6 {
+        let photo = png(shade);
+        fs::write(folder.join(format!("original-{}", hash(&photo))), &photo).unwrap();
+    }
 }
 
-impl<'a> Old<'a> {
-    fn new(backend: &'a Backend) -> Self {
-        let user = backend.runtime.block_on(async {
-            let folder = backend.folder.path().join("server");
-            let mut db = store::connect(&folder).await.unwrap();
-            let user = users::by_name(&mut db, "Developer").await.unwrap().unwrap();
-            app::put_walk(&backend.store, &user, WALK, None, 1)
-                .await
-                .unwrap();
-            let area = Area {
-                points: vec![(52.5, 52.5)],
-                radius: 340,
-                as_of: None,
-                places: vec![Element {
-                    object: "node/5".parse().unwrap(),
-                    version: 1,
-                    lat: 52.5,
-                    lon: 52.5,
-                    tags: [
-                        ("shop".into(), "bakery".into()),
-                        ("name".into(), "Bakkerij".into()),
-                    ]
-                    .into(),
-                }],
-                houses: None,
-            };
-            let mut tx = backend.store.write().await.unwrap();
-            places::set_area(&mut tx, &app::new_id(), WALK, &area, app::now())
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-            user
-        });
-        Self { backend, user }
-    }
-
-    /// Adds a photo, which is also on the phone.
-    fn add(&self, shade: u8) -> String {
-        let photo = png(shade);
-        let at = Taken::of_photo(&photo).location().unwrap();
-        let new = describe(&photo, at).unwrap();
-        let folder = self.backend.files("phone").join("user-1/photos");
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join(format!("original-{}", hash(&photo))), &photo).unwrap();
-        let added = app::add_photo(&self.backend.store, WALK, &new, 1);
-        self.backend.runtime.block_on(added).unwrap().ticket_id
-    }
-
-    /// The same, and it is read and its place left to the mapper.
-    fn read(&self, shade: u8) -> String {
-        let id = self.add(shade);
-        self.backend.runtime.block_on(async {
-            let store = &self.backend.store;
-            for _ in 0..2 {
-                let ask = AskForWork {
-                    phone: new_id(),
-                    photos: vec![hash(&png(shade))],
-                    reads: 1,
-                    finds: 1,
-                    ..AskForWork::default()
-                };
-                let budget = pinhole::config::Config::default().budget().unwrap();
-                let models = Default::default();
-                let work =
-                    work::hand_out(store, &self.user, &ask, &budget, models, true, app::now());
-                let task = work.await.unwrap().tasks.remove(0);
-                let Some(photo) = &task.photo else {
-                    work::found(store, &self.user, &task.id, None, 3)
-                        .await
-                        .unwrap();
-                    continue;
-                };
-                let reading = NewReading {
-                    photo_id: photo.id.clone(),
-                    model: "m".into(),
-                    prompt_version: 1,
-                    schema_version: 1,
-                    sent_sha256: "a".repeat(64),
-                    sent_width: 1,
-                    sent_height: 1,
-                    facts: read::facts(SIGN).unwrap(),
-                };
-                work::read(store, &self.user, &task.id, &reading, 2)
-                    .await
-                    .unwrap();
-            }
-        });
-        id
-    }
-
-    fn revision(&self, id: &str) -> i64 {
-        self.backend.runtime.block_on(async {
-            let mut tx = self.backend.store.read().await.unwrap();
-            let sql = "SELECT revision FROM tickets WHERE id = ?1";
-            sqlx::query_scalar(sql)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap()
-        })
-    }
-
-    /// A new place with this name.
-    fn place(&self, id: &str, name: &str) {
-        let answer = Answer {
-            answer: PlaceAnswer::New,
-            object: None,
-            replaces: None,
-            location: Some((52.5, 52.5)),
-            kind: Some("shop=bakery".into()),
-        };
-        let store = &self.backend.store;
-        let at = self.revision(id);
-        let placed = review::answer_place(store, id, at.into(), &answer, 4);
-        self.backend.runtime.block_on(placed).unwrap();
-        self.name(id, name, None);
-    }
-
-    /// Returns the revision that it was decided at.
-    fn name(&self, id: &str, name: &str, command: Option<&str>) -> i64 {
-        let store = &self.backend.store;
-        let at = self.revision(id);
-        let command = Decision_ {
-            id: command,
-            expected_revision: at,
-        };
-        let accepted = Decision::Accepted;
-        let decided = review::decide(store, id, command, "name", accepted, Some(name), 5);
-        self.backend.runtime.block_on(decided).unwrap();
-        at
-    }
-
-    fn done(&self, id: &str) {
-        let store = &self.backend.store;
-        let at = self.revision(id);
-        let done = review::done(store, id, at.into(), 6);
-        self.backend.runtime.block_on(done).unwrap();
-        self.backend.wake.notify_one();
-    }
+/// A ticket in there, or a decision.
+fn id(n: u32) -> String {
+    format!("0193f0c2-0000-7000-8000-000000000{n}")
 }
 
 fn state(tickets: &[Ticket], id: &str) -> Option<TicketState> {
@@ -188,43 +50,24 @@ fn state(tickets: &[Ticket], id: &str) -> Option<TicketState> {
 fn everything_from_before_is_there_and_goes_on() {
     let backend = Backend::start(1.0);
     let world = &backend.world;
-    let old = Old::new(&backend);
+    before(&backend);
+    let [sent, on_its_way, half, skipped, to_choose, unread] =
+        [101, 102, 103, 104, 105, 106].map(id);
     // Nothing is sent before the update.
     world.change(|world| world.osm = 503);
-    let sent = old.read(1);
-    old.place(&sent, "Sent");
-    old.done(&sent);
-    world.change(|world| world.osm = 200);
-    until("the first upload", || world.uploads() == 1);
-    world.change(|world| world.osm = 503);
-
-    let on_its_way = old.read(2);
-    old.place(&on_its_way, "On its way");
-    old.done(&on_its_way);
-    let half = old.read(3);
-    old.place(&half, "Draft");
-    let skipped = old.read(4);
-    let at = old.revision(&skipped);
-    backend
-        .runtime
-        .block_on(review::skip(&backend.store, &skipped, at.into(), 7))
-        .unwrap();
-    let to_choose = old.read(5);
-    let unread = old.add(6);
 
     // The mapper had chosen another name and "Publish" without a connection. The first one had arrived, and only
     // the answer was lost.
     let files = backend.files("phone");
     let decisions = Decisions::new(&files, 1);
-    let first = new_id();
-    let seen = old.name(&half, "Final", Some(&first));
+    let first = id(201);
     let decided = |order, id: &str, after: Option<&str>, act| Decided {
         id: id.into(),
         osm_id: 1,
         order,
         walk_id: WALK.into(),
         ticket_id: half.clone(),
-        revision: seen,
+        revision: 5,
         after: after.map(str::to_owned),
         act,
     };
@@ -295,7 +138,7 @@ fn everything_from_before_is_there_and_goes_on() {
             with("Draft"),
             uploads.len()
         ),
-        (1, 1, 0, 3)
+        (1, 1, 0, 2)
     );
     // What was not read yet is read here, and so is the new one.
     phone.until("the rest is read", |all| {
@@ -328,21 +171,20 @@ fn everything_from_before_is_there_and_goes_on() {
 #[test]
 fn a_second_phone_gets_the_places_without_their_pictures() {
     let backend = Backend::start(1.0);
-    let old = Old::new(&backend);
-    let read = old.read(1);
-    let unread = old.add(2);
+    before(&backend);
+    let (to_choose, unread) = (id(105), id(106));
     let other = backend.phone("other");
-    let all = other.until("both", |all| all.len() == 2);
-    assert_eq!(state(&all, &read), Some(TicketState::NeedsChoice));
+    let all = other.until("all", |all| all.len() == 6);
+    assert_eq!(state(&all, &to_choose), Some(TicketState::NeedsChoice));
     std::thread::sleep(Duration::from_secs(1));
     // It cannot read what it does not have, and Android need not keep it awake for that.
     assert_eq!(backend.world.questions(), 0);
     until("nothing to do", || other.transfer.now().packed() == 0);
     // Adding the photo here brings its picture to the place that is there.
-    other.add(2..3);
+    other.add(6..7);
     let all = other.until("it is read", |all| {
         all.iter()
             .any(|ticket| ticket.id == unread && ticket.photos[0].read_by.is_some())
     });
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 6);
 }

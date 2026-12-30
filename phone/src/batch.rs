@@ -219,7 +219,6 @@ mod tests {
             captured_local: None,
             captured_offset: None,
             read_by: None,
-            on_server: false,
         }];
         ticket
     }

@@ -22,7 +22,7 @@ What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures
 
 ## The server's tables
 
-The [migrations](../migrations) have the whole schema. An edit that a phone hands over becomes a walk, a ticket and an approval here, without a photo, facts or a reading. The tables for those are from before, and nothing is added to them any more.
+The [migrations](../migrations) have the whole schema. An edit that a phone hands over becomes a walk, a ticket and an approval here, without a photo, facts or a reading. The tables for those are from before, and nothing is added to them any more. They are only read for `GET /export`, for a phone that has not fetched them yet. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
 
 ```text
 walk ─── ticket ─┬─ photos ── readings ── facts

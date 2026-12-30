@@ -1,4 +1,4 @@
-//! Tickets, their jobs and their history.
+//! Tickets and their history.
 
 use pinhole_api::{ObjectId, ObjectType, PlaceAnswer, TicketState, text_enum};
 use serde_json::Value;
@@ -6,11 +6,6 @@ use sqlx::SqliteConnection;
 
 use super::Text;
 use crate::places::Point;
-
-text_enum!(LocationSource {
-    Exif = "exif",
-    User = "user",
-});
 
 text_enum!(Actor {
     User = "user",
@@ -22,13 +17,10 @@ pub struct Ticket {
     pub id: String,
     pub walk_id: String,
     pub state: TicketState,
-    pub generation: i64,
     pub revision: i64,
     /// Where the photo was taken.
     pub location: Option<Point>,
     pub place: Option<Placed>,
-    pub search_id: Option<String>,
-    pub snapshot_id: Option<String>,
     /// Why the place is not sent yet, or why it has to be checked again.
     pub send_problem: Option<String>,
     pub updated_at: i64,
@@ -53,7 +45,6 @@ struct Row {
     id: String,
     walk_id: String,
     state: Text<TicketState>,
-    generation: i64,
     revision: i64,
     lat: Option<f64>,
     lon: Option<f64>,
@@ -65,8 +56,6 @@ struct Row {
     new_lon: Option<f64>,
     new_kind: Option<String>,
     replaces_id: Option<i64>,
-    current_search_id: Option<String>,
-    current_snapshot_id: Option<String>,
     send_problem: Option<String>,
     updated_at: i64,
 }
@@ -77,7 +66,6 @@ impl From<Row> for Ticket {
             id: row.id,
             walk_id: row.walk_id,
             state: row.state.0,
-            generation: row.generation,
             revision: row.revision,
             location: row.lat.zip(row.lon),
             place: row.place_answer.map(|Text(answer)| Placed {
@@ -94,8 +82,6 @@ impl From<Row> for Ticket {
                 new_location: row.new_lat.zip(row.new_lon),
                 kind: row.new_kind,
             }),
-            search_id: row.current_search_id,
-            snapshot_id: row.current_snapshot_id,
             send_problem: row.send_problem,
             updated_at: row.updated_at,
         }
@@ -108,50 +94,17 @@ macro_rules! tickets_from {
         sqlx::query_as!(
             Row,
             r#"SELECT t.id AS "id!", t.walk_id AS "walk_id!", t.state AS "state!: Text<TicketState>",
-                      t.generation AS "generation!", t.revision AS "revision!", t.lat, t.lon,
+                      t.revision AS "revision!", t.lat, t.lon,
                       t.place_answer AS "place_answer: Text<PlaceAnswer>",
                       t.place_answered_by, t.target_type AS "target_type: Text<ObjectType>",
                       t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,
-                      t.current_search_id, t.current_snapshot_id, t.send_problem,
+                      t.send_problem,
                       t.updated_at AS "updated_at!"
                FROM "# + $from,
             $($value),+
         )
         .map(Ticket::from)
     };
-}
-
-/// A new ticket, waiting for its photo to be read.
-pub async fn insert(
-    db: &mut SqliteConnection,
-    id: &str,
-    walk_id: &str,
-    photo_id: &str,
-    (lat, lon): Point,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO tickets (id, walk_id, state, lat, lon, location_source, created_at,
-             updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-        id,
-        walk_id,
-        TicketState::Working.as_str(),
-        lat,
-        lon,
-        LocationSource::Exif,
-        now
-    )
-    .execute(&mut *db)
-    .await?;
-    sqlx::query!(
-        "INSERT INTO ticket_photos (ticket_id, photo_id) VALUES (?1, ?2)",
-        id,
-        photo_id
-    )
-    .execute(db)
-    .await?;
-    Ok(())
 }
 
 /// A ticket that a phone keeps itself. The server only learns of it when its edit is handed over.
@@ -193,29 +146,6 @@ pub async fn of_walk(db: &mut SqliteConnection, walk_id: &str) -> sqlx::Result<V
     .await
 }
 
-/// Someone's most recently updated ticket that uses a photo.
-pub async fn latest_with_photo(
-    db: &mut SqliteConnection,
-    user_id: &str,
-    photo_id: &str,
-) -> sqlx::Result<Option<Ticket>> {
-    tickets_from!(
-        "ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id JOIN walks w ON w.id = t.walk_id
-         WHERE tp.photo_id = ?1 AND w.user_id = ?2 ORDER BY t.updated_at DESC, t.id DESC LIMIT 1",
-        photo_id,
-        user_id
-    )
-    .fetch_optional(db)
-    .await
-}
-
-pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
-    sqlx::query!("DELETE FROM tickets WHERE id = ?1", id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// Moves a ticket on, and marks it as changed.
 pub async fn set_state(
     db: &mut SqliteConnection,
@@ -251,18 +181,6 @@ pub async fn set_send_problem(
     Ok(())
 }
 
-/// Remembers the latest search. The place question stays open.
-pub async fn set_search(db: &mut SqliteConnection, id: &str, search_id: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "UPDATE tickets SET current_search_id = ?2 WHERE id = ?1",
-        id,
-        search_id
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
 /// Stores the place answer. The ticket is then ready for review.
 pub async fn set_place(
     db: &mut SqliteConnection,
@@ -291,39 +209,6 @@ pub async fn set_place(
     .execute(db)
     .await?;
     Ok(())
-}
-
-/// Asks the place question again.
-pub async fn forget_place(db: &mut SqliteConnection, id: &str, now: i64) -> sqlx::Result<()> {
-    sqlx::query!(
-        "UPDATE tickets SET place_answer = NULL, place_answered_by = NULL, target_type = NULL,
-             target_id = NULL, new_lat = NULL, new_lon = NULL, new_kind = NULL,
-             replaces_id = NULL, current_snapshot_id = NULL, state = 'needs_choice',
-             revision = revision + 1,
-             updated_at = ?2
-         WHERE id = ?1",
-        id,
-        now
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// The day of the ticket's first photo, as the camera saw it.
-pub async fn capture_day(
-    db: &mut SqliteConnection,
-    id: &str,
-) -> sqlx::Result<Option<chrono::NaiveDate>> {
-    let first = sqlx::query_scalar!(
-        r#"SELECT min(p.captured_local) AS "first?"
-         FROM ticket_photos tp JOIN photos p ON p.id = tp.photo_id
-         WHERE tp.ticket_id = ?1"#,
-        id
-    )
-    .fetch_one(db)
-    .await?;
-    Ok(first.and_then(|time| time.get(..10)?.parse().ok()))
 }
 
 pub async fn add_event(

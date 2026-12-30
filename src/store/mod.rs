@@ -1,6 +1,5 @@
 //! SQLite storage: opening, migrations and transactions. It does not decide workflow.
 
-pub mod answers;
 pub mod backup;
 pub mod budgets;
 pub mod commands;
@@ -275,4 +274,4 @@ fn to_json(value: &impl serde::Serialize) -> sqlx::Result<String> {
     serde_json::to_string(value).map_err(|error| sqlx::Error::Encode(error.into()))
 }
 
-sql_text!(tickets::LocationSource, jobs::JobKind, tickets::Actor,);
+sql_text!(jobs::JobKind, tickets::Actor,);
