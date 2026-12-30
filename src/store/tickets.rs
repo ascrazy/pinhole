@@ -31,6 +31,7 @@ pub struct Ticket {
     pub snapshot_id: Option<String>,
     /// Why the place is not sent yet, or why it has to be checked again.
     pub send_problem: Option<String>,
+    pub updated_at: i64,
 }
 
 /// The answer to which place a ticket is about.
@@ -67,6 +68,7 @@ struct Row {
     current_search_id: Option<String>,
     current_snapshot_id: Option<String>,
     send_problem: Option<String>,
+    updated_at: i64,
 }
 
 impl From<Row> for Ticket {
@@ -95,6 +97,7 @@ impl From<Row> for Ticket {
             search_id: row.current_search_id,
             snapshot_id: row.current_snapshot_id,
             send_problem: row.send_problem,
+            updated_at: row.updated_at,
         }
     }
 }
@@ -109,7 +112,8 @@ macro_rules! tickets_from {
                       t.place_answer AS "place_answer: Text<PlaceAnswer>",
                       t.place_answered_by, t.target_type AS "target_type: Text<ObjectType>",
                       t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,
-                      t.current_search_id, t.current_snapshot_id, t.send_problem
+                      t.current_search_id, t.current_snapshot_id, t.send_problem,
+                      t.updated_at AS "updated_at!"
                FROM "# + $from,
             $($value),+
         )
@@ -144,6 +148,25 @@ pub async fn insert(
         "INSERT INTO ticket_photos (ticket_id, photo_id) VALUES (?1, ?2)",
         id,
         photo_id
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A ticket that a phone keeps itself. The server only learns of it when its edit is handed over.
+pub async fn insert_bare(
+    db: &mut SqliteConnection,
+    id: &str,
+    walk_id: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO tickets (id, walk_id, state, created_at, updated_at)
+         VALUES (?1, ?2, 'needs_choice', ?3, ?3)",
+        id,
+        walk_id,
+        now
     )
     .execute(db)
     .await?;

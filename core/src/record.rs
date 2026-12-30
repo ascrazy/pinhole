@@ -186,9 +186,9 @@ pub struct Record {
     /// Why it is not sent yet, or why it has to be checked again.
     #[serde(default)]
     pub send_problem: Option<String>,
-    /// The object on the map, once it was sent.
+    /// The page on OpenStreetMap that shows it, once it was sent.
     #[serde(default)]
-    pub on_map: Option<ObjectId>,
+    pub map_url: Option<String>,
     #[serde(default)]
     pub handled: Vec<Handled>,
     pub updated_at: i64,
@@ -290,7 +290,7 @@ impl Record {
             rules: 0,
             sending: None,
             send_problem: None,
-            on_map: None,
+            map_url: None,
             handled: Vec::new(),
             updated_at: now,
         }
@@ -954,12 +954,12 @@ impl Record {
 
     // What comes back from the map.
 
-    /// It is on the map, perhaps as `object`.
-    pub fn sent(&mut self, object: Option<ObjectId>, now: i64) {
+    /// It is on the map, on this page.
+    pub fn sent(&mut self, map_url: Option<String>, now: i64) {
         if self.state != TicketState::Ready {
             return;
         }
-        self.on_map = object;
+        self.map_url = map_url;
         self.send_problem = None;
         self.move_to(TicketState::Sent, now);
     }
@@ -1082,7 +1082,7 @@ impl Record {
                 replaces: self.replaced(),
             }),
             changes: changes.collect(),
-            map_url: None,
+            map_url: self.map_url.clone(),
         }
     }
 

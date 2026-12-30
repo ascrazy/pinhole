@@ -72,9 +72,12 @@ pub async fn failed_kind(
 /// How the background work on a ticket is going.
 #[derive(Debug)]
 pub struct Progress {
+    pub id: String,
     pub ticket_id: String,
-    kind: JobKind,
-    status: String,
+    pub kind: JobKind,
+    pub status: String,
+    /// How often it went wrong.
+    pub attempts: u32,
     pub error_code: Option<String>,
 }
 
@@ -102,7 +105,8 @@ pub async fn progress_of_walk(
 ) -> sqlx::Result<Vec<Progress>> {
     sqlx::query_as!(
         Progress,
-        r#"SELECT ticket_id, kind AS "kind: JobKind", status, error_code FROM (
+        r#"SELECT id, ticket_id, kind AS "kind: JobKind", status, attempts AS "attempts: u32",
+                  error_code FROM (
              SELECT j.*, row_number() OVER (PARTITION BY j.ticket_id
                                             ORDER BY j.created_at DESC, j.id DESC) AS place
              FROM jobs j JOIN tickets t ON t.id = j.ticket_id

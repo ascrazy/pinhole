@@ -365,6 +365,25 @@ pub async fn add_snapshot(
     Ok(())
 }
 
+/// The place that a ticket's new one replaces, as it was when the mapper chose it.
+pub async fn replaced_element(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+) -> sqlx::Result<Option<Snapshot>> {
+    let row = sqlx::query_as!(
+        SnapshotRow,
+        r#"SELECT t.id AS ticket_id, s.osm_type AS "osm_type: Text<ObjectType>", s.osm_id,
+                  s.osm_version, s.tags_json, s.lat, s.lon
+           FROM tickets t JOIN osm_snapshots s ON s.ticket_id = t.id AND s.osm_type = 'node'
+             AND s.osm_id = t.replaces_id
+           WHERE t.id = ?1 ORDER BY s.fetched_at DESC, s.id DESC LIMIT 1"#,
+        ticket_id
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(snapshot).transpose()?.map(|(_, snapshot)| snapshot))
+}
+
 /// The object that a ticket is about, as it was when its edit was made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {

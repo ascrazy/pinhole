@@ -106,6 +106,8 @@ impl From<app::Error> for Problem {
                 Self::new(StatusCode::CONFLICT, "nothing_to_retry", detail)
             }
             app::Error::WrongState(_) => Self::new(StatusCode::CONFLICT, "wrong_state", detail),
+            app::Error::SentElsewhere => Self::new(StatusCode::CONFLICT, "sent_elsewhere", detail),
+            app::Error::NoHandover => Self::new(StatusCode::NOT_FOUND, "no_handover", detail),
             app::Error::Sending => Self::new(StatusCode::CONFLICT, "sending", detail),
             app::Error::Undecided => Self::new(StatusCode::CONFLICT, "undecided", detail),
             app::Error::UnknownPlace => Self::new(StatusCode::CONFLICT, "unknown_place", detail),

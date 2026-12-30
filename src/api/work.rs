@@ -25,7 +25,8 @@ use super::{
 };
 use crate::{
     app::{self, millis, now},
-    relay::{Outcome, Refusal, Relay},
+    flights::Flight,
+    relay::{Outcome, Question, Refusal, Relay},
     remote::{RemoteError, Retry},
     store::{
         answers,
@@ -130,8 +131,18 @@ fn use_of(kind: JobKind) -> Result<Use, Problem> {
 
 /// Asks the AI about a task. Asking again is safe, and gives the same answer.
 async fn ask(State(context): State<Shared>, task: OwnTask, body: Raw) -> Result<Response, Problem> {
-    let relay = &context.relay;
     let kind = use_of(task.kind)?;
+    pass_on(&context, kind, Question::Task(task.id), body).await
+}
+
+/// Passes a question on if it is one that we want to pay for.
+pub(super) async fn pass_on(
+    context: &Shared,
+    kind: Use,
+    which: Question,
+    body: Raw,
+) -> Result<Response, Problem> {
+    let relay = &context.relay;
     // Before reading it, so that the bytes stay on the way until there is memory for them.
     let room = relay.room(kind).await;
     let question = timeout(LONGEST, Limited::new(body, Relay::longest(kind)).collect());
@@ -144,17 +155,24 @@ async fn ask(State(context): State<Shared>, task: OwnTask, body: Raw) -> Result<
     relay
         .check(kind, &question)
         .map_err(|why| Problem::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_question", why))?;
-    let mut flight = relay.ask(kind, &task.id, question, room);
+    let mut flight = relay.ask(kind, which, question, room);
     flight.wait(PATIENCE).await.map_or(Ok(not_yet()), reply)
 }
 
 /// The answer to a question that was asked before.
 async fn answer(State(context): State<Shared>, task: OwnTask) -> Result<Response, Problem> {
-    if let Some(mut flight) = context.relay.running(&task.id) {
-        return flight.wait(PATIENCE).await.map_or(Ok(not_yet()), reply);
+    if let Some(flight) = context.relay.running(&task.id) {
+        return wait_for(flight).await;
     }
-    let known = answers::get(&mut *context.store.read().await?, &task.id).await?;
-    let known = known.ok_or_else(|| {
+    known(answers::get(&mut *context.store.read().await?, &task.id).await?)
+}
+
+pub(super) async fn wait_for(mut flight: Flight<Outcome>) -> Result<Response, Problem> {
+    flight.wait(PATIENCE).await.map_or(Ok(not_yet()), reply)
+}
+
+pub(super) fn known(answer: Option<String>) -> Result<Response, Problem> {
+    let known = answer.ok_or_else(|| {
         let detail = "the AI was not asked about this, or did not answer";
         Problem::new(StatusCode::NOT_FOUND, "no_answer", detail)
     })?;

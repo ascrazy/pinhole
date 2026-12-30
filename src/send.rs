@@ -490,6 +490,7 @@ impl Sender<'_> {
         let snapshot = places::snapshot_of_ticket(&mut tx, self.ticket_id).await?;
         let position = snapshot.and_then(|snapshot| snapshot.location);
         let element = object.map(|object| object.element(position.unwrap_or_default()));
+        sending::end(&mut tx, self.ticket_id, None, element.as_ref(), time).await?;
         let gone = approved.payload.replaces.as_ref().map(|old| old.object);
         places::update_areas(&mut tx, gone, element.as_ref()).await?;
         if let Some(id) = changeset_id {

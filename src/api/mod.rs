@@ -5,6 +5,7 @@ mod download;
 mod edits;
 mod error;
 mod map;
+mod phone;
 mod site;
 mod tickets;
 mod walks;
@@ -26,6 +27,7 @@ use axum::{
     routing::get,
 };
 use pinhole_api::{GENERATION, GENERATION_HEADER, ObjectId};
+use pinhole_core::edit::Servers;
 use serde::Serialize;
 use tokio::sync::Notify;
 
@@ -64,6 +66,8 @@ pub struct Context {
     app_dir: Option<PathBuf>,
     moved: bool,
     osm_url: Option<String>,
+    /// Whom phones ask about the map.
+    servers: Servers,
     /// Of the same site.
     history: Option<History>,
     budget: Budget,
@@ -126,6 +130,10 @@ impl Context {
             moved: config.moved,
             history: config.osm_url.as_deref().map(History::new).transpose()?,
             osm_url: config.osm_url.clone(),
+            servers: Servers {
+                overpass_url: config.overpass_url.clone(),
+                tiles_url: config.tiles_url.clone(),
+            },
             budget: config.budget()?,
             store,
         })
@@ -168,7 +176,9 @@ pub fn router(context: Shared) -> Router {
             .merge(work::routes())
             .merge(edits::routes())
             .merge(auth::routes())
-            .layer(session.clone());
+            .merge(phone::routes())
+            .layer(session.clone())
+            .merge(phone::public_routes());
         (api, auth::public_routes())
     };
     let health = match context.access {

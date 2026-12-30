@@ -28,6 +28,7 @@ use pinhole::{
     api::{self, Context},
     app,
     config::Config,
+    handover,
     osm::{Object, Osm, change_document},
     places::Element,
     remote::Retry,
@@ -38,6 +39,7 @@ use pinhole::{
 };
 use pinhole_ai::read;
 use pinhole_api::{Decision, EditSource, PlaceAnswer, TicketState, WalkDetail};
+use pinhole_core::edit::{ApprovedChange, Fate, Handover, Payload};
 use roxmltree::Document;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1256,4 +1258,255 @@ async fn done_on_the_phone_sends_a_place() {
         assert_eq!(ticket.map_url.as_ref(), Some(&page));
     }
     courier.abort();
+}
+
+const OTHER_WALK: &str = "0193f0c2-0000-7000-8000-000000000002";
+const TICKET: &str = "0193f0c2-0000-7000-8000-000000000003";
+const EDIT: &str = "0193f0c2-0000-7000-8000-000000000004";
+const NEXT: &str = "0193f0c2-0000-7000-8000-000000000005";
+
+/// A phone finished an edit of node 5, or a new place.
+fn finished(is_new: bool) -> Handover {
+    let change = |key: &str, old: Option<&str>, new: &str| ApprovedChange {
+        key: key.into(),
+        old: old.map(str::to_owned),
+        new: Some(new.into()),
+    };
+    let at = pinhole_api::Location {
+        lat: 52.5,
+        lon: 21.5,
+    };
+    let seen = Element {
+        object: "node/5".parse().unwrap(),
+        version: 3,
+        lat: PLACE.0,
+        lon: PLACE.1,
+        tags: serde_json::from_value(shop(5, "Tea")["tags"].clone()).unwrap(),
+    };
+    Handover {
+        walk_id: OTHER_WALK.into(),
+        ticket_id: TICKET.into(),
+        payload: Payload {
+            format: 1,
+            object: (!is_new).then_some(seen.object),
+            version: (!is_new).then_some(3),
+            replaces: None,
+            location: is_new.then_some(at),
+            changes: if is_new {
+                vec![change("shop", None, "tea"), change("name", None, "Lira")]
+            } else {
+                vec![change("name", Some("Tea"), "Tea & Co")]
+            },
+        },
+        seen: (!is_new).then_some(seen),
+    }
+}
+
+impl Service {
+    async fn hand_over(&self, id: &str, edit: &Handover) -> app::Result<Fate> {
+        handover::take(&self.store, ME, id, edit, Some(&self.site), 5).await
+    }
+
+    async fn fate(&self, id: &str) -> Fate {
+        let fate = handover::fate(&self.store, ME, id, Some(&self.site)).await;
+        fate.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_edit_from_a_phone_is_sent_once_however_often_it_is_handed_over() {
+    for (is_new, trouble) in [
+        (false, Trouble::None),
+        (false, Trouble::AnswerLost),
+        (true, Trouble::None),
+        (true, Trouble::AnswerLost),
+        (true, Trouble::RequestLost),
+    ] {
+        let service = Service::new(&[shop(5, "Tea")]).await;
+        let edit = finished(is_new);
+        let waits = service.hand_over(EDIT, &edit).await.unwrap();
+        assert!(matches!(waits, Fate::Waiting { .. }), "{waits:?}");
+        // The phone did not get the answer.
+        assert_eq!(service.hand_over(EDIT, &edit).await.unwrap(), waits);
+        service.fake.lock().unwrap().trouble = trouble;
+        for _ in 0..3 {
+            drop(send(&service.store, &service.osm, TICKET).await);
+            service.hand_over(EDIT, &edit).await.unwrap();
+        }
+        let Fate::Sent { object, url, now } = service.fate(EDIT).await else {
+            panic!("{trouble:?}: {:?}", service.fate(EDIT).await);
+        };
+        let now = now.unwrap();
+        assert_eq!(
+            (Some(now.object), url.unwrap()),
+            (object, format!("{}/{}", service.site, now.object))
+        );
+        assert_eq!(now.tags["name"], if is_new { "Lira" } else { "Tea & Co" });
+        {
+            let world = service.fake.lock().unwrap();
+            let named = world
+                .objects
+                .values()
+                .filter(|o| o["tags"]["name"] == now.tags["name"]);
+            assert_eq!(named.count(), 1, "{trouble:?}");
+            assert_eq!(world.changesets.iter().flatten().count(), 1, "{trouble:?}");
+        }
+        // Another ID for the same photo, such as from another phone.
+        let again = service.hand_over(NEXT, &edit).await;
+        assert!(matches!(again, Err(app::Error::SentElsewhere)), "{again:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_phone_hears_why_its_edit_came_back() {
+    let service = Service::new(&[shop(5, "Tea")]).await;
+    let edit = finished(false);
+    service.hand_over(EDIT, &edit).await.unwrap();
+    service
+        .fake
+        .lock()
+        .unwrap()
+        .objects
+        .get_mut("node/5")
+        .unwrap()["tags"]["name"] = json!("Coffee");
+    assert_eq!(
+        send(&service.store, &service.osm, TICKET).await.unwrap(),
+        Outcome::CheckAgain
+    );
+    let Fate::Back { why, now } = service.fate(EDIT).await else {
+        panic!("it is not back");
+    };
+    let now = now.unwrap();
+    assert_eq!(
+        (why.as_str(), now.tags["name"].as_str()),
+        ("changed", "Coffee")
+    );
+    assert_eq!((now.lat, now.lon), PLACE);
+    // That stays the answer for this ID, also after the next edit of the photo.
+    let mut next = edit.clone();
+    next.payload.changes[0].old = Some("Coffee".into());
+    next.seen = Some(now.clone());
+    service.hand_over(NEXT, &next).await.unwrap();
+    assert_eq!(
+        service.hand_over(EDIT, &edit).await.unwrap(),
+        Fate::Back {
+            why,
+            now: Some(now)
+        }
+    );
+    assert_eq!(
+        send(&service.store, &service.osm, TICKET).await.unwrap(),
+        Outcome::Sent
+    );
+    assert!(matches!(service.fate(NEXT).await, Fate::Sent { .. }));
+    assert_eq!(
+        service
+            .fake
+            .lock()
+            .unwrap()
+            .changesets
+            .iter()
+            .flatten()
+            .count(),
+        1
+    );
+
+    // Gone, and refused.
+    let service = Service::new(&[]).await;
+    service.hand_over(EDIT, &edit).await.unwrap();
+    send(&service.store, &service.osm, TICKET).await.unwrap();
+    let back = Fate::Back {
+        why: "changed".into(),
+        now: None,
+    };
+    assert_eq!(service.fate(EDIT).await, back);
+    service.hand_over(NEXT, &finished(true)).await.unwrap();
+    let mut tx = service.store.write().await.unwrap();
+    review::refused(&mut tx, TICKET, 9).await.unwrap();
+    tx.commit().await.unwrap();
+    let back = Fate::Back {
+        why: "rejected".into(),
+        now: None,
+    };
+    assert_eq!(service.fate(NEXT).await, back);
+}
+
+#[tokio::test]
+async fn only_whole_edits_of_ones_own_are_taken_over() {
+    let service = Service::new(&[shop(5, "Tea")]).await;
+    let refused = async |change: &dyn Fn(&mut Handover), is_new: bool| {
+        let mut edit = finished(is_new);
+        change(&mut edit);
+        let answer = service.hand_over(EDIT, &edit).await;
+        assert!(answer.is_err(), "{edit:?}");
+    };
+    refused(&|edit| edit.payload.location = None, true).await;
+    refused(&|edit| edit.payload.changes.clear(), true).await;
+    refused(&|edit| edit.seen = None, false).await;
+    refused(
+        &|edit| edit.payload.changes[0].new = Some("a".repeat(256)),
+        false,
+    )
+    .await;
+    refused(
+        &|edit| edit.payload.changes[0].key = "opening_hours".into(),
+        false,
+    )
+    .await;
+    refused(&|edit| edit.ticket_id = "x".into(), false).await;
+    refused(
+        &|edit| edit.payload.location = Some(pinhole_api::Location { lat: 1.0, lon: 1.0 }),
+        false,
+    )
+    .await;
+
+    // The walk or the ticket of someone else.
+    common::sign_in(&service.store, "anna", 8, "Anna", "hers").await;
+    let hers = finished(false);
+    let site = Some(service.site.as_str());
+    handover::take(&service.store, "anna", EDIT, &hers, site, 5)
+        .await
+        .unwrap();
+    assert!(service.hand_over(NEXT, &hers).await.is_err());
+    let mut mine = hers.clone();
+    mine.walk_id = WALK.into();
+    assert!(service.hand_over(NEXT, &mine).await.is_err());
+    assert!(
+        handover::fate(&service.store, ME, EDIT, site)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn what_was_on_its_way_before_the_update_ends_for_the_phone() {
+    let service = Service::new(&[shop(5, "Tea")]).await;
+    let id = service.done(1, "Lira", Same, Some("node/5")).await;
+    let export = pinhole::export::of_user(&service.store, ME, Some(&service.site))
+        .await
+        .unwrap();
+    let record = &export.walks[0].tickets[0];
+    assert_eq!(
+        (record.id.as_str(), record.state),
+        (id.as_str(), TicketState::Ready)
+    );
+    let sending = record.sending.clone().unwrap();
+    let waits = service.fate(&sending.id).await;
+    assert_eq!(
+        waits,
+        Fate::Waiting {
+            problem: Some("not_connected".into())
+        }
+    );
+    assert_eq!(
+        send(&service.store, &service.osm, &id).await.unwrap(),
+        Outcome::Sent
+    );
+    assert!(matches!(service.fate(&sending.id).await, Fate::Sent { .. }));
+    let export = pinhole::export::of_user(&service.store, ME, Some(&service.site))
+        .await
+        .unwrap();
+    let record = &export.walks[0].tickets[0];
+    assert_eq!(record.state, TicketState::Sent);
+    assert_eq!(record.map_url, Some(format!("{}/node/5", service.site)));
 }

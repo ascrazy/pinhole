@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO approval_ends (approval_id, why, object_json, ended_at)\n         SELECT id, ?2, ?3, ?4 FROM approvals WHERE ticket_id = ?1 AND withdrawn_at IS NULL\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a2ad25cb2c3a3fe9500b4ca57f771e7b3391662f19233eb11837d5114b72a698"
+}

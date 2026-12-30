@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id!\", t.walk_id AS \"walk_id!\", t.state AS \"state!: Text<TicketState>\",\n                      t.generation AS \"generation!\", t.revision AS \"revision!\", t.lat, t.lon,\n                      t.place_answer AS \"place_answer: Text<PlaceAnswer>\",\n                      t.place_answered_by, t.target_type AS \"target_type: Text<ObjectType>\",\n                      t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,\n                      t.current_search_id, t.current_snapshot_id, t.send_problem\n               FROM tickets t\n         LEFT JOIN ticket_photos tp ON tp.ticket_id = t.id\n         LEFT JOIN photos p ON p.id = tp.photo_id\n         WHERE t.walk_id = ?1 GROUP BY t.id\n         ORDER BY min(p.captured_local) IS NULL, min(p.captured_local), min(p.sha256), t.id",
+  "query": "SELECT t.id AS \"id!\", t.walk_id AS \"walk_id!\", t.state AS \"state!: Text<TicketState>\",\n                      t.generation AS \"generation!\", t.revision AS \"revision!\", t.lat, t.lon,\n                      t.place_answer AS \"place_answer: Text<PlaceAnswer>\",\n                      t.place_answered_by, t.target_type AS \"target_type: Text<ObjectType>\",\n                      t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,\n                      t.current_search_id, t.current_snapshot_id, t.send_problem,\n                      t.updated_at AS \"updated_at!\"\n               FROM tickets t\n         LEFT JOIN ticket_photos tp ON tp.ticket_id = t.id\n         LEFT JOIN photos p ON p.id = tp.photo_id\n         WHERE t.walk_id = ?1 GROUP BY t.id\n         ORDER BY min(p.captured_local) IS NULL, min(p.captured_local), min(p.sha256), t.id",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,17 @@
             "name": "send_problem"
           }
         }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,8 +234,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "21ea513a46d99264ce38a3db37a6c5c8c5828e27767d18e4cc7234f3abebe7bf"
+  "hash": "b9ae30a616145e8139669e85c6f92331f8b6fcc63e46b4c0ce2edc6da3f5a96d"
 }

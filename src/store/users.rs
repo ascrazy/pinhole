@@ -413,6 +413,12 @@ pub async fn is_sending(db: &mut SqliteConnection, id: &str) -> sqlx::Result<boo
 
 /// Deletes an account with everything in it. What is on the map stays there.
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
+    sqlx::query!(
+        "DELETE FROM ai_questions WHERE osm_id = (SELECT osm_id FROM users WHERE id = ?1)",
+        id
+    )
+    .execute(&mut *db)
+    .await?;
     let photos = sqlx::query_scalar!(
         "SELECT DISTINCT tp.photo_id FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1",

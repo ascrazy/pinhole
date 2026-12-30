@@ -208,6 +208,7 @@ pub async fn decide(
 /// Freezes the edit as the mapper approved it.
 pub async fn approve(
     db: &mut SqliteConnection,
+    id: &str,
     ticket_id: &str,
     edit_id: &str,
     payload: &Payload,
@@ -223,7 +224,7 @@ pub async fn approve(
     sqlx::query!(
         "INSERT INTO approvals (id, ticket_id, edit_id, payload_json, approved_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        new_id(),
+        id,
         ticket_id,
         edit_id,
         to_json(payload)?,

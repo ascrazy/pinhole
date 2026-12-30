@@ -35,7 +35,7 @@ pub struct Work {
 }
 
 /// The models behind the Pinhole provider.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Models {
     pub reads: String,
     pub finds: String,

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id!\", t.walk_id AS \"walk_id!\", t.state AS \"state!: Text<TicketState>\",\n                      t.generation AS \"generation!\", t.revision AS \"revision!\", t.lat, t.lon,\n                      t.place_answer AS \"place_answer: Text<PlaceAnswer>\",\n                      t.place_answered_by, t.target_type AS \"target_type: Text<ObjectType>\",\n                      t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,\n                      t.current_search_id, t.current_snapshot_id, t.send_problem\n               FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id JOIN walks w ON w.id = t.walk_id\n         WHERE tp.photo_id = ?1 AND w.user_id = ?2 ORDER BY t.updated_at DESC, t.id DESC LIMIT 1",
+  "query": "SELECT t.id AS \"id!\", t.walk_id AS \"walk_id!\", t.state AS \"state!: Text<TicketState>\",\n                      t.generation AS \"generation!\", t.revision AS \"revision!\", t.lat, t.lon,\n                      t.place_answer AS \"place_answer: Text<PlaceAnswer>\",\n                      t.place_answered_by, t.target_type AS \"target_type: Text<ObjectType>\",\n                      t.target_id, t.new_lat, t.new_lon, t.new_kind, t.replaces_id,\n                      t.current_search_id, t.current_snapshot_id, t.send_problem,\n                      t.updated_at AS \"updated_at!\"\n               FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id JOIN walks w ON w.id = t.walk_id\n         WHERE tp.photo_id = ?1 AND w.user_id = ?2 ORDER BY t.updated_at DESC, t.id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,17 @@
             "name": "send_problem"
           }
         }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,8 +234,9 @@
       true,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "39336e8ebf706ac8ba461184d6c8de651e0a85031c736c573755531a5d4e7606"
+  "hash": "f787bed0c9c3e145dac5ba3ed05325ede743726d4b578b428739dc27e2d88aca"
 }

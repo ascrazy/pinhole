@@ -943,3 +943,109 @@ async fn deleting_gives_nothing_back() {
     assert_eq!(service.account(ANNA).await.photos_left, before);
     assert_eq!(service.spent().await, PHOTO);
 }
+
+fn ask_path(id: &str, kind: &str, waiting: u32) -> String {
+    format!("/ai/{id}?kind={kind}&waiting={waiting}")
+}
+
+#[tokio::test]
+async fn a_question_of_a_phone_is_paid_once_and_needs_no_task() {
+    let service = Service::new(10).await;
+    let (status, offer) = service.call("GET", "/ai", &Value::Null).await;
+    assert_eq!((status, &offer["photos_left"]), (200, &json!(10)));
+    assert_eq!(offer["models"]["reads"], "meta/muse-ember-1.1");
+    let path = format!("/ai/{MINE}");
+    let no_answer = service.call("GET", &path, &Value::Null).await;
+    assert_eq!(
+        (no_answer.0, &no_answer.1["code"]),
+        (404, &json!("no_answer"))
+    );
+
+    let ask = ask_path(MINE, "read", 0);
+    let (status, answer) = service.call("POST", &ask, &service.question()).await;
+    assert_eq!(status, 200, "{answer}");
+    // The connection broke, or the app was stopped.
+    let again = service.call("POST", &ask, &service.question()).await;
+    let known = service.call("GET", &path, &Value::Null).await;
+    assert_eq!((&again.1, &known.1), (&answer, &answer));
+    assert_eq!((service.asked(), service.spent().await), (1, PHOTO));
+
+    // Nobody else gets it, also not by asking with the same ID.
+    common::sign_in(&service.store, "anna", 8, "Anna", "hers").await;
+    let hers = service.request("GET", &path, ANNA, Vec::new());
+    assert_eq!(service.send(hers).await.0, 404);
+    let hers = service.request("DELETE", &path, ANNA, Vec::new());
+    assert_eq!(service.send(hers).await.0, 204);
+    assert_eq!(service.call("GET", &path, &Value::Null).await.0, 200);
+
+    // It goes once the phone has the result. Another try costs again.
+    assert_eq!(service.call("DELETE", &path, &Value::Null).await.0, 204);
+    assert_eq!(service.number("SELECT count(*) FROM ai_questions").await, 0);
+    let place = json!({ "model": "typesafe/jev-1.14.0", "input": {} });
+    let (status, _) = service
+        .call("POST", &ask_path(OTHER, "find", 0), &place)
+        .await;
+    assert_eq!((status, service.spent().await), (200, PHOTO + FOUND));
+    assert_eq!(service.number("SELECT count(*) FROM tickets").await, 0);
+}
+
+#[tokio::test]
+async fn questions_of_phones_follow_the_same_rules() {
+    let service = Service::new(1).await;
+    for (path, question, status) in [
+        (ask_path("no-uuid", "read", 0), service.question(), 400),
+        (format!("/ai/{MINE}"), service.question(), 400),
+        (ask_path(MINE, "find", 0), service.question(), 422),
+        (
+            ask_path(MINE, "read", 0),
+            json!({ "model": "openai/gpt-6" }),
+            422,
+        ),
+    ] {
+        assert_eq!(
+            service.call("POST", &path, &question).await.0,
+            status,
+            "{path}"
+        );
+    }
+    let nobody = service.request("GET", "/ai", "Bearer x", Vec::new());
+    assert_eq!(service.send(nobody).await.0, 401);
+    // The photos that were read before need the rest of the budget for their places.
+    let (_, offer) = service.call("GET", "/ai?waiting=1", &Value::Null).await;
+    assert_eq!(offer["photos_left"], 0);
+    let ask = ask_path(MINE, "read", 1);
+    let (status, problem) = service.call("POST", &ask, &service.question()).await;
+    assert_eq!((status, &problem["code"]), (402, &json!("budget_used_up")));
+    assert_eq!((service.asked(), service.spent().await), (0, 0));
+}
+
+#[tokio::test]
+async fn an_answer_that_was_paid_before_the_update_still_counts() {
+    let service = Service::new(10).await;
+    service.add(1).await;
+    let task = service.only_task().await;
+    let (_, answer) = service.ask(&task).await;
+    let (_, export) = service.call("GET", "/export", &Value::Null).await;
+    let exported = &export["walks"][0]["tickets"][0]["task"];
+    assert_eq!(
+        (&exported["question"], &exported["work"]),
+        (&json!(task.id), &json!("read"))
+    );
+    let ask = ask_path(&task.id, "read", 0);
+    let (_, again) = service.call("POST", &ask, &service.question()).await;
+    assert_eq!((again, service.asked()), (answer, 1));
+    let path = format!("/ai/{}", task.id);
+    assert_eq!(service.call("DELETE", &path, &Value::Null).await.0, 204);
+    assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 0);
+}
+
+#[tokio::test]
+async fn everyone_may_ask_for_the_servers_of_the_map() {
+    let service = Service::new(1).await;
+    let (status, servers) = service
+        .send(service.request("GET", "/servers", "", Vec::new()))
+        .await;
+    assert_eq!(status, 200);
+    assert!(servers["overpass_url"].as_str().unwrap().ends_with("/map"));
+    assert!(servers["tiles_url"].as_str().unwrap().contains("{z}"));
+}

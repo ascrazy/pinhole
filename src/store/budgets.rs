@@ -61,15 +61,29 @@ pub async fn balance(
     osm_id: i64,
     budget: &Budget,
 ) -> sqlx::Result<Balance> {
+    let searches = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "searches!: i64" FROM jobs j JOIN tickets t ON t.id = j.ticket_id
+         JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
+         WHERE u.osm_id = ?1 AND j.kind = 'find_place' AND j.status IN ('queued', 'running')"#,
+        osm_id
+    )
+    .fetch_one(&mut *db)
+    .await?;
+    balance_with(db, osm_id, budget, searches).await
+}
+
+/// The same, if so many photos were read and still need their place.
+pub async fn balance_with(
+    db: &mut SqliteConnection,
+    osm_id: i64,
+    budget: &Budget,
+    searches: i64,
+) -> sqlx::Result<Balance> {
     let row = sqlx::query!(
         r#"SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS "extra!: i64",
                   coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS "spent!: i64",
                   coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)
-                      AS "reserved!: i64",
-                  (SELECT count(*) FROM jobs j JOIN tickets t ON t.id = j.ticket_id
-                   JOIN walks w ON w.id = t.walk_id JOIN users u ON u.id = w.user_id
-                   WHERE u.osm_id = ?1 AND j.kind = 'find_place'
-                     AND j.status IN ('queued', 'running')) AS "searches!: i64""#,
+                      AS "reserved!: i64""#,
         osm_id
     )
     .fetch_one(db)
@@ -78,7 +92,7 @@ pub async fn balance(
         total: budget.per_user + row.extra,
         spent: row.spent,
         reserved: row.reserved,
-        searches: row.searches,
+        searches,
     })
 }
 
@@ -95,6 +109,18 @@ pub async fn reserve(
         return Ok(Reserved::UsedUp);
     };
     let balance = balance(db, osm_id, budget).await?;
+    reserve_from(db, osm_id, &balance, budget, kind, now).await
+}
+
+/// The same for anyone whose balance is known. Get that in the same write.
+pub async fn reserve_from(
+    db: &mut SqliteConnection,
+    osm_id: i64,
+    balance: &Balance,
+    budget: &Budget,
+    kind: Use,
+    now: i64,
+) -> sqlx::Result<Reserved> {
     let (free, amount) = (balance.free(budget, kind), budget.to_reserve(kind));
     if free < amount {
         return Ok(if free + balance.reserved < amount {

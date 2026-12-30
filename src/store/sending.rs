@@ -4,8 +4,8 @@ use pinhole_api::{EditSource, ObjectId, ObjectType};
 pub use pinhole_core::edit::{ApprovedChange, Payload};
 use sqlx::SqliteConnection;
 
-use super::{Text, from_json};
-use crate::osm::Uploaded;
+use super::{Text, from_json, to_json};
+use crate::{osm::Uploaded, places::Element};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Approved {
@@ -54,6 +54,92 @@ pub async fn ready(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<O
         "SELECT a.id AS approval_id, t.id AS ticket_id, t.walk_id, a.payload_json
          FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
          WHERE t.id = ?1 AND t.state = 'ready'",
+        ticket_id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(approved).transpose()
+}
+
+/// How an edit gets on that a phone handed over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub ticket_id: String,
+    pub is_withdrawn: bool,
+    pub is_sent: bool,
+    /// The object on the map, if it is known.
+    pub object: Option<ObjectId>,
+    /// Why it is back or not sent yet.
+    pub problem: Option<String>,
+    /// The place as it was on the map at the end.
+    pub now: Option<Element>,
+}
+
+/// None if this user has not handed over anything with this ID.
+pub async fn progress(
+    db: &mut SqliteConnection,
+    user_id: &str,
+    approval_id: &str,
+) -> sqlx::Result<Option<Progress>> {
+    let row = sqlx::query!(
+        r#"SELECT t.id AS "ticket_id!", a.withdrawn_at, r.approval_id AS "sent?",
+                  r.osm_type AS "osm_type?: Text<ObjectType>", r.osm_id AS "osm_id?",
+                  e.why AS "why?", e.object_json AS "object_json?", t.send_problem
+           FROM approvals a JOIN tickets t ON t.id = a.ticket_id
+           JOIN walks w ON w.id = t.walk_id
+           LEFT JOIN results r ON r.approval_id = a.id
+           LEFT JOIN approval_ends e ON e.approval_id = a.id
+           WHERE a.id = ?2 AND w.user_id = ?1"#,
+        user_id,
+        approval_id
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(|row| {
+        Ok(Progress {
+            ticket_id: row.ticket_id,
+            is_withdrawn: row.withdrawn_at.is_some(),
+            is_sent: row.sent.is_some(),
+            object: row
+                .osm_type
+                .zip(row.osm_id)
+                .map(|(Text(kind), id)| ObjectId { kind, id }),
+            problem: row.why.or(row.send_problem),
+            now: row.object_json.as_deref().map(from_json).transpose()?,
+        })
+    })
+    .transpose()
+}
+
+/// Writes down how a ticket's approval ends, for whoever handed it over. Without `why`, it was sent.
+pub async fn end(
+    db: &mut SqliteConnection,
+    ticket_id: &str,
+    why: Option<&str>,
+    now_there: Option<&Element>,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "INSERT INTO approval_ends (approval_id, why, object_json, ended_at)
+         SELECT id, ?2, ?3, ?4 FROM approvals WHERE ticket_id = ?1 AND withdrawn_at IS NULL
+         ON CONFLICT DO NOTHING",
+        ticket_id,
+        why,
+        now_there.map(to_json).transpose()?,
+        now
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The approval of a ticket that counts, if there is one.
+pub async fn current(db: &mut SqliteConnection, ticket_id: &str) -> sqlx::Result<Option<Approved>> {
+    let row = sqlx::query_as!(
+        Row,
+        "SELECT a.id AS approval_id, t.id AS ticket_id, t.walk_id, a.payload_json
+         FROM tickets t JOIN approvals a ON a.ticket_id = t.id AND a.withdrawn_at IS NULL
+         WHERE t.id = ?1",
         ticket_id
     )
     .fetch_optional(db)

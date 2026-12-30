@@ -24,7 +24,10 @@ use pinhole_api::{
     AnswerPlace, AskForWork, Change, Decide, Decision, Location, Match, NewReading, ObjectId,
     Photo, PlaceAnswer, Places, Task, Ticket, TicketState,
 };
-use pinhole_core::record::{Error, Record};
+use pinhole_core::{
+    edit::Export,
+    record::{Error, Record},
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -473,7 +476,20 @@ async fn whatever_happens_to_a_photo_ends_in_the_same_ticket() {
             both.add(&mut dice).await;
         }
         both.compare(&format!("adding, {all:?}")).await;
-        for _ in 0..14 {
+        for step in 0..14 {
+            if step == 7 {
+                // From here on, the phone goes on with what it got from the server.
+                let export: Export = serde_json::from_value(both.get("/export").await).unwrap();
+                let walk = export.walks.into_iter().next().unwrap();
+                assert_eq!((walk.id.as_str(), walk.tickets.len()), (WALK, 3));
+                for record in &mut both.records {
+                    let mut tickets = walk.tickets.iter();
+                    let same = tickets.find(|ticket| ticket.id == record.id).unwrap();
+                    record.clone_from(same);
+                }
+                both.compare(&format!("the export of\n{}", all.join("\n")))
+                    .await;
+            }
             both.now += 1;
             all.push(both.act(&mut dice).await);
             both.compare(&all.join("\n")).await;

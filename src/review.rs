@@ -465,7 +465,7 @@ pub async fn done(store: &Store, id: &str, command: Command<'_>, now: i64) -> Re
         location: place.new_location.map(|(lat, lon)| Location { lat, lon }),
         changes,
     };
-    edits::approve(&mut tx, id, &edit, &payload, now).await?;
+    edits::approve(&mut tx, &new_id(), id, &edit, &payload, now).await?;
     tickets::set_send_problem(&mut tx, id, None).await?;
     tickets::set_state(&mut tx, id, TicketState::Ready, now).await?;
     tickets::add_event(&mut tx, id, Actor::User, "done", &json!({}), now).await?;
@@ -512,12 +512,13 @@ pub async fn check_again(
     let Some(ticket) = tickets::get(tx, ticket_id).await? else {
         return Ok(());
     };
-    edits::withdraw(tx, ticket_id, now).await?;
     let position = stored::snapshot_of_ticket(tx, ticket_id)
         .await?
         .and_then(|snapshot| snapshot.location);
     let position = position.or(ticket.location).unwrap_or_default();
     let element = object.map(|object| object.element(position));
+    sending::end(tx, ticket_id, Some(why), element.as_ref(), now).await?;
+    edits::withdraw(tx, ticket_id, now).await?;
     let place_before = ticket.place.as_ref();
     let was = place_before.and_then(|place| place.object.or(place.replaces));
     let gone = was.filter(|_| object.is_none() && why == CHANGED);
@@ -538,6 +539,7 @@ pub async fn check_again(
 
 /// OpenStreetMap does not accept what the mapper approved. All decisions are kept.
 pub async fn refused(tx: &mut Tx, ticket_id: &str, now: i64) -> sqlx::Result<()> {
+    sending::end(tx, ticket_id, Some("rejected"), None, now).await?;
     edits::withdraw(tx, ticket_id, now).await?;
     tickets::set_send_problem(tx, ticket_id, Some("rejected")).await?;
     tickets::set_state(tx, ticket_id, TicketState::NeedsReview, now).await?;

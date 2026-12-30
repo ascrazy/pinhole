@@ -41,6 +41,10 @@ pub enum Error {
     InvalidValue(&'static str),
     #[error("a place is on its way to the map; try again in a moment")]
     Sending,
+    #[error("another phone of yours has published this photo already")]
+    SentElsewhere,
+    #[error("nothing was handed over with this ID")]
+    NoHandover,
     #[error("database error")]
     Database(#[from] sqlx::Error),
 }
