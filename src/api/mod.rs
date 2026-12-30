@@ -36,7 +36,7 @@ use crate::{
     config::Config,
     gateway::Gateway,
     osm::{self, history::History},
-    places::overpass::Overpass,
+    overpass::Overpass,
     relay::Relay,
     store::{
         Store, backup,

@@ -9,6 +9,7 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
 | `ai/` | What the AI is asked, and what its answers mean, for both as well |
+| `core/` | Finding a photo's place and comparing it with the map, for both as well |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
@@ -314,4 +315,4 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## License
 
-The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `tests/data` and `experiments/m0/fixtures`, stays under the Open Database License. The types of places in `phone/src/presets.tsv` come from the [iD editor's presets](https://github.com/openstreetmap/id-tagging-schema), under the ISC license in that file. `scripts/update-presets.py` fetches newer ones.
+The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `core/tests` and `experiments/m0/fixtures`, stays under the Open Database License. The types of places in `phone/src/presets.tsv` come from the [iD editor's presets](https://github.com/openstreetmap/id-tagging-schema), under the ISC license in that file. `scripts/update-presets.py` fetches newer ones.

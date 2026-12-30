@@ -613,10 +613,10 @@ mod tests {
         assert!(is_valid("Apr-Oct Mo-Fr 09:00-17:00") && !is_valid("whenever"));
     }
 
-    /// 693 real values. `tests/data/opening_hours.txt` is © OpenStreetMap contributors, ODbL.
+    /// 693 real values. `core/tests/opening_hours.txt` is © OpenStreetMap contributors, ODbL.
     #[test]
     fn real_values_keep_their_meaning_when_rewritten() {
-        let values = include_str!("../../tests/data/opening_hours.txt");
+        let values = include_str!("../../tests/opening_hours.txt");
         let (mut understood, mut total) = (0, 0);
         for value in values.lines().filter(|line| !line.trim().is_empty()) {
             total += 1;

@@ -1551,9 +1551,9 @@ dependencies = [
  "chrono",
  "clap",
  "http-body-util",
- "opening-hours-syntax",
  "pinhole-ai",
  "pinhole-api",
+ "pinhole-core",
  "reqwest",
  "roxmltree",
  "rustix",
@@ -1594,6 +1594,17 @@ dependencies = [
  "kamadak-exif",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "pinhole-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "opening-hours-syntax",
+ "pinhole-api",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

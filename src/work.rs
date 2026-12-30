@@ -15,7 +15,7 @@ use crate::{
     app::{Error, Result, millis, new_id},
     budget::Budget,
     gateway::AI_LIMIT,
-    places::{Element, matcher},
+    places::{Element, Near, RADIUS, matcher},
     review,
     store::{
         Store, Tx, answers, budgets,
@@ -26,7 +26,6 @@ use crate::{
         tickets::{self, Actor, Placed},
         users,
     },
-    surroundings::{Near, RADIUS},
 };
 
 /// For how long a job belongs to a phone that says nothing any more. The phone reports at least once a

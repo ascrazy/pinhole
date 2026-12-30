@@ -22,7 +22,7 @@ use super::{
 use crate::{
     app,
     gateway::AI_LIMIT,
-    places::{Element, Point},
+    places::{Element, Point, REACH},
     review,
     rules::hours::{self, Comparison},
     store::{
@@ -30,7 +30,6 @@ use crate::{
         tickets::{self, Ticket},
         users,
     },
-    surroundings::REACH,
 };
 
 pub(crate) fn routes() -> Router<Shared> {

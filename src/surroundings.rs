@@ -2,27 +2,17 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pinhole_api::Nearby;
 use tokio::sync::Semaphore;
 
 use crate::{
     app::{millis, new_id, now},
     flights::{Flight, Flights},
-    places::{
-        self, Element, Point,
-        overpass::{Area, Overpass},
-    },
+    overpass::Overpass,
+    places::{Point, RADIUS, REACH, overpass::Area},
     remote::RemoteError,
     store::{Store, places as stored, tickets::Ticket},
 };
 
-/// Phones often reuse an old position, so look much further than a street is wide.
-pub const REACH: f64 = 300.0;
-/// What is read around each photo. The rest is for the doors next to it, which then need no request.
-pub const RADIUS: u32 = 340;
-/// What the model gets to choose from.
-const NEAR: f64 = 250.0;
-const MOST: usize = 120;
 /// How long a walk's surroundings are used before they are read again.
 const FRESH: Duration = Duration::from_secs(12 * 60 * 60);
 
@@ -34,30 +24,6 @@ pub struct Surroundings {
     flights: Arc<Flights<Result<(), RemoteError>>>,
     /// Overpass belongs to volunteers, so it gets one request after the other.
     turn: Arc<Semaphore>,
-}
-
-/// The places that may be on a photo, closest first, and those that are too many for the model.
-pub struct Near {
-    pub places: Vec<(Element, f64)>,
-    pub left_out: Vec<(Element, f64)>,
-}
-
-impl Near {
-    pub fn of(area: &Area, point: Point) -> Self {
-        let mut places = places::near(&area.places, point, NEAR);
-        let left_out = places.split_off(places.len().min(MOST));
-        Self { places, left_out }
-    }
-
-    /// As the model gets them.
-    pub fn view(&self) -> Vec<Nearby> {
-        let view = |(place, distance): &(Element, f64)| Nearby {
-            object: place.object,
-            tags: place.tags.clone(),
-            distance_m: *distance,
-        };
-        self.places.iter().map(view).collect()
-    }
 }
 
 impl Surroundings {

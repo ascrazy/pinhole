@@ -3,8 +3,17 @@
 pub mod matcher;
 pub mod overpass;
 
-use pinhole_api::{ObjectId, Tags, kinds::business};
+use overpass::Area;
+use pinhole_api::{Nearby, ObjectId, Tags, kinds::business};
 use serde::{Deserialize, Serialize};
+
+/// Phones often reuse an old position, so look much further than a street is wide.
+pub const REACH: f64 = 300.0;
+/// What is read around each photo. The rest is for the doors next to it, which then need no request.
+pub const RADIUS: u32 = 340;
+/// What the model gets to choose from.
+const NEAR: f64 = 250.0;
+const MOST: usize = 120;
 
 /// Latitude and longitude.
 pub type Point = (f64, f64);
@@ -39,6 +48,30 @@ pub fn near(all: &[Element], point: Point, radius: f64) -> Vec<(Element, f64)> {
         .collect();
     found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.object.cmp(&b.0.object)));
     found
+}
+
+/// The places that may be on a photo, closest first, and those that are too many for the model.
+pub struct Near {
+    pub places: Vec<(Element, f64)>,
+    pub left_out: Vec<(Element, f64)>,
+}
+
+impl Near {
+    pub fn of(area: &Area, point: Point) -> Self {
+        let mut places = near(&area.places, point, NEAR);
+        let left_out = places.split_off(places.len().min(MOST));
+        Self { places, left_out }
+    }
+
+    /// As the model gets them.
+    pub fn view(&self) -> Vec<Nearby> {
+        let view = |(place, distance): &(Element, f64)| Nearby {
+            object: place.object,
+            tags: place.tags.clone(),
+            distance_m: *distance,
+        };
+        self.places.iter().map(view).collect()
+    }
 }
 
 #[cfg(test)]

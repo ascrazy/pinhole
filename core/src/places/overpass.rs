@@ -1,11 +1,9 @@
-//! Asks an Overpass server for all businesses and houses around a walk's photos.
+//! What to ask an Overpass server for all businesses and houses around a walk's photos, and what its
+//! answer means.
 
-use std::time::Duration;
-
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Element, Point, distance};
-use crate::remote::{self, RemoteError};
 use pinhole_api::{
     Location, ObjectId, ObjectType, Tags,
     address::{AddressPoint, Building, Houses, Spot, house_address, spot},
@@ -17,14 +15,8 @@ pub const QUERY_VERSION: i64 = 3;
 /// Points closer together than this share one search.
 const SHARED: f64 = 50.0;
 
-#[derive(Clone)]
-pub struct Overpass {
-    client: reqwest::Client,
-    url: String,
-}
-
 /// Every business and house within `radius` of each of the points.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     pub points: Vec<Point>,
     pub radius: u32,
@@ -82,7 +74,8 @@ struct Member {
     geometry: Vec<Location>,
 }
 
-fn query(points: &[Point], radius: u32) -> String {
+/// The body of the request.
+pub fn query(points: &[Point], radius: u32) -> String {
     let mut centres = Vec::<Point>::new();
     for point in points {
         if centres
@@ -168,50 +161,34 @@ impl Area {
     }
 }
 
-impl Overpass {
-    pub fn new(url: &str) -> anyhow::Result<Self> {
-        Ok(Self {
-            client: remote::osm_client(Duration::from_secs(90))?,
-            url: url.to_owned(),
-        })
+/// What an answer to [`query`] says. If it is of no use, or incomplete, says why.
+pub fn read(body: &[u8], points: &[Point], radius: u32) -> Result<Area, String> {
+    let answer: Answer =
+        serde_json::from_slice(body).map_err(|error| format!("unusable answer: {error}"))?;
+    if let Some(remark) = answer.remark {
+        return Err(remark);
     }
-
-    pub async fn area(&self, points: &[Point], radius: u32) -> Result<Area, RemoteError> {
-        let request = self.client.post(&self.url).body(query(points, radius));
-        let answer = remote::bytes(request).await.and_then(|body| {
-            let answer: Answer = serde_json::from_slice(&body)
-                .map_err(|error| RemoteError::unavailable(format!("unusable answer: {error}")))?;
-            match answer.remark {
-                Some(remark) => Err(RemoteError::unavailable(remark)),
-                None => Ok(answer),
-            }
-        });
-        let answer = answer.map_err(|error| RemoteError {
-            code: "osm_unavailable",
-            ..error
-        })?;
-        let element = |raw: Raw| {
-            let centre = raw.center.map(|centre| (centre.lat, centre.lon));
-            let (lat, lon) = raw.lat.zip(raw.lon).or(centre)?;
-            Some(Element {
-                object: ObjectId {
-                    kind: raw.kind,
-                    id: raw.id,
-                },
-                version: raw.version?,
-                lat,
-                lon,
-                tags: raw.tags,
-            })
-        };
-        Ok(Area {
-            points: points.to_vec(),
-            radius,
-            as_of: answer.osm3s.timestamp_osm_base,
-            houses: Some(houses(&answer.elements)),
-            places: answer.elements.into_iter().filter_map(element).collect(),
+    let element = |raw: Raw| {
+        let centre = raw.center.map(|centre| (centre.lat, centre.lon));
+        let (lat, lon) = raw.lat.zip(raw.lon).or(centre)?;
+        Some(Element {
+            object: ObjectId {
+                kind: raw.kind,
+                id: raw.id,
+            },
+            version: raw.version?,
+            lat,
+            lon,
+            tags: raw.tags,
         })
-    }
+    };
+    Ok(Area {
+        points: points.to_vec(),
+        radius,
+        as_of: answer.osm3s.timestamp_osm_base,
+        houses: Some(houses(&answer.elements)),
+        places: answer.elements.into_iter().filter_map(element).collect(),
+    })
 }
 
 #[cfg(test)]

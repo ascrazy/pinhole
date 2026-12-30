@@ -1,0 +1,21 @@
+[package]
+name = "pinhole-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "How a photo becomes an edit: finding its place and comparing it with the map, without knowing where anything is stored"
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+opening-hours-syntax = "2"
+pinhole-api = { path = "../api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+pinhole-ai = { path = "../ai" }
+
+[lints]
+workspace = true
