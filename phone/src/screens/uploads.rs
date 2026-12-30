@@ -164,19 +164,23 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
     let grown = line_height(ui, width_inside(width)) - TextSize::NORMAL.line(BODY);
     let room = PANEL + grown.max(0.0);
+    let offered = if s.may_offer() {
+        offer_height(ui, width)
+    } else {
+        0.0
+    };
     let words = if let Some(words) = waits_for_ai(s) {
         words
     } else if let Some(problem) = trouble(s) {
         problem.into()
     } else if s.only_in_front {
         KEEP_OPEN.into()
-    } else if s.may_offer() {
-        return room + offer_height(ui, width);
     } else {
-        return room;
+        return room + offered;
     };
     let more = size.height_of(&words, BODY, width - 2.0 * INSIDE);
-    room + 10.0 + more.min(resting_height(ui))
+    // The panel has one or the other.
+    room + (10.0 + more.min(resting_height(ui))).max(offered)
 }
 
 /// Width of the line that says what happens, on a panel that is `width` wide.
@@ -237,13 +241,13 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     raised(t, col().key("panel").w_full().radius(CARD_RADIUS))
         .transition(rising())
         .child(progress)
-        .children(offers(s).then(|| offer(t)))
+        .children(offers(s, view).then(|| offer(t)))
 }
 
 /// Whether the panel offers to show the progress in a notification. Not while it has to say something
 /// more important.
-pub fn offers(s: &State) -> bool {
-    s.has_batch() && s.may_offer() && waits_for_ai(s).is_none() && trouble(s).is_none()
+pub fn offers(s: &State, view: &View) -> bool {
+    s.may_offer() && reason(s, view).is_none()
 }
 
 /// Android's own question only comes after a tap on this.

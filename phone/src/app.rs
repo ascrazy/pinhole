@@ -549,7 +549,8 @@ impl State {
         self.batch.update(&stages, copying);
         // Whoever leaves it alone until their photos are ready does not want it.
         if !self.batch.is_done {
-            self.has_offered |= uploads::offers(self);
+            let view = self.batch.view(&stages, copying, self.progress);
+            self.has_offered |= self.has_batch() && uploads::offers(self, &view);
         } else if self.has_offered {
             self.end_offer();
         }
@@ -3048,6 +3049,12 @@ mod tests {
         // It is tried again, so the old reason does not count now.
         server_says(cap, ReadingState::Reading, &mut rt);
         assert!(rt.find("limit").is_none());
+        // Nor does it hide the offer.
+        (rt.state.may_offer, rt.state.can_ask) = (true, true);
+        server_says(cap, ReadingState::Reading, &mut rt);
+        assert!(rt.find("offer").is_some());
+        server_says(cap, ReadingState::Waiting, &mut rt);
+        assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
         rt.state.only_in_front = true;
         server_says(None, ReadingState::Reading, &mut rt);
         assert!(rt.find("limit").is_some());
