@@ -1,5 +1,3 @@
 .cloudflare/
 .dev.vars
 dist/
-# Copied from ../site when the Worker is built.
-public/

@@ -2,14 +2,8 @@ import workersLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
 
-import { copySite } from "./site.ts";
-
-copySite();
-
 export default defineConfig({
 	plugins: [cloudflare()],
-	// For the page of the app.
-	server: { fs: { allow: [".."] } },
 	fmt: { useTabs: true },
 	lint: {
 		extends: [workersLint],

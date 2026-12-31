@@ -3,10 +3,7 @@ import { bindings, defineConfig, exports } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 const {
-	// deploy.sh sets these. The app that people download comes from the releases on GitHub, because files of a Worker
-	// can only have 25 MB.
-	PINHOLE_APP_VERSION = "",
-	PINHOLE_APP_URL = "",
+	// deploy.sh sets this.
 	PINHOLE_VERSION = "development",
 	// scripts/dev sets these: the address of dev/world, which then answers instead of the AI and the map, and the
 	// budget of a phone. Every phone is believed then, which src/settings.ts only allows on this computer.
@@ -40,12 +37,13 @@ const settings = world
 
 export default defineConfig({
 	worker: {
-		// Not the real service, which still runs on Fly.io.
-		name: "pinhole-trial",
+		name: "pinhole-ai",
+		domains: world ? [] : ["pinhole-ai.ascrazy.me"],
 		compatibilityDate: "2026-12-17",
 		compatibilityFlags: ["nodejs_compat"],
 		entrypoint,
-		workersDev: true,
+		// Rules for the domain, such as limits, would not count at another address.
+		workersDev: false,
 		previewUrls: false,
 		observability: {
 			enabled: true,
@@ -66,8 +64,6 @@ export default defineConfig({
 			AI_BUDGET_PER_DAY: bindings.text(settings.AI_BUDGET_PER_DAY),
 			APP_SIGNERS: bindings.text(settings.APP_SIGNERS),
 			AI_STAND_IN: bindings.text(settings.AI_STAND_IN),
-			APP_VERSION: bindings.text(PINHOLE_APP_VERSION),
-			APP_URL: bindings.text(PINHOLE_APP_URL),
 			VERSION: bindings.text(PINHOLE_VERSION),
 			CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
 			CLOUDFLARE_GATEWAY_ID: bindings.secret(),

@@ -1,6 +1,6 @@
 # Pinhole AI on Cloudflare Workers
 
-Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is a trial: **the real service still runs on Fly.io**, and nothing here is deployed by itself.
+Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and is only deployed by hand. **The app still asks the server on Fly.io**, at `pinhole.ascrazy.me`.
 
 |                                      |                                                                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -12,7 +12,7 @@ Does the same for phones as [the server on Fly.io](../server), with the same add
 
 What differs from the server on Fly.io:
 
-- **The app** comes from the newest release on GitHub, because files of a Worker can have at most 25 MB. `/app/files/…` leads there.
+- **No pages.** The landing page and the download of the app stay with the server on Fly.io, until they move to Cloudflare Pages.
 - **A question with a field twice** is accepted. Only the one that was checked goes on to the AI.
 - **If the AI cannot be reached at all**, the phone is charged for the question. A Worker does not hear whether it arrived.
 - **Backups:** Cloudflare can take the database back to any moment of the last 30 days. `admin.ts backup` saves the phones and what they have spent in a file.

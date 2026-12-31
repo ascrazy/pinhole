@@ -5,7 +5,6 @@ import { activate, hash, issue } from "./activation.ts";
 import { admin } from "./admin.ts";
 import { ASKED } from "./asker.ts";
 import type { Asked } from "./asker.ts";
-import { file, page } from "./download.ts";
 import { gateway } from "./gateway.ts";
 import { asker, ledger } from "./objects.ts";
 import { noAnswer, Problem } from "./problem.ts";
@@ -67,18 +66,6 @@ async function answer(request: Request, url: URL): Promise<Response> {
 		only("GET");
 		await ledger().ping();
 		return Response.json({ status: "ok", version: env.VERSION });
-	}
-	if (pathname === "/app") {
-		// Without the slash, the links on the page would lead nowhere.
-		return new Response(null, { status: 308, headers: { location: "/app/" } });
-	}
-	if (pathname === "/app/") {
-		only("GET");
-		return page(url);
-	}
-	if (pathname.startsWith("/app/files/")) {
-		only("GET");
-		return file(pathname.slice("/app/files/".length)) ?? notFound();
 	}
 	if (pathname.startsWith("/admin/")) {
 		return admin(request, pathname.slice("/admin".length), bearer(request.headers));

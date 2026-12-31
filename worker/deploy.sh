@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Puts the Worker on Cloudflare, under the name in cloudflare.config.ts. That is not the real service, which runs on
-# Fly.io. See worker/README.md.
+# Puts the Worker on Cloudflare, at the domain in cloudflare.config.ts. See worker/README.md.
 set -euo pipefail
 cd "$(dirname "$0")"
 settings=${PINHOLE_WORKER_SETTINGS:-$HOME/.config/pinhole/worker.env}
@@ -12,11 +11,6 @@ set -a
 . "$settings"
 set +a
 
-# The newest app that was released.
-release=$(gh release view --repo ascrazy/pinhole --json assets \
-    --jq '.assets[] | select(.name | test("^pinhole-[0-9.]+[.]apk$")) | .url')
-app=${release##*/pinhole-}
-export PINHOLE_APP_URL=$release PINHOLE_APP_VERSION=${app%.apk}
 PINHOLE_VERSION=$(git rev-parse --short HEAD)
 export PINHOLE_VERSION
 

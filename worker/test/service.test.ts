@@ -382,18 +382,10 @@ it("tells apps to update that need what is gone", async () => {
 	}
 });
 
-it("offers the newest app", async () => {
-	const at = (path: string): Promise<Response> =>
-		exports.default.fetch(`https://pinhole.example${path}`, { redirect: "manual" });
-	const page = await (await at("/app/")).text();
-	expect(page.match(/\.apk/g)).toHaveLength(1);
-	expect(page).toContain('href="/app/files/pinhole-0.2.155.apk"');
-	expect(page).toContain("obtainium://add/https://pinhole.example/app/");
-	expect(page).not.toContain("{{");
-	const file = await at("/app/files/pinhole-0.2.155.apk");
-	expect([file.status, file.headers.get("location")]).toEqual([302, env.APP_URL]);
-	expect((await at("/app/files/pinhole-0.2.1.apk")).status).toBe(404);
-	expect((await at("/app")).headers.get("location")).toBe("/app/");
+it("has no pages", async () => {
+	for (const path of ["/", "/app", "/app/", "/app/files/pinhole-0.2.155.apk"]) {
+		expect((await exports.default.fetch(`https://pinhole.example${path}`)).status, path).toBe(404);
+	}
 });
 
 function owner(method: string, path: string, body?: object): Promise<[number, Said]> {

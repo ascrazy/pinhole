@@ -117,7 +117,7 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone without Pinhole AI (`ACCOUNT=osm`), or with Pinhole AI and without a permission to publish (`ACCOUNT=before`).
 
-`SERVER=worker scripts/dev up` starts [the server for Cloudflare Workers](worker/README.md) instead, which is a trial.
+`SERVER=worker scripts/dev up` starts [the server for Cloudflare Workers](worker/README.md) instead.
 
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot home.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
