@@ -24,8 +24,8 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Inbox (home) | All photos that need the mapper, by day. The title leads to two other lists, Done and Skipped. The round button adds photos. Before the first photo, it says how the app works, in three steps |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
 | Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, and deleting everything. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
-| My edits | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
-| Edit | One of those edits: where it was, and what was there before and after |
+| My changesets | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
+| Changeset | One of those: where it was, and what was there before and after. A button on the map opens it on the whole screen |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
 The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. It has the button for more photos meanwhile. Photos added before are skipped.
@@ -64,15 +64,17 @@ A photo can be checked right after it was added. The map asks which place it is.
 
 A button on the photo, "Let an AI read this", leads to the two AIs. It is in nobody's way, and what was entered [stays](reading.md#without-an-ai). After a tap, it says what happens with this photo: "Next in line", "Reading…", then "Read by" with the name of the AI. If the AI cannot go on, it says that instead, such as "Not read · No free photos" or "Waits until 15:40", and a tap explains it and offers what helps. Only what can be tapped is as large as a button. The rest is a small note, and it grows and shrinks between the two.
 
-## My edits
+## My changesets
 
-The settings lead to a list of all the mapper's edits, newest first and grouped by day. An edit is one of OpenStreetMap's changesets, so those from iD, StreetComplete and other apps are there as well. Older ones load while scrolling. Those made with Pinhole have its logo, and all others a grey pencil and the name of their app. ([Screens](../phone/docs/edits/screens.png))
+The settings lead to a list of all the mapper's changesets, newest first and grouped by day. That is OpenStreetMap's word for what is published at once, so mappers know it from there. Here and in the code, they are also called edits. Those from iD, StreetComplete and other apps are in the list as well. Older ones load while scrolling. Those made with Pinhole have its logo, and all others a grey pencil and the name of their app. ([Screens](../phone/docs/edits/screens.png))
 
 Tapping one opens it at once with what the list knows: a small map, the comment, the time and the app. What it changed follows a moment later, one card per object. Changed tags use the same order, marks, colours and opening hours as [while checking](#checking-a-photo), with old values struck out above the new ones. Only the photo has filters and unchanged tags. For a whole object added or deleted, the heading says so once and the tags share one background. Moves and changes to shapes or relation members appear below the object name. Points without a name or any other tag are only counted. An edit with more than 1000 objects is not taken apart, but its page on OpenStreetMap is in the menu, like for all others.
 
 The app is a small picture with its name, in the same line as the time, so that what changed starts higher up. The menu at the top right has "See it on OpenStreetMap" and, if the edit came from a photo in Pinhole, "See it in Pinhole". That opens the page of that photo, with the sign and what was sent, and the way back leads to the edit again.
 
 All of this is public, and the phone reads it from OpenStreetMap each time. It needs no permission for that, only to know whose it is. The phone adds which photo an edit came from, which is there if it was published from this phone. The phone keeps the newest edits to show them at once the next time. Before its new name, Pinhole signed its edits as "OSM Companion", and those count as its own.
+
+The button in the corner of the small map is the same as [while choosing a place](#screens). It opens the map on the whole screen, with the same marks and all of the changeset in view. There, it can be moved and zoomed, also as far out as the whole world, because a changeset can be that large.
 
 The pages only show edits. Reverting one may come later.
 

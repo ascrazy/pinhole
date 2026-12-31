@@ -62,7 +62,7 @@ Since 2026-12-30, the phone sends them itself, and anyone with an OpenStreetMap 
 | Ours | Ask for few permissions | `read_prefs` to know who it is, and `write_api` |
 | Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again, and a new place is looked for among the mapper's edits with this app before it is added. That takes two short requests for each new place |
 
-## My edits
+## My changesets
 
 The app shows what the mapper has changed, from the same API as above and under the same policy.
 
@@ -95,7 +95,7 @@ What the model reads comes from the mapper's own photo of a sign, not from anoth
 - **Tiles:** another provider or our own, with its attribution in the app. The public server gives no guarantee, and can block us without notice.
 - **Overpass:** our own instance, a paid one, or [OpenStreetMap France's](https://overpass.openstreetmap.fr/k/) with a key, which is meant for preparing edits. The public one must not be the backend of an app for everyone. `overpass_url` in the settings changes it for all phones within a day.
 - **Contact:** a public page and address that someone reads.
-- **My edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
+- **My changesets:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
 - **Edits:** anyone can publish since 2026-12-30. OpenStreetMap has no approval for editors, but expects that whoever makes one stays reachable and reacts when edits go wrong. So before many people use it: tell the community, add Pinhole to the wiki's list of editors, and look now and then at what is sent with it, for example by its `created_by` in [OSMCha](https://osmcha.org/). Consider a hint for people without experience, one changeset for several places of a walk, and a way to end publishing in versions that turn out to be wrong: today, only `GENERATION` does that, and only for those who use Pinhole AI.
 
 ## Open questions

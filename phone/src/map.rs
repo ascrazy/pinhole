@@ -12,6 +12,8 @@ const LEVELS: (u8, u8) = (0, 19);
 pub const CLOSEST: f64 = 20.2;
 /// How far out the mapper can go. Farther out, no door can be found.
 pub const FARTHEST: f64 = 13.0;
+/// The same where no door is looked for, but all that a changeset touched. It can be in several countries.
+pub const WORLD: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileId {
@@ -129,9 +131,11 @@ impl View {
         }
     }
 
-    /// The view after zooming. What was at this point of the screen stays there.
-    pub fn zoomed(&self, size: (f32, f32), by: f64, at: (f32, f32)) -> Self {
-        let zoom = (self.zoom + by).clamp(FARTHEST, CLOSEST);
+    /// The view after zooming, not farther out than `farthest`. What was at this point of the screen stays
+    /// there.
+    pub fn zoomed(&self, size: (f32, f32), by: f64, at: (f32, f32), farthest: f64) -> Self {
+        // It can start farther out, and then does not jump.
+        let zoom = (self.zoom + by).clamp(farthest.min(self.zoom), CLOSEST);
         let from_centre = (size.0 / 2.0 - at.0, size.1 / 2.0 - at.1);
         let there = self.dragged(from_centre.0, from_centre.1).centre;
         Self {
@@ -293,10 +297,13 @@ mod tests {
             .dragged(SIZE.0 / 2.0 - finger.0, SIZE.1 / 2.0 - finger.1)
             .centre;
         for by in [0.4, 1.7, -2.0, 9.0, -9.0] {
-            let zoomed = start.zoomed(SIZE, by, finger);
+            let zoomed = start.zoomed(SIZE, by, finger, FARTHEST);
             assert!(close(zoomed.position(SIZE, there), finger), "{by}");
             assert!((FARTHEST..=CLOSEST).contains(&zoomed.zoom));
         }
+        // From farther out than that, the map comes closer without a jump.
+        let zoom = |by| view(1.0).zoomed(SIZE, by, finger, WORLD).zoom;
+        assert_eq!((zoom(0.5), zoom(-0.5)), (1.5, 1.0));
     }
 
     #[test]

@@ -161,7 +161,7 @@ fn content(
             // Out of a tag or the map, and not out of the photo.
             Some(ticket) => pinhole_design::back(t, "step-back", &title(ticket))
                 .on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx)),
-            None if s.is_from_edit() => back(t, "photo", "Edit"),
+            None if s.is_from_edit() => back(t, "photo", "Changeset"),
             None => back(t, "photo", s.tab.title()),
         },
     );

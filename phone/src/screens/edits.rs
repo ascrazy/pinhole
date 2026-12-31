@@ -1,4 +1,5 @@
-//! What the mapper has changed on OpenStreetMap: a list of all edits, and each one in detail.
+//! What the mapper has changed on OpenStreetMap: a list of all edits, and each one in detail. To mappers, they
+//! are called changesets, as on OpenStreetMap.
 
 use std::borrow::Cow;
 
@@ -6,14 +7,19 @@ use pinhole_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
     empty,
-    icons::{LOGO, PENCIL},
-    link_row, menu_item, middle, page_title, shortened, small, soft,
+    icons::{EXPAND, LOGO, PENCIL},
+    link_row, map_tool, menu_item, middle, page_title, shortened, small, soft,
 };
-use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{
+    Color, Drag, El, GesturePhase, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, col, el, icon, row,
+    text,
+};
 use rune_kit::Spinner;
 
 use super::{
-    back, dots, menu, message_room, messages,
+    back, dots,
+    map::{EDGE as EDGE_OF_MAP, behind_clock, below_top, credit, paper, round_back, squares},
+    menu, message_room, messages,
     summary::{self, EDGE, mark},
     waiting, waiting_page,
 };
@@ -22,6 +28,7 @@ use crate::{
     details::published,
     edits::{AHEAD, Line, MAP_HEIGHT, MAP_SIDE},
     labels::{clock, count},
+    map::View,
 };
 
 /// Side of the picture beside an edit.
@@ -76,15 +83,15 @@ pub fn list(s: &State, ui: &Ui) -> El {
     } else if log.is_known {
         empty(t, None, "What you change on OpenStreetMap appears here.").key("no-edits")
     } else {
-        let later = "Your edits appear here once there is a connection.";
-        waiting_page(s, ui, "Loading your edits…", later).key("edits-loading")
+        let later = "Your changesets appear here once there is a connection.";
+        waiting_page(s, ui, "Loading your changesets…", later).key("edits-loading")
     };
     let page = col()
         .w_full()
         .h_full()
         .gap(TOP_GAP)
         .child(row().w_full().child(back(t, "edits", "Settings")))
-        .child(page_title(t, "My edits"))
+        .child(page_title(t, "My changesets"))
         .child(content);
     with_messages(s, ui, "edits", page)
 }
@@ -230,7 +237,7 @@ pub fn detail(s: &State, ui: &Ui, id: i64) -> El {
                 .w_full()
                 .justify_between()
                 .pr(8.0)
-                .child(back(t, "edit", "Edits"))
+                .child(back(t, "edit", "Changesets"))
                 .child(dots(t, "edit-menu", Menu::Edit)),
         )
         .child(
@@ -308,47 +315,119 @@ fn about(t: &Theme, edit: &Edit) -> El {
         )
 }
 
-/// The part of the map that the edit touched, with a mark on each point.
+/// The part of the map that the edit touched, with a way to the whole screen.
 fn map(s: &State, ui: &Ui, edit: &Edit, detail: Option<&EditDetail>) -> Option<El> {
-    /// A smaller area is a point, or hides behind its mark.
-    const VISIBLE: f32 = 30.0;
     let (view, size) = State::edit_map(edit, ui.width)?;
-    let bounds = edit.bounds?;
-    let mut map = el()
+    let id = edit.id;
+    // In the same corner as on the map below a photo.
+    let expand = map_tool(&ui.theme, "expand-edit-map", "Full map", &EXPAND, false)
+        .pin(Some(EDGE_OF_MAP), None, None, Some(EDGE_OF_MAP))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_edit_map(id, tx));
+    let map = el()
         .key("edit-map")
         .label("Map")
         .w_full()
         .h(MAP_HEIGHT)
         .clip_rounded(CARD_RADIUS)
         .radius(CARD_RADIUS)
-        .fill(super::map::paper())
-        .children(super::map::squares(s, &view, size));
-    let corner = |lat, lon| view.position(size, pinhole_api::Location { lat, lon });
-    let (left, top) = corner(bounds.north, bounds.west);
-    let (right, bottom) = corner(bounds.south, bounds.east);
-    let (w, h) = (right - left, bottom - top);
-    if w.max(h) > VISIBLE {
-        // A straight line has an area as well.
-        let (w, h) = (w.max(8.0), h.max(8.0));
-        map = map.child(
-            el().absolute((left + right - w) / 2.0, (top + bottom - h) / 2.0)
-                .size(w, h)
-                .radius(6.0)
-                .fill(ui.theme.action.alpha(0.1))
-                .border(2.0, ui.theme.action.alpha(0.7)),
-        );
+        .fill(paper())
+        .children(drawn(s, &ui.theme, &view, size, edit, detail))
+        .child(expand)
+        .child(credit(ui.theme.size));
+    Some(map)
+}
+
+/// The same map on the whole screen, where fingers move it.
+pub fn full_map(s: &State, ui: &Ui, id: i64) -> El {
+    let t = &ui.theme;
+    let Some(edit) = s.log.edit(id) else {
+        return el();
+    };
+    let detail = s.log.detail(id).and_then(Result::ok);
+    let covered = ui.top + below_top(t.size);
+    let map = el()
+        .key("edit-full-map")
+        .label("Map")
+        .w_full()
+        .h_full()
+        .clip_rounded(0.0)
+        .fill(paper())
+        .on_layout(move |s: &mut State, [_, _, w, h]| s.size_edit_map(id, (w, h), covered))
+        .on_drag(|s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            if s.drag_map(drag, tx) && drag.clicks == 2 {
+                s.come_closer((drag.x, drag.y));
+            }
+        })
+        .on_magnify(|s: &mut State, pinch: MagnifyEvent, _: &mut Tx| {
+            let is_over = pinch.phase == GesturePhase::Ended;
+            s.pinch_map((!is_over).then_some((pinch.x, pinch.y)), pinch.delta);
+            true
+        })
+        .children(drawn(s, t, &s.map, s.map_size, edit, detail))
+        .child(credit(t.size));
+    el().w_full()
+        .h_full()
+        .child(map)
+        .child(behind_clock(ui))
+        .child(
+            round_back(t, "edit-map-back", "Back to the changeset")
+                .absolute(EDGE_OF_MAP, ui.top + 6.0),
+        )
+        .child(
+            col()
+                .pin(Some(EDGE_OF_MAP), Some(covered), Some(EDGE_OF_MAP), None)
+                .child(messages(s, ui, "edit-map", true)),
+        )
+}
+
+/// The map itself, the area that the edit touched, and a mark on each point.
+fn drawn(
+    s: &State,
+    t: &Theme,
+    view: &View,
+    size: (f32, f32),
+    edit: &Edit,
+    detail: Option<&EditDetail>,
+) -> Vec<El> {
+    /// A smaller area is a point, or hides behind its mark.
+    const VISIBLE: f32 = 30.0;
+    let mut all = squares(s, view, size);
+    if let Some(bounds) = edit.bounds {
+        let corner = |lat, lon| view.position(size, pinhole_api::Location { lat, lon });
+        let (left, top) = corner(bounds.north, bounds.west);
+        let (right, bottom) = corner(bounds.south, bounds.east);
+        if (right - left).max(bottom - top) > VISIBLE {
+            // Close up, most of a large area is far outside of the screen.
+            let cut = |from: f32, to: f32, length: f32| {
+                // A straight line has an area as well.
+                let more = (8.0 - (to - from)).max(0.0) / 2.0;
+                let on = |at: f32| at.clamp(-MARK, length + MARK);
+                (on(from - more), on(to + more))
+            };
+            let ((left, right), (top, bottom)) =
+                (cut(left, right, size.0), cut(top, bottom, size.1));
+            all.push(
+                el().absolute(left, top)
+                    .size(right - left, bottom - top)
+                    .radius(6.0)
+                    .fill(t.action.alpha(0.1))
+                    .border(2.0, t.action.alpha(0.7)),
+            );
+        }
     }
     let objects = detail.map_or(&[][..], |detail| &detail.objects);
     // The first ones are the most important ones, so they lie on top.
-    let marks = objects.iter().rev().filter_map(|object| {
+    all.extend(objects.iter().rev().filter_map(|object| {
         let (x, y) = view.position(size, object.location?);
-        let mark = mark(&ui.theme, object.deed, MARK)
-            .absolute(x - MARK / 2.0, y - MARK / 2.0)
-            .border(2.0, Color::WHITE)
-            .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
-        Some(mark)
-    });
-    Some(map.children(marks).child(super::map::credit(ui.theme.size)))
+        let on = |at: f32, length: f32| (-MARK..length + MARK).contains(&at);
+        (on(x, size.0) && on(y, size.1)).then(|| {
+            mark(t, object.deed, MARK)
+                .absolute(x - MARK / 2.0, y - MARK / 2.0)
+                .border(2.0, Color::WHITE)
+                .shadow(1.0, 4.0, Color::BLACK.alpha(0.35))
+        })
+    }));
+    all
 }
 
 fn changes(t: &Theme, detail: &EditDetail) -> Vec<El> {
