@@ -31,9 +31,9 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 kamadak-exif = "0.6"
 flate2 = "1"
 pinhole-ai = { path = "../ai" }
-pinhole-api = { path = "../api" }
 pinhole-core = { path = "../core" }
 pinhole-design = { path = "design" }
+pinhole-protocol = { path = "../protocol" }
 rune = { workspace = true, features = ["default"] }
 rune-kit = { workspace = true, features = ["shell-layout"] }
 serde = "1"

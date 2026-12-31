@@ -1,7 +1,7 @@
 //! Checking a photo that no AI has read, and what happens if one reads it later.
 #![allow(clippy::unwrap_used)]
 
-use pinhole_api::{
+use pinhole_core::data::{
     AnswerPlace, Decide, Decision, Match, NewFact, ObjectId, Outcome, Owner, Photo, PlaceAnswer,
     ReadingState, Tags, Ticket, TicketState, Turn,
 };
@@ -258,7 +258,7 @@ fn a_new_place_needs_what_it_is() {
     let new = AnswerPlace {
         answer: PlaceAnswer::New,
         object: None,
-        location: Some(pinhole_api::Location {
+        location: Some(pinhole_core::data::Location {
             lat: 52.0,
             lon: 21.0,
         }),

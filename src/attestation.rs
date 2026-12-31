@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn our_app_asks_as_expected() {
         let asked = include_str!("../tests/data/attestation/emulator.json");
-        let asked: pinhole_api::Activate = serde_json::from_str(asked).unwrap();
+        let asked: pinhole_protocol::Activate = serde_json::from_str(asked).unwrap();
         let chain = asked.certificates.iter();
         let chain: Vec<_> = chain
             .map(|text| BASE64_STANDARD.decode(text).unwrap())

@@ -1,7 +1,7 @@
 //! Who changed what on the map. All of it is public, so reading it needs no token.
 
+use crate::data::{ObjectId, ObjectType, Tags};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
-use pinhole_api::{ObjectId, ObjectType, Tags};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{Changed, Elements, Object, api, xml};

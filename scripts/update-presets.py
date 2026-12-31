@@ -16,7 +16,7 @@ URL = f"https://registry.npmjs.org/@openstreetmap/id-tagging-schema/-/id-tagging
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The same keys, and the same things that are no businesses, as in the rest of Pinhole.
-RUST = (ROOT / "api/src/kinds.rs").read_text()
+RUST = (ROOT / "core/src/data/kinds.rs").read_text()
 
 
 def words(constant):

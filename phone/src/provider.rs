@@ -8,8 +8,9 @@ use pinhole_ai::{
     photo::ModelImage,
     read::{PROMPT_VERSION, SCHEMA_VERSION},
 };
-use pinhole_api::{Fact, Match, Models, Nearby, NewFact};
+use pinhole_core::data::{Fact, Match, Nearby, NewFact};
 use pinhole_core::record::Work;
+use pinhole_protocol::Models;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

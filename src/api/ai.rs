@@ -13,8 +13,7 @@ use axum::{
     routing::{get, post},
 };
 use http_body_util::{BodyExt, Limited};
-use pinhole_ai::cloudflare::Use;
-use pinhole_core::edit::{AiOffer, Servers};
+use pinhole_protocol::{AiOffer, Servers};
 use serde::Deserialize;
 use tokio::time::timeout;
 use tower_http::decompression::RequestDecompressionLayer;
@@ -26,6 +25,7 @@ use super::{
     error::{Params, Problem},
 };
 use crate::{
+    budget::Use,
     flights::Flight,
     form,
     relay::{Outcome, Question, Refusal},
@@ -185,7 +185,7 @@ fn refused(error: &RemoteError) -> Problem {
     let status = match error.retry {
         // Not 502, because a proxy can put a page of its own in the place of that.
         Retry::Later(_) | Retry::Wait(_) => StatusCode::FAILED_DEPENDENCY,
-        Retry::Once | Retry::Never => StatusCode::UNPROCESSABLE_ENTITY,
+        Retry::Never => StatusCode::UNPROCESSABLE_ENTITY,
     };
     // What the service said is in our log.
     Problem::new(status, error.code, "a service behind the server refused")

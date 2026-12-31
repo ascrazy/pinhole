@@ -11,7 +11,7 @@ use std::{
 
 use common::{Backend, Phone, osm::Cut, permit_of, png, until};
 use pinhole_ai::chatgpt::READS;
-use pinhole_api::{
+use pinhole_core::data::{
     AnswerPlace, Decide, Decision, Location, PlaceAnswer, ReadingState, Ticket, TicketState,
 };
 use pinhole_phone::{

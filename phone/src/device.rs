@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path, thread, time::Duration};
 
-use pinhole_api::{Activate, Activated};
+use pinhole_protocol::{Activate, Activated};
 
 use crate::server::{Refusal, Server};
 

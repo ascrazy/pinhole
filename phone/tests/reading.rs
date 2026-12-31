@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use common::{Backend, Phone, openai::Mood, until};
 use pinhole::store::{self, budgets};
 use pinhole_ai::chatgpt::{FINDS, READS};
-use pinhole_api::{ReadingState, Ticket, TicketState, Turn};
+use pinhole_core::data::{ReadingState, Ticket, TicketState, Turn};
 use pinhole_phone::{
     ai::{Ai, Choice},
     chatgpt::{Plan as Connected, Stop, View, sign_in::Problem},

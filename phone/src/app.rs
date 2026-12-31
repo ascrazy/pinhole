@@ -10,13 +10,14 @@ use std::{
     time::Duration,
 };
 
-use pinhole_api::{
-    AnswerPlace, Decide, Decision, Device, Location, ObjectId, ObjectType, Photo, Place,
-    PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
+use pinhole_core::data::{
+    AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place, PlaceAnswer, Tags,
+    Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
 use pinhole_core::{record::check, words};
 use pinhole_design::{MARGIN, TextSize, Theme};
+use pinhole_protocol::Device;
 use rune::{
     App, AppHandle, AppSpec, CopyError, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image,
     ImageCache, LiveRegion, Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx,
@@ -2610,7 +2611,7 @@ pub fn start() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use chrono::NaiveDate;
-    use pinhole_api::{
+    use pinhole_core::data::{
         Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner, Photo,
         Places, ReadingState, Replaced, Suggestion, TicketPlace, Turn,
         address::{Building, Houses, spot},
@@ -7005,7 +7006,7 @@ mod tests {
         let mut page = edits_page([9], None);
         let here = page.edits[0].bounds.unwrap();
         // About as large as a country, so farther out than where doors are looked for.
-        page.edits[0].bounds = Some(pinhole_api::Bounds {
+        page.edits[0].bounds = Some(pinhole_core::data::Bounds {
             north: here.north + 4.0,
             east: here.east + 4.0,
             ..here

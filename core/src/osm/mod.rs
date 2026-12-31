@@ -6,7 +6,7 @@ mod xml;
 
 use std::collections::BTreeMap;
 
-use pinhole_api::{ObjectId, ObjectType, Tags};
+use crate::data::{ObjectId, ObjectType, Tags};
 use serde::Deserialize;
 
 use crate::{

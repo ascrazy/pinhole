@@ -5,7 +5,7 @@
 //! no limit for the length of an answer.
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use pinhole_api::{Fact, Match, Nearby, NewFact};
+use pinhole_core::data::{Fact, Match, Nearby, NewFact};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -145,7 +145,7 @@ pub fn place_found(answer: &str, places: &[Nearby]) -> Result<Match, Unusable> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Owner, Tags};
+    use pinhole_core::data::{Owner, Tags};
 
     use super::*;
 

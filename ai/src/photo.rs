@@ -1,6 +1,6 @@
 //! Shrinks photos, for the model and for looking at them.
 //!
-//! Decoded photos are far larger than their files, and neither the server nor a phone has much memory.
+//! Decoded photos are far larger than their files, and a phone does not have much memory.
 //! So what decoding needs is known before it starts ([`MAX_DECODING`]), and large JPEGs are never
 //! decoded to their full size. Whoever uses this does so for one photo at a time.
 
@@ -12,7 +12,8 @@ use image::{
     codecs::{jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
-use pinhole_api::{Clock, Location, MimeType, NewPhoto};
+use pinhole_core::data::{Clock, Location, MimeType, NewPhoto};
+use pinhole_protocol::MAX_PHOTO_EDGE;
 use sha2::{Digest, Sha256};
 use zune_core::{
     bytestream::ZCursor,
@@ -25,14 +26,13 @@ const THUMBNAIL_EDGE: u32 = 512;
 /// Phones have up to 200 megapixels, which are a few more in some of them. Mostly this limits how
 /// long a photo keeps the processor busy.
 const MAX_PIXELS: u64 = 210_000_000;
-/// What working on one photo may need besides its file. The server has 512 MB for everything.
+/// What working on one photo may need besides its file.
 pub const MAX_DECODING: u64 = 256 * 1024 * 1024;
 /// For what else a PNG holds, such as a compressed colour profile.
 const MAX_PNG_EXTRAS: u64 = 16 * 1024 * 1024;
 /// Enough for the phone's screen, also when zoomed in on a sign.
 const LARGE_EDGE: u32 = 2000;
-/// Larger images did not improve the readings in experiments/vision.
-const MODEL_EDGE: u32 = 3000;
+const MODEL_EDGE: u32 = MAX_PHOTO_EDGE;
 /// Usual ones have less than half of it. As text in a request, it becomes a third longer.
 const MAX_MODEL_BYTES: usize = 5_500_000;
 
@@ -299,7 +299,7 @@ fn shrink(picture: &DynamicImage, width: u32, height: u32) -> Result<DynamicImag
     Ok(small)
 }
 
-/// What the server gets to know about a photo. Fast: reads only the header, so a photo can still be damaged.
+/// What the app stores about a photo. Fast: reads only the header, so a photo can still be damaged.
 /// [`thumbnail`] notices that.
 pub fn describe(bytes: &[u8], location: Location) -> Result<NewPhoto, ImageError> {
     let photo = open(bytes, MODEL_EDGE)?;
@@ -375,15 +375,7 @@ pub fn as_sent(jpeg: Vec<u8>) -> Result<ModelImage, ImageError> {
     })
 }
 
-/// Whether [`for_model`] could have made this: a JPEG that is not too large. Reads only the header.
-pub fn is_for_model(bytes: &[u8]) -> bool {
-    let is_jpeg = matches!(image::guess_format(bytes), Ok(ImageFormat::Jpeg));
-    is_jpeg
-        && open_jpeg(bytes, MODEL_EDGE)
-            .is_ok_and(|photo| photo.width.max(photo.height) <= MODEL_EDGE)
-}
-
-/// As both sides name photos.
+/// By which photos are named.
 pub fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -423,7 +415,6 @@ mod tests {
             (again.sha256, again.width, again.height),
             (sent.sha256, sent.width, sent.height)
         );
-        assert!(is_for_model(&sent.jpeg) && !is_for_model(&sent.jpeg[..400]));
         for copy in [small, sent.jpeg, large(SIGN).unwrap()] {
             assert!(!copy.windows(4).any(|part| part == b"Exif"));
         }
@@ -471,7 +462,6 @@ mod tests {
             let decoded = decoder.output_dimensions().unwrap().0 as u32;
             assert!((edge..width).contains(&decoded), "{decoded}");
             assert!(photo.needs() < 100 * 1024 * 1024);
-            assert!(!is_for_model(&file));
             let small = photo.picture().unwrap();
             assert_eq!(small.dimensions(), (edge, edge * 3 / 4));
             assert!(small.get_pixel(5, 5).0[0] < 10 && small.get_pixel(edge - 5, 5).0[0] > 245);

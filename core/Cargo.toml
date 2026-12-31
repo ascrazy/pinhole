@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.101"
 license = "MIT"
 publish = false
-description = "How a photo becomes an edit: finding its place and comparing it with the map, without knowing where anything is stored"
+description = "How a photo becomes an edit: what the app knows, finding a place and comparing it with the map, without knowing where anything is stored"
 
 [dependencies]
 # Only checks signatures. Rustls uses it as well, so nothing more has to be compiled.
@@ -13,16 +13,13 @@ aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sy
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 opening-hours-syntax = "2"
-pinhole-api = { path = "../api" }
+kamadak-exif = "0.6"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 # Positions are stored as JSON again and again, and must not move.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
 thiserror = "2.0.24"
-
-[dev-dependencies]
-pinhole-ai = { path = "../ai" }
 
 [lints]
 workspace = true

@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
-use pinhole_api::{Activate, Activated, Challenge, Device, GENERATION, GENERATION_HEADER, Problem};
-use pinhole_core::{
-    edit::{AiOffer, Servers},
-    record::Work,
+use pinhole_core::record::Work;
+use pinhole_protocol::{
+    Activate, Activated, Challenge, Device, GENERATION, GENERATION_HEADER, Problem,
 };
+use pinhole_protocol::{AiOffer, Servers};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use ureq::{

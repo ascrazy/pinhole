@@ -1,7 +1,7 @@
 //! A ticket with everything that is known about it, as one document. Every step from the photo to the
 //! finished edit is a function in here, which either does all of it or changes nothing.
 
-use pinhole_api::{
+use crate::data::{
     Action, AnswerPlace, Change, Decide, Decision, Fact, Location, Match, NewFact, ObjectId,
     ObjectType, Owner, Photo, Place, PlaceAnswer, Places, ReadingState, Replaced, Suggestion, Tags,
     Ticket, TicketPlace, TicketState, Turn, address::Addresses, kinds,

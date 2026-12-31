@@ -1,6 +1,6 @@
 //! Decides what follows from what a model says about a place.
 
-use pinhole_api::{Fact, Match, Owner, PlaceAnswer, Tags};
+use crate::data::{Fact, Match, Owner, PlaceAnswer, Tags};
 
 use crate::rules::text::{self, Likeness};
 
@@ -183,7 +183,8 @@ mod tests {
     fn a_stated_chance_settles_nothing() {
         let sign = [fact("name", "Żabka"), fact("phone", "799 111 997")];
         let gpt = |chance, renamed| Match {
-            model: pinhole_ai::chatgpt::FINDS.into(),
+            // `FINDS` in ai/src/chatgpt.rs
+            model: "gpt-6-luna".into(),
             none_chance: 0.0,
             ..found(chance, renamed)
         };

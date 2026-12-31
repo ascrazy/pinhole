@@ -12,7 +12,7 @@ use std::{
 };
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use pinhole_api::{ObjectId, TicketState};
+use pinhole_core::data::{ObjectId, TicketState};
 use pinhole_core::{
     places::{Element, Point, overpass::Area},
     record::{self, Record},
@@ -711,7 +711,7 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
-    use pinhole_api::{Photo, Tags};
+    use pinhole_core::data::{Photo, Tags};
     use pinhole_core::record::SentBy;
 
     use super::*;

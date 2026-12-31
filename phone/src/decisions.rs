@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pinhole_api::{AnswerPlace, Decide};
+use pinhole_core::data::{AnswerPlace, Decide};
 use serde::{Deserialize, Serialize};
 
 use crate::library;
@@ -183,7 +183,7 @@ fn ticket_of(path: &Path) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::Decision;
+    use pinhole_core::data::Decision;
 
     use super::*;
 

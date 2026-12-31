@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use pinhole_api::Photo;
+use pinhole_core::data::Photo;
 
 use crate::worker::LocalPhoto;
 

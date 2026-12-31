@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, future::Future, time::Duration};
 
-use pinhole_api::{Tags, kinds};
+use crate::data::{Tags, kinds};
 
 use crate::{
     edit::{ApprovedChange, Payload},

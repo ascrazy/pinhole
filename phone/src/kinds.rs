@@ -5,7 +5,7 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use pinhole_api::kinds::{KINDS, is_kind, kind_label};
+use pinhole_core::data::kinds::{KINDS, is_kind, kind_label};
 
 /// One kind per line: its tags, its name and other words for it, with tabs in between.
 const PRESETS: &str = include_str!("presets.tsv");

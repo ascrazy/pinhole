@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use pinhole_api::Activated;
 use pinhole_core::osm::login::Login;
+use pinhole_protocol::Activated;
 use rune::credentials::{CredentialError, Credentials};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

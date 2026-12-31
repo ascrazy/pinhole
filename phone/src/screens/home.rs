@@ -3,7 +3,7 @@
 
 use std::{f32::consts::PI, rc::Rc};
 
-use pinhole_api::{Ticket, TicketState};
+use pinhole_core::data::{Ticket, TicketState};
 use pinhole_design::{
     BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty, icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},

@@ -21,8 +21,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
-use pinhole_api::{GENERATION, GENERATION_HEADER};
-use pinhole_core::edit::Servers;
+use pinhole_protocol::Servers;
+use pinhole_protocol::{GENERATION, GENERATION_HEADER};
 use serde::Serialize;
 
 use crate::{

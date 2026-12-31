@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use pinhole_api::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
+use pinhole_core::data::{Deed, Edit, EditDetail, EditedObject, ObjectType, kinds};
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
     empty,
@@ -393,7 +393,7 @@ fn drawn(
     const VISIBLE: f32 = 30.0;
     let mut all = squares(s, view, size);
     if let Some(bounds) = edit.bounds {
-        let corner = |lat, lon| view.position(size, pinhole_api::Location { lat, lon });
+        let corner = |lat, lon| view.position(size, pinhole_core::data::Location { lat, lon });
         let (left, top) = corner(bounds.north, bounds.west);
         let (right, bottom) = corner(bounds.south, bounds.east);
         if (right - left).max(bottom - top) > VISIBLE {

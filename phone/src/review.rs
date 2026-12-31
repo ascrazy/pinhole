@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use pinhole_api::{
+use pinhole_core::data::{
     Action, Area, Change, Decision, HoursRule, ObjectId, Outcome, Place, PlaceAnswer, Tags, Ticket,
     TicketState, address::PinAddress, kinds,
 };
@@ -713,7 +713,7 @@ pub fn compare_hours(old: Tagged, new: Tagged) -> Vec<Hours> {
 }
 
 fn day_by_day(old: &[HoursRule], new: &[HoursRule]) -> Vec<Hours> {
-    use pinhole_api::Day::{Fr, Mo, Ph, Sa, Su, Th, TradingSu, Tu, We};
+    use pinhole_core::data::Day::{Fr, Mo, Ph, Sa, Su, Th, TradingSu, Tu, We};
     let on = |rules: &[HoursRule], day| {
         let rule = rules.iter().find(|rule| rule.days.contains(&day))?;
         let line = facts::hours(std::slice::from_ref(rule)).pop();
@@ -799,7 +799,7 @@ pub fn steps(ticket: &Ticket, draft: &Draft) -> Vec<Step> {
         value: value.into(),
         ..Step::new("place", "Place", Ask::Place, Progress::Recorded(how))
     };
-    let is_new = |place: &pinhole_api::TicketPlace| place.answer == PlaceAnswer::New;
+    let is_new = |place: &pinhole_core::data::TicketPlace| place.answer == PlaceAnswer::New;
     let was_new = ticket.place.as_ref().is_some_and(is_new);
     let mut steps = match (&draft.sent, &ticket.place) {
         (Some(Sent::Place(name, how)), _) => vec![known(name, how)],
@@ -908,7 +908,7 @@ fn explain(issue: &str) -> Option<(Alert, &'static str)> {
 pub mod tests {
     use std::collections::BTreeMap;
 
-    use pinhole_api::{
+    use pinhole_core::data::{
         Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace, Turn,
     };
 
@@ -1041,7 +1041,7 @@ pub mod tests {
     }
 
     fn taken(ticket: Ticket, time: Option<&str>) -> Ticket {
-        let photo = pinhole_api::Photo {
+        let photo = pinhole_core::data::Photo {
             id: format!("id-{}", ticket.id),
             sha256: ticket.id.clone(),
             width: 3,

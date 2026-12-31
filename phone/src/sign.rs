@@ -1,6 +1,6 @@
 //! What an open photo says about the AI: whether it is read, when it will be, or what the mapper can do about it.
 
-use pinhole_api::{ReadingState, Ticket, TicketState, Turn};
+use pinhole_core::data::{ReadingState, Ticket, TicketState, Turn};
 
 use crate::{
     ai::Ai,
@@ -80,7 +80,7 @@ impl State {
                 stop.map(Pause::Plan).or_else(trouble)
             }
             Ai::Pinhole => {
-                let is_used_up = |device: &pinhole_api::Device| device.photos_left == 0;
+                let is_used_up = |device: &pinhole_protocol::Device| device.photos_left == 0;
                 trouble().or_else(|| {
                     let device = self.device.as_ref();
                     device.is_some_and(is_used_up).then_some(Pause::UsedUp)

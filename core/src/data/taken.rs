@@ -1,12 +1,12 @@
 //! Where and when a photo was taken, from its metadata. Only the phone sees that. The server gets what it
-//! says, see [`NewPhoto`](crate::NewPhoto).
+//! says, see [`NewPhoto`](crate::data::NewPhoto).
 
 use std::io::Cursor;
 
 use chrono::{FixedOffset, NaiveDateTime};
 use exif::{Exif, In, Rational, Tag, Value};
 
-use crate::Location;
+use crate::data::Location;
 
 /// What the metadata of a photo says about where it was taken.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn the_clock_of_a_camera_is_read() {
-        let photo = include_bytes!("../../tests/data/sign-rotated-gps.jpg");
+        let photo = include_bytes!("../../../tests/data/sign-rotated-gps.jpg");
         let Clock { local, offset } = Clock::of_photo(photo);
         let local = local.unwrap();
         assert_eq!((local.len(), &local[10..11]), (19, "T"));

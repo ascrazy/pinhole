@@ -3,7 +3,7 @@
 //! Only the ordinary part of the notation is understood: weekdays, clock times, public holidays
 //! and Polish trading Sundays. Anything else is left for the mapper to compare.
 
-use pinhole_api::{Day, Fact, HoursRule, Interval};
+use crate::data::{Day, Fact, HoursRule, Interval};
 
 const WEEK: [Day; 7] = [
     Day::Mo,
@@ -547,7 +547,7 @@ mod tests {
             hours: Some(vec![rule(WEEKDAYS, &[("07:30", "18:00")])]),
             days_guessed: true,
             quote: None,
-            owner: pinhole_api::Owner::Business,
+            owner: crate::data::Owner::Business,
             certain: true,
             temporary: false,
             area: None,

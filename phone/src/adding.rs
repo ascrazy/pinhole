@@ -12,7 +12,7 @@ use std::{
 };
 
 use pinhole_ai::photo;
-use pinhole_api::{Photo, Taken};
+use pinhole_core::data::{Photo, Taken};
 use pinhole_core::record::Record;
 
 use crate::{

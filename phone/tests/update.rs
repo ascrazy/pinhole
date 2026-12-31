@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 
 use common::{Backend, OLD_SESSIONS, sign_in_as_before, until};
-use pinhole_api::{Ticket, TicketState};
+use pinhole_core::data::{Ticket, TicketState};
 use pinhole_phone::{
     decisions::{Act, Decided, Decisions},
     outbox::new_id,

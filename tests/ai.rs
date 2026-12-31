@@ -33,7 +33,7 @@ use pinhole::{
     },
 };
 use pinhole_ai::{cloudflare, photo};
-use pinhole_api::Device;
+use pinhole_protocol::Device;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, task::JoinSet, time::sleep};

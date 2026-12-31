@@ -21,12 +21,13 @@ use pinhole_ai::{
     find::sign,
     photo::{self, ImageError, ModelImage},
 };
-use pinhole_api::{Activated, Models, TicketState};
+use pinhole_core::data::TicketState;
 use pinhole_core::{
-    edit::AiOffer,
     places::{Near, Point, REACH, overpass::Area},
     record::{Record, Work},
 };
+use pinhole_protocol::AiOffer;
+use pinhole_protocol::{Activated, Models};
 
 use crate::{
     ai::{Ai, Choice},

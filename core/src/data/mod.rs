@@ -1,4 +1,5 @@
-//! The JSON that the backend and the phone app exchange under `/api/v1`.
+//! What the app knows about photos, places and edits. Some of it is stored as JSON on phones, so what
+//! older versions wrote must stay readable.
 //!
 //! Times ending in `_at` are RFC 3339 in UTC. `captured_local` is the camera's own clock, as
 //! `2026-12-24T19:58:03`, without a time zone.
@@ -18,22 +19,8 @@ pub use object::{ObjectId, ObjectType};
 use serde::{Deserialize, Serialize};
 pub use taken::{Clock, Taken};
 pub use text::UnknownValue;
-pub use work::{Match, Models, Nearby, NewFact};
-
-/// The backend asks apps with a smaller number to update. Raise it together with a change that older
-/// apps cannot deal with, and add a line here. Two branches that both do so then conflict, instead of
-/// sharing a number.
-///
-/// 1. People sign in.
-/// 2. The app reads the photos. Before, the backend did.
-/// 3. The app keeps the pictures. Before, it uploaded them.
-/// 4. The app keeps everything: places, decisions and what is left to do. Before, the backend did.
-/// 5. The app signs in with OpenStreetMap and publishes by itself. Before, the backend did.
-/// 6. Pinhole AI is activated on the phone. Before, it needed an account.
-pub const GENERATION: u32 = 6;
-
-/// The header in which the app sends its [`GENERATION`].
-pub const GENERATION_HEADER: &str = "x-app-generation";
+use text::text_enum;
+pub use work::{Match, Nearby, NewFact};
 
 /// An object's tags in OpenStreetMap.
 pub type Tags = BTreeMap<String, String>;
@@ -121,40 +108,6 @@ text_enum!(
         Webp = "image/webp",
     }
 );
-
-/// `GET /device`: this phone, as it uses Pinhole AI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Device {
-    /// By which whoever runs the server finds it, such as `1A2B-3C4D`.
-    pub code: String,
-    /// About how many photos its budget is enough for in all, and how many more.
-    pub photos_limit: u32,
-    pub photos_left: u32,
-}
-
-/// `GET /device/challenge`: what the phone's secure hardware has to sign, within a few minutes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Challenge {
-    pub challenge: String,
-}
-
-/// `POST /device`: turns Pinhole AI on for a phone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Activate {
-    pub challenge: String,
-    /// Android's number for this phone and our app.
-    pub android_id: String,
-    /// The certificates in which the secure hardware confirms both, in Base64, from the key's own up to the root.
-    /// Empty where there is no such hardware, which only a server for development accepts.
-    pub certificates: Vec<String>,
-}
-
-/// The app sends `token` with every request to Pinhole AI, as `Authorization: Bearer`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Activated {
-    pub token: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Walk {
@@ -533,13 +486,4 @@ pub struct NewPhoto {
     pub location: Location,
     pub captured_local: Option<String>,
     pub captured_offset: Option<String>,
-}
-
-/// Any error, as `application/problem+json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Problem {
-    /// Stable, for programs.
-    pub code: String,
-    /// For people.
-    pub detail: String,
 }

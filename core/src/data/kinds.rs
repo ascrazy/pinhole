@@ -68,7 +68,7 @@ const STREET: [&str; 52] = [
 ];
 
 /// What a place is, as the key and value of its most important tag. None if it is no business.
-pub fn business(tags: &crate::Tags) -> Option<(&'static str, &str)> {
+pub fn business(tags: &crate::data::Tags) -> Option<(&'static str, &str)> {
     KEYS.iter().find_map(|key| {
         let value = tags.get(*key)?;
         (!STREET.contains(&value.as_str())).then_some((*key, value.as_str()))
@@ -281,13 +281,13 @@ pub fn kind_label(kind: &str) -> String {
 }
 
 /// What a place is, by its most important tag.
-pub fn place_label(tags: &crate::Tags) -> Option<String> {
+pub fn place_label(tags: &crate::data::Tags) -> Option<String> {
     KEYS.iter()
         .find_map(|key| Some(label(key, tags.get(*key)?)))
 }
 
 /// The most important tag that says what a place is, such as `shop=tea`.
-pub fn place_tag(tags: &crate::Tags) -> Option<String> {
+pub fn place_tag(tags: &crate::data::Tags) -> Option<String> {
     KEYS.iter()
         .find_map(|key| Some(format!("{key}={}", tags.get(*key)?)))
 }

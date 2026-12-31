@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use pinhole_api::{Deed, EditDetail};
+use pinhole_core::data::{Deed, EditDetail};
 use pinhole_core::{edits, osm::history::History, remote::RemoteError};
 use pinhole_phone::osm::{Site, Wire, done};
 use serde_json::{Value, json};
@@ -215,7 +215,7 @@ fn an_edit_shows_what_was_there_before() {
     };
     let hours = &tea.changes[..];
     assert_eq!((tea.deed, hours.len()), (Deed::Changed, 1));
-    let close = |rules: &Option<Vec<pinhole_api::HoursRule>>| {
+    let close = |rules: &Option<Vec<pinhole_core::data::HoursRule>>| {
         rules.as_ref().unwrap()[0].intervals[0].close.clone()
     };
     assert_eq!(close(&hours[0].old_hours), "17:00");

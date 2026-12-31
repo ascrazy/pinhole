@@ -1634,9 +1634,7 @@ dependencies = [
  "chrono",
  "clap",
  "http-body-util",
- "pinhole-ai",
- "pinhole-api",
- "pinhole-core",
+ "pinhole-protocol",
  "reqwest",
  "rustix",
  "serde",
@@ -1651,6 +1649,8 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "x509-parser",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1660,7 +1660,8 @@ dependencies = [
  "base64 0.23.1",
  "fast_image_resize",
  "image",
- "pinhole-api",
+ "pinhole-core",
+ "pinhole-protocol",
  "serde",
  "serde_json",
  "sha2",
@@ -1670,24 +1671,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "pinhole-api"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "kamadak-exif",
- "serde",
- "thiserror",
-]
-
-[[package]]
 name = "pinhole-core"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "chrono",
+ "kamadak-exif",
  "opening-hours-syntax",
- "pinhole-api",
  "roxmltree",
  "serde",
  "serde_json",
@@ -1725,9 +1716,9 @@ dependencies = [
  "kamadak-exif",
  "pinhole",
  "pinhole-ai",
- "pinhole-api",
  "pinhole-core",
  "pinhole-design",
+ "pinhole-protocol",
  "roxmltree",
  "rune",
  "rune-kit",
@@ -1742,6 +1733,13 @@ dependencies = [
  "tokio",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "pinhole-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

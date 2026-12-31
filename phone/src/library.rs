@@ -362,7 +362,7 @@ pub fn finish_deleting(files: &Path, cache: &Path) -> local::Result<()> {
 mod tests {
     use std::{cell::Cell, collections::BTreeMap};
 
-    use pinhole_api::TicketState;
+    use pinhole_core::data::TicketState;
 
     use super::*;
     use crate::ai::Ai;

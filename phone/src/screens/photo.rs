@@ -2,7 +2,7 @@
 //!
 //! Each number on the photo is where its fact was found.
 
-use pinhole_api::{Area, ReadingState, Ticket, TicketState, Turn};
+use pinhole_core::data::{Area, ReadingState, Ticket, TicketState, Turn};
 use pinhole_design::{
     BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LABEL, LARGE, NAME,
     ROW_RADIUS, SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, centered, empty,

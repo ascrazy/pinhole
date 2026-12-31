@@ -12,6 +12,8 @@ How a photo becomes facts and a place. The phone does it: it keeps what is left 
 | Decides when to try again, and when to give up | Keeps an answer until the phone has its result |
 | Goes on in the background | |
 
+What both have to agree on is in [`protocol/`](../protocol/src/lib.rs), and nothing else is in both. The server [checks the form](../src/form.rs) of each question, and its tests do so with the questions that the app builds.
+
 ## Providers
 
 A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../phone/src/provider.rs). There are two:
@@ -45,7 +47,7 @@ Then nothing waits. A photo can be checked right after it was added, on the same
 2. Photos that the mapper asked for, in the order in which they did.
 3. All others in the order of the inbox, newest first.
 
-Of the last free photos, no more are read at once than are left, so what comes first gets them. Each ticket says [whose turn it is](../api/src/lib.rs) (`Turn`), and every screen shows that.
+Of the last free photos, no more are read at once than are left, so what comes first gets them. Each ticket says [whose turn it is](../core/src/data/mod.rs) (`Turn`), and every screen shows that.
 
 ## A ChatGPT plan
 

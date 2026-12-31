@@ -1,7 +1,8 @@
 //! Answers of the AI that were paid for, by the IDs that phones made for their questions.
 
-use pinhole_ai::cloudflare::Tokens;
 use sqlx::SqliteConnection;
+
+use crate::cloudflare::Tokens;
 
 pub async fn add(
     db: &mut SqliteConnection,

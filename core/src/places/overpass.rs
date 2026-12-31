@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Element, Point, distance};
-use pinhole_api::{
+use crate::data::{
     Location, ObjectId, ObjectType, Tags,
     address::{AddressPoint, Building, Houses, Spot, house_address, spot},
     kinds,

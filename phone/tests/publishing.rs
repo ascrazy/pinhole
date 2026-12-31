@@ -15,7 +15,7 @@ use common::{
     osm::{Changeset, Cut},
     permit, permit_of, until,
 };
-use pinhole_api::{Ticket, TicketState};
+use pinhole_core::data::{Ticket, TicketState};
 use pinhole_core::{
     record::{Record, SentBy},
     words::{BLOCKED, NOT_CONNECTED, is_other_account},
