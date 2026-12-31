@@ -12,17 +12,17 @@ use pinhole_core::{
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
     PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
-    filled, floating, half, hours,
+    filled, half, hours,
     icons::{PENCIL, PLUS},
-    link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, rising,
-    send_button, shortened, small, tick,
+    link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, send_button,
+    shortened, small, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, icon, row, text,
 };
 
 use super::{
-    choose, dots, menu, problem,
+    TOAST_SIDE, TOAST_TOP, choose, dots, menu, problem,
     summary::{self, CORNER, EDGE, MARK, mark},
 };
 use crate::{
@@ -631,8 +631,6 @@ fn outline(t: &Theme) -> El {
 
 /// Between the edge of the card and the toast.
 const TOAST_GAP: f32 = 8.0;
-const TOAST_SIDE: f32 = 14.0;
-const TOAST_TOP: f32 = 12.0;
 
 /// What the toast covers at the end of the page. The button after the list is about as high, so that the
 /// last row can always be seen.
@@ -650,18 +648,8 @@ pub(crate) fn toast(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
         return None;
     }
     let t = &ui.theme;
-    let words = text(to_accept(open)).font(t.font(BODY)).color(t.bg);
     let side = Some(SIDE + TOAST_GAP);
-    let toast = row()
-        .key("toast")
-        .pin(side, None, side, Some(BELOW))
-        .px(TOAST_SIDE)
-        .py(TOAST_TOP)
-        .justify_center()
-        .radius(CARD_RADIUS)
-        .fill(t.text)
-        .child(words.shrink().wrap());
-    Some(floating(toast).transition(rising()))
+    Some(super::toast(t, &to_accept(open)).pin(side, None, side, Some(BELOW)))
 }
 
 /// What else is on the sign, if anything.

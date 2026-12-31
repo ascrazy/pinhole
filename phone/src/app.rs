@@ -18,8 +18,9 @@ use pinhole_api::{
 use pinhole_core::{record::check, words};
 use pinhole_design::{MARGIN, TextSize, Theme};
 use rune::{
-    App, AppHandle, AppSpec, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image, ImageCache,
-    LiveRegion, Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx, credentials::Credentials,
+    App, AppHandle, AppSpec, CopyError, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image,
+    ImageCache, LiveRegion, Phase, PhotoPickerOptions, Share, Spring, TextEdit, Tx,
+    credentials::Credentials,
 };
 use rune_kit::{Kit, NavigationPage, NavigationStack, NavigationStackState};
 
@@ -156,8 +157,11 @@ static NO_TAGS: Tags = Tags::new();
 /// How long a step has to be on the screen before it can be answered, in seconds.
 const MOMENT: f64 = 0.25;
 
-/// How long the app says what has to be accepted before publishing, in seconds.
+/// How long a toast stays, such as the one with what has to be accepted before publishing, in seconds.
 const TOLD: f64 = 3.0;
+
+/// What the app says after a tap on the ID of the ChatGPT account.
+pub const COPIED: &str = "Account ID copied";
 
 /// A finger is never quite still.
 pub const STILL: f32 = 8.0;
@@ -268,6 +272,8 @@ pub struct State {
     /// The step that has to be accepted before publishing, after a tap on "Publish", and until when the
     /// app points at it.
     missing: Option<(String, f64)>,
+    /// Until when the app says that the ID of the ChatGPT account was copied.
+    copied: Option<f64>,
     /// The keys of the changes that are being written, each with a line in `edits`.
     pub editing: Vec<String>,
     pub edits: [TextEdit; 3],
@@ -363,6 +369,7 @@ impl State {
             shown: (Default::default(), None),
             ticked: None,
             missing: None,
+            copied: None,
             editing: Vec::new(),
             edits: Default::default(),
             filter: TextEdit::default(),
@@ -460,6 +467,29 @@ impl State {
         if opened.is_err() {
             self.notice = Some("This page cannot be opened".into());
         }
+    }
+
+    /// Copies the whole ID of the ChatGPT account, of which the screen may only show the ends.
+    pub fn copy_account_id(&mut self, tx: &mut Tx) {
+        let Some(plan) = &self.plan.plan else { return };
+        tx.copy_then(plan.account_id.clone(), |s: &mut Self, result, tx| {
+            match result {
+                Ok(()) => {
+                    let until = tx.clock() + TOLD;
+                    s.copied = Some(until);
+                    tx.wake_at(until);
+                    tx.announce(COPIED, LiveRegion::Polite);
+                }
+                // Something else was copied right after it, which says so itself.
+                Err(CopyError::Superseded) => {}
+                Err(_) => s.notice = Some("The account ID could not be copied".into()),
+            }
+        });
+    }
+
+    /// Whether the ID of the ChatGPT account was copied a moment ago.
+    pub fn has_copied(&self) -> bool {
+        self.copied.is_some()
     }
 
     pub fn open_settings(&mut self, tx: &mut Tx) {
@@ -1169,7 +1199,11 @@ impl State {
         if let Some((_, until)) = &self.missing {
             tx.wake_at(*until);
         }
-        changed || counted || told || is_over
+        let copied = self.copied.take_if(|until| now >= *until).is_some();
+        if let Some(until) = self.copied {
+            tx.wake_at(until);
+        }
+        changed || counted || told || copied || is_over
     }
 
     /// Whether the good news about photos was on the screen for long enough.
@@ -3468,6 +3502,43 @@ mod tests {
         let before = rt.state.plan.clone();
         tell(&mut rt, guest());
         assert_eq!(rt.state.plan, before);
+    }
+
+    #[test]
+    fn the_account_id_has_one_line_and_is_copied_as_a_whole() {
+        let long = "someoneXqT7GlPFrw4mn8kZvC3YKhELVDB2u6no5CJy";
+        let with_id = |id: &str| {
+            let News::Plan(mut view) = plan(None) else {
+                unreachable!()
+            };
+            view.plan.as_mut().unwrap().account_id = id.into();
+            News::Plan(view)
+        };
+        let mut rt = open_settings();
+        tell(&mut rt, with_id("short"));
+        settle(&mut rt);
+        let height = place_of(&rt, "account-id")[3];
+        tell(&mut rt, with_id(long));
+        settle(&mut rt);
+        assert_eq!(place_of(&rt, "account-id")[3], height);
+
+        tap(&mut rt, "account-id");
+        let write = rt.take_copy_request().unwrap();
+        assert_eq!(&*write, long);
+        assert!(rt.find("toast").is_none(), "it is not copied yet");
+        assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+        pass(&mut rt, 1.0);
+        assert_eq!(below(&rt, "toast", 844.0), settings::ABOVE_CLIPBOARD);
+        pass(&mut rt, TOLD);
+        assert!(rt.find("toast").is_none() && !rt.state.has_copied());
+
+        // It never says so if that is not true.
+        tap(&mut rt, "account-id");
+        let write = rt.take_copy_request().unwrap();
+        let failed = Err(CopyError::Failed("no".into()));
+        assert!(rt.complete_copy(write.id().unwrap(), failed));
+        pass(&mut rt, 1.0);
+        assert!(rt.find("toast").is_none() && rt.state.notice.is_some());
     }
 
     #[test]

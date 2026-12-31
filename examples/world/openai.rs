@@ -78,6 +78,8 @@ pub(crate) struct Inner {
     codes: HashMap<String, HashMap<String, String>>,
     /// Whose accounts the browser is signed in to.
     pub subject: &'static str,
+    /// Comes after the subject, for account IDs that are as long as real ones.
+    pub id_end: &'static str,
     /// Whether they let the app use their plan.
     pub allows_plan: bool,
     /// How many sign-ins an app ended.
@@ -107,6 +109,7 @@ impl OpenAi {
                 renewed: 0,
                 codes: HashMap::new(),
                 subject: "someone",
+                id_end: "",
                 allows_plan: true,
                 revoked: 0,
             }),
@@ -230,9 +233,9 @@ impl OpenAi {
             )
                 .into_response();
         };
-        let (subject, allows_plan) = {
+        let (subject, id_end, allows_plan) = {
             let inner = self.lock();
-            (inner.subject, inner.allows_plan)
+            (inner.subject, inner.id_end, inner.allows_plan)
         };
         let scopes = ask["scope"].split(' ');
         let scopes = scopes.filter(|scope| allows_plan || !scope.starts_with("chatgpt."));
@@ -240,7 +243,7 @@ impl OpenAi {
         tokens["scope"] = json!(scopes.collect::<Vec<_>>().join(" "));
         tokens["id_token"] = json!(self.key.sign(&json!({
             "iss": ask["issuer"], "aud": [ask["client_id"]], "exp": 9_999_999_999_i64,
-            "nonce": ask["nonce"], "sub": subject, "email": format!("{subject}@example.org"),
+            "nonce": ask["nonce"], "sub": format!("{subject}{id_end}"), "email": format!("{subject}@example.org"),
         })));
         Json(tokens).into_response()
     }

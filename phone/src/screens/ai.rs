@@ -10,7 +10,7 @@ use pinhole_design::{
 };
 use rune::{El, Tx, col, el, icon, row, text};
 
-use super::settings::{self, actions, block, line, section, sign_in, title};
+use super::settings::{self, BLOCK_GAP, actions, block, line, section, sign_in, title};
 use crate::{
     ai::{Ai, Choice},
     app::{Ask, State, Ui},
@@ -275,19 +275,39 @@ fn another(t: &Theme) -> El {
     quiet_button(t, "plan-another", words, t.text_secondary).on_press(ask(Ask::ConnectPlan(true)))
 }
 
+/// In one line, so a long one has dots in its middle. A tap copies all of it.
+fn account_id(t: &Theme, id: &str) -> El {
+    let words = |words: String| text(words).font(t.font(SMALL)).color(t.text_secondary);
+    // A finger needs more than this line. It gets the space around it, which stays as it is.
+    let below = BLOCK_GAP;
+    let above = (44.0 - t.size.line(SMALL) - below).max(0.0);
+    row()
+        .key("account-id")
+        .label("Copy account ID")
+        .w_full()
+        .gap(4.0)
+        .pt(above)
+        .mt(-above)
+        .pb(below)
+        .mb(-below)
+        .press_scale(0.99)
+        .child(words("Account ID:".into()))
+        .child(words(id.to_owned()).shrink().min_w(0.0).truncate_middle())
+        .on_press(|s: &mut State, tx: &mut Tx| s.copy_account_id(tx))
+}
+
 /// Whose plan it is, what is wrong with it, and what can be done.
 fn connected(t: &Theme, plan: &Plan, is_connecting: bool, ui: &Ui) -> Vec<El> {
     let usage = |s: &mut State, tx: &mut Tx| s.browse(USAGE_PAGE, tx);
     let again = |s: &mut State| s.send(crate::worker::Command::TryPlanAgain);
     let email = text(plan.email.clone()).font(t.font(BODY)).color(t.text);
-    let id = text(format!("Account ID: {}", plan.account_id)).font(t.font(SMALL));
     let mut all = vec![
         col()
             .key("plan-account")
             .w_full()
             .gap(2.0)
             .child(email.w_full().wrap_anywhere())
-            .child(id.color(t.text_secondary).w_full().wrap_anywhere()),
+            .child(account_id(t, &plan.account_id)),
     ];
     // A limit ends by itself.
     let kind = match plan.stop {
