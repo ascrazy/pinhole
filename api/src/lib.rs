@@ -196,6 +196,21 @@ pub struct WalkDetail {
     pub tickets: Vec<Ticket>,
 }
 
+/// When an AI reads a photo that is not read yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turn {
+    /// Never by itself: there is no AI, or the mapper began to check it by hand.
+    #[default]
+    None,
+    /// After others.
+    InLine,
+    /// The mapper asked for it, so it comes before all others.
+    Next,
+    /// Once the AI can go on. Until then, the mapper can check it by hand.
+    Paused,
+}
+
 /// One business seen on one walk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ticket {
@@ -205,6 +220,9 @@ pub struct Ticket {
     pub location: Option<Location>,
     pub photos: Vec<Photo>,
     pub reading: ReadingState,
+    /// Whether an AI is going to read it.
+    #[serde(default)]
+    pub turn: Turn,
     /// For people: why reading failed or has to wait, why the place is not sent yet, or why it has to
     /// be checked again.
     pub problem: Option<String>,

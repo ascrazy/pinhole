@@ -2,30 +2,35 @@
 //!
 //! Each number on the photo is where its fact was found.
 
-use pinhole_api::{Area, ReadingState, Ticket, TicketState};
+use pinhole_api::{Area, ReadingState, Ticket, TicketState, Turn};
 use pinhole_design::{
-    BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LARGE, NAME, ROW_RADIUS,
-    SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, centered, empty, hours,
-    icons::{EXPAND, NO_PICTURE},
+    BODY, BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, HoursLook, INPUT, LABEL, LARGE, NAME,
+    ROW_RADIUS, SMALL, STEP, Style, TOOL, TextSize, Theme, alert_height, button, centered, empty,
+    hours,
+    icons::{CHATGPT, CLOCK, EXPAND, LOGO, NO_PICTURE},
     map_tool, quiet_button, soft, warning,
 };
 use rune::{
-    BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, icon,
-    row, text,
+    BackGestureEvent, Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Spring, SpringPair,
+    Transition, Tx, col, el, icon, row, text,
 };
+use rune_kit::Spinner;
 
 use super::{back, check, countdown, map::EDGE, messages, problem, waiting};
 use crate::{
+    ai::Ai,
     app::{Look, Page, STILL, State, Ui},
     facts::{self, Row, Value, as_they_are},
-    review::{Step, is_by_hand, steps, title, to_check},
+    review::{Step, steps, title, to_check},
+    sign::Sign,
     viewer::{Focus, Placement, around},
     worker::Command,
 };
 
+/// Height of what the photo says about the AI if nobody can tap it, and the size of the mark in it.
+const NOTE: f32 = 22.0;
+const NOTE_MARK: f32 = 12.0;
 /// Height of the photo, as a share of the window's width.
-const TALL: f32 = 0.86;
-/// The same with a step below it.
 const SMALLER: f32 = 0.56;
 /// The same above the keyboard.
 const LOW: f32 = 0.3;
@@ -207,8 +212,11 @@ fn content(
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(below(s, ui, ticket, &rows));
-        let height = TALL * ui.width;
-        return page.child(photo(pins.collect(), None, height)).child(facts);
+        // As high as while it is checked, so that nothing moves once it is read.
+        let height = Shares::new(ui, None).photo;
+        return page
+            .children(height.map(|height| photo(pins.collect(), None, height)))
+            .child(facts);
     }
     let now = s.current_step(ticket);
     let now = now.as_ref();
@@ -407,42 +415,77 @@ fn viewer(
         .child(expand(&ui.theme, &photo.sha256))
 }
 
-/// Offers to let an AI read a photo that the mapper checks by hand. It is on the photo, so it is in nobody's way.
+/// What the photo says about the AI. It is on the photo, so it is in nobody's way. Only what can be tapped is as large
+/// as a button, and it grows and shrinks between the two.
 fn read_sign(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
-    if !is_by_hand(ticket) || !s.can_read(ticket) || ui.keyboard > 0.0 {
+    if ui.keyboard > 0.0 {
+        return None;
+    }
+    let sign = s.sign(ticket)?;
+    // The hint about the small copy needs the room.
+    if matches!(sign, Sign::ReadBy(_)) && is_blurred(s, ticket) {
         return None;
     }
     let t = &ui.theme;
-    let is_reading = ticket.reading == ReadingState::Reading;
-    let words = if is_reading {
-        "Reading…"
+    let is_button = sign.is_button();
+    let (height, side, style) = if is_button {
+        (t.size.high(TOOL, SMALL), 14.0, SMALL)
     } else {
-        "Let an AI read this"
+        (t.size.high(NOTE, LABEL), 8.0, LABEL)
     };
-    let button = el()
-        .key("read-sign")
-        .label(words)
-        .pin(None, None, Some(EDGE), Some(EDGE))
-        .min_h(TOOL)
-        .max_w(ui.width - 32.0 - BESIDE - EDGE)
-        .px(14.0)
-        .py(4.0)
-        .center()
-        .radius(TOOL / 2.0)
-        .fill(t.card)
+    let (back, front) = if is_button {
+        (t.card, t.text)
+    } else {
+        // As quiet as the hint about the small copy, on any photo.
+        (Color::BLACK.alpha(0.7), Color::WHITE)
+    };
+    let mark = match &sign {
+        Sign::Offer | Sign::Failed | Sign::Paused(_) => None,
+        Sign::Activating | Sign::Reading | Sign::FindingPlace => {
+            let spinner = Spinner::new().size(NOTE_MARK).color(front);
+            Some(spinner.build(&ui.kit))
+        }
+        Sign::NoConnection | Sign::InLine | Sign::Next => {
+            Some(icon(&CLOCK, NOTE_MARK).color(front))
+        }
+        Sign::ReadBy(Ai::Pinhole) => Some(icon(&LOGO, NOTE_MARK)),
+        Sign::ReadBy(Ai::ChatGpt) => Some(icon(&CHATGPT, NOTE_MARK).color(front)),
+    };
+    let words = sign.words();
+    // New words are another element. The old ones are gone at once, or they would not fit while it shrinks.
+    let fade = SpringPair::new(Spring::new(0.25, 0.0), Spring::NONE);
+    let inside = row()
+        .key(format!("read-sign-{words}"))
+        .items_center()
+        .gap(5.0)
+        .transition(Transition::opacity().springs(fade))
+        .children(mark)
         .child(
-            text(words)
-                .font(t.font(SMALL))
-                .color(t.text)
+            text(words.clone())
+                .font(t.font(style))
+                .color(front)
                 .shrink()
                 .wrap(),
         );
-    if is_reading {
-        return Some(button);
+    let place = el()
+        .key("read-sign")
+        .label(words)
+        .pin(None, None, Some(EDGE), Some(EDGE))
+        .min_h(height)
+        .max_w(ui.width - 32.0 - BESIDE - EDGE)
+        .px(side)
+        .py(if is_button { 4.0 } else { 2.0 })
+        .center()
+        .radius(height / 2.0)
+        .clip_rounded(height / 2.0)
+        .fill(back)
+        .child(inside);
+    if !is_button {
+        return Some(place);
     }
     let id = ticket.id.clone();
     let press = move |s: &mut State, tx: &mut Tx| s.read_sign(&id, tx);
-    Some(button.press_scale(0.97).on_press(press))
+    Some(place.press_scale(0.97).on_press(press))
 }
 
 /// The button at the bottom left of a photo that shows it on the whole screen, as on the map.
@@ -538,7 +581,14 @@ fn below(s: &State, ui: &Ui, ticket: &Ticket, rows: &facts::Rows) -> El {
     match ticket.reading {
         ReadingState::Waiting | ReadingState::Reading | ReadingState::Failed => {
             let why = ticket.reading == ReadingState::Waiting;
-            list.child(waiting("Reading this photo…"))
+            let doing = match ticket.turn {
+                Turn::Next if ticket.reading == ReadingState::Waiting => {
+                    "This photo is next in line…"
+                }
+                Turn::InLine if ticket.reading == ReadingState::Waiting => "This photo is in line…",
+                _ => "Reading this photo…",
+            };
+            list.child(waiting(doing))
                 .children(problem(t, ticket).filter(|_| why))
         }
         ReadingState::Done => {

@@ -55,14 +55,14 @@ OpenStreetMap's page slides in over the app, the mapper allows it to edit in the
 **A few photos for free, without an account.** A tap on *Activate* in the settings, or on a photo, first says what is sent: photos that are not read yet, also in the background. Only then does anything go to our server. It takes a second or two. ([Details](activation.md))
 
 - **It does not work on every phone.** An unlocked phone or another Android hears so, with ChatGPT as the way on.
-- **Free photos used up:** the panel with the new photos says so, and leads to ChatGPT. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
+- **Free photos used up:** the panel with the new photos says so once, and leads to ChatGPT. So does each photo that is not read. All of them can be checked by hand, as without an AI. Deleting photos gives nothing back.
 - **Turn off and clear data** always asks, and says what the server deletes and what it keeps. There is no account to delete. The photos stay.
 
 ## Without an AI
 
 A photo can be checked right after it was added. The map asks which place it is. Then the usual page shows what the map says about it. Each detail there has a pencil and can be changed, and below them are those that a sign often has and the map lacks, with a plus. Opening hours are written as OpenStreetMap has them, and the app says below the line what they mean. For another type, there is the usual list.
 
-A button on the photo, "Let an AI read this", leads to the two AIs. It is in nobody's way, and what was entered [stays](reading.md#without-an-ai).
+A button on the photo, "Let an AI read this", leads to the two AIs. It is in nobody's way, and what was entered [stays](reading.md#without-an-ai). After a tap, it says what happens with this photo: "Next in line", "Reading…", then "Read by" with the name of the AI. If the AI cannot go on, it says that instead, such as "Not read · No free photos" or "Waits until 15:40", and a tap explains it and offers what helps. Only what can be tapped is as large as a button. The rest is a small note, and it grows and shrinks between the two.
 
 ## My edits
 
@@ -82,23 +82,23 @@ It shows the photos of all walks as a grid, with a title for each day. The newes
 
 The app opens with the **inbox**. Its title is a button that opens the menu with all lists, each with its number:
 
-- **Inbox**: everything that needs the mapper. Photos that are not read yet are there as well, but they are darker and don't count. Those that could not be read have a red mark.
+- **Inbox**: everything that needs the mapper. Photos in line for the AI are there as well, but they are darker and don't count. Those that could not be read have a red mark.
 - **Done**: what the mapper finished. What could not be sent has an orange dot, and so have the title and the menu, whichever list is open, so that nobody misses it. The photo says why.
 - **Skipped**: can be checked after all, which moves a photo back to the inbox.
 
 **Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are compared with the map together.
 
-Nothing is ever beside the round button at the bottom. The panel with new photos, the countdown after "Publish" and the bar for selected photos take its place, and it comes back after them. Messages are above it. While photos only wait, for a connection or for the AI budget, the panel itself has a small button to add more, because that can take days.
+Nothing is ever beside the round button at the bottom. The panel with new photos, the countdown after "Publish" and the bar for selected photos take its place, and it comes back after them. Messages are above it. While photos only wait for a connection, the panel itself has a small button to add more, because that can take days.
 
 **Selecting photos.** A long tap on a photo selects it, and from then on a tap selects or unselects others instead of opening them. A bar at the bottom says how many are selected, and what can be done with all of them: "Skip" in the inbox, and "Delete" in every list, which asks once. Everything else that floats there disappears meanwhile, the round button as well, and comes back afterwards. Only "Undo" after "Publish" stays above the bar for its few seconds, because later is too late. The selection ends with the cross, the way back, another list, or the last photo that is unselected. Photos that are being read or are on their way to the map cannot be selected.
 
 ## New photos
 
-New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. It stays until all photos have a result, and then says for a few seconds how many are ready. A tap hides that at once. Without an AI, they are ready at once.
+New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, with a clock if the mapper asked for them, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. It stays until all photos have a result, and then says for a few seconds how many are ready. A tap hides that at once. Without an AI, they are ready at once.
 
 From Android 14 on, reading goes on when the mapper switches to another app or locks the phone. That needs no permission. Android wants a notification for it, which shows how many are ready, but only if the mapper allows notifications. So the first time that photos are on their way, the panel offers "Show progress when you leave the app". Android's own question only comes after a tap on that, and "No" beside it does without. Either way, the offer is over for good on this phone. If nobody answers, it goes with these photos and does not come back. It is not there if Android would not ask, on older Android versions, or while the panel has to say why photos wait. Everything else is the same without the notification. Swiping the app away while it is on the screen stops reading until it is opened again. Then it goes on by itself. Older Android versions stop it soon after switching, so there the panel says "Keep the app open until they are read." ([Details](reading.md#on-the-phone))
 
-If photos wait for another reason, such as the spending limit of the AI service, the panel says that too.
+If the AI cannot go on, photos are not dark any more, because they can be checked by hand. The panel says why, and until when if that is known, with a button for what helps. "OK" brings the round button back. The panel does not come back for the same reason, unless reading went on in between or the app was closed.
 
 ## Checking a photo
 

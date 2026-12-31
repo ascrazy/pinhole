@@ -4,7 +4,7 @@
 use pinhole_api::{
     Action, AnswerPlace, Change, Decide, Decision, Fact, Location, Match, NewFact, ObjectId,
     ObjectType, Owner, Photo, Place, PlaceAnswer, Places, ReadingState, Replaced, Suggestion, Tags,
-    Ticket, TicketPlace, TicketState, address::Addresses, kinds,
+    Ticket, TicketPlace, TicketState, Turn, address::Addresses, kinds,
 };
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +100,28 @@ pub struct Task {
     /// The mapper asked for it, although they entered something by hand.
     #[serde(default)]
     pub is_wanted: bool,
+    /// When they did. Who asked first is served first.
+    #[serde(default)]
+    pub asked_at: i64,
+}
+
+/// What the AI can do that the mapper uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// There is no AI, so the mapper checks everything by hand.
+    None,
+    Ready,
+    /// It reads no more photos for now, but the places of those that it has read are still looked for.
+    UsedUp,
+    /// Nothing goes on for now.
+    Stopped,
+}
+
+impl Reader {
+    /// Whether it cannot do this right now, although it is there.
+    fn is_paused(self, work: Work) -> bool {
+        self == Self::Stopped || self == Self::UsedUp && work == Work::Read
+    }
 }
 
 impl Task {
@@ -113,6 +135,7 @@ impl Task {
             is_stuck: false,
             starts: 0,
             is_wanted: false,
+            asked_at: 0,
         }
     }
 }
@@ -895,7 +918,12 @@ impl Record {
             }
             self.go_on(self.state, now);
         } else {
-            self.task = Some(Task::new(Work::Find, ids()));
+            // Whoever asked for it still waits for it.
+            let asked_at = self.task.as_ref().map_or(0, |task| task.asked_at);
+            self.task = Some(Task {
+                asked_at,
+                ..Task::new(Work::Find, ids())
+            });
             let state = match self.state {
                 TicketState::Skipped => TicketState::Skipped,
                 _ => TicketState::Working,
@@ -1017,8 +1045,10 @@ impl Record {
         } else {
             task.question.clone()
         };
+        let asked_at = if task.is_wanted { task.asked_at } else { now };
         self.task = Some(Task {
             is_wanted: true,
+            asked_at,
             ..Task::new(task.work, question)
         });
         self.updated_at = now;
@@ -1124,11 +1154,20 @@ impl Record {
 
     // What the mapper sees.
 
-    /// How the app shows it. `is_running` says that it is being worked on right now. Without any AI, a photo
-    /// that is not read is checked by hand.
-    pub fn view(&self, has_ai: bool, is_running: bool) -> Ticket {
+    /// How the app shows it. `is_running` says that it is being worked on right now. While no AI can go on
+    /// with it, the mapper can check it by hand.
+    pub fn view(&self, reader: Reader, is_running: bool) -> Ticket {
         let task = self.task.as_ref();
-        let is_by_hand = !has_ai && !is_running && self.is_unread() && self.location.is_some();
+        let has_none = reader == Reader::None && self.is_unread();
+        let is_paused = task.is_some_and(|task| reader.is_paused(task.work));
+        let is_by_hand = (has_none || is_paused) && !is_running && self.location.is_some();
+        let turn = match task.filter(|_| self.is_unread() && self.is_waiting()) {
+            None => Turn::None,
+            Some(_) if reader == Reader::None => Turn::None,
+            Some(_) if is_paused => Turn::Paused,
+            Some(task) if task.is_wanted => Turn::Next,
+            Some(_) => Turn::InLine,
+        };
         let state = match self.state {
             TicketState::Working if is_by_hand => TicketState::NeedsChoice,
             state => state,
@@ -1169,6 +1208,7 @@ impl Record {
             location: self.location.map(location),
             photos: self.photos.clone(),
             reading,
+            turn,
             problem: problem.map(|(words, _)| words.to_owned()),
             problem_is_error: problem.is_some_and(|(_, is_error)| is_error),
             facts: self.facts.clone(),

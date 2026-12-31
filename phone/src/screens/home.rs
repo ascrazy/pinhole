@@ -377,7 +377,7 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
         // Nothing is dark that is not there.
         Stage::Elsewhere if shot.is_missing => photo,
         // The mapper sees by the list that it is ready.
-        Stage::Done => photo,
+        Stage::Done | Stage::Paused => photo,
         stage => with_stage(t, kit, photo, stage, &LOOK),
     };
     let read_by = shot.read_by.filter(|_| shot.stage == Stage::Done);

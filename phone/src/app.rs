@@ -30,7 +30,7 @@ use crate::{
     background,
     batch::{self, Batch, Stage},
     cells::{Cell, cells},
-    chatgpt::{self, ChatGpt},
+    chatgpt::{self, ChatGpt, Stop},
     decisions::Act,
     decisions::Decided,
     details::{Fate, Line, lines},
@@ -51,6 +51,7 @@ use crate::{
     screens::{OFFLINE, edits, home, locked, map, new_photos, photo, picture, settings},
     server,
     session::Trouble,
+    sign::{Pause, Sign},
     viewer::Focus,
     worker::{Command, Home, LeftOut, LocalPhoto, News, Worker},
 };
@@ -124,6 +125,8 @@ pub enum Ask {
     NotAccepted,
     /// Which AI should read the photo of this ticket.
     Reader(String),
+    /// Says why the photo of this ticket is not read for now, and what helps.
+    Paused(String),
 }
 
 /// Until the app knows who it is.
@@ -199,6 +202,8 @@ pub struct State {
     pub plan: chatgpt::View,
     /// Which AIs they use, and in which order.
     pub ai: Choice,
+    /// Why that AI has not worked for longer than a moment.
+    pub ai_trouble: Option<String>,
     pub ask: Option<Ask>,
     /// Whether someone on this phone has confirmed what publishing means.
     knows_publishing: bool,
@@ -333,6 +338,7 @@ impl State {
             device: None,
             plan: chatgpt::View::default(),
             ai: Choice::default(),
+            ai_trouble: None,
             ask: None,
             knows_publishing: false,
             is_too_old: false,
@@ -420,6 +426,7 @@ impl State {
             device: old.device,
             plan: old.plan,
             ai: old.ai,
+            ai_trouble: old.ai_trouble,
             pages: old.pages,
             images: old.images,
             start: old.start,
@@ -583,6 +590,7 @@ impl State {
             }
             Ask::NotAccepted => self.ask(Ask::ConnectPlan(false)),
             Ask::Reader(ticket_id) => self.read_with(Ai::ChatGpt, ticket_id),
+            Ask::Paused(ticket_id) => self.leave_pause(Some(ticket_id)),
         }
     }
 
@@ -594,6 +602,7 @@ impl State {
     /// Takes in news from the worker.
     fn hear(&mut self, news: News, tx: &mut Tx) {
         let blurred = self.blurred_photo();
+        let sign = self.open_sign();
         match news {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
@@ -610,6 +619,14 @@ impl State {
             // Rows move to their new places instead of jumping there.
             tx.animated();
         }
+        let now = self.open_sign();
+        if sign != now {
+            // It grows and shrinks.
+            tx.animated();
+            if let Some(now) = now {
+                tx.announce(now.words(), LiveRegion::Polite);
+            }
+        }
     }
 
     /// The AI that does everything now, if there is one.
@@ -617,9 +634,15 @@ impl State {
         self.ai.used(self.has_pinhole, self.plan.plan.is_some())
     }
 
-    /// Lets an AI read a photo that the mapper has begun to check by hand. Without one, they choose first.
+    /// Lets an AI read a photo that the mapper has begun to check by hand. Without one, they choose first. If it
+    /// cannot go on, this says why.
     pub fn read_sign(&mut self, ticket_id: &str, tx: &mut Tx) {
-        if self.used_ai().is_some() {
+        let sign = self.any_ticket(ticket_id).and_then(|it| self.sign(it));
+        if matches!(sign, Some(Sign::Paused(_))) {
+            if self.has_been_seen(tx) {
+                self.ask(Ask::Paused(ticket_id.to_owned()));
+            }
+        } else if self.used_ai().is_some() {
             self.send(Command::Read(ticket_id.to_owned()));
         } else if self.has_been_seen(tx) {
             self.ask(Ask::Reader(ticket_id.to_owned()));
@@ -638,41 +661,49 @@ impl State {
         }
     }
 
+    /// Does what helps against a pause. If it was about one photo, that one is then read first.
+    pub fn leave_pause(&mut self, ticket_id: Option<&str>) {
+        let Some(pause) = self.pause() else { return };
+        if let Some(id) = ticket_id {
+            self.send(Command::Read(id.to_owned()));
+        }
+        match pause {
+            Pause::UsedUp if self.plan.plan.is_some() => {
+                self.choose_ai(Choice { first: Ai::ChatGpt });
+            }
+            Pause::UsedUp | Pause::Plan(Stop::Ended) => self.ask(Ask::ConnectPlan(false)),
+            Pause::Plan(Stop::NotAllowed | Stop::Unsupported) => {
+                self.send(Command::TryPlanAgain);
+            }
+            Pause::Plan(Stop::Limit { .. }) | Pause::Trouble(_) => {}
+        }
+    }
+
+    /// The mapper knows why nothing is read for now, so the panel makes room.
+    pub fn accept_pause(&mut self, tx: &mut Tx) {
+        self.batch.accepted = self.pause();
+        self.end_batch();
+        tx.animated();
+    }
+
     /// Shows a choice at once. The worker saves it.
     pub fn choose_ai(&mut self, choice: Choice) {
         self.ai = choice;
         self.send(Command::ChooseAi(choice));
     }
 
-    /// Whether nothing goes on until the mapper does something, or their plan has a new allowance.
-    fn is_stopped(&self) -> bool {
-        let plan = self.plan.plan.as_ref();
-        match self.used_ai() {
-            None | Some(Ai::Pinhole) => false,
-            Some(Ai::ChatGpt) => plan.is_some_and(|plan| plan.stop.is_some()),
-        }
-    }
-
     /// Every photo and how far it has come, in the order they were taken.
     pub fn stages(&self) -> Vec<(Cell, Stage)> {
         let photos = self.all_tickets().flat_map(|ticket| &ticket.photos);
         let cells = cells(photos, &self.local);
-        let mut stages = batch::stages(cells, self.all_tickets(), |it| self.can_read(it));
-        // Its place is not looked for either while there is no AI.
-        if self.is_stopped() {
-            for (_, stage) in &mut stages {
-                if *stage == Stage::FindingPlace {
-                    *stage = Stage::Queued;
-                }
-            }
-        }
-        stages
+        batch::stages(cells, self.all_tickets(), |it| self.can_read(it))
     }
 
     /// Follows the photos on their way.
     fn track(&mut self) {
         let (stages, copying) = (self.stages(), self.copying());
-        self.batch.update(&stages, copying);
+        let pause = self.pause();
+        self.batch.update(&stages, copying, pause.as_ref());
         // Whoever leaves it alone until their photos are ready does not want it.
         if !self.batch.is_done {
             let view = self.batch.view(&stages, copying);
@@ -730,7 +761,7 @@ impl State {
     }
 
     fn end_batch(&mut self) {
-        self.batch = Batch::default();
+        self.batch = self.batch.next();
         self.left_out = LeftOut::default();
     }
 
@@ -973,6 +1004,7 @@ impl State {
         let is_over = match &self.ask {
             Some(Ask::Publish(id) | Ask::SignIn(id)) => !self.can_publish(id),
             Some(Ask::Reader(id)) => !self.is_open(id),
+            Some(Ask::Paused(id)) => !self.is_open(id) || self.pause().is_none(),
             Some(Ask::Remove(id)) => !self.can_remove(id),
             Some(Ask::RemoveSelected) => !self.is_selecting(),
             Some(Ask::LeftOut) => self.left_out.photos == 0,
@@ -2136,6 +2168,7 @@ impl State {
                 }
             }
             News::Device(device) => self.device = Some(device),
+            News::Failing(why) => self.ai_trouble = why,
             News::Activating(is) => self.is_activating = is,
             News::NotActivated(trouble) => self.not_activated(trouble),
             News::Thumbnail(sha256, bytes) => {
@@ -2542,7 +2575,7 @@ mod tests {
     use chrono::NaiveDate;
     use pinhole_api::{
         Action, Area, Change, Cover, Day, EditSource, Fact, HoursRule, Interval, Owner, Photo,
-        Places, ReadingState, Replaced, Suggestion, TicketPlace,
+        Places, ReadingState, Replaced, Suggestion, TicketPlace, Turn,
         address::{Building, Houses, spot},
     };
     use rune::{
@@ -2649,6 +2682,7 @@ mod tests {
                 read_by: Some("m".into()),
             }],
             reading: ReadingState::Waiting,
+            turn: Turn::None,
             problem: None,
             problem_is_error: false,
             facts: vec![],
@@ -3053,6 +3087,93 @@ mod tests {
         assert!(matches!(&commands(&rt)[..], [Command::Read(id)] if id == "t0"));
     }
 
+    /// What the photo on the screen says about the AI, and how high that is.
+    fn sign(rt: &Runtime<State>) -> (Sign, f32) {
+        let sign = rt.state.open_sign().unwrap();
+        assert_eq!(heard(rt, "read-sign").label(), Some(sign.words().as_str()));
+        (sign, place_of(rt, "read-sign")[3])
+    }
+
+    #[test]
+    fn a_photo_says_what_happens_with_it_after_asking_for_an_ai() {
+        let mut rt = open_by_hand();
+        let detail = rt.state.details["a"].clone();
+        let mut becomes = |reading, turn, model: Option<&str>| {
+            let mut detail = detail.clone();
+            let ticket = &mut detail.tickets[0];
+            (ticket.reading, ticket.turn) = (reading, turn);
+            ticket.photos[0].read_by = model.map(str::to_owned);
+            tell(&mut rt, server(detail));
+            let [_, _, _, soon] = place_of(&rt, "read-sign");
+            settle(&mut rt);
+            (soon, sign(&rt))
+        };
+        use ReadingState::{Done, Reading, Waiting};
+        let (_, (offer, large)) = becomes(Waiting, Turn::None, None);
+        assert_eq!((offer, large), (Sign::Offer, 44.0));
+        // It shrinks, and does not jump.
+        let (soon, (next, small)) = becomes(Waiting, Turn::Next, None);
+        assert_eq!(next, Sign::Next);
+        assert!(small * 2.0 <= large && small < soon, "{soon}, {small}");
+        assert_eq!(becomes(Reading, Turn::Next, None).1, (Sign::Reading, small));
+        let read = becomes(Done, Turn::None, Some("gpt-6.2-sol")).1;
+        assert_eq!(read, (Sign::ReadBy(Ai::ChatGpt), small));
+    }
+
+    #[test]
+    fn asking_for_an_ai_that_cannot_go_on_says_why() {
+        let mut rt = open_by_hand();
+        tell(&mut rt, accounts(4, "anna", true, true));
+        tell(&mut rt, News::Device(device(0)));
+        settle(&mut rt);
+        assert_eq!(sign(&rt), (Sign::Paused(Pause::UsedUp), 44.0));
+        commands(&rt);
+        tap(&mut rt, "read-sign");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::Paused("t0".into())));
+        assert!(commands(&rt).is_empty());
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::ConnectPlan(false)));
+        assert!(matches!(&commands(&rt)[..], [Command::Read(id)] if id == "t0"));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+
+        // A plan that comes second only has to come first.
+        tell(&mut rt, plan(None));
+        settle(&mut rt);
+        tap(&mut rt, "read-sign");
+        settle(&mut rt);
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(
+            (rt.state.used_ai(), &rt.state.ask),
+            (Some(Ai::ChatGpt), &None)
+        );
+        assert_eq!(sign(&rt).0, Sign::Offer);
+
+        // A limit ends by itself, so asking is not in vain.
+        let limit = Stop::Limit {
+            until: None,
+            again_at: 0,
+        };
+        tell(&mut rt, plan(Some(limit)));
+        settle(&mut rt);
+        commands(&rt);
+        tap(&mut rt, "read-sign");
+        assert!(matches!(&commands(&rt)[..], [Command::Read(_)]));
+        let mut detail = rt.state.details["a"].clone();
+        detail.tickets[0].turn = Turn::Paused;
+        tell(&mut rt, server(detail));
+        settle(&mut rt);
+        assert_eq!(sign(&rt).0, Sign::Paused(Pause::Plan(limit)));
+        tap(&mut rt, "read-sign");
+        settle(&mut rt);
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert!(rt.state.ask.is_none() && commands(&rt).is_empty());
+    }
+
     #[test]
     fn the_pins_come_first_if_nothing_is_suggested() {
         let mut rt = open_by_hand();
@@ -3435,16 +3556,54 @@ mod tests {
     #[test]
     fn the_panel_explains_that_the_free_photos_are_used_up() {
         let mut rt = runtime();
-        let server_says = |device, rt: &mut Runtime<State>| {
-            tell(rt, server(detail("a", 3)));
+        let says = |device, detail, rt: &mut Runtime<State>| {
+            tell(rt, server(detail));
             tell(rt, News::Device(device));
             settle(rt);
+            settle(rt);
         };
-        server_says(device(1), &mut rt);
-        settle(&mut rt);
+        says(device(1), detail("a", 3), &mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
-        server_says(device(0), &mut rt);
-        assert!(rt.find("limit").is_some());
+        // One is read, and the others can be checked by hand.
+        let all = || {
+            let mut all = paused("a", 3);
+            all.tickets[0].turn = Turn::None;
+            all.tickets[0].reading = ReadingState::Done;
+            all
+        };
+        says(device(0), all(), &mut rt);
+        assert!(rt.find("limit").is_some() && rt.find("add").is_none());
+        assert_eq!(rt.state.number_in(Tab::Inbox), 3);
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("1 photo read, 2 not"), "{heard}");
+        commands(&rt);
+        tap(&mut rt, "pause-way");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::ConnectPlan(false)));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        // Whoever knows it does not hear it again, also about new photos.
+        tap(&mut rt, "pause-ok");
+        settle(&mut rt);
+        assert!(rt.find("panel").is_none() && rt.find("add").is_some());
+        says(device(0), paused("a", 4), &mut rt);
+        assert!(rt.find("limit").is_none());
+        // Another reason is news.
+        tell(&mut rt, News::Failing(Some("It is down.".into())));
+        settle(&mut rt);
+        settle(&mut rt);
+        assert!(rt.find("limit").is_some() && rt.find("pause-way").is_none());
+    }
+
+    /// Photos that the AI does not get to for now.
+    fn paused(id: &str, photos: u32) -> WalkDetail {
+        let mut detail = detail(id, photos);
+        for ticket in &mut detail.tickets {
+            ticket.state = TicketState::NeedsChoice;
+            ticket.turn = Turn::Paused;
+            ticket.photos[0].read_by = None;
+        }
+        detail
     }
 
     fn plan(stop: Option<Stop>) -> News {
@@ -3594,12 +3753,7 @@ mod tests {
     fn the_panel_says_what_is_wrong_with_the_ai_in_use() {
         let mut rt = runtime();
         let first = |first| News::Ai(Choice { first });
-        let mut detail = detail("a", 2);
-        for ticket in &mut detail.tickets {
-            ticket.reading = ReadingState::Waiting;
-        }
-        // The plan stopped between a photo and its place.
-        detail.tickets[1].reading = ReadingState::Done;
+        let detail = detail("a", 2);
         tell(&mut rt, plan(None));
         tell(&mut rt, first(Ai::ChatGpt));
         tell(&mut rt, server(detail));
@@ -3614,6 +3768,7 @@ mod tests {
         };
         for stop in [limit, Stop::Ended, Stop::NotAllowed, Stop::Unsupported] {
             tell(&mut rt, plan(Some(stop)));
+            tell(&mut rt, server(paused("a", 2)));
             settle(&mut rt);
             assert!(rt.find("limit").is_some(), "{stop:?}");
         }
@@ -3719,7 +3874,7 @@ mod tests {
         let mut rt = runtime();
         (rt.state.may_offer, rt.state.can_ask) = (true, true);
         rt.state.device = Some(device(0));
-        tell(&mut rt, server(detail("a", 2)));
+        tell(&mut rt, server(paused("a", 2)));
         settle(&mut rt);
         assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
         tell(&mut rt, server(read(detail("a", 2))));
@@ -3947,8 +4102,13 @@ mod tests {
     fn long_words_on_the_panel_can_be_scrolled() {
         let mut rt = runtime_of((360.0, 640.0));
         rt.set_system_text_scale(2.0);
-        rt.state.device = Some(device(0));
-        tell(&mut rt, server(detail("a", 2)));
+        let limit = Stop::Limit {
+            until: None,
+            again_at: 0,
+        };
+        tell(&mut rt, plan(Some(limit)));
+        tell(&mut rt, News::Ai(Choice { first: Ai::ChatGpt }));
+        tell(&mut rt, server(paused("a", 2)));
         settle(&mut rt);
         let [left, top, width, height] = place_of(&rt, "limit");
         let (x, y) = (left + width / 2.0, top + height - 10.0);
@@ -3961,6 +4121,30 @@ mod tests {
         rt.touch(1, TouchPhase::Ended, x, y - 80.0, 10.2);
         settle(&mut rt);
         assert!(rt.scroll_offset_f64("limit").unwrap().1 > 20.0);
+    }
+
+    #[test]
+    fn the_panel_about_a_pause_fits_and_covers_no_photo_for_good() {
+        for scale in [1.0, 1.3, 2.0] {
+            let mut rt = runtime_of((360.0, 640.0));
+            rt.set_system_text_scale(scale);
+            rt.state.device = Some(device(0));
+            tell(&mut rt, server(paused("a", 36)));
+            settle(&mut rt);
+            let [left, top, width, height] = place_of(&rt, "panel");
+            // As far from the bottom as from both sides.
+            assert_eq!((left, width), (16.0, 360.0 - 32.0));
+            assert!((top + height - (640.0 - 16.0)).abs() < 1.0, "{scale}");
+            for key in ["pause-ok", "pause-way"] {
+                let [x, y, w, h] = place_of(&rt, key);
+                assert!(x >= left && x + w <= left + width, "{scale}: {key}");
+                assert!(y >= top && y + h <= top + height, "{scale}: {key}");
+            }
+            rt.update(|_, tx| tx.scroll_to_y("photos-Inbox", 1.0e6));
+            settle(&mut rt);
+            let [_, last, _, side] = place_of(&rt, "ticket-t9");
+            assert!(last + side <= top, "{scale}: {last} + {side}, {top}");
+        }
     }
 
     #[test]

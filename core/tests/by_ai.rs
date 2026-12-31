@@ -9,7 +9,7 @@ use pinhole_api::{
 };
 use pinhole_core::{
     places::{Element, overpass::Area},
-    record::{Error, Record},
+    record::{Error, Reader, Record},
 };
 use serde_json::{Value, json};
 
@@ -87,7 +87,7 @@ fn found(id: &str, sign: &Value, found: Option<&Match>, area: &Area) -> Record {
 }
 
 fn see(record: &Record) -> Ticket {
-    record.view(true, false)
+    record.view(Reader::Ready, false)
 }
 
 fn values(record: &Record) -> Vec<(String, Option<String>, Decision)> {

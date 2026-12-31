@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use common::{Backend, Phone, openai::Mood, until};
 use pinhole::store::{self, budgets};
 use pinhole_ai::chatgpt::{FINDS, READS};
-use pinhole_api::{ReadingState, Ticket, TicketState};
+use pinhole_api::{ReadingState, Ticket, TicketState, Turn};
 use pinhole_phone::{
     ai::{Ai, Choice},
     chatgpt::{Plan as Connected, Stop, View, sign_in::Problem},
@@ -137,9 +137,9 @@ fn a_used_up_budget_waits_for_more() {
     let backend = Backend::start(0.0013);
     let phone = backend.phone("phone");
     phone.add(0..3);
-    let is_waiting = |ticket: &Ticket| {
-        ticket.state == TicketState::Working && ticket.reading == ReadingState::Waiting
-    };
+    // The mapper need not wait for that, and can check them by hand.
+    let is_waiting =
+        |ticket: &Ticket| ticket.state == TicketState::NeedsChoice && ticket.turn == Turn::Paused;
     phone.until("one result", |tickets| {
         let waiting = tickets.iter().filter(|ticket| is_waiting(ticket)).count();
         tickets.len() == 3 && waiting == 2
@@ -158,9 +158,41 @@ fn a_used_up_budget_waits_for_more() {
     phone.until("the others", |tickets| {
         tickets
             .iter()
-            .all(|ticket| ticket.state != TicketState::Working)
+            .all(|ticket| ticket.state != TicketState::Working && ticket.turn == Turn::None)
     });
     assert_eq!(backend.world.questions(), 3);
+}
+
+#[test]
+fn what_the_mapper_asks_for_gets_the_last_free_photo() {
+    // Enough for one.
+    let backend = Backend::start(0.0013);
+    let phone = backend.phone("phone");
+    phone.send(Command::Deactivate);
+    phone.has_pinhole(false);
+    phone.add(0..5);
+    let tickets = phone.until("photos to check", |tickets| tickets.len() == 5);
+    assert!(tickets.iter().all(|ticket| ticket.turn == Turn::None));
+    // Whichever comes last by itself.
+    let last = tickets
+        .iter()
+        .min_by_key(|ticket| ticket.photos[0].captured_local.clone())
+        .unwrap();
+    phone.send(Command::Read(last.id.clone()));
+    phone.send(Command::Activate);
+    let tickets = phone.until("one result", |tickets| {
+        let paused = tickets.iter().filter(|it| it.turn == Turn::Paused);
+        let is_done =
+            |it: &Ticket| it.photos[0].read_by.is_some() && it.state != TicketState::Working;
+        paused.count() == 4 && tickets.iter().any(is_done)
+    });
+    let read: Vec<_> = tickets
+        .iter()
+        .filter(|ticket| ticket.photos[0].read_by.is_some())
+        .map(|ticket| &ticket.id)
+        .collect();
+    assert_eq!(read, [&last.id]);
+    assert_eq!(backend.world.questions(), 1);
 }
 
 #[test]
@@ -262,7 +294,7 @@ fn a_reached_limit_pauses_everything_without_our_ai() {
     });
     let waiting = |tickets: &[Ticket]| {
         let waits = |ticket: &Ticket| {
-            ticket.reading == ReadingState::Waiting && ticket.problem.is_none() && !ticket.stuck
+            ticket.turn == Turn::Paused && ticket.state == TicketState::NeedsChoice && !ticket.stuck
         };
         tickets.len() == 5 && tickets.iter().all(waits)
     };

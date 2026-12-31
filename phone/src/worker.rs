@@ -16,12 +16,13 @@ use std::{
 };
 
 use pinhole_api::{
-    Activated, Cover, Device, Edits, Outcome, Places, Taken, Ticket, TicketState, Walk, WalkDetail,
+    Activated, Cover, Device, Edits, Outcome, Places, Taken, Ticket, TicketState, Turn, Walk,
+    WalkDetail,
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
-    record::{self, Record, Sending, SentBy},
-    words,
+    record::{self, Reader, Record, Sending, SentBy},
+    words::{self, explain},
 };
 use rune::{FileHandle, credentials::Credentials};
 
@@ -202,6 +203,8 @@ pub enum News {
     Plan(chatgpt::View),
     /// Which AIs they use.
     Ai(Choice),
+    /// Why the AI in use has not worked for longer than a moment. None if it works.
+    Failing(Option<String>),
     /// Someone on this phone has confirmed what publishing means.
     KnowsPublishing,
     /// This phone has not offered yet to show the progress in a notification.
@@ -299,6 +302,8 @@ pub struct Worker {
     offline: bool,
     /// The mapper's ChatGPT plan as the app shows it, and what [`ChatGpt::changes`] said then.
     plan: chatgpt::View,
+    /// Why the AI in use does not work, as the app knows it.
+    failing: Option<String>,
     plan_changes: Option<u64>,
     ai: Choice,
 }
@@ -494,6 +499,7 @@ impl Worker {
             is_new: true,
             offline: false,
             plan: chatgpt::View::default(),
+            failing: None,
             plan_changes: None,
             home,
         })
@@ -1202,21 +1208,37 @@ impl Worker {
         thumbnails::make(new, &self.photos, &self.home.tell);
     }
 
-    /// Whether there is an AI that reads photos, or will once it can.
-    fn has_ai(&self) -> bool {
-        let used = self
-            .ai
-            .used(self.active.is_some(), self.plan.plan.is_some());
-        let has_none = || {
-            self.reading
-                .offer()
-                .is_some_and(|offer| offer.models.is_none())
-        };
-        used.is_some_and(|ai| ai != Ai::Pinhole || !has_none())
+    /// What the AI that reads photos can do now, if there is one.
+    fn reader(&self) -> Reader {
+        let plan = self.plan.plan.as_ref();
+        let used = self.ai.used(self.active.is_some(), plan.is_some());
+        let offer = self.reading.offer();
+        match used {
+            None => Reader::None,
+            // A server without an AI is the same as none at all.
+            Some(Ai::Pinhole) if offer.as_ref().is_some_and(|it| it.models.is_none()) => {
+                Reader::None
+            }
+            Some(Ai::ChatGpt) if plan.is_some_and(|plan| plan.stop.is_some()) => Reader::Stopped,
+            _ if self.reading.failing().is_some() => Reader::Stopped,
+            Some(Ai::Pinhole) if offer.is_some_and(|offer| offer.photos_left == 0) => {
+                Reader::UsedUp
+            }
+            Some(_) => Reader::Ready,
+        }
     }
 
     fn view(&self, record: &Record) -> Ticket {
-        let mut ticket = record.view(self.has_ai(), self.reading.is_doing(&record.id));
+        self.view_with(record, self.reader())
+    }
+
+    fn view_with(&self, record: &Record, reader: Reader) -> Ticket {
+        let mut ticket = record.view(reader, self.reading.is_doing(&record.id));
+        let mut photos = record.photos.iter();
+        if ticket.turn != Turn::None && !photos.all(|photo| self.photos.is_sharp(&photo.sha256)) {
+            // This phone cannot read what it does not have.
+            ticket.turn = Turn::None;
+        }
         let sending = record.on_its_way();
         if let Some(sending) = sending.filter(|sending| sending.by == SentBy::Phone)
             && !self.may_send(sending)
@@ -1239,9 +1261,16 @@ impl Worker {
 
     /// Tells the app everything about all photos.
     fn show(&mut self) {
+        let failing = self.reading.failing();
+        if self.failing != failing {
+            self.failing.clone_from(&failing);
+            let why = failing.map(|code| explain(&code).to_owned());
+            (self.home.tell)(News::Failing(why));
+        }
         let mut tickets = HashMap::<String, Vec<Ticket>>::new();
+        let reader = self.reader();
         for record in self.local.records() {
-            let ticket = self.view(&record);
+            let ticket = self.view_with(&record, reader);
             tickets.entry(record.walk_id).or_default().push(ticket);
         }
         let walks = self.local.walks().into_iter().map(|walk| {

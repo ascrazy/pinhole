@@ -155,6 +155,7 @@ impl State {
             return format!("Photo, {}", shot.stage.words());
         };
         let about = match shot.stage {
+            Stage::Paused => format!("{}, {}", shot.stage.words(), reason(ticket)),
             Stage::Done | Stage::Failed => reason(ticket),
             stage => stage.words().into(),
         };

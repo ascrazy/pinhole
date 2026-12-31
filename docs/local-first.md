@@ -64,7 +64,7 @@ A photo is **read**, **waiting for an AI**, or **done by hand**. Without any AI,
 
 If an AI is connected later, it reads the photos for which nothing was entered yet, by itself. For the others, there is a button on the photo. What the mapper entered stays, whatever the AI says: the place, and each detail that they wrote or decided about. Suggestions for the rest are added.
 
-An AI that is connected but cannot go on, for example at its limit, is not "no AI": photos wait, as before.
+The same is true while an AI is connected but cannot go on, for example at its limit. The photos stay [in line](reading.md#the-line) for it.
 
 ## Pinhole AI
 

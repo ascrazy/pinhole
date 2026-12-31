@@ -84,7 +84,8 @@ pub fn read_photo(model: &str, jpeg: &[u8]) -> Value {
     json!({
         "model": model,
         "max_completion_tokens": MAX_OUTPUT_TOKENS,
-        "reasoning_effort": "medium",
+        // Muse Ember reads as well as with "medium", for a third less: see experiments/vision.
+        "reasoning_effort": "minimal",
         "response_format": { "type": "json_schema", "json_schema":
             { "name": "facts", "strict": true, "schema": read::schema() } },
         "messages": [
