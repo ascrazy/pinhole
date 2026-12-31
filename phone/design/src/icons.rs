@@ -60,6 +60,19 @@ pub static DOTS: Icon = Icon {
     body: r#"<circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/>"#,
 };
 
+/// The pin of the logo, which always has its colours.
+pub static MAP_PIN: Icon = Icon {
+    name: "map-pin",
+    view: 40.0,
+    body: r##"<g transform="translate(-30 -30)"><path d="M50 67.84L39.95 49.05A11.4 11.4 0 1 1 60.05 49.05Z" fill="#e9563b" stroke="#e9563b" stroke-width="1.82" stroke-linejoin="round"/><circle cx="50" cy="43.68" r="4.56" fill="#ffffff"/></g>"##,
+};
+
+pub static CAMERA: Icon = Icon {
+    name: "camera",
+    view: 24.0,
+    body: r#"<path d="M4 7.5H7.5L9 5H15L16.5 7.5H20A1.5 1.5 0 0 1 21.5 9V17.5A1.5 1.5 0 0 1 20 19H4A1.5 1.5 0 0 1 2.5 17.5V9A1.5 1.5 0 0 1 4 7.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/>"#,
+};
+
 pub static NEW_PIN: Icon = Icon {
     name: "new-pin",
     view: 16.0,
@@ -159,7 +172,7 @@ pub static NO_PICTURE: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 24] = [
+pub static ALL: [&Icon; 26] = [
     &LOGO,
     &CHATGPT,
     &UP,
@@ -167,6 +180,8 @@ pub static ALL: [&Icon; 24] = [
     &NEXT,
     &DOWN,
     &DOTS,
+    &MAP_PIN,
+    &CAMERA,
     &NEW_PIN,
     &EXPAND,
     &PENCIL,

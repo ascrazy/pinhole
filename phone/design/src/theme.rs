@@ -57,7 +57,7 @@ pub struct Theme {
     pub indicator: Color,
     /// Text and icons on the colours below.
     pub on_color: Color,
-    /// The green of the logo.
+    /// The green of the logo. In the dark, the light one behind its pin.
     pub brand: Color,
     /// Sends something to OpenStreetMap, or leads there. On the mark of a detail or an object, it
     /// means "changed", next to `done` for added and `danger` for removed.
@@ -107,7 +107,10 @@ impl Theme {
             control_track: base.control_track,
             indicator: base.indicator,
             on_color: Color::WHITE,
-            brand: Color::srgb_u8(0x1f, 0x5b, 0x41),
+            brand: or(
+                Color::srgb_u8(0x1f, 0x5b, 0x41),
+                Color::srgb_u8(0xd7, 0xec, 0xc9),
+            ),
             action,
             action_text: or(action, Color::srgb_u8(0x74, 0xa9, 0xff)),
             done: Color::srgb_u8(0x2b, 0x8a, 0x3e),
