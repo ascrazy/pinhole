@@ -27,7 +27,8 @@ use super::{
 };
 use crate::{
     flights::Flight,
-    relay::{Outcome, Question, Refusal, Relay},
+    form,
+    relay::{Outcome, Question, Refusal},
     remote::{RemoteError, Retry},
     store::{budgets, questions},
 };
@@ -115,15 +116,15 @@ async fn pass_on(
     let relay = &context.relay;
     // Before reading it, so that the bytes stay on the way until there is memory for them.
     let room = relay.room(kind).await;
-    let question = timeout(LONGEST, Limited::new(body, Relay::longest(kind)).collect());
+    let question = timeout(LONGEST, Limited::new(body, form::longest(kind)).collect());
     let question = question.await.map_err(|_| {
         let detail = "the question did not arrive in time";
         Problem::new(StatusCode::REQUEST_TIMEOUT, "upload_stalled", detail)
     })?;
     let question = question.map_err(|error| Problem::malformed(error.to_string()))?;
     let question = Vec::from(question.to_bytes());
-    relay
-        .check(kind, &question)
+    let question = relay
+        .check(kind, question)
         .map_err(|why| Problem::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_question", why))?;
     let mut flight = relay.ask(kind, which, question, room);
     flight.wait(PATIENCE).await.map_or(Ok(not_yet()), reply)
