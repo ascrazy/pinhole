@@ -76,6 +76,12 @@ pub static TICK: Icon = Icon {
     body: r#"<path d="M3.2 8.6L6.6 12L13 4.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+pub static CLOSE: Icon = Icon {
+    name: "close",
+    view: 16.0,
+    body: r#"<path d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>"#,
+};
+
 pub static MINUS: Icon = Icon {
     name: "minus",
     view: 16.0,
@@ -145,7 +151,7 @@ pub static PERSON: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 23] = [
+pub static ALL: [&Icon; 24] = [
     &LOGO,
     &CHATGPT,
     &UP,
@@ -158,6 +164,7 @@ pub static ALL: [&Icon; 23] = [
     &PENCIL,
     &PLUS,
     &TICK,
+    &CLOSE,
     &MINUS,
     &WARNING,
     &ERROR,

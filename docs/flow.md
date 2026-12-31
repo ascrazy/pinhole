@@ -28,11 +28,11 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
-The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. Photos added before are skipped.
+The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. It has the button for more photos meanwhile. Photos added before are skipped.
 
 **Everything stays on the phone:** the photos, what is on them, where they were taken, and all decisions. The AI that the mapper chose gets the picture, to read it. OpenStreetMap gets what is published, and Overpass and the map server which area is looked at. Our server gets nothing, unless the mapper uses Pinhole AI. So another phone of the same mapper starts empty. ([Details](local-first.md))
 
-**A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither kept nor read. The others go on as usual. A message says how many were left out and what helps, and stays until it is tapped or other photos are added.
+**A photo without a location is left out.** Nobody could look for its place, and asking where the mapper stood, only to suggest the business afterwards, would be the wrong way round. The phone notices it right after picking, so such a photo is neither kept nor read. The others go on as usual. The panel with the new photos says how many were left out, and a tap on "Why?" says what helps. That line goes away with the panel, which stays a little longer because of it, or once the mapper has confirmed it. If all were left out, the panel says only that.
 
 "Add photos" uses Android's photo picker, which needs no permission, and asks it to keep the location. That works on the mapper's Pixel 10 ([test](../experiments/phone/README.md)). The picker lets the mapper decide about it, and [needs](https://developer.android.com/training/data-storage/shared/photo-picker/standard) Android 17 QPR1, or Android 13 with recent system updates. Otherwise, Android writes zeros instead of the location, in every photo. A camera without a signal can do that too, so the message only says how Android's picker works, and not that it was the reason.
 
@@ -82,7 +82,9 @@ The app opens with the **inbox**. Its title is a button that opens the menu with
 
 **Walks** are no longer shown. Photos that are added together still become a walk in the [database](data-model.md), because they are compared with the map together.
 
-What floats at the bottom, such as messages and the countdown after "Publish", is beside the round button, which never moves.
+Nothing is ever beside the round button at the bottom. The panel with new photos, the countdown after "Publish" and the bar for selected photos take its place, and it comes back after them. Messages are above it. While photos only wait, for a connection or for the AI budget, the panel itself has a small button to add more, because that can take days.
+
+**Selecting photos.** A long tap on a photo selects it, and from then on a tap selects or unselects others instead of opening them. A bar at the bottom says how many are selected, and what can be done with all of them: "Skip" in the inbox, and "Delete" in every list, which asks once. Everything else that floats there disappears meanwhile, the round button as well, and comes back afterwards. Only "Undo" after "Publish" stays above the bar for its few seconds, because later is too late. The selection ends with the cross, the way back, another list, or the last photo that is unselected. Photos that are being read or are on their way to the map cannot be selected.
 
 ## New photos
 

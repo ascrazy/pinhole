@@ -9,15 +9,17 @@ use pinhole_design::{
     icons::{CHATGPT, DOWN, LOGO, PLUS},
     menu_choice, middle, soft, title_menu,
 };
-use rune::{Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{
+    Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text,
+};
 use rune_kit::{Kit, Spinner};
 
 use super::{
     account::{opener, refused},
-    anywhere, countdown, message_room_in, messages_about_photos,
+    anywhere, countdown, message_room, messages,
     new_photos::{self, Look, with_stage},
     photo::no_picture,
-    waiting_page,
+    selecting, waiting_page,
 };
 use crate::{
     ai::Ai,
@@ -51,10 +53,12 @@ const BELOW: usize = 10;
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let has_batch = s.has_batch();
-    let panel = has_batch.then(|| {
+    // Then only the bar for them floats, beside what cannot wait.
+    let is_selecting = s.is_selecting();
+    let panel = (has_batch && !is_selecting).then(|| {
         let stages = s.stages();
         let view = s.batch.view(&stages, s.copying());
-        if s.batch.is_done {
+        if s.is_batch_finished() && s.left_out.photos == 0 {
             new_photos::good_news(t, &view)
         } else {
             new_photos::panel(s, ui, &view, bars_width(ui))
@@ -62,7 +66,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     });
     let is_on_top = *s.pages.top() == Page::Home;
     // The panel says it itself.
-    let says_offline = has_batch && !s.batch.is_done;
+    let says_offline = has_batch && !s.is_batch_finished();
     let page = col()
         .w_full()
         .h_full()
@@ -81,33 +85,36 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .children(refused(s, t, true).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
         .child(content(s, ui));
-    let bars = col()
-        .pin(
-            Some(MARGIN),
-            None,
-            Some(MARGIN + ICON_BUTTON + GAP),
-            Some(MARGIN),
+    let countdown = countdown(s, ui, "home");
+    // Nothing is beside the button. What says what goes on takes its place, and messages are above it.
+    let add = (!is_selecting && !has_batch && countdown.is_none()).then(|| {
+        row().w_full().justify_end().child(
+            icon_button(t, "add", &PLUS, "Add photos")
+                .transition(Transition::scale_anchor(0.6, Vec2::new(0.5, 0.5)))
+                .on_press(|_: &mut State, tx: &mut Tx| pick(tx)),
         )
+    });
+    let bars = col()
+        .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
         .gap(GAP)
-        .child(messages_about_photos(s, ui, !says_offline))
-        .children(countdown(s, ui, "home"))
-        .children(panel);
-    let add = el().pin(None, None, Some(MARGIN), Some(MARGIN)).child(
-        icon_button(t, "add", &PLUS, "Add photos").on_press(|_: &mut State, tx: &mut Tx| pick(tx)),
-    );
+        .children((!is_selecting).then(|| messages(s, ui, "home", !says_offline)))
+        // Nobody could take "Publish" back later.
+        .children(countdown)
+        .children(panel)
+        .children(is_selecting.then(|| selecting::bar(s, ui)))
+        .children(add);
     el().w_full()
         .h_full()
         .child(page)
         .child(bars)
-        .child(add)
         .children(lists(s, ui))
         // Another page on top of this one asks itself.
         .children(is_on_top.then(|| anywhere(s, ui)).into_iter().flatten())
 }
 
-/// Width of what floats beside the button.
+/// Width of what floats.
 fn bars_width(ui: &Ui) -> f32 {
-    ui.width - 2.0 * MARGIN - ICON_BUTTON - GAP
+    ui.width - 2.0 * MARGIN
 }
 
 /// The end of every list, so that nothing that floats covers a photo for good.
@@ -117,8 +124,11 @@ fn room(s: &State, ui: &Ui) -> f32 {
     } else {
         0.0
     };
-    let bars = MARGIN + panel + message_room_in(ui, bars_width(ui));
-    bars.max(MARGIN + ICON_BUTTON + GAP)
+    // The bar for selected photos counts all the time, so that nothing moves when the first one is selected.
+    let lowest = panel
+        .max(ICON_BUTTON + GAP)
+        .max(selecting::height(ui) + GAP);
+    MARGIN + lowest + message_room(ui)
 }
 
 /// The name of the open list, which leads to the others.
@@ -175,6 +185,7 @@ fn lists(s: &State, ui: &Ui) -> Vec<El> {
             move |s: &mut State| {
                 s.menu = None;
                 s.tab = tab;
+                s.selected.clear();
             },
         )
     });
@@ -302,17 +313,24 @@ fn day(t: &Theme, name: &str, photos: usize) -> El {
         )
 }
 
-/// A photo is dark until its result is known. Then a tap opens it.
+/// A photo is dark until its result is known. Then a tap opens it, and a long tap selects it.
 fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
     let key = match &shot.ticket_id {
         Some(id) => format!("ticket-{id}"),
         None => format!("photo-{}", shot.sha256),
     };
-    let photo = el()
+    let ticket = shot.ticket_id.as_deref().and_then(|id| s.any_ticket(id));
+    let can_select = ticket.is_some_and(|ticket| s.can_select(ticket));
+    let is_selected = ticket.is_some_and(|ticket| s.selected.contains(&ticket.id));
+    let place = el()
         .key(key)
         .label(s.words_of(shot))
         .w_full()
         .aspect_ratio(1.0)
+        .radius(LOOK.radius);
+    let inset = Some(if is_selected { selecting::INSET } else { 0.0 });
+    let photo = el()
+        .pin(inset, inset, inset, inset)
         .radius(LOOK.radius)
         .fill(t.control_track);
     let photo = match s.thumbnails.get(&shot.sha256) {
@@ -339,12 +357,41 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
             .border(2.0, Color::WHITE)
             .fill(t.waiting)
     }));
-    let Some(id) = shot.ticket_id.clone() else {
-        return photo;
+    let place = if is_selected {
+        place.fill(t.control_track)
+    } else {
+        place
     };
-    photo
+    let place = place.child(photo);
+    let Some(id) = shot.ticket_id.clone() else {
+        return place;
+    };
+    let (held, named) = (id.clone(), id.clone());
+    let place = if !s.is_selecting() {
+        place
+    } else if can_select {
+        place
+            .role("checkbox")
+            .checked(is_selected)
+            .child(selecting::mark(t, is_selected))
+    } else {
+        // Nothing can be done with it now.
+        return place;
+    };
+    let place = place
         .press_scale(0.97)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_photo(id.clone(), tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.tap_in_grid(&id, tx));
+    if !can_select {
+        return place;
+    }
+    let place = place.on_long_press(move |s: &mut State, _, tx: &mut Tx| s.hold_photo(&held, tx));
+    if s.is_selecting() {
+        return place;
+    }
+    // Not everyone can hold a finger on it.
+    place.a11y_action("select", "Select", move |s: &mut State, tx: &mut Tx| {
+        s.hold_photo(&named, tx);
+    })
 }
 
 /// Whose AI read a photo, in the corner that nothing else uses. White, so that it can be seen on any photo.

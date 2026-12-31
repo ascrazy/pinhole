@@ -1,7 +1,7 @@
 //! What the app knows, and how news from the worker changes it.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -102,6 +102,10 @@ pub enum Ask {
     Publish(String),
     /// With the ticket.
     Remove(String),
+    /// All selected photos.
+    RemoveSelected,
+    /// Only says why photos were left out.
+    LeftOut,
     /// Connecting a ChatGPT plan. True for another account than before.
     ConnectPlan(bool),
     DisconnectPlan,
@@ -229,6 +233,8 @@ pub struct State {
     pub batch: Batch,
     /// The open list on the home screen.
     pub tab: Tab,
+    /// The tickets of that list that the mapper has selected.
+    pub selected: BTreeSet<String>,
     /// The open menu, if any.
     pub menu: Option<Menu>,
     /// The order in which the mapper checks the photos.
@@ -295,7 +301,7 @@ pub struct State {
     /// Whether the reason is shown too.
     pub offline_details: bool,
     pub notice: Option<String>,
-    /// Photos without a location, since the mapper last tapped the message about them or added others.
+    /// Photos of this batch without a location, until the mapper has read why.
     pub left_out: LeftOut,
 }
 
@@ -337,6 +343,7 @@ impl State {
             only: None,
             batch: Batch::default(),
             tab: Tab::default(),
+            selected: BTreeSet::new(),
             menu: None,
             held: Vec::new(),
             removed: HashSet::new(),
@@ -437,6 +444,7 @@ impl State {
     pub fn open_account(&mut self, tx: &mut Tx) {
         if *self.pages.top() == Page::Home {
             self.notice = None;
+            self.selected.clear();
             NavigationStack::push(&mut self.pages, Page::Account, tx);
         }
     }
@@ -500,6 +508,9 @@ impl State {
                 self.finish(ticket_id, Act::Done, tx);
             }
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
+            Ask::RemoveSelected => self.put_selected_away(&Act::Remove),
+            // Whoever has read it needs no line about it any more.
+            Ask::LeftOut => self.left_out = LeftOut::default(),
             Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
             Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
             Ask::SignIn(ticket_id) => self.sign_in(Some(ticket_id.clone())),
@@ -665,13 +676,24 @@ impl State {
 
     /// Whether there is something to say about photos on their way.
     pub fn has_batch(&self) -> bool {
-        !self.batch.is_empty() || self.copying() > 0
+        !self.batch.is_empty() || self.copying() > 0 || self.left_out.photos > 0
+    }
+
+    /// Whether all photos of a batch are ready or left out, and only that is left to say.
+    pub fn is_batch_finished(&self) -> bool {
+        self.batch.is_done
+            || (self.batch.is_empty() && self.copying() == 0 && self.left_out.photos > 0)
+    }
+
+    fn end_batch(&mut self) {
+        self.batch = Batch::default();
+        self.left_out = LeftOut::default();
     }
 
     /// The mapper has seen that their photos are ready.
     pub fn hide_good_news(&mut self, tx: &mut Tx) {
-        if self.batch.is_done {
-            self.batch = Batch::default();
+        if self.is_batch_finished() {
+            self.end_batch();
             tx.animated();
         }
     }
@@ -696,6 +718,7 @@ impl State {
 
     pub fn show_photo(&mut self, walk_id: String, ticket_id: String, tx: &mut Tx) {
         self.menu = None;
+        self.selected.clear();
         // The photo of an edit can be on another phone.
         if self.ticket(&walk_id, &ticket_id).is_none() && !self.is_from_edit() {
             return;
@@ -901,11 +924,14 @@ impl State {
 
     /// Remembers since when a new step is on the screen, and gets the map ready.
     fn follow(&mut self) {
+        self.tidy_selection();
         // News can take away what the question is about.
         let is_over = match &self.ask {
             Some(Ask::Publish(id) | Ask::SignIn(id)) => !self.can_publish(id),
             Some(Ask::Reader(id)) => !self.is_open(id),
             Some(Ask::Remove(id)) => !self.can_remove(id),
+            Some(Ask::RemoveSelected) => !self.is_selecting(),
+            Some(Ask::LeftOut) => self.left_out.photos == 0,
             Some(
                 Ask::SignOut
                 | Ask::Delete
@@ -1116,9 +1142,9 @@ impl State {
         let changed = self.pages.poll(now);
         self.tidy_pages();
         self.shown.1.get_or_insert(now);
-        let is_over = self.batch.is_done && self.is_batch_over(now, tx);
+        let is_over = self.is_batch_finished() && self.is_batch_over(now, tx);
         if is_over {
-            self.batch = Batch::default();
+            self.end_batch();
         }
         let counted = self.count_down(now, tx);
         let told = self.missing.take_if(|(_, until)| now >= *until).is_some();
@@ -1130,7 +1156,17 @@ impl State {
 
     /// Whether the good news about photos was on the screen for long enough.
     fn is_batch_over(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let left = *self.batch.shown_at.get_or_insert(now) + batch::GOOD_NEWS - now;
+        // Nobody sees it behind these, so it gets its time afterwards.
+        if self.is_selecting() || self.ask == Some(Ask::LeftOut) {
+            self.batch.shown_at = None;
+            return false;
+        }
+        let long = if self.left_out.photos > 0 {
+            batch::MIXED_NEWS
+        } else {
+            batch::GOOD_NEWS
+        };
+        let left = *self.batch.shown_at.get_or_insert(now) + long - now;
         if left > 0.0 {
             tx.wake_after(Duration::from_secs_f64(left));
         }
@@ -1485,12 +1521,10 @@ impl State {
         if !matches!(act, Act::Done | Act::Skip | Act::Remove) || !self.has_been_seen(tx) {
             return;
         }
-        let is_removed = act == Act::Remove;
-        let is_done = act == Act::Done;
         let Some(before) = self.any_ticket(ticket_id).cloned() else {
             return;
         };
-        if is_done {
+        if act == Act::Done {
             // It is saved now, but sent in a moment, unless the mapper takes it back.
             let Some(done) = self.decided(ticket_id, Act::Done) else {
                 return;
@@ -1502,17 +1536,11 @@ impl State {
                 since: None,
                 left: TIME_TO_UNDO as u32,
             });
-        } else {
-            self.act(ticket_id, act.clone());
-        }
-        if let Some(ticket) = self.any_ticket_mut(ticket_id) {
-            show(ticket, &act);
-        }
-        if is_removed {
-            for detail in self.details.values_mut() {
-                detail.tickets.retain(|ticket| ticket.id != ticket_id);
+            if let Some(ticket) = self.any_ticket_mut(ticket_id) {
+                show(ticket, &act);
             }
-            self.removed.insert(ticket_id.to_owned());
+        } else {
+            self.put_away(ticket_id, &act);
         }
         let was_open = to_check(&before);
         self.leaving.insert(ticket_id.to_owned(), before);
@@ -1520,6 +1548,20 @@ impl State {
             self.next_photo(tx);
         } else {
             self.back(tx);
+        }
+    }
+
+    /// Skips or removes a photo.
+    pub(crate) fn put_away(&mut self, ticket_id: &str, act: &Act) {
+        self.act(ticket_id, act.clone());
+        if let Some(ticket) = self.any_ticket_mut(ticket_id) {
+            show(ticket, act);
+        }
+        if *act == Act::Remove {
+            for detail in self.details.values_mut() {
+                detail.tickets.retain(|ticket| ticket.id != ticket_id);
+            }
+            self.removed.insert(ticket_id.to_owned());
         }
     }
 
@@ -3024,19 +3066,20 @@ mod tests {
         };
         tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        // On the home screen, they are beside the button, which never moves.
+        // On the home screen, messages are above the button, and everything else takes its place.
         let button = place_of(&rt, "add");
         assert_eq!(below(&rt, "add", 844.0), MARGIN);
-        let is_beside = |rt: &Runtime<State>, key: &str| {
+        let replaces = |rt: &Runtime<State>, key: &str| {
             let [left, _, width, _] = place_of(rt, key);
             assert_eq!(below(rt, key, 844.0), MARGIN, "{key}");
-            assert!(left + width <= button[0] - 8.0, "{key}");
-            assert_eq!(place_of(rt, "add"), button, "{key}");
+            assert_eq!((left, width), (MARGIN, 390.0 - 2.0 * MARGIN), "{key}");
+            assert!(rt.find("add").is_none(), "{key}");
         };
-        is_beside(&rt, "home-offline");
+        let line = place_of(&rt, "home-offline");
+        assert!(line[1] + line[3] <= button[1] - 8.0);
         rt.update(|s, _| s.held = vec![held]);
         pass(&mut rt, 1.0);
-        is_beside(&rt, "home-undo-t2");
+        replaces(&rt, "home-undo-t2");
         rt.update(|s, _| s.held.clear());
         settle(&mut rt);
         tap(&mut rt, "account");
@@ -3052,7 +3095,7 @@ mod tests {
             s.picked.insert("w".into(), 1);
         });
         settle(&mut rt);
-        is_beside(&rt, "panel");
+        replaces(&rt, "panel");
         let news = News::Everything {
             walks: vec![],
             local: vec![local("w", 0)],
@@ -3066,7 +3109,7 @@ mod tests {
         for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
-        is_beside(&rt, "photos-ready");
+        replaces(&rt, "photos-ready");
     }
 
     #[test]
@@ -3085,9 +3128,11 @@ mod tests {
             assert_eq!(place_of(rt, last), before, "{page}");
             let end = before[1] + before[3];
             assert!(end <= line, "{page}: {end} is below {line}");
-            // On the home screen, the button is higher than the line.
+            // On the home screen, the button is higher than the line, and so is the bar for selected photos,
+            // which has two rows with large text.
+            let most = if page == "home" { 110.0 } else { 40.0 };
             assert!(
-                line - end < 40.0,
+                line - end < most,
                 "{page} is scrolled to its end: {end}, {line}"
             );
             tell(rt, News::Offline(None));
@@ -3798,15 +3843,198 @@ mod tests {
                 left + width
             };
             assert!(right(&rt, "lists") <= place_of(&rt, "account")[0]);
-            let add = place_of(&rt, "add");
             for key in ["panel", "home-notice"] {
-                assert!(right(&rt, key) <= add[0], "{key} at {scale}");
+                assert!(right(&rt, key) <= 360.0 - 16.0, "{key} at {scale}");
             }
+            let notice = place_of(&rt, "home-notice");
+            assert!(notice[1] + notice[3] <= place_of(&rt, "panel")[1]);
             let days = place_of(&rt, "ticket-t0");
             assert!(days[1] + days[3] < place_of(&rt, "home-notice")[1]);
             tap(&mut rt, "lists");
             settle(&mut rt);
             assert!(place_of(&rt, "menu")[1] >= 44.0 && right(&rt, "menu") <= 360.0);
+        }
+    }
+
+    /// Leaves a finger on something for longer than a tap.
+    fn hold(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_down(x, y);
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    fn selected(rt: &Runtime<State>) -> Vec<&str> {
+        rt.state.selected.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn a_long_tap_begins_a_selection_and_taps_change_it() {
+        let mut rt = open_checkable();
+        let before = place_of(&rt, "ticket-t1");
+        hold(&mut rt, "ticket-t0");
+        assert_eq!(selected(&rt), ["t0"]);
+        assert_eq!(*rt.state.pages.top(), Page::Home, "it does not open");
+        assert!(rt.find("add").is_none() && rt.find("selection").is_some());
+        assert_eq!(place_of(&rt, "ticket-t1"), before, "nothing moves");
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        assert_eq!(selected(&rt), ["t0", "t1"]);
+        let marks = ["ticket-t0", "ticket-t2"].map(|key| heard(&rt, key).toggled());
+        assert_eq!(marks, [Some(Toggled::True), Some(Toggled::False)]);
+        // It ends with the last one, and then a tap opens a photo again.
+        for key in ["ticket-t0", "ticket-t1"] {
+            tap(&mut rt, key);
+            settle(&mut rt);
+        }
+        assert!(rt.find("add").is_some() && rt.find("selection").is_none());
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        assert!(matches!(rt.state.pages.top(), Page::Photo { .. }));
+    }
+
+    #[test]
+    fn a_selection_ends_with_its_button_or_the_way_back_or_another_list() {
+        let mut rt = open_checkable();
+        for way in 0..3 {
+            hold(&mut rt, "ticket-t0");
+            assert!(rt.state.is_selecting());
+            match way {
+                0 => tap(&mut rt, "stop-selecting"),
+                1 => assert!(rt.back_gesture(rune::BackGestureEvent::Committed)),
+                _ => switch(&mut rt, 1),
+            }
+            settle(&mut rt);
+            assert!(!rt.state.is_selecting(), "{way}");
+            assert_eq!(*rt.state.pages.top(), Page::Home);
+        }
+        assert_eq!(sent(&rt), []);
+    }
+
+    #[test]
+    fn selected_photos_are_skipped_together() {
+        let mut rt = open_checkable();
+        hold(&mut rt, "ticket-t0");
+        tap(&mut rt, "ticket-t2");
+        settle(&mut rt);
+        tap(&mut rt, "skip-selected");
+        settle(&mut rt);
+        assert_eq!(sent(&rt), [Act::Skip, Act::Skip]);
+        assert!(!rt.state.is_selecting() && rt.find("ticket-t0").is_none());
+        assert_eq!(rt.state.number_in(Tab::Skipped), 2);
+        // There, they can only be deleted.
+        switch(&mut rt, 2);
+        hold(&mut rt, "ticket-t0");
+        assert!(rt.find("skip-selected").is_none() && rt.find("delete-selected").is_some());
+    }
+
+    #[test]
+    fn selected_photos_are_deleted_together_after_a_question() {
+        let mut rt = open_checkable();
+        let ask = |rt: &mut Runtime<State>| {
+            tap(rt, "delete-selected");
+            settle(rt);
+        };
+        hold(&mut rt, "ticket-t0");
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        ask(&mut rt);
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("Delete 2 photos?")
+        );
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
+        assert_eq!((selected(&rt), sent(&rt)), (vec!["t0", "t1"], vec![]));
+        ask(&mut rt);
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(sent(&rt), [Act::Remove, Act::Remove]);
+        // An older answer does not bring them back.
+        tell(&mut rt, server(checkable()));
+        settle(&mut rt);
+        assert_eq!(rt.state.tickets("a").len(), 1);
+        assert!(!rt.state.is_selecting() && rt.find("add").is_some());
+    }
+
+    #[test]
+    fn only_what_can_be_deleted_stays_selected() {
+        let mut rt = open_checkable();
+        hold(&mut rt, "ticket-t0");
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tap(&mut rt, "delete-selected");
+        settle(&mut rt);
+        let mut news = checkable();
+        news.tickets[0].state = TicketState::Ready;
+        tell(&mut rt, server(news.clone()));
+        assert_eq!(selected(&rt), ["t1"]);
+        // The question goes away with the last one.
+        news.tickets[1].state = TicketState::Working;
+        tell(&mut rt, server(news));
+        settle(&mut rt);
+        assert!(!rt.state.is_selecting() && rt.state.ask.is_none());
+        // It is being read.
+        hold(&mut rt, "ticket-t1");
+        assert!(!rt.state.is_selecting());
+    }
+
+    #[test]
+    fn what_is_published_says_that_it_stays_on_the_map() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        walk.tickets[2].state = TicketState::Sent;
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        switch(&mut rt, 1);
+        hold(&mut rt, "ticket-t2");
+        assert!(rt.find("skip-selected").is_none());
+        tap(&mut rt, "delete-selected");
+        settle(&mut rt);
+        let heard = rt.accessibility_json().to_string();
+        assert!(heard.contains("Delete this photo?") && heard.contains("stays on OpenStreetMap"));
+    }
+
+    /// Everything that floats makes room, but "Undo" would be too late afterwards.
+    #[test]
+    fn only_undo_stays_above_a_selection() {
+        for scale in [1.0, 2.0] {
+            let mut rt = runtime_of((360.0, 640.0));
+            rt.set_system_text_scale(scale);
+            tell(&mut rt, server(checkable()));
+            settle(&mut rt);
+            open_last(&mut rt);
+            tap(&mut rt, "done");
+            pass(&mut rt, 0.6);
+            rt.update(|s, tx| {
+                while s.pages.entries().len() > 1 {
+                    s.back(tx);
+                }
+                s.picked.insert("w".into(), 1);
+            });
+            tell(&mut rt, News::Notice("Something".into()));
+            pass(&mut rt, 0.6);
+            assert!(rt.find("home-notice").is_some() && rt.find("panel").is_some());
+            rt.update(|s, tx| s.hold_photo("t0", tx));
+            pass(&mut rt, 0.6);
+            for key in ["home-notice", "panel", "add"] {
+                assert!(rt.find(key).is_none(), "{key}");
+            }
+            let undo = place_of(&rt, "home-undo-t2");
+            let bar = place_of(&rt, "selection");
+            assert!(undo[1] + undo[3] <= bar[1] && bar[1] + bar[3] <= 640.0);
+            for key in ["skip-selected", "delete-selected"] {
+                let [left, top, width, height] = place_of(&rt, key);
+                assert!(left >= bar[0] && left + width <= bar[0] + bar[2], "{key}");
+                assert!(top >= bar[1] && top + height <= bar[1] + bar[3], "{key}");
+            }
+            tap(&mut rt, "stop-selecting");
+            pass(&mut rt, 0.6);
+            assert!(rt.find("home-notice").is_some() && rt.find("panel").is_some());
         }
     }
 
@@ -4037,34 +4265,86 @@ mod tests {
         assert_eq!(sent(&rt), [Act::Remove]);
     }
 
-    #[test]
-    fn photos_that_were_left_out_are_mentioned_until_the_mapper_has_seen_it() {
-        let mut rt = runtime();
-        tell(&mut rt, server(checkable()));
-        // Two new photos, of which nothing is left.
+    /// Picks two photos without a location, and as many others as are `left`.
+    fn pick_without_location(rt: &mut Runtime<State>, left: usize) {
         rt.update(|s, _| {
-            s.picked.insert("new".into(), 2);
+            s.picked.insert("new".into(), 2 + left);
         });
         for blank in [0, 1] {
-            tell(&mut rt, News::LeftOut(LeftOut { photos: 1, blank }));
+            tell(rt, News::LeftOut(LeftOut { photos: 1, blank }));
         }
-        let done = News::Everything {
+        let news = News::Everything {
             walks: vec![checkable()],
-            local: vec![],
+            local: (0..left).map(|n| local("new", n as u32)).collect(),
             added_to: Some("new".into()),
             is_partial: false,
         };
-        tell(&mut rt, done);
+        tell(rt, news);
+        pass(rt, 1.0);
+    }
+
+    #[test]
+    fn the_panel_says_which_photos_were_left_out_and_why() {
+        let mut rt = open_checkable();
+        pick_without_location(&mut rt, 2);
+        let [_, top, _, height] = place_of(&rt, "panel");
+        let line = place_of(&rt, "left-out");
+        assert!(line[1] >= top && line[1] + line[3] <= top + height);
+        assert_eq!(
+            heard(&rt, "left-out").label(),
+            Some("2 left out, without a location. Why?")
+        );
+        let open = |rt: &mut Runtime<State>| {
+            tap(rt, "left-out");
+            pass(rt, 1.0);
+            let heard = rt.accessibility_json().to_string();
+            assert!(heard.contains("2 photos have no location") && heard.contains("photo picker"));
+        };
+        // A tap beside it only closes it.
+        open(&mut rt);
+        rt.pointer_down(100.0, 100.0);
+        rt.pointer_up(100.0, 100.0);
+        pass(&mut rt, 1.0);
+        assert!(rt.state.ask.is_none() && rt.find("left-out").is_some());
+        open(&mut rt);
+        tap(&mut rt, "confirm");
+        pass(&mut rt, 1.0);
+        assert!(rt.find("left-out").is_none() && rt.find("panel").is_some());
+    }
+
+    #[test]
+    fn what_was_left_out_goes_away_with_the_panel() {
+        let mut rt = open_checkable();
+        pick_without_location(&mut rt, 0);
+        // There is nothing to read, but the mapper has to hear why.
+        assert!(rt.find("left-out").is_some() && rt.find("panel-bar").is_none());
+        assert!(rt.find("add").is_none());
+        // Its time does not run while it is being read, or behind a selection.
+        tap(&mut rt, "left-out");
+        pass(&mut rt, 12.0);
+        rt.update(|s, tx| s.decline(tx));
+        rt.update(|s, tx| s.hold_photo("t0", tx));
+        pass(&mut rt, 12.0);
+        rt.update(|s, _| s.selected.clear());
+        pass(&mut rt, 1.0);
+        assert!(rt.find("left-out").is_some());
+        pass(&mut rt, 10.0);
+        assert!(rt.find("panel").is_none() && rt.find("add").is_some());
+        assert_eq!(rt.state.left_out, LeftOut::default());
+    }
+
+    /// Without a connection, they can wait for days.
+    #[test]
+    fn more_photos_can_be_added_while_others_wait() {
+        let (mut rt, _) = open_with_new();
+        assert!(rt.find("add").is_none() && rt.find("add-more").is_none());
+        tell(&mut rt, News::Offline(Some("no route".into())));
         settle(&mut rt);
-        let heard = rt.accessibility_json().to_string();
-        assert!(rt.find("panel").is_none() && heard.contains("2 photos have no"));
-        // Other news does not replace it.
-        tell(&mut rt, News::Notice("Skipped 1 photo added before".into()));
-        settle(&mut rt);
-        assert!(rt.find("home-notice").is_some());
-        tap(&mut rt, "home-left-out");
-        settle(&mut rt);
-        assert!(rt.find("home-left-out").is_none() && rt.find("home-notice").is_some());
+        let [left, top, width, height] = place_of(&rt, "panel");
+        let more = place_of(&rt, "add-more");
+        assert!(more[0] >= left && more[0] + more[2] <= left + width);
+        assert!(more[1] >= top && more[1] + more[3] <= top + height);
+        assert!(rt.find("add").is_none());
     }
 
     fn change(key: &str, value: &str, decision: Decision) -> Change {

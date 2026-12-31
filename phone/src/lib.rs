@@ -34,6 +34,7 @@ pub mod question;
 pub mod reading;
 pub mod review;
 pub mod screens;
+pub mod selection;
 pub mod server;
 pub mod session;
 pub mod thumbnails;
