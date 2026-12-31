@@ -38,6 +38,12 @@ What differs from the server on Fly.io:
 
 [admin.ts](admin.ts) lists phones and changes their budgets: `PINHOLE_ADMIN_TOKEN=… node worker/admin.ts <address> phones`. Without a command, it says what else it can do.
 
+## What the free plan allows
+
+Measured on 2026-12-31, on the free plan, with photos of 0.3 to 5.3 MB: the Worker itself computes for 0 to 2 ms per request, of the 10 ms that it may. Unpacking and checking a photo happens in `Asker`, and takes 12 to 45 ms for ordinary photos and 106 ms for the largest. Durable Objects may take 30 seconds. So keep heavy work out of `index.ts`.
+
+Beyond the daily allowance (100,000 requests, and as many to Durable Objects), Cloudflare answers with errors until midnight UTC. It does not charge for more. What the AI costs is limited by `AI_BUDGET_PER_DAY`.
+
 ## If it becomes the real service
 
 Phones keep their tokens and budgets only if their rows move: stop the old server from answering (`moved = true`), make a copy with `pinhole backup`, and take it over with `admin.ts restore <pinhole.db>` before any phone has asked the new one.

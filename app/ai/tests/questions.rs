@@ -57,12 +57,13 @@ fn the_server_has_our_newest_questions() {
         "two_places": find(2),
         "many_places": find(120),
     });
-    let questions = format!("{questions}\n");
     if env::var_os("UPDATE").is_some() {
-        fs::write(FILE, &questions).unwrap();
+        fs::write(FILE, format!("{questions:#}\n")).unwrap();
     }
+    // Not as text, because the formatter of the Worker may lay it out in another way.
+    let examples: Value = serde_json::from_str(&fs::read_to_string(FILE).unwrap()).unwrap();
     assert!(
-        fs::read_to_string(FILE).unwrap() == questions,
+        examples == questions,
         "the examples are old: run this with UPDATE=1"
     );
 }
