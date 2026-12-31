@@ -23,6 +23,7 @@ class PinholeActivity : RuneActivity() {
             runeView.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
         }
         Work.watch(this)
+        Device.watch(this)
     }
 
     override fun onStart() {

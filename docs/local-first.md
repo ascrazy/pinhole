@@ -11,7 +11,7 @@ How Pinhole works without an account of its own, in four steps:
 
 | Phone | Server |
 | --- | --- |
-| Photos, tickets, facts, places, decisions and progress | Accounts and invitations |
+| Photos, tickets, facts, places, decisions and progress | Which phones use Pinhole AI |
 | Asks Overpass and the tile server itself | Says which servers those are |
 | Asks ChatGPT itself, or Pinhole AI | Pinhole AI: passes questions on, and charges the budget |
 | Signs in with OpenStreetMap, makes the finished edit and sends it, exactly once | Finishes what it got before phones did that |
@@ -34,11 +34,11 @@ The phone can have three connections, which know nothing of each other:
 | --- | --- | --- |
 | OpenStreetMap | Publishing in someone's name | Only what goes out. [An edit goes only in the name of whoever published it](publishing.md#who-sends-it) |
 | ChatGPT | Reading photos with a plan of one's own | Which AI can read |
-| Pinhole AI | Reading photos with a budget from us. Our server has to know who it is | The same |
+| Pinhole AI | Reading a few photos for free. It is [activated](activation.md) for this phone, and nobody has to say who they are | The same |
 
 Connecting, disconnecting or changing one of them moves, hides or deletes nothing, and leaves the other two alone. If a connection ends by itself, for example because the mapper withdrew the permission, only that one asks to sign in again.
 
-**Deleting all photos and places** leaves the connections, the choice of an AI, and what is on OpenStreetMap or in the gallery. Edits that are not sent yet are gone, too. It first writes down that everything is to be deleted, so an app that is killed in the middle goes on with it at the next start. If it fails while the app runs, it is given up, because by the next start there can be new photos. The mapper hears that, and can try it again. **The account for Pinhole AI** is deleted with its own button, which leaves the photos.
+**Deleting all photos and places** leaves the connections, the choice of an AI, and what is on OpenStreetMap or in the gallery. Edits that are not sent yet are gone, too. It first writes down that everything is to be deleted, so an app that is killed in the middle goes on with it at the next start. If it fails while the app runs, it is given up, because by the next start there can be new photos. The mapper hears that, and can try it again. Pinhole AI has [its own button](activation.md#what-the-server-keeps) to clear what our server has.
 
 ### From before there was one library
 
@@ -68,7 +68,7 @@ An AI that is connected but cannot go on, for example at its limit, is not "no A
 
 ## Pinhole AI
 
-A question has an ID that the phone makes and saves before it asks. There is one answer for each ID and mapper, so asking again after a lost connection, or after the app was killed, costs nothing. If an answer is of no use, the next try has a new ID, and costs again.
+A question has an ID that the phone makes and saves before it asks. There is one answer for each ID and phone, so asking again after a lost connection, or after the app was killed, costs nothing. If an answer is of no use, the next try has a new ID, and costs again.
 
 | Request | |
 | --- | --- |

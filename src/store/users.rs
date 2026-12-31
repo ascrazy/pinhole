@@ -37,14 +37,6 @@ pub async fn uninvite(db: &mut SqliteConnection, name: &str) -> sqlx::Result<boo
     Ok(removed.rows_affected() == 1)
 }
 
-/// Everyone who is invited, and OpenStreetMap's number for them if they have signed in.
-pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Option<i64>)>> {
-    sqlx::query!("SELECT name, osm_id FROM invites ORDER BY name")
-        .map(|row| (row.name, row.osm_id))
-        .fetch_all(db)
-        .await
-}
-
 /// OpenStreetMap's number for someone who has signed in. Their present name counts before the one they
 /// were invited by, which may be somebody else's now.
 pub async fn osm_id_of(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Option<i64>> {

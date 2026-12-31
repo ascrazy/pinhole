@@ -7,23 +7,9 @@ use sha2::{Digest, Sha256};
 use super::api;
 use crate::remote::{Method, RemoteError, Request, Web};
 
-/// What the app asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    /// To send what they are done with. The note is for what our server may still have of theirs.
-    Edit,
-    /// Only to get a note that says who it is, and to know that as well.
-    Identify,
-}
-
-impl Purpose {
-    pub fn scope(self) -> &'static str {
-        match self {
-            Self::Edit => "openid read_prefs write_api",
-            Self::Identify => "openid read_prefs",
-        }
-    }
-}
+/// What the app asks for: to send what the mapper is done with. The note is for what our server may still have of
+/// theirs.
+pub const SCOPE: &str = "openid read_prefs write_api";
 
 pub struct Login<W> {
     web: W,
@@ -49,7 +35,7 @@ struct Details {
 /// What someone gets who has signed in.
 #[derive(Clone, Deserialize)]
 pub struct Tokens {
-    /// With it, the app can edit in their name, if it asked for that.
+    /// With it, the app can edit in their name.
     #[serde(rename = "access_token")]
     pub access: String,
     /// A signed note that says who they are, which is valid for two minutes. With it, nobody can do
@@ -94,12 +80,12 @@ impl<W: Web> Login<W> {
     }
 
     /// The page on which the mapper allows what the app asks for. `nonce` is in the note afterwards.
-    pub fn page(&self, purpose: Purpose, state: &str, verifier: &str, nonce: &str) -> String {
+    pub fn page(&self, state: &str, verifier: &str, nonce: &str) -> String {
         let query = form(&[
             ("response_type", "code"),
             ("client_id", &self.client_id),
             ("redirect_uri", &self.redirect),
-            ("scope", purpose.scope()),
+            ("scope", SCOPE),
             ("state", state),
             ("nonce", nonce),
             ("code_challenge", &challenge(verifier)),

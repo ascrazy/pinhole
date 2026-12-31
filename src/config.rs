@@ -21,7 +21,7 @@ pub struct Config {
     /// The addresses to listen on.
     pub bind: Vec<SocketAddr>,
     /// Whether the internet can reach the service. Then `allowed_clients` and `allowed_hosts` do not
-    /// matter, and only signing in protects it.
+    /// matter, and only the tokens of phones protect it.
     pub public: bool,
     /// Stops the service after this many minutes without a request, once no work is left. For
     /// hosts that start it again for the next request.

@@ -453,6 +453,34 @@ mod tests {
         assert_eq!(good_with(&good[1..]), Err(Flaw::Software));
     }
 
+    /// Our own app on an emulator, whose certificates do not lead to Google. What they say is as on a phone.
+    #[test]
+    fn our_app_asks_as_expected() {
+        let asked = include_str!("../tests/data/attestation/emulator.json");
+        let asked: pinhole_api::Activate = serde_json::from_str(asked).unwrap();
+        let chain = asked.certificates.iter();
+        let chain: Vec<_> = chain
+            .map(|text| BASE64_STANDARD.decode(text).unwrap())
+            .collect();
+        let signers =
+            ["3621db7c7cfe0437d8f4ea4f823ff3786eb12671bbea4a466b32e075853b8972".to_owned()];
+        let revoked = HashSet::new();
+        let expected = |challenge| Expected {
+            app: APP,
+            signers: &signers,
+            challenge,
+            now: MARCH,
+            revoked: &revoked,
+        };
+        let challenge = bound(&asked.challenge, &asked.android_id);
+        assert_eq!(verify(&chain, &expected(&challenge)), Err(Flaw::Untrusted));
+        let (_, first) = X509Certificate::from_der(&chain[0]).unwrap();
+        let says = Description::read(extension(&first, DESCRIPTION).unwrap()).unwrap();
+        assert_eq!(says.is_from(&expected(&challenge)), Some(true));
+        assert_eq!(says.challenge, challenge);
+        assert_ne!(says.challenge, bound(&asked.challenge, "another phone"));
+    }
+
     #[test]
     fn revoked_keys_do_not_count() {
         let good = chain(FACTORY);

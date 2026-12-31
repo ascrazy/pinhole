@@ -122,20 +122,20 @@ The emulator has a small Android, made for tests, which needs 3 GB of memory. It
 
 `phone` refuses to start an emulator when there is too little memory, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with more Android packages, `emulator`, `system-images/android-36/aosp_atd/x86_64` and, for `full`, `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
-### Without signing in
+### Without activating
 
-For development, `pinhole dev-session` prints a session of a made-up mapper. `dev-session "Some Mapper"` does it for someone who has an account in that database, such as in a copy of the real one. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
+For development, `pinhole dev-token` prints a token for a made-up phone, on which Pinhole AI is active. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
 
 ```sh
-PINHOLE_SESSION=$(cargo run -q -- dev-session) # for the app in a desktop window, or as the bearer token for curl
-adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://openstreetmap?session=<session>" # for a phone or emulator
+PINHOLE_SESSION=$(cargo run -q -- dev-token) # for the app in a desktop window, or as the bearer token for curl
+adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://openstreetmap?session=<token>" # for a phone or emulator
 ```
 
 The second one only works in an app that was built for an address with `http://`, so never in the published one.
 
 ## Run it for real
 
-The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. Whoever uses the AI through them also has to [sign in](#accounts).
+The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. 
 
 1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
 2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, only mappers with a ChatGPT plan can have their photos read.
@@ -168,38 +168,35 @@ keytool -genkeypair -keystore ~/.config/pinhole/android.keystore -storepass andr
 
 Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `PINHOLE_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 
-### Accounts
+### Signing in with OpenStreetMap
 
-People sign in with their OpenStreetMap account on the phone, which publishes in their name without this service. Only Pinhole AI needs an account here, and only those you invite get one. The service learns who they are, and [cannot do anything in their name](docs/publishing.md#pinhole-ai). Without the two settings below, nobody can use the AI.
+People sign in on the phone, which publishes in their name without this service. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *sign in using OpenStreetMap*, *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
 
-1. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *sign in using OpenStreetMap*, *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
-2. In the settings file, set `osm_url = "https://www.openstreetmap.org"`, and `osm_client_id` to the same client ID.
-3. Run `deploy/install.sh`.
-4. Invite people by the name on their OpenStreetMap profile. This works while the service runs, with the same `--config` as below for backups:
+With `osm_url` and `osm_client_id` in the settings file, mappers who had photos on this service before phones kept them can still fetch those. `pinhole forget "Some Mapper"` deletes everything about such a mapper. Their phone keeps its photos, and backups keep what they have.
 
-```sh
-pinhole invite "Some Mapper"
-pinhole invites
-pinhole uninvite "Some Mapper"   # signs them out; everything about their photos stays
-pinhole forget "Some Mapper"     # deletes everything about them, also the invitation and the budget
-```
+The database may still have encrypted OpenStreetMap tokens from before phones published themselves. The service only uses them to [finish what it got before](docs/publishing.md#who-sends-it). The key is `token-key` in the data folder and not part of backups.
 
-Without an invitation, everything works except for Pinhole AI. An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
+### Pinhole AI
 
-#### What the AI may cost
-
-Reading photos and finding their places costs money. Each user can spend `ai_budget_per_user`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Give someone more while the service runs, and their app goes on with the photos: within 15 seconds if it is open, and otherwise once they open it:
+Everyone with our app can activate it, without an account or an invitation, and has a few photos for free on each phone. [How a phone is recognised, and what is kept about it](docs/activation.md). For that, set `app_signers` to the certificate of the key that signs your app:
 
 ```sh
-pinhole give "Some Mapper" 0.50   # dollars, on top of what is left: about 400 photos
-pinhole invites                   # also says about how many photos each budget is still enough for
+apksigner verify --print-certs pinhole.apk   # "certificate SHA-256 digest"
 ```
 
-Every request that costs something counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays, with what it spent and got. The invitation stays as well, until `pinhole uninvite`. Only `pinhole forget` deletes all of it, so whoever is invited again afterwards starts like someone new. Their phone keeps its photos, and backups keep what they have. [How it is counted](docs/data-model.md#budgets-for-the-ai).
+Unless the service is public, everyone also needs a device in `allowed_clients`.
 
-**The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. Each app asks again every five minutes while it is open.
+Reading photos and finding their places costs money. Each phone can spend `ai_budget_per_device`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Give a phone more while the service runs, by the code in its settings, and it goes on with the photos: within 15 seconds if the app is open, and otherwise once it is opened:
 
-The database still has the encrypted OpenStreetMap tokens of those who signed in before phones published themselves. The service only uses them to [finish what it got before](docs/publishing.md#who-sends-it). The key is `token-key` in the data folder and not part of backups. Deleting an account in the app does not reach into backups.
+```sh
+pinhole phones                    # all codes, and about how many photos each budget is still enough for
+pinhole give 1A2B-3C4D 0.50       # dollars, on top of what is left: about 400 photos
+pinhole forget-phone 1A2B-3C4D    # it can start again like a new phone, for example to try the first steps
+```
+
+Every request that costs something counts, whatever happens to the photo afterwards. [How it is counted](docs/data-model.md#budgets-for-the-ai).
+
+**All phones together** can spend `ai_budget_per_day`, by default $1. Afterwards, all photos wait for the next day (UTC) without failing. Set a spend cap on the gateway in Cloudflare's dashboard as well. While that is reached, or while there are no credits, they wait in the same way. Each app asks again every five minutes while it is open.
 
 Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
@@ -209,7 +206,7 @@ The service and the app ask OpenStreetMap. Whoever runs that wants to know [whom
 
 ### On Fly.io
 
-Instead of the computer at home. The service then has a public address, so only [signing in](#accounts) protects it, and the device list does not matter. The client ID of [the OAuth application](#accounts) is in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so only [the tokens of phones](docs/activation.md) protect it, and the device list does not matter. The client ID of [the OAuth application](#signing-in-with-openstreetmap) and `app_signers` are in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
 
 To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) to `/data/pinhole` on the app's disk, as `pinhole.db`. At home, `moved = true` keeps offering the phone app.
 
@@ -226,9 +223,9 @@ With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` bu
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`). `PINHOLE_CONTACT` [belongs there](#whom-openstreetmap-can-contact) as well.
 
-The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it, and only invited people can sign in. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `GENERATION` in `api/src/lib.rs`, and older ones ask for the update.
+The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `GENERATION` in `api/src/lib.rs`, and older ones ask for the update.
 
-Invite people while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml invite SomeMapper"`.
+Run its commands while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml phones"`.
 
 Photos stay on the phones. Pictures that older versions of the app uploaded are deleted when the service starts ([forget.rs](src/forget.rs)), and so are copies of the database from before an update of its schema once they are 14 days old. This counts what is left:
 

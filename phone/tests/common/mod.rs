@@ -40,7 +40,7 @@ use pinhole::{
     send::Courier,
     store::{self, Store},
 };
-use pinhole_api::{SignedIn, Ticket, TicketState};
+use pinhole_api::{Activated, Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
     atlas::Atlas,
@@ -208,6 +208,40 @@ impl World {
     }
 }
 
+/// The developer's account on the server, from before phones kept everything.
+pub(crate) mod before {
+    use std::path::Path;
+
+    use pinhole::{store::users, vault::Vault};
+    use rune::credentials::Credentials;
+    use sha2::{Digest, Sha256};
+    use sqlx::SqliteConnection;
+
+    const TOKEN: &str = "of-an-older-app";
+
+    pub(crate) async fn account(data: &Path, db: &mut SqliteConnection) {
+        let (id, now) = ("developer", pinhole::app::now());
+        users::invite(db, "Developer", now).await.unwrap();
+        assert!(users::use_invite(db, 1, "Developer").await.unwrap());
+        users::put(db, id, 1, "Developer", now).await.unwrap();
+        // With this, the server finishes what it got.
+        let sealed = Vault::open(data).unwrap().seal(id, "fake").unwrap();
+        users::set_token(db, id, &sealed).await.unwrap();
+        let hash = Sha256::digest(TOKEN);
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        users::add_session(db, &hash, id, now).await.unwrap();
+    }
+
+    /// Leaves the session where an older app kept it.
+    pub(crate) fn sign_in(credentials: &Credentials) {
+        let session = serde_json::json!({ "token": TOKEN, "osm_id": 1, "name": "Developer" });
+        let session = session.to_string().into_bytes();
+        credentials
+            .write("me.ascrazy.pinhole", "session", &session)
+            .unwrap();
+    }
+}
+
 pub(crate) struct Backend {
     pub(crate) runtime: tokio::runtime::Runtime,
     pub(crate) address: SocketAddr,
@@ -225,7 +259,7 @@ pub(crate) struct Backend {
 }
 
 impl Backend {
-    /// The budget of everyone, in dollars.
+    /// The budget of every phone, in dollars.
     pub(crate) fn start(dollars: f64) -> Self {
         let folder = TempDir::new().unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -257,7 +291,8 @@ impl Backend {
             tiles_url: format!("http://{out}/tiles/{{z}}/{{x}}/{{y}}"),
             osm_url: Some(format!("http://{out}/osm")),
             osm_client_id: Some("client".into()),
-            ai_budget_per_user: dollars,
+            ai_budget_per_device: dollars,
+            ai_budget_per_day: 1000.0,
             ..Config::default()
         };
         let data = folder.path().join("server");
@@ -288,8 +323,8 @@ impl Backend {
         });
         runtime.block_on(async {
             let mut db = store::connect(&data).await.unwrap();
-            let vault = pinhole::vault::Vault::open(&data).unwrap();
-            let token = pinhole::accounts::dev_session(&mut db, &vault, None).await;
+            before::account(&data, &mut db).await;
+            let token = pinhole::activation::dev_token(&mut db).await;
             std::fs::write(data.join("session"), token.unwrap()).unwrap();
         });
         Self {
@@ -325,7 +360,7 @@ impl Backend {
         self.runtime.block_on(async {
             let data = self.folder.path().join("server");
             let mut db = store::connect(&data).await.unwrap();
-            let sql = "SELECT coalesce(sum(spent), 0) FROM ai_budgets
+            let sql = "SELECT coalesce(sum(spent), 0) FROM devices
                        WHERE NOT EXISTS (SELECT 1 FROM ai_reservations)";
             sqlx::query_scalar(sql).fetch_one(&mut db).await.unwrap()
         })
@@ -352,14 +387,19 @@ impl Backend {
         self.phone_with(name, Credentials::memory())
     }
 
-    /// With this, the developer uses Pinhole AI.
-    pub(crate) fn session(&self) -> SignedIn {
+    /// With this, a phone uses Pinhole AI.
+    pub(crate) fn active(&self) -> Activated {
         let token = self.folder.path().join("server/session");
-        SignedIn {
+        Activated {
             token: std::fs::read_to_string(token).unwrap(),
-            osm_id: 1,
-            name: "Developer".into(),
         }
+    }
+
+    /// The same, with an app that was updated. With the one before, Pinhole AI needed an account.
+    pub(crate) fn phone_from_before(&self, name: &str) -> Phone {
+        let credentials = Credentials::memory();
+        before::sign_in(&credentials);
+        self.phone_with(name, credentials)
     }
 
     /// A phone that publishes for the developer, and does not use Pinhole AI.
@@ -382,7 +422,7 @@ impl Backend {
         if has_plan.unwrap().is_some() {
             FIRST.save(&self.folder.path().join(name).join("files"));
         }
-        session::save(&credentials, &self.session()).unwrap();
+        session::save(&credentials, &self.active()).unwrap();
         permit(&credentials, 1, "fake");
         self.connect_as(name, 1, "Developer");
         self.open(name, credentials)
@@ -608,6 +648,14 @@ impl Phone {
                 is_signed_in,
                 ..
             } => (owner.osm_id == who && is_signed_in == wanted).then_some(()),
+            _ => None,
+        });
+    }
+
+    /// Waits until Pinhole AI is on, or off.
+    pub(crate) fn has_pinhole(&self, wanted: bool) {
+        self.hears("whether Pinhole AI is on", |news| match news {
+            News::Accounts { has_pinhole, .. } => (has_pinhole == wanted).then_some(()),
             _ => None,
         });
     }

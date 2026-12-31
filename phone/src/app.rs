@@ -11,7 +11,7 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, AnswerPlace, Decide, Decision, Location, ObjectId, ObjectType, Photo, Place,
+    AnswerPlace, Decide, Decision, Device, Location, ObjectId, ObjectType, Photo, Place,
     PlaceAnswer, Tags, Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
@@ -33,6 +33,7 @@ use crate::{
     decisions::Act,
     decisions::Decided,
     details::{Fate, Line, lines},
+    device,
     edits::Log,
     map::{Piece, Tile, TileId, View},
     notifications,
@@ -99,9 +100,8 @@ pub enum Me {
 pub enum Ask {
     /// Disconnecting OpenStreetMap.
     SignOut,
-    /// Disconnecting Pinhole AI, or also deleting the account for it.
-    LeavePinhole,
-    DeleteAccount,
+    /// Turning Pinhole AI off.
+    Deactivate,
     /// Deleting all photos and places.
     DeleteAll,
     /// The first time on this phone, with the ticket.
@@ -117,15 +117,14 @@ pub enum Ask {
     DisconnectPlan,
     /// Publishing this ticket needs an account.
     SignIn(String),
-    /// Using Pinhole AI, for which our server has to know who the mapper is. With the ticket from which they came.
-    JoinPinhole(Option<String>),
-    /// Whoever signed in is not invited to use Pinhole AI, by their name.
-    NotInvited(String),
+    /// Turning Pinhole AI on, which sends photos to our server.
+    Activate,
+    /// Only says that it does not work on this phone.
+    NotAccepted,
     /// Which AI should read the photo of this ticket.
     Reader(String),
 }
 
-const LOG_OUT: &str = "https://www.openstreetmap.org/logout";
 /// Until the app knows who it is.
 const SIGNING_IN: &str = "Signing in…";
 
@@ -185,12 +184,13 @@ pub struct State {
     pub me: Me,
     /// Whether this phone can edit in the mapper's name. Without this, nothing can be published.
     pub is_signed_in: bool,
-    /// The name of whoever uses Pinhole AI, which can be somebody else.
-    pub pinhole: Option<String>,
+    /// Whether Pinhole AI is on, and whether it is being turned on.
+    pub has_pinhole: bool,
+    pub is_activating: bool,
     /// The mapper's number on OpenStreetMap, in whose name they publish. Without one, it is 0.
     pub(crate) osm_id: i64,
-    /// None until the server has answered.
-    pub account: Option<Account>,
+    /// How much of Pinhole AI is left. None until the server has answered.
+    pub device: Option<Device>,
     /// Their own ChatGPT plan.
     pub plan: chatgpt::View,
     /// Which AIs they use, and in which order.
@@ -323,9 +323,10 @@ impl State {
         Self {
             me: Me::Unknown,
             is_signed_in: false,
-            pinhole: None,
+            has_pinhole: false,
+            is_activating: false,
             osm_id: GUEST,
-            account: None,
+            device: None,
             plan: chatgpt::View::default(),
             ai: Choice::default(),
             ask: None,
@@ -409,9 +410,10 @@ impl State {
         *self = Self {
             me: old.me,
             is_signed_in: old.is_signed_in,
-            pinhole: old.pinhole,
+            has_pinhole: old.has_pinhole,
+            is_activating: old.is_activating,
             osm_id: old.osm_id,
-            account: old.account,
+            device: old.device,
             plan: old.plan,
             ai: old.ai,
             pages: old.pages,
@@ -429,10 +431,6 @@ impl State {
             notice: Some("All photos and places are deleted".into()),
             ..Self::empty(self.commands.clone())
         };
-    }
-
-    pub fn has_pinhole(&self) -> bool {
-        self.pinhole.is_some()
     }
 
     /// Opens OpenStreetMap's page, to publish. Afterwards, the app is where it was, or at this ticket if Android has closed
@@ -538,8 +536,7 @@ impl State {
                 self.release();
                 self.send(Command::SignOut);
             }
-            Ask::LeavePinhole => self.send(Command::LeavePinhole),
-            Ask::DeleteAccount => self.send(Command::DeleteAccount),
+            Ask::Deactivate => self.send(Command::Deactivate),
             Ask::DeleteAll => self.send(Command::DeleteAll),
             Ask::Publish(ticket_id) => {
                 self.knows_publishing = true;
@@ -553,15 +550,11 @@ impl State {
             Ask::ConnectPlan(another) => self.send(Command::ConnectPlan { another: *another }),
             Ask::DisconnectPlan => self.send(Command::DisconnectPlan),
             Ask::SignIn(ticket_id) => self.sign_in(Some(ticket_id.clone())),
-            Ask::JoinPinhole(ticket_id) => {
-                self.send(Command::JoinPinhole(ticket_id.clone()));
+            Ask::Activate => {
+                self.is_activating = true;
+                self.send(Command::Activate);
             }
-            Ask::NotInvited(_) if self.plan.plan.is_none() => self.ask(Ask::ConnectPlan(false)),
-            Ask::NotInvited(_) => {
-                // The browser would choose the same account again.
-                self.notice = Some("Log out on openstreetmap.org, then sign in here again".into());
-                self.browse(LOG_OUT, tx);
-            }
+            Ask::NotAccepted => self.ask(Ask::ConnectPlan(false)),
             Ask::Reader(ticket_id) => self.read_with(Ai::ChatGpt, ticket_id),
         }
     }
@@ -594,7 +587,7 @@ impl State {
 
     /// The AI that does everything now, if there is one.
     pub fn used_ai(&self) -> Option<Ai> {
-        self.ai.used(self.has_pinhole(), self.plan.plan.is_some())
+        self.ai.used(self.has_pinhole, self.plan.plan.is_some())
     }
 
     /// Lets an AI read a photo that the mapper has begun to check by hand. Without one, they choose first.
@@ -614,7 +607,7 @@ impl State {
         match ai {
             // What each of them means is a question of its own.
             Ai::ChatGpt => self.ask(Ask::ConnectPlan(false)),
-            Ai::Pinhole => self.ask(Ask::JoinPinhole(Some(ticket_id.to_owned()))),
+            Ai::Pinhole => self.ask(Ask::Activate),
         }
     }
 
@@ -958,13 +951,12 @@ impl State {
             Some(Ask::LeftOut) => self.left_out.photos == 0,
             Some(
                 Ask::SignOut
-                | Ask::LeavePinhole
-                | Ask::DeleteAccount
+                | Ask::Deactivate
                 | Ask::DeleteAll
                 | Ask::ConnectPlan(_)
                 | Ask::DisconnectPlan
-                | Ask::JoinPinhole(_)
-                | Ask::NotInvited(_),
+                | Ask::Activate
+                | Ask::NotAccepted,
             )
             | None => false,
         };
@@ -2114,7 +2106,9 @@ impl State {
                     self.put_detail(detail);
                 }
             }
-            News::Account(account) => self.account = Some(account),
+            News::Device(device) => self.device = Some(device),
+            News::Activating(is) => self.is_activating = is,
+            News::NotActivated(trouble) => self.not_activated(trouble),
             News::Thumbnail(sha256, bytes) => {
                 if let Some(image) = self.images.as_ref().map(|images| images.load(bytes)) {
                     self.put_thumbnail(sha256, image);
@@ -2210,8 +2204,8 @@ impl State {
             News::Accounts {
                 owner,
                 is_signed_in,
-                pinhole,
-            } => self.connected(owner, is_signed_in, pinhole),
+                has_pinhole,
+            } => self.connected(owner, is_signed_in, has_pinhole),
             News::Deleted => self.start_over(),
             News::NotSignedIn(trouble) => self.not_signed_in(trouble),
             News::Unsent(unsent) => {
@@ -2226,7 +2220,7 @@ impl State {
     }
 
     /// What the phone is connected to now. The photos are the same as before.
-    fn connected(&mut self, owner: Owner, is_signed_in: bool, pinhole: Option<String>) {
+    fn connected(&mut self, owner: Owner, is_signed_in: bool, has_pinhole: bool) {
         if self.osm_id != owner.osm_id {
             // These are somebody else's edits.
             self.log = Log::default();
@@ -2238,27 +2232,35 @@ impl State {
             Me::In(owner.name)
         };
         self.is_signed_in = is_signed_in;
-        if self.pinhole != pinhole {
-            // It is another budget.
-            self.account = None;
+        if !has_pinhole {
+            self.device = None;
         }
-        self.pinhole = pinhole;
+        self.has_pinhole = has_pinhole;
         self.notice.take_if(|notice| notice == SIGNING_IN);
     }
 
     fn not_signed_in(&mut self, trouble: Trouble) {
         self.notice = match trouble {
-            Trouble::NotInvited(name) => {
-                self.ask(Ask::NotInvited(name));
-                None
-            }
             Trouble::Denied => Some("You did not allow it, so you are not signed in".into()),
             Trouble::Expired => Some("Signing in took too long. Please try again".into()),
             Trouble::Failed(why) => Some(format!("Signing in did not work: {why}")),
-            Trouble::NoPinhole => {
-                Some("Pinhole AI cannot be reached now. Please try again later".into())
+        };
+    }
+
+    fn not_activated(&mut self, trouble: device::Trouble) {
+        let words = match trouble {
+            device::Trouble::NotAccepted if self.plan.plan.is_none() => {
+                return self.ask(Ask::NotAccepted);
+            }
+            device::Trouble::NotAccepted => "Pinhole AI does not work on this phone",
+            device::Trouble::NoProof => {
+                "This phone could not confirm that it is genuine. Check the connection and try again"
+            }
+            device::Trouble::Unreachable | device::Trouble::TooOld => {
+                "Pinhole AI cannot be reached now. Please try again later"
             }
         };
+        self.notice = Some(words.into());
     }
 
     /// The mapper signed in from this photo. Android may have closed the app in between.
@@ -2528,24 +2530,24 @@ mod tests {
 
     const EVENING: &str = "2026-12-24T19:58:03";
 
-    fn accounts(osm_id: i64, name: &str, is_signed_in: bool, pinhole: Option<&str>) -> News {
+    fn accounts(osm_id: i64, name: &str, is_signed_in: bool, has_pinhole: bool) -> News {
         News::Accounts {
             owner: crate::owner::Owner {
                 osm_id,
                 name: name.into(),
             },
             is_signed_in,
-            pinhole: pinhole.map(str::to_owned),
+            has_pinhole,
         }
     }
 
     fn signed(name: &str) -> News {
-        accounts(name.len() as i64, name, true, Some(name))
+        accounts(name.len() as i64, name, true, true)
     }
 
     /// Nothing is connected.
     fn guest() -> News {
-        accounts(GUEST, "", false, None)
+        accounts(GUEST, "", false, false)
     }
 
     /// Everything on this phone.
@@ -2562,7 +2564,7 @@ mod tests {
         state.me = Me::In("anna".into());
         state.osm_id = 4;
         state.is_signed_in = true;
-        state.pinhole = Some("anna".into());
+        state.has_pinhole = true;
         state.knows_publishing = true;
         state
     }
@@ -2704,13 +2706,11 @@ mod tests {
         assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
     }
 
-    fn account(photos_left: u32) -> Account {
-        Account {
-            osm_id: 42,
-            name: "anna".into(),
-            photos_read: 100 - photos_left,
+    fn device(photos_left: u32) -> Device {
+        Device {
+            code: "1A2B-3C4D".into(),
             photos_limit: 100,
-            photos_left: Some(photos_left),
+            photos_left,
         }
     }
 
@@ -2747,24 +2747,14 @@ mod tests {
         let all = commands(&rt);
         assert!(matches!(all.last(), Some(Command::SignIn(Some(id))) if id == "t2"));
 
-        // They come back. If they wanted Pinhole AI, they may hear that it needs an invitation.
+        // They come back.
         rt.update(|s, _| s.returned("me.ascrazy.pinhole://openstreetmap?code=a&state=b"));
         settle(&mut rt);
         assert!(rt.find("photo-notice").is_some());
-        tell(
-            &mut rt,
-            News::NotSignedIn(Trouble::NotInvited("tom".into())),
-        );
-        settle(&mut rt);
-        assert!(rt.find("ask").is_some() && rt.find("photo-notice").is_none());
-        assert_eq!(on(&rt), "t2");
-        tap(&mut rt, "cancel");
-        settle(&mut rt);
         for trouble in [
             Trouble::Denied,
             Trouble::Expired,
             Trouble::Failed("x".into()),
-            Trouble::NoPinhole,
         ] {
             rt.state.notice = None;
             tell(&mut rt, News::NotSignedIn(trouble));
@@ -2774,7 +2764,7 @@ mod tests {
 
         // With an account, the photo is still there, and now it can be published.
         rt.state.notice = Some(SIGNING_IN.into());
-        tell(&mut rt, accounts(4, "anna", true, None));
+        tell(&mut rt, accounts(4, "anna", true, false));
         settle(&mut rt);
         assert!(on(&rt) == "t2" && rt.find("photo-notice").is_none());
         tap(&mut rt, "done");
@@ -2802,7 +2792,7 @@ mod tests {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t2");
         settle(&mut rt);
-        tell(&mut rt, accounts(4, "anna", false, None));
+        tell(&mut rt, accounts(4, "anna", false, false));
         settle(&mut rt);
         assert_eq!((on(&rt), rt.state.number_in(Tab::Inbox)), ("t2", 3));
         tap(&mut rt, "done");
@@ -2865,16 +2855,28 @@ mod tests {
         commands(&rt);
         tap(&mut rt, "sign-in");
         assert!(matches!(commands(&rt)[..], [Command::SignIn(None)]));
-        // Our own AI has to know who they are, and says so first.
-        tap(&mut rt, "pinhole-sign-in");
+        // Our own AI says first that photos go there.
+        tap(&mut rt, "activate");
         settle(&mut rt);
         assert!(commands(&rt).is_empty());
         tap(&mut rt, "confirm");
         settle(&mut rt);
-        let all = commands(&rt);
-        assert!(matches!(all[..], [Command::JoinPinhole(None)]));
-        assert_eq!(rt.state.used_ai(), None, "not before they are signed in");
-        // A plan does not.
+        assert!(matches!(commands(&rt)[..], [Command::Activate]));
+        assert_eq!(rt.state.used_ai(), None, "not before it is on");
+        // It takes some seconds, in which nobody can do it twice.
+        assert!(rt.find("activating").is_some() && rt.find("activate").is_none());
+        tell(&mut rt, News::Activating(false));
+        tell(&mut rt, News::NotActivated(device::Trouble::Unreachable));
+        settle(&mut rt);
+        assert!(rt.find("activate").is_some() && rt.find("settings-notice").is_some());
+        // Not every phone can. Then there is still ChatGPT.
+        tell(&mut rt, News::NotActivated(device::Trouble::NotAccepted));
+        settle(&mut rt);
+        tap(&mut rt, "confirm");
+        settle(&mut rt);
+        assert_eq!(rt.state.ask, Some(Ask::ConnectPlan(false)));
+        tap(&mut rt, "cancel");
+        settle(&mut rt);
         tap(&mut rt, "plan-connect");
         settle(&mut rt);
         assert!(rt.find("ask").is_some());
@@ -3262,7 +3264,7 @@ mod tests {
         let mut walk = checkable();
         walk.tickets[2].state = TicketState::Ready;
         tell(&mut rt, server(walk));
-        tell(&mut rt, News::Account(account(42)));
+        tell(&mut rt, News::Device(device(42)));
         settle(&mut rt);
         tap(&mut rt, "settings");
         settle(&mut rt);
@@ -3285,15 +3287,10 @@ mod tests {
         // An edit that waits exists nowhere else.
         let waits = "1 place is not sent yet. It waits until you sign in again. Your photos and places stay";
         assert!(matches!(asks("sign-out", waits)[..], [Command::SignOut]));
-        let kept = "Your budget stays as it is.";
+        let kept = "It keeps only a code for this phone and how much was used";
         assert!(matches!(
-            asks("leave-pinhole", kept)[..],
-            [Command::LeavePinhole]
-        ));
-        let kept = "Your photos and places stay on this phone";
-        assert!(matches!(
-            asks("delete-account", kept)[..],
-            [Command::DeleteAccount]
+            asks("deactivate", kept)[..],
+            [Command::Deactivate]
         ));
         let lost = "1 place is not sent yet, and never will be.";
         assert!(matches!(asks("delete-all", lost)[..], [Command::DeleteAll]));
@@ -3302,30 +3299,21 @@ mod tests {
     #[test]
     fn photos_stay_whoever_is_connected() {
         let mut rt = open_checkable();
-        tell(&mut rt, News::Account(account(42)));
+        tell(&mut rt, News::Device(device(42)));
         tap(&mut rt, "ticket-t2");
         settle(&mut rt);
-        for who in [
-            guest(),
-            signed("tom"),
-            accounts(4, "anna", true, Some("tom")),
-        ] {
+        for who in [guest(), signed("tom"), accounts(4, "anna", true, true)] {
             tell(&mut rt, who);
             settle(&mut rt);
             assert_eq!((on(&rt), rt.state.number_in(Tab::Inbox)), ("t2", 3));
         }
-        // It was somebody else's budget.
-        assert_eq!(rt.state.account, None);
-        assert_eq!(
-            (rt.state.osm_id, rt.state.pinhole.as_deref()),
-            (4, Some("tom"))
-        );
+        assert_eq!((rt.state.osm_id, rt.state.has_pinhole), (4, true));
     }
 
     #[test]
     fn after_deleting_everything_the_settings_and_connections_are_still_there() {
         let mut rt = open_checkable();
-        tell(&mut rt, News::Account(account(42)));
+        tell(&mut rt, News::Device(device(42)));
         tell(&mut rt, plan(None));
         tap(&mut rt, "settings");
         settle(&mut rt);
@@ -3389,23 +3377,18 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_explains_that_the_budget_is_used_up() {
+    fn the_panel_explains_that_the_free_photos_are_used_up() {
         let mut rt = runtime();
-        let server_says = |account, rt: &mut Runtime<State>| {
+        let server_says = |device, rt: &mut Runtime<State>| {
             tell(rt, server(detail("a", 3)));
-            tell(rt, News::Account(account));
+            tell(rt, News::Device(device));
             settle(rt);
         };
-        server_says(account(1), &mut rt);
+        server_says(device(1), &mut rt);
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
-        server_says(account(0), &mut rt);
+        server_says(device(0), &mut rt);
         assert!(rt.find("limit").is_some());
-        // A server from before there were budgets.
-        let mut old = account(0);
-        old.photos_left = None;
-        server_says(old, &mut rt);
-        assert!(rt.find("limit").is_none());
     }
 
     fn plan(stop: Option<Stop>) -> News {
@@ -3424,7 +3407,7 @@ mod tests {
     fn open_settings() -> Runtime<State> {
         let mut rt = runtime();
         tell(&mut rt, everything(vec![], vec![]));
-        tell(&mut rt, News::Account(account(5)));
+        tell(&mut rt, News::Device(device(5)));
         settle(&mut rt);
         tap(&mut rt, "settings");
         settle(&mut rt);
@@ -3505,7 +3488,7 @@ mod tests {
         assert_eq!(commands(&rt).len(), 2);
 
         // With only one, there is no order.
-        tell(&mut rt, accounts(4, "anna", true, None));
+        tell(&mut rt, accounts(4, "anna", true, false));
         settle(&mut rt);
         assert!(rt.find("ai-use-first").is_none() && rt.find("budget").is_none());
         assert_eq!(rt.state.used_ai(), Some(Ai::ChatGpt));
@@ -3528,7 +3511,7 @@ mod tests {
         tell(&mut rt, first(Ai::ChatGpt));
         tell(&mut rt, server(detail));
         // Our budget is used up, but nobody uses it.
-        tell(&mut rt, News::Account(account(0)));
+        tell(&mut rt, News::Device(device(0)));
         settle(&mut rt);
         settle(&mut rt);
         assert!(rt.find("panel").is_some() && rt.find("limit").is_none());
@@ -3642,14 +3625,14 @@ mod tests {
         // Something is more important. The offer waits, also if these photos are ready before it.
         let mut rt = runtime();
         (rt.state.may_offer, rt.state.can_ask) = (true, true);
-        rt.state.account = Some(account(0));
+        rt.state.device = Some(device(0));
         tell(&mut rt, server(detail("a", 2)));
         settle(&mut rt);
         assert!(rt.find("limit").is_some() && rt.find("offer").is_none());
         tell(&mut rt, server(read(detail("a", 2))));
         settle(&mut rt);
         assert_eq!(offers_ended(&rt), 0);
-        rt.state.account = Some(account(5));
+        rt.state.device = Some(device(5));
         tell(&mut rt, server(detail("b", 2)));
         settle(&mut rt);
         assert!(rt.find("offer").is_some());
@@ -3872,7 +3855,7 @@ mod tests {
     fn long_words_on_the_panel_can_be_scrolled() {
         let mut rt = runtime_of((360.0, 640.0));
         rt.set_system_text_scale(2.0);
-        rt.state.account = Some(account(0));
+        rt.state.device = Some(device(0));
         tell(&mut rt, server(detail("a", 2)));
         settle(&mut rt);
         let [left, top, width, height] = place_of(&rt, "limit");

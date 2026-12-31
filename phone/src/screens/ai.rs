@@ -4,13 +4,13 @@
 use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use pinhole_design::{
     Alert, BODY, CARD_RADIUS, Confirmation, Effect, NAME, SMALL, TITLE, Theme, alert, button,
-    drawer, half, half_of,
+    drawer, half,
     icons::{CHATGPT, LOGO},
     loading, quiet_button, small, soft,
 };
 use rune::{El, Tx, col, el, icon, row, text};
 
-use super::settings::{self, actions, block, line, section, sign_in, title, who};
+use super::settings::{self, actions, block, line, section, sign_in, title};
 use crate::{
     ai::{Ai, Choice},
     app::{Ask, State, Ui},
@@ -19,6 +19,7 @@ use crate::{
 };
 
 const CONNECT: &str = "Continue with ChatGPT";
+const TURN_OFF: &str = "Turn off and clear data";
 
 /// What the clock of this phone shows at a time in milliseconds since 1970.
 fn clock(at: i64) -> Option<NaiveDateTime> {
@@ -118,7 +119,7 @@ pub(super) fn blocks(s: &State, ui: &Ui) -> Vec<El> {
 }
 
 fn has_both(s: &State) -> bool {
-    s.has_pinhole() && s.plan.plan.is_some()
+    s.has_pinhole && s.plan.plan.is_some()
 }
 
 /// Puts an AI first, if it is the second one of two that are connected.
@@ -154,32 +155,38 @@ fn heading(s: &State, t: &Theme, ai: Ai, words: &str, end: Option<El>) -> El {
 /// For about how many photos the budget is enough, and what that means.
 fn budget_words(left: u32) -> (String, &'static str) {
     if left == 0 {
-        let about = "New photos wait until whoever runs this server gives you more. You can still choose \
-                     places and publish.";
-        return ("Budget used up".into(), about);
+        let about = "To go on, use your own ChatGPT plan. You can still choose places yourself, and publish.";
+        return ("Free photos used up".into(), about);
     }
-    let left = count(left as usize, "photo");
-    (format!("About {left} left"), "This budget does not renew.")
+    let left = count(left as usize, "free photo");
+    (format!("About {left} left"), "They do not renew.")
 }
 
 fn pinhole(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let Some(name) = &s.pinhole else {
-        let words = "By invitation for now";
-        let row = heading(s, t, Ai::Pinhole, words, Some(sign_in(t)))
-            .key("pinhole-sign-in")
-            .label("Sign in to use Pinhole AI")
+    let block = block(t, "ai-pinhole");
+    if !s.has_pinhole {
+        let words = "A few photos for free, no account";
+        if s.is_activating {
+            return block
+                .child(heading(s, t, Ai::Pinhole, words, None))
+                .child(loading(t, &ui.kit, "Activating…").key("activating"));
+        }
+        let activate = text("Activate").font(t.font(BODY)).color(t.action_text);
+        let row = heading(s, t, Ai::Pinhole, words, Some(activate))
+            .key("activate")
+            .label("Activate Pinhole AI")
             .press_scale(0.99)
-            .on_press(ask(Ask::JoinPinhole(None)));
-        return block(t, "ai-pinhole").child(row);
-    };
+            .on_press(ask(Ask::Activate));
+        return block.child(row);
+    }
     let words = match s.used_ai() {
         Some(Ai::Pinhole) => "In use",
-        _ => "Connected, but ChatGPT comes first",
+        _ => "Active, but ChatGPT comes first",
     };
-    let budget = s.account.as_ref().and_then(|account| {
-        let left = account.photos_left?;
-        let share = left as f32 / account.photos_limit.max(1) as f32;
+    let budget = s.device.as_ref().map(|device| {
+        let left = device.photos_left;
+        let share = left as f32 / device.photos_limit.max(1) as f32;
         let (words, about) = budget_words(left);
         let bar = el()
             .w_full()
@@ -192,12 +199,16 @@ fn pinhole(s: &State, ui: &Ui) -> El {
                     .fill(t.text),
             );
         let budget = col().key("budget").w_full().gap(8.0).child(soft(t, words));
-        Some(budget.child(bar).child(small(t, about)))
+        let code = small(t, format!("Code of this phone: {}", device.code)).key("phone-code");
+        budget.child(bar).child(small(t, about)).child(code)
     });
-    // The other cards have "Disconnect" at the end, too.
-    let delete = half_of(t, "delete-account", "Delete account", t.danger_text);
-    let disconnect = half(t, "leave-pinhole", "Disconnect");
-    block(t, "ai-pinhole")
+    // As wide as the card, like the two of the other cards together.
+    let off = row().w_full().child(
+        half(t, "deactivate", TURN_OFF)
+            .fill(t.control_track)
+            .on_press(ask(Ask::Deactivate)),
+    );
+    block
         .child(heading(
             s,
             t,
@@ -205,15 +216,8 @@ fn pinhole(s: &State, ui: &Ui) -> El {
             words,
             use_first(s, t, Ai::Pinhole),
         ))
-        .child(who(t, name))
         .children(budget)
-        .child(actions(
-            t,
-            [
-                delete.on_press(ask(Ask::DeleteAccount)),
-                disconnect.on_press(ask(Ask::LeavePinhole)),
-            ],
-        ))
+        .child(off)
 }
 
 fn chatgpt(s: &State, ui: &Ui) -> El {
@@ -327,22 +331,35 @@ pub(super) fn connect_question() -> Confirmation<'static> {
     }
 }
 
-/// What has to be clear before our server hears who the mapper is.
-pub(super) fn join_question() -> Confirmation<'static> {
+/// What has to be clear before any photo goes to our server.
+pub(super) fn activate_question() -> Confirmation<'static> {
     Confirmation {
-        title: "Use Pinhole AI?",
-        words: "It is by invitation for now, with a small budget. Photos that are not read yet go to an AI through \
-                Pinhole's server. That server has to know who you are, so you sign in with OpenStreetMap. It cannot \
-                edit in your name."
+        title: "Activate Pinhole AI?",
+        words: "Pinhole will send photos that are not read yet to an AI, through its own server and also in the \
+                background. The AI also gets what each sign says and which businesses are nearby. A few photos \
+                are free on each phone. To count them, the server keeps a code for this phone, but not who you are."
             .into(),
-        confirm: "Continue with OpenStreetMap",
+        confirm: "Activate",
         cancel: "Not now",
         effect: Effect::Plain,
     }
 }
 
+/// The server only accepts phones whose Android nobody has changed.
+pub(super) fn not_accepted() -> Confirmation<'static> {
+    Confirmation {
+        title: "Pinhole AI does not work here",
+        words: "It needs a locked phone with its original Android, because free photos are counted for each phone. \
+                Everything else works on this one."
+            .into(),
+        confirm: "Use ChatGPT instead",
+        cancel: "OK",
+        effect: Effect::Plain,
+    }
+}
+
 /// Which AI should read a photo that the mapper checks by hand. Both lead to more than a tap can promise.
-pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
+pub(super) fn reader(ui: &Ui, ticket_id: &str) -> Vec<El> {
     let t = &ui.theme;
     let choice = |ai: Ai, key: &str, sign: El, about: &str| {
         let id = ticket_id.to_owned();
@@ -369,11 +386,6 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
             )
             .on_press(move |s: &mut State| s.read_with(ai, &id))
     };
-    let ours = if s.has_pinhole() {
-        "From Pinhole, with a small budget"
-    } else {
-        "From Pinhole, by invitation for now"
-    };
     let words = "An AI finds the place, and suggests what to change. What you entered yourself stays. It also reads \
                  your other photos that you have not touched yet.";
     let heading = "Which AI should read it?";
@@ -387,7 +399,12 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
             icon(&CHATGPT, 28.0).color(t.text),
             "Uses your own ChatGPT plan",
         ),
-        choice(Ai::Pinhole, "reader-pinhole", icon(&LOGO, 32.0), ours),
+        choice(
+            Ai::Pinhole,
+            "reader-pinhole",
+            icon(&LOGO, 32.0),
+            "A few photos for free, no account",
+        ),
         quiet_button(t, "cancel", "Not now", t.text_secondary)
             .on_press(|s: &mut State, tx: &mut Tx| s.decline(tx)),
     ];
@@ -395,7 +412,7 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
     drawer(t, "reader", ui.bottom, heading, close, content)
 }
 
-/// Asks before an AI is disconnected, or the account for ours deleted. None if the question is another one.
+/// Asks before an AI is disconnected, or ours turned off. None if the question is another one.
 pub(super) fn question(s: &State, ask: &Ask) -> Option<Confirmation<'static>> {
     let waits = "Photos that are not read yet are then for you to check without an AI.";
     let other = |ai: &str| format!("{ai} then reads your photos, also those that wait now.");
@@ -411,23 +428,19 @@ pub(super) fn question(s: &State, ask: &Ask) -> Option<Confirmation<'static>> {
         effect: Effect::Plain,
     };
     Some(match ask {
-        Ask::DisconnectPlan if s.has_pinhole() => {
+        Ask::DisconnectPlan if s.has_pinhole => {
             disconnect("Disconnect ChatGPT?", other("Pinhole AI"))
         }
         Ask::DisconnectPlan => disconnect("Disconnect ChatGPT?", waits.into()),
-        Ask::LeavePinhole => disconnect(
-            "Disconnect Pinhole AI?",
-            format!("{without_ours} Your budget stays as it is."),
-        ),
-        Ask::DeleteAccount => Confirmation {
-            title: "Delete your Pinhole AI account?",
+        Ask::Deactivate => Confirmation {
+            title: "Turn off Pinhole AI?",
             words: format!(
-                "Pinhole's server forgets who you are, and everything that it still has of yours. {without_ours} \
-                 Your photos and places stay on this phone, and your edits on OpenStreetMap."
+                "{without_ours} Pinhole's server deletes the answers that it still has. It keeps only a code for this \
+                 phone and how much was used, so the free photos do not start again."
             ),
-            confirm: "Delete account",
-            cancel: "Keep it",
-            effect: Effect::Destroy,
+            confirm: TURN_OFF,
+            cancel: "Keep it on",
+            effect: Effect::Plain,
         },
         _ => return None,
     })

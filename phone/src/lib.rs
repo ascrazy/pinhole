@@ -15,6 +15,7 @@ pub mod connection;
 pub mod courier;
 pub mod decisions;
 pub mod details;
+pub mod device;
 pub mod edits;
 pub mod facts;
 pub mod home;

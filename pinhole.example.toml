@@ -8,7 +8,7 @@ data_dir = "data"
 bind = ["127.0.0.1:8700"]
 
 # Whether the internet can reach the service. Then allowed_clients and allowed_hosts do not matter, and
-# only signing in protects it. It needs something in front that adds HTTPS.
+# only the tokens of phones protect it. It needs something in front that adds HTTPS.
 public = false
 
 # Stops the service after this many minutes without a request, once all photos are read and all

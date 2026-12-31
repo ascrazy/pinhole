@@ -6,7 +6,7 @@ mod common;
 
 use std::{fs, time::Duration};
 
-use common::{Backend, png, until};
+use common::{Backend, before as before_account, png, until};
 use pinhole_ai::photo::hash;
 use pinhole_api::{Decide, Decision, Ticket, TicketState};
 use pinhole_phone::{
@@ -101,7 +101,7 @@ fn everything_from_before_is_there_and_goes_on() {
 
     // The update is opened without a connection first.
     world.change(|world| world.is_offline = true);
-    let phone = backend.phone("phone");
+    let phone = backend.phone_from_before("phone");
     let is_partial = phone.hears("the new photo", |news| match news {
         News::Everything {
             walks, is_partial, ..
@@ -118,7 +118,7 @@ fn everything_from_before_is_there_and_goes_on() {
     );
 
     world.change(|world| world.is_offline = false);
-    let phone = backend.phone("phone");
+    let phone = backend.phone_from_before("phone");
     let all = phone.until("everything", |all| all.len() == 7);
     assert_eq!(state(&all, &sent), Some(TicketState::Sent));
     assert_eq!(state(&all, &skipped), Some(TicketState::Skipped));
@@ -170,7 +170,7 @@ fn everything_from_before_is_there_and_goes_on() {
     );
     phone.until("one less", |all| all.len() == 6);
     phone.stop();
-    let phone = backend.phone("phone");
+    let phone = backend.phone_from_before("phone");
     phone.until("the same", |all| all.len() == 6);
     phone.send(Command::Visible(true));
     std::thread::sleep(Duration::from_millis(500));
@@ -184,7 +184,7 @@ fn a_second_phone_gets_the_places_without_their_pictures() {
     let backend = Backend::start(1.0);
     before(&backend);
     let (to_choose, unread) = (id(105), id(106));
-    let other = backend.phone("other");
+    let other = backend.phone_from_before("other");
     let all = other.until("all", |all| all.len() == 6);
     assert_eq!(state(&all, &to_choose), Some(TicketState::NeedsChoice));
     std::thread::sleep(Duration::from_secs(1));
@@ -320,10 +320,11 @@ fn someone_who_had_signed_out_finds_everything_again() {
     }
 }
 
-/// The app before this one had a switch for Pinhole AI.
+/// With an older app, Pinhole AI needed an account. Its session only fetches what the server still has, and no photo
+/// goes to the AI before the mapper agrees again.
 #[test]
-fn whoever_had_pinhole_ai_off_is_disconnected_from_it() {
-    for (is_on, had_everything) in [(true, true), (false, true), (false, false)] {
+fn an_account_from_before_is_only_used_to_fetch_what_is_missing() {
+    for had_everything in [true, false] {
         let backend = Backend::start(1.0);
         before(&backend);
         let credentials = backend.restore("phone", "guest");
@@ -331,8 +332,6 @@ fn whoever_had_pinhole_ai_off_is_disconnected_from_it() {
         // Without the pictures of what the server has.
         fs::remove_dir_all(files.join("user-1")).unwrap();
         fs::rename(files.join("user-0"), files.join("user-1")).unwrap();
-        let choice = format!(r#"{{"is_pinhole_on":{is_on},"first":"pinhole"}}"#);
-        fs::write(files.join("user-1/ai.json"), choice).unwrap();
         if had_everything {
             let db = rusqlite::Connection::open(files.join("user-1/pinhole.db")).unwrap();
             db.execute("INSERT INTO notes VALUES ('imported', 'yes')", [])
@@ -340,31 +339,20 @@ fn whoever_had_pinhole_ai_off_is_disconnected_from_it() {
             db.execute("INSERT INTO notes VALUES ('knows changesets', 'yes')", [])
                 .unwrap();
         }
-        let session = backend.session();
-        pinhole_phone::session::save(&credentials, &session).unwrap();
+        before_account::sign_in(&credentials);
         let phone = backend.open("phone", credentials.clone());
-        let name = phone.hears("Pinhole AI", |news| match news {
-            News::Accounts { pinhole, .. } => Some(pinhole),
-            _ => None,
-        });
-        assert_eq!(name.is_some(), is_on);
-        // What the server had comes anyway, once.
+        phone.has_pinhole(false);
         // One of their photos is among those of the server.
         let count = if had_everything { 2 } else { 7 };
         phone.until("all", |all| all.len() == count);
-        if !is_on {
-            until("the session is over", || {
-                backend.number("SELECT count(*) FROM sessions") == 0
-            });
-            assert!(
-                pinhole_phone::session::load(&credentials)
-                    .unwrap()
-                    .is_none()
-            );
-            assert_eq!(backend.world.questions(), 0);
-        }
+        until("the session is over", || {
+            backend.number("SELECT count(*) FROM sessions") == 0
+        });
+        assert!(credentials.read("me.ascrazy.pinhole").unwrap().is_none());
+        assert_eq!(backend.world.questions(), 0);
         phone.stop();
         let phone = backend.open("phone", credentials);
+        phone.has_pinhole(false);
         phone.until("the same", |all| all.len() == count);
     }
 }
@@ -384,15 +372,15 @@ fn signing_in_to_publish_fetches_once_what_the_server_had() {
     phone.until("two", |all| all.len() == 2);
     backend.osm.lock().who = (1, "Developer".into());
     phone.sign_in(&backend.osm);
-    let pinhole = phone.hears("the connection", |news| match news {
+    let has_pinhole = phone.hears("the connection", |news| match news {
         News::Accounts {
             is_signed_in: true,
-            pinhole,
+            has_pinhole,
             ..
-        } => Some(pinhole),
+        } => Some(has_pinhole),
         _ => None,
     });
-    assert_eq!(pinhole, None, "that is another connection");
+    assert!(!has_pinhole, "that is another connection");
     phone.until("all", |all| all.len() == 7);
     // Only the one of the tests is left.
     until("the session is over", || {

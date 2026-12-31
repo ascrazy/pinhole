@@ -16,9 +16,9 @@ mod summary;
 
 use pinhole_api::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, Effect, MARGIN, NAME, SMALL, TextSize, Theme, alert,
-    confirmation, empty, floating, loading, menu_button, message, message_height, middle, rising,
-    shortened, soft,
+    BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
+    empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,
+    soft,
 };
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::Spinner;
@@ -68,19 +68,8 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
         return Vec::new();
     };
     let asked = match question {
-        Ask::NotInvited(name) => Confirmation {
-            title: "Pinhole AI needs an invitation",
-            words: format!(
-                "Hi, {name}. For now, only invited mappers can use Pinhole AI. Everything else works without it."
-            ),
-            confirm: match s.plan.plan {
-                None => "Use ChatGPT instead",
-                Some(_) => "Use another account",
-            },
-            cancel: "OK",
-            effect: Effect::Plain,
-        },
-        Ask::JoinPinhole(_) => ai::join_question(),
+        Ask::Activate => ai::activate_question(),
+        Ask::NotAccepted => ai::not_accepted(),
         Ask::ConnectPlan(_) => ai::connect_question(),
         Ask::RemoveSelected => return selecting::question(s, ui),
         Ask::LeftOut => return new_photos::why_left_out(s, ui),

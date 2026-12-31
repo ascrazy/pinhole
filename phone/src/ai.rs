@@ -63,17 +63,6 @@ impl Choice {
         cache::write_json(&Self::file(&library::folder(files)), &self);
     }
 
-    /// Whether an older app has switched ours off, for which it had a switch. Saving a choice forgets that.
-    pub(crate) fn was_off(library: &Path) -> bool {
-        #[derive(Deserialize)]
-        struct Old {
-            is_pinhole_on: bool,
-        }
-        let saved = fs::read(Self::file(library)).ok();
-        let old = saved.and_then(|saved| serde_json::from_slice::<Old>(&saved).ok());
-        old.is_some_and(|old| !old.is_pinhole_on)
-    }
-
     pub fn order(self) -> [Ai; 2] {
         match self.first {
             Ai::Pinhole => [Ai::Pinhole, Ai::ChatGpt],
@@ -112,15 +101,12 @@ mod tests {
         let files = tempfile::tempdir().unwrap();
         let library = library::folder(files.path());
         assert_eq!(Choice::load(files.path()), Choice::default());
-        assert!(!Choice::was_off(&library));
         let old = r#"{"is_pinhole_on":false,"first":"chat_gpt"}"#;
         fs::create_dir_all(&library).unwrap();
         fs::write(Choice::file(&library), old).unwrap();
-        assert!(Choice::was_off(&library));
         let choice = Choice::load(files.path());
         assert_eq!(choice, Choice { first: Ai::ChatGpt });
         choice.save(files.path());
-        assert!(!Choice::was_off(&library));
         assert_eq!(Choice::load(files.path()), choice);
     }
 

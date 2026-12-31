@@ -1,4 +1,5 @@
-//! Signing in with OpenStreetMap, and the session with our server that Pinhole AI needs. See docs/publishing.md.
+//! Signing in with OpenStreetMap, and the token with which this phone uses Pinhole AI. See docs/publishing.md and
+//! docs/activation.md.
 
 use std::{
     fs, io,
@@ -6,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use pinhole_api::SignedIn;
-use pinhole_core::osm::login::{Login, Purpose, challenge};
+use pinhole_api::{Activated, SignedIn};
+use pinhole_core::osm::login::{Login, challenge};
 use rune::credentials::{CredentialError, Credentials};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -15,7 +16,9 @@ use uuid::Uuid;
 pub use crate::osm::BACK;
 use crate::{osm::Wire, owner::Owner};
 
-const SERVICE: &str = "me.ascrazy.pinhole";
+const SERVICE: &str = "me.ascrazy.pinhole.ai";
+/// Where the session was with which an older app used Pinhole AI, when that needed an account.
+const OLD: &str = "me.ascrazy.pinhole";
 /// Where a session is that only fetches what our server had before phones kept everything. See [`errand`].
 const ERRANDS: &str = "me.ascrazy.pinhole.errand";
 const ACCOUNT: &str = "session";
@@ -28,10 +31,6 @@ pub enum Trouble {
     Denied,
     Expired,
     Failed(String),
-    /// They cannot use Pinhole AI. With their name on OpenStreetMap.
-    NotInvited(String),
-    /// Our server did not answer, so they cannot use Pinhole AI now.
-    NoPinhole,
 }
 
 /// What the browser says when it opens the app again.
@@ -92,15 +91,13 @@ fn secret() -> String {
 /// Someone who is signing in. Android may stop the app while the browser is open, so it is a file. Only the app that
 /// started a sign-in can end it, because nobody else knows what is in there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)] // An older app also signed in for Pinhole AI, which gives no permission to edit.
 pub struct Attempt {
     /// Comes back with the browser, so nobody else can make this app sign in.
     pub state: String,
     pub verifier: String,
     /// Its hash is in the note that says who they are, so nobody else can use that.
     pub secret: String,
-    /// Whether they want to use Pinhole AI, so that our server has to know who they are. Otherwise, they want to
-    /// publish. One never does the other as well.
-    pub for_pinhole: bool,
     /// The ticket from which they signed in.
     pub ticket_id: Option<String>,
 }
@@ -110,12 +107,11 @@ fn attempt_file(files: &Path) -> PathBuf {
 }
 
 impl Attempt {
-    pub fn start(files: &Path, for_pinhole: bool, ticket_id: Option<String>) -> io::Result<Self> {
+    pub fn start(files: &Path, ticket_id: Option<String>) -> io::Result<Self> {
         let attempt = Self {
             state: secret(),
             verifier: secret(),
             secret: secret(),
-            for_pinhole,
             ticket_id,
         };
         fs::create_dir_all(files)?;
@@ -140,16 +136,7 @@ impl Attempt {
     }
 
     pub fn page(&self, login: &Login<Wire>) -> String {
-        let purpose = match self.for_pinhole {
-            true => Purpose::Identify,
-            false => Purpose::Edit,
-        };
-        login.page(
-            purpose,
-            &self.state,
-            &self.verifier,
-            &challenge(&self.secret),
-        )
+        login.page(&self.state, &self.verifier, &challenge(&self.secret))
     }
 }
 
@@ -160,7 +147,7 @@ pub fn folder(osm_id: i64) -> String {
 }
 
 /// For development, where the browser cannot open the app: who is signed in from the start. `PINHOLE_SESSION` is
-/// a session from `pinhole dev-session`, and `PINHOLE_PERMIT` a token for a stand-in.
+/// a token from `pinhole dev-token`, and `PINHOLE_PERMIT` a token for a stand-in.
 #[cfg(not(target_os = "android"))]
 pub fn developer() -> Option<Owner> {
     let is_set = |name| std::env::var_os(name).is_some();
@@ -180,22 +167,18 @@ pub fn is_developer(osm_id: i64) -> bool {
     developer().is_some_and(|developer| developer.osm_id == osm_id)
 }
 
-/// The session with our server, if there is one.
-pub fn load(credentials: &Credentials) -> Result<Option<SignedIn>, CredentialError> {
+/// The token for Pinhole AI, if it is on.
+pub fn load(credentials: &Credentials) -> Result<Option<Activated>, CredentialError> {
     #[cfg(not(target_os = "android"))]
-    if let (Some(owner), Ok(token)) = (developer(), std::env::var("PINHOLE_SESSION")) {
-        return Ok(Some(SignedIn {
-            token,
-            osm_id: owner.osm_id,
-            name: owner.name,
-        }));
+    if let Ok(token) = std::env::var("PINHOLE_SESSION") {
+        return Ok(Some(Activated { token }));
     }
     let found = credentials.read(SERVICE)?;
     Ok(found.and_then(|found| serde_json::from_slice(found.secret()).ok()))
 }
 
-pub fn save(credentials: &Credentials, session: &SignedIn) -> Result<(), CredentialError> {
-    let secret = serde_json::to_vec(session).unwrap_or_default();
+pub fn save(credentials: &Credentials, active: &Activated) -> Result<(), CredentialError> {
+    let secret = serde_json::to_vec(active).unwrap_or_default();
     credentials.write(SERVICE, ACCOUNT, &secret)
 }
 
@@ -204,8 +187,23 @@ pub fn forget(credentials: &Credentials) {
     let _ = credentials.delete(SERVICE);
 }
 
-/// A session that only fetches once what our server still has of someone, and then ends. They have connected
-/// OpenStreetMap, and not Pinhole AI.
+/// The session of an older app. It can only fetch what our server still has of someone.
+pub mod old {
+    use super::*;
+
+    pub fn load(credentials: &Credentials) -> Option<SignedIn> {
+        let found = credentials.read(OLD).ok()??;
+        serde_json::from_slice(found.secret()).ok()
+    }
+
+    pub fn forget(credentials: &Credentials) {
+        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
+        let _ = credentials.delete(OLD);
+    }
+}
+
+/// A session that only fetches once what our server still has of someone, and then ends. They have
+/// connected OpenStreetMap, or used Pinhole AI when that needed an account.
 pub mod errand {
     use super::*;
 
@@ -272,7 +270,7 @@ mod tests {
         fs::write(attempt_file(folder.path()), "0123abc").unwrap();
         assert_eq!(Attempt::load(folder.path()), None);
         let ticket = Some("t".to_owned());
-        let attempt = Attempt::start(folder.path(), true, ticket).unwrap();
+        let attempt = Attempt::start(folder.path(), ticket).unwrap();
         assert_eq!(Attempt::load(folder.path()), Some(attempt.clone()));
         Attempt::end(folder.path());
         assert_eq!(Attempt::load(folder.path()), None);
@@ -280,10 +278,11 @@ mod tests {
         let page = attempt.page(&crate::osm::Site::of_this_app().login());
         assert!(!page.contains(&attempt.verifier) && !page.contains(&attempt.secret));
         assert!(page.contains(&attempt.state) && page.contains(&challenge(&attempt.secret)));
-        // Pinhole AI may never edit anything.
-        assert!(!page.contains("write_api"));
-        let to_publish = Attempt::start(folder.path(), false, None).unwrap();
-        let page = to_publish.page(&crate::osm::Site::of_this_app().login());
         assert!(page.contains("write_api"));
+        // One that an older app began for Pinhole AI is over.
+        let mut old = serde_json::to_value(&attempt).unwrap();
+        old["for_pinhole"] = true.into();
+        fs::write(attempt_file(folder.path()), old.to_string()).unwrap();
+        assert_eq!(Attempt::load(folder.path()), None);
     }
 }

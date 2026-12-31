@@ -1,5 +1,5 @@
 //! Everything that needs our server, except for the AI: it gets once what the server had before, asks how much of
-//! the AI is left, and finds out how those edits end that the server had accepted before phones sent them
+//! Pinhole AI is left, and finds out how those edits end that the server had accepted before phones sent them
 //! themselves. Whoever has none of these and does not use Pinhole AI never causes a request. See
 //! docs/publishing.md.
 
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pinhole_api::{Account, SignedIn};
+use pinhole_api::{Activated, SignedIn};
 use pinhole_core::{
     edit::{Fate, Published, RETURNED},
     record::{Record, SentBy},
@@ -40,7 +40,7 @@ const WITH_SERVER: &str = "with_server";
 
 enum Order {
     Look,
-    /// Also ask about the account.
+    /// Also ask how much is left.
     Refresh,
 }
 
@@ -55,7 +55,6 @@ pub enum Verdict {
 struct Shared {
     is_over: AtomicBool,
     is_visible: AtomicBool,
-    is_imported: AtomicBool,
     /// The session that was only for fetching what the server had is not needed any more.
     is_errand_over: AtomicBool,
     /// An edit is this phone's to send now.
@@ -71,16 +70,16 @@ pub struct Courier {
 struct Desk {
     local: Arc<Local>,
     server: Server,
-    /// Who uses Pinhole AI, by their number on OpenStreetMap.
-    osm_id: Option<i64>,
-    /// Somebody who does not, but of whom the server still has something.
+    /// Whether Pinhole AI is on.
+    has_ai: bool,
+    /// Somebody of whom the server still has something, by their number on OpenStreetMap.
     errand: Option<(i64, Server)>,
     photos: Photos,
     connection: Arc<Connection>,
     nudge: Nudge,
     tell: Tell,
     shared: Arc<Shared>,
-    has_account: bool,
+    knows_rest: bool,
 }
 
 /// Why it does not go on now.
@@ -127,7 +126,7 @@ impl Courier {
     /// The thread ends soon after this is dropped.
     pub fn start(
         home: &Home,
-        session: Option<&SignedIn>,
+        active: Option<&Activated>,
         errand: Option<&SignedIn>,
         local: &Arc<Local>,
         photos: &Photos,
@@ -138,8 +137,8 @@ impl Courier {
         shared.is_visible.store(true, Ordering::Relaxed);
         let desk = Desk {
             local: Arc::clone(local),
-            server: Server::new(&home.address, session.map(|session| session.token.as_str())),
-            osm_id: session.map(|session| session.osm_id),
+            server: Server::new(&home.address, active.map(|active| active.token.as_str())),
+            has_ai: active.is_some(),
             errand: errand.map(|errand| {
                 let server = Server::new(&home.address, Some(&errand.token));
                 (errand.osm_id, server)
@@ -149,7 +148,7 @@ impl Courier {
             nudge: Arc::clone(nudge),
             tell: Arc::clone(&home.tell),
             shared: Arc::clone(&shared),
-            has_account: false,
+            knows_rest: false,
         };
         thread::spawn(move || desk.run(&inbox));
         Self { orders, shared }
@@ -164,16 +163,16 @@ impl Courier {
         self.order(Order::Look);
     }
 
+    /// Asks again how much of Pinhole AI is left.
+    pub fn refresh(&self) {
+        self.order(Order::Refresh);
+    }
+
     pub fn set_visible(&self, visible: bool) {
         self.shared.is_visible.store(visible, Ordering::Relaxed);
         if visible {
-            self.order(Order::Refresh);
+            self.refresh();
         }
-    }
-
-    /// Whether everything from the server is here.
-    pub fn is_imported(&self) -> bool {
-        self.shared.is_imported.load(Ordering::Relaxed)
     }
 
     /// Whether the session that was only for fetching what the server had can end.
@@ -224,7 +223,7 @@ impl Desk {
                 return;
             }
             if let Some(order) = order {
-                self.has_account &= !matches!(order, Order::Refresh);
+                self.knows_rest &= !matches!(order, Order::Refresh);
                 pause = FIRST_PAUSE;
                 next = Some(Instant::now());
                 continue;
@@ -275,8 +274,10 @@ impl Desk {
             self.shared.is_errand_over.store(true, Ordering::Relaxed);
             (self.nudge)();
         }
-        if let Some(osm_id) = self.osm_id {
-            self.catch_up(osm_id)?;
+        if self.has_ai && !self.knows_rest {
+            let device = self.server.device()?;
+            self.knows_rest = true;
+            (self.tell)(News::Device(device));
         }
         let theirs = self.local.each(|record| {
             let sending = record.on_its_way()?;
@@ -304,21 +305,6 @@ impl Desk {
         if !self.local.knows_changesets(osm_id)? {
             self.local.add_changesets(&server.changesets()?)?;
             self.local.set_knows_changesets(osm_id)?;
-        }
-        Ok(())
-    }
-
-    /// Gets what the server knows about whoever uses Pinhole AI.
-    fn catch_up(&mut self, osm_id: i64) -> Result<(), Trouble> {
-        if !self.shared.is_imported.load(Ordering::Relaxed) {
-            self.fetch(osm_id, &self.server)?;
-            self.shared.is_imported.store(true, Ordering::Relaxed);
-            (self.nudge)();
-        }
-        if !self.has_account {
-            let account: Account = self.server.account()?;
-            self.has_account = true;
-            (self.tell)(News::Account(account));
         }
         Ok(())
     }

@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
-use pinhole_api::{Account, GENERATION, GENERATION_HEADER, Introduce, Problem, SignedIn};
+use pinhole_api::{
+    Activate, Activated, Challenge, Device, GENERATION, GENERATION_HEADER, Introduce, Problem,
+    SignedIn,
+};
 use pinhole_core::{
     edit::{AiOffer, Export, Fate, Published, Servers},
     record::Work,
@@ -155,14 +158,9 @@ impl Server {
         .map(drop)
     }
 
-    /// Deletes everything about whoever is signed in.
-    pub fn delete_account(&self) -> Result<()> {
-        bytes(
-            self.agent
-                .delete(format!("{}/account", self.address))
-                .call(),
-        )
-        .map(drop)
+    /// Turns Pinhole AI off for this phone, and deletes the answers that the server still has.
+    pub fn deactivate(&self) -> Result<()> {
+        bytes(self.agent.delete(format!("{}/device", self.address)).call()).map(drop)
     }
 }
 
@@ -188,6 +186,16 @@ impl Refusal {
     }
 }
 
+impl Refusal {
+    /// Something on this phone does not work.
+    pub(crate) fn here(code: &str) -> Self {
+        Self {
+            code: code.into(),
+            ..Self::unreachable("")
+        }
+    }
+}
+
 type Told<T> = std::result::Result<T, Refusal>;
 
 /// What a phone needs that keeps everything itself. See docs/local-first.md.
@@ -207,8 +215,24 @@ impl Server {
         json(self.agent.get(format!("{}/servers", self.address)).call())
     }
 
-    pub fn account(&self) -> Result<Account> {
-        json(self.agent.get(format!("{}/account", self.address)).call())
+    /// What this phone's secure hardware has to sign.
+    pub fn challenge(&self) -> Told<Challenge> {
+        let url = format!("{}/device/challenge", self.address);
+        parsed(&told(self.agent.get(url).call())?.1)
+    }
+
+    pub fn activate(&self, proof: &Activate) -> Told<Activated> {
+        let body = serde_json::to_vec(proof).map_err(Refusal::unreachable)?;
+        let request = self
+            .agent
+            .post(format!("{}/device", self.address))
+            .header("content-type", "application/json");
+        parsed(&told(request.send(body))?.1)
+    }
+
+    /// What is left for this phone.
+    pub fn device(&self) -> Result<Device> {
+        json(self.agent.get(format!("{}/device", self.address)).call())
     }
 
     /// Everything that was on the server before phones kept it.
@@ -216,7 +240,7 @@ impl Server {
         json(self.agent.get(format!("{}/export", self.address)).call())
     }
 
-    /// The Pinhole AI for this mapper. `waiting` photos were read and still need their place.
+    /// The Pinhole AI for this phone. `waiting` photos were read and still need their place.
     pub fn offer(&self, waiting: usize) -> Told<AiOffer> {
         let url = format!("{}/ai?waiting={waiting}", self.address);
         parsed(&told(self.agent.get(url).call())?.1)
