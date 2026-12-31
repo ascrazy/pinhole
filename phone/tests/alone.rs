@@ -151,7 +151,7 @@ fn a_new_mapper_publishes_without_our_server() {
     assert!(paths.iter().all(is_map), "{paths:?}");
     assert!(!backend.files("phone").join("user-0").exists());
 
-    // "Your edits" works as well, and leads back to the photo.
+    // "My changesets" works as well, and leads back to the photo.
     phone.send(Command::Edits(vec![Wish::Newest]));
     let edits = phone.hears("the edits", |news| match news {
         News::Edits(Wish::Newest, Answer::Edits(Ok(edits))) => Some(edits.edits),

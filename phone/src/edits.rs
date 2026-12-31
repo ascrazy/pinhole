@@ -293,6 +293,34 @@ impl State {
         (size.0 > 0.0).then_some((view, size))
     }
 
+    /// Shows the map of an edit on the whole screen.
+    pub fn open_edit_map(&mut self, id: i64, tx: &mut Tx) {
+        if *self.pages.top() == Page::Edit(id) {
+            self.menu = None;
+            // It is arranged as soon as its size is known.
+            self.map_size = (0.0, 0.0);
+            NavigationStack::push(&mut self.pages, Page::EditMap(id), tx);
+        }
+    }
+
+    /// Shows all of the edit once the size of the large map is known. Later, the map stays where the
+    /// mapper moved it. `covered` is the height of what floats at its top.
+    pub fn size_edit_map(&mut self, id: i64, size: (f32, f32), covered: f32) {
+        if *self.pages.top() != Page::EditMap(id) || self.map_size == size {
+            return;
+        }
+        let is_new = self.map_size == (0.0, 0.0);
+        self.map_size = size;
+        let bounds = self.log.edit(id).and_then(|edit| edit.bounds);
+        match bounds.filter(|_| is_new) {
+            // As much stays free at the bottom, so that the middle is in the middle.
+            Some(bounds) => {
+                self.move_map(View::fitting(bounds, (size.0, size.1 - 2.0 * covered)));
+            }
+            None => self.want_tiles(),
+        }
+    }
+
     /// Fetches the map as soon as the size of the page is known.
     pub fn show_edit_map(&mut self, id: i64, width: f32) {
         if *self.pages.top() != Page::Edit(id) {

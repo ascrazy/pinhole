@@ -193,8 +193,11 @@ fn publishing(s: &State, t: &Theme) -> Vec<El> {
         .child(who(t, name))
         .children(others)
         .child(actions(t, [profile, disconnect]));
-    let words = text("My edits").font(t.font(NAME)).color(t.text).wrap();
-    let edits = link_row(t, "open-edits", "My edits", None, words)
+    let words = text("My changesets")
+        .font(t.font(NAME))
+        .color(t.text)
+        .wrap();
+    let edits = link_row(t, "open-edits", "My changesets", None, words)
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
     vec![head, card, edits]
 }

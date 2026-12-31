@@ -36,7 +36,7 @@ use crate::{
     details::{Fate, Line, lines},
     device,
     edits::Log,
-    map::{Piece, Tile, TileId, View},
+    map::{FARTHEST, Piece, Tile, TileId, View, WORLD},
     notifications,
     osm::Site,
     outbox::new_id,
@@ -65,6 +65,8 @@ pub enum Page {
     Edits,
     /// One of those edits, by its number.
     Edit(i64),
+    /// Its map on the whole screen.
+    EditMap(i64),
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -1383,6 +1385,10 @@ impl State {
         if matches!(page, Page::Edits | Page::Edit(_)) {
             self.left_edits(page);
         }
+        if let Page::EditMap(id) = page {
+            // The large map may have pushed out what the small one needs.
+            self.show_edit_map(*id, self.map_size.0);
+        }
     }
 
     pub fn tickets(&self, walk_id: &str) -> &[Ticket] {
@@ -2008,13 +2014,20 @@ impl State {
         self.send(Command::Places(ticket_id.to_owned()));
     }
 
-    fn move_map(&mut self, view: View) {
+    pub fn move_map(&mut self, view: View) {
         self.map = view;
         self.want_tiles();
     }
 
     /// One finger on the map: drags it, or taps something.
     pub fn touch_map(&mut self, ticket_id: &str, drag: &Drag, tx: &mut Tx) {
+        if self.drag_map(drag, tx) {
+            self.tap_map(ticket_id, (drag.x, drag.y), drag.clicks, tx);
+        }
+    }
+
+    /// One finger on a map. Returns whether it was a tap, which did not move anything.
+    pub fn drag_map(&mut self, drag: &Drag, tx: &mut Tx) -> bool {
         match drag.phase {
             Phase::Down => self.grabbed = Some(self.map),
             Phase::Move => {
@@ -2024,11 +2037,11 @@ impl State {
             }
             Phase::Up => {
                 let Some(grabbed) = self.grabbed.take().filter(|_| !drag.cancelled) else {
-                    return;
+                    return false;
                 };
                 if drag.dx.hypot(drag.dy) < STILL {
                     self.map = grabbed;
-                    return self.tap_map(ticket_id, (drag.x, drag.y), drag.clicks, tx);
+                    return true;
                 }
                 let [vx, vy] = drag.velocity;
                 if vx.hypot(vy) > FLING {
@@ -2037,6 +2050,20 @@ impl State {
                 }
             }
         }
+        false
+    }
+
+    /// Two taps: twice as large, around this point.
+    pub fn come_closer(&mut self, at: (f32, f32)) {
+        self.zoom_map(1.0, at);
+    }
+
+    fn zoom_map(&mut self, by: f64, at: (f32, f32)) {
+        let farthest = match self.pages.top() {
+            Page::EditMap(_) => WORLD,
+            _ => FARTHEST,
+        };
+        self.move_map(self.map.zoomed(self.map_size, by, at, farthest));
     }
 
     /// Opens the card of the place at this point, or closes it. A new place goes to where the map
@@ -2050,7 +2077,7 @@ impl State {
             return self.mark_place(ticket_id, found);
         }
         if clicks == 2 {
-            self.move_map(self.map.zoomed(self.map_size, 1.0, at));
+            self.come_closer(at);
         } else if draft.placing.is_some() {
             let (w, h) = self.map_size;
             self.move_map(self.map.dragged(w / 2.0 - at.0, h / 2.0 - at.1));
@@ -2082,7 +2109,8 @@ impl State {
         // Two fingers can also move the map.
         let (dx, dy) = before.map_or((0.0, 0.0), |before| (at.0 - before.0, at.1 - before.1));
         let by = f64::from(1.0 + delta).max(0.1).log2();
-        self.move_map(self.map.dragged(dx, dy).zoomed(self.map_size, by, at));
+        self.map = self.map.dragged(dx, dy);
+        self.zoom_map(by, at);
     }
 
     /// The squares to draw. Until all of them are there, others stand in below them.
@@ -2474,11 +2502,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Settings",
                     settings::screen(s, &ui),
                 ),
-                Page::Edits => ("edits-page".to_owned(), "My edits", edits::list(s, &ui)),
+                Page::Edits => (
+                    "edits-page".to_owned(),
+                    "My changesets",
+                    edits::list(s, &ui),
+                ),
                 Page::Edit(id) => (
                     format!("edit-page-{id}"),
-                    "Edit",
+                    "Changeset",
                     edits::detail(s, &ui, *id),
+                ),
+                Page::EditMap(id) => (
+                    format!("edit-map-page-{id}"),
+                    "Map",
+                    edits::full_map(s, &ui, *id),
                 ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
@@ -2497,7 +2534,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             };
             // The map lies below the clock.
-            let top = if matches!(page, Page::Map { .. }) {
+            let top = if matches!(page, Page::Map { .. } | Page::EditMap(_)) {
                 0.0
             } else {
                 ui.top
@@ -6952,6 +6989,62 @@ mod tests {
         tap(&mut rt, "open-edit");
         settle(&mut rt);
         assert!(rt.find("menu").is_none(), "it closes");
+    }
+
+    #[test]
+    fn the_map_of_an_edit_fills_the_screen() {
+        let tiles = |all: Vec<Command>| {
+            let tiles = all.into_iter().filter_map(|command| match command {
+                Command::Tiles(tiles) => Some(tiles.len()),
+                _ => None,
+            });
+            tiles.sum::<usize>()
+        };
+        let mut rt = runtime();
+        open_edits(&mut rt);
+        let mut page = edits_page([9], None);
+        let here = page.edits[0].bounds.unwrap();
+        // About as large as a country, so farther out than where doors are looked for.
+        page.edits[0].bounds = Some(pinhole_api::Bounds {
+            north: here.north + 4.0,
+            east: here.east + 4.0,
+            ..here
+        });
+        tell(&mut rt, News::Edits(Wish::Newest, Answer::Edits(Ok(page))));
+        settle(&mut rt);
+        tap(&mut rt, "edit-9");
+        settle(&mut rt);
+        commands(&rt);
+        tap(&mut rt, "expand-edit-map");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::EditMap(9));
+        assert_eq!(rt.state.map_size, (390.0, 844.0));
+        assert!(tiles(commands(&rt)) > 0);
+        let start = rt.state.map;
+        assert!(start.zoom < FARTHEST);
+        let corner = Location {
+            lat: here.north + 4.0,
+            lon: here.west,
+        };
+        let (x, y) = start.position(rt.state.map_size, corner);
+        assert!(x > 0.0 && y > 60.0, "{x}, {y}: below the way back");
+
+        // A little closer, without a jump.
+        rt.update(|s, _| s.pinch_map(Some((195.0, 422.0)), 0.5));
+        let closer = rt.state.map.zoom - start.zoom;
+        assert!((0.5..0.7).contains(&closer), "{closer}");
+        rt.update(|s, _| s.pinch_map(None, 0.0));
+        // The map stays where it is when the window changes.
+        let moved = rt.state.map;
+        rt.update(|s, _| s.size_edit_map(9, (844.0, 390.0), 60.0));
+        assert_eq!(rt.state.map, moved);
+
+        rt.state.tiles.clear();
+        commands(&rt);
+        tap(&mut rt, "edit-map-back");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Edit(9));
+        assert!(tiles(commands(&rt)) > 0, "the small map is complete again");
     }
 
     #[test]

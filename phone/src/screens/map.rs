@@ -54,7 +54,7 @@ fn top_height(size: TextSize) -> f32 {
 }
 
 /// Where messages begin, below the way back.
-fn below_top(size: TextSize) -> f32 {
+pub fn below_top(size: TextSize) -> f32 {
     14.0 + top_height(size)
 }
 
@@ -246,12 +246,7 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str) -> El {
     el().w_full()
         .h_full()
         .child(map(s, ui, ticket_id, false))
-        // The clock and the battery stay readable.
-        .child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                .h(ui.top)
-                .fill(t.bg.alpha(0.8)),
-        )
+        .child(behind_clock(ui))
         .child(top(ui, hint))
         .child(
             col()
@@ -268,6 +263,13 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str) -> El {
                 .gap(8.0)
                 .pin(Some(EDGE), None, Some(EDGE), Some(ABOVE_CREDIT))
         }))
+}
+
+/// Keeps the clock and the battery readable on a map that fills the screen.
+pub fn behind_clock(ui: &Ui) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .h(ui.top)
+        .fill(ui.theme.bg.alpha(0.8))
 }
 
 /// The way back from what fills the whole screen.

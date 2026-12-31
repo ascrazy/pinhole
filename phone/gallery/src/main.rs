@@ -774,7 +774,7 @@ fn tops(t: &Theme, width: f32) -> El {
     let cells = vec![example(
         t,
         "back and page_title, TOP_GAP between them",
-        page("back-1", "Account").child(page_title(t, "Your edits")),
+        page("back-1", "Account").child(page_title(t, "My changesets")),
     )];
     section(t, "Top of a page").child(grid(width, 300.0, cells))
 }
