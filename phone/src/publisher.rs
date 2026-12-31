@@ -339,7 +339,7 @@ fn code(error: &SendError) -> &'static str {
 }
 
 /// Takes in that an edit is back, and how the place is on the map now.
-pub fn came_back(
+fn came_back(
     local: &Local,
     record: &Record,
     why: &str,
@@ -363,7 +363,7 @@ pub fn came_back(
 }
 
 /// Takes in that an edit is on the map.
-pub fn is_there(
+fn is_there(
     local: &Local,
     photos: &Photos,
     record: &Record,

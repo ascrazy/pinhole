@@ -1,6 +1,6 @@
 # Copy to pinhole.toml. Every setting is optional; these are the defaults.
 
-# Holds the database, with all photos. Relative to where the service starts.
+# Holds the database: which phones use Pinhole AI, and what they have spent. Relative to where the service starts.
 data_dir = "data"
 
 # Keep the service on this machine and let `tailscale serve` forward to it, or add a private network
@@ -11,8 +11,8 @@ bind = ["127.0.0.1:8700"]
 # only the tokens of phones protect it. It needs something in front that adds HTTPS.
 public = false
 
-# Stops the service after this many minutes without a request, once all photos are read and all
-# places are sent. Only for hosts that start it again for the next request, such as Fly.io.
+# Stops the service after this many minutes without a request. Only for hosts that start it again for the
+# next one, such as Fly.io.
 # stop_when_unused_for_minutes = 5
 
 # Devices that may connect, besides this machine: the phone's Tailscale address.
@@ -31,15 +31,13 @@ vision_model = "meta/muse-ember-1.1"
 # sign and public map data, but not the photo. Costs about $0.0004 per photo.
 decision_model = "typesafe/jev-1.14.0"
 
-# Knows what is around a photo. The public server is free, and gets the places where a walk's photos
-# were taken, rounded to about 10 metres, each only once in 12 hours. It is only for people who map: a
-# public app needs another one.
+# Knows what is around a photo. Phones ask it themselves, and hear from this service which one it is. The public
+# server is free, and gets the places where a walk's photos were taken, rounded to about 10 metres, each only once in
+# 12 hours. It is only for people who map: a public app needs another one.
 overpass_url = "https://overpass-api.de/api/interpreter"
 
-# Draws the map on which new places are put. Pieces are kept for as long as the server's headers say,
-# and are then only downloaded again if they changed. openstreetmap.org's server and Overpass want to
-# know whom to contact: see PINHOLE_CONTACT in the README. Another server needs its own attribution in
-# the app.
+# Draws the map on which new places are put. Phones ask it themselves, too. Another server needs its own attribution
+# in the app.
 tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 # What each phone can spend on the AI, in dollars, for reading photos and finding their places. A photo costs
@@ -55,16 +53,12 @@ ai_budget_per_day = 1.0
 # `apksigner verify --print-certs <app.apk>`. Without it, no phone can. See docs/activation.md.
 # app_signers = ["..."]
 
-# With these, mappers who had photos on this server before phones kept them can fetch them once.
-# osm_url = "https://www.openstreetmap.org"
-# osm_client_id = "..."
-
 # Offers the phone app under /app/, for a browser or for Obtainium. deploy/publish-app.sh puts new
 # versions into ~/.local/share/pinhole/app.
 # app_dir = "/home/me/.local/share/pinhole/app"
 
 # After the service has moved to another computer: only offers the app here, for the update that knows
-# the new address. Use an empty data folder, and no osm_url.
+# the new address. Use an empty data folder.
 # moved = true
 
 # Web pages that may call the API. The mobile app does not need this.

@@ -10,10 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Backend, Phone, osm::Cut, permit, permit_of, until};
+use common::{
+    Backend, Phone,
+    osm::{Changeset, Cut},
+    permit, permit_of, until,
+};
 use pinhole_api::{Ticket, TicketState};
 use pinhole_core::{
-    edit::Payload,
     record::{Record, SentBy},
     words::{BLOCKED, NOT_CONNECTED, is_other_account},
 };
@@ -320,6 +323,174 @@ fn a_second_phone_with_the_same_place_adds_nothing() {
     }
 }
 
+/// A changeset of the developer that no phone knows of.
+fn unknown(made_with: &str, is_open: bool, uploads: Vec<String>) -> Changeset {
+    Changeset {
+        uid: 1,
+        created_at: "2026-12-30T12:00:00Z".into(),
+        tags: BTreeMap::from([("created_by".into(), made_with.into())]),
+        is_open,
+        document: String::new(),
+        uploads,
+        bodies: Vec::new(),
+    }
+}
+
+/// The phone's list can be an older copy, or gone. So before a new place, it looks for it on the map.
+#[test]
+fn only_the_same_place_counts_as_sent_before() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    let case = before.case("a new place");
+    let same = case
+        .upload
+        .replace(r#"id="-1" version="0""#, r#"id="900" version="1""#);
+    let street = same.replace("52.5000000", "52.5002000");
+    let fewer = same.replace(r#"<tag k="opening_hours" v="Mo 10:00-17:00"/>"#, "");
+    assert!(street != same && fewer != same);
+    for (n, (others, is_there)) in [
+        // Another branch down the street, one with other details, and one by another app.
+        (
+            vec![
+                unknown("Pinhole", false, vec![street]),
+                unknown("Pinhole 0.1.60", false, vec![fewer]),
+                unknown("iD 2.43.1", false, vec![same.clone()]),
+            ],
+            false,
+        ),
+        (
+            vec![unknown("Pinhole 0.1.60", false, vec![same.clone()])],
+            true,
+        ),
+        (
+            vec![unknown("OSM Companion 0.1.2", false, vec![same])],
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        backend.osm.reset(&before.objects);
+        let known = others.len();
+        backend.osm.lock().changesets = others;
+        let record = std::slice::from_ref(&case.record);
+        let name = format!("phone-{n}");
+        let phone = phone_with(&backend, &name, &Credentials::memory(), record);
+        publish(&phone);
+        phone.until_one(TicketState::Sent);
+        let new = backend.osm.lock().uploads() - known;
+        assert_eq!(new, usize::from(!is_there), "{n}");
+    }
+}
+
+#[test]
+fn an_upload_that_nobody_knows_of_cannot_arrive_late() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    let case = before.case("a new place");
+    backend.osm.reset(&before.objects);
+    backend.osm.lock().changesets = vec![
+        unknown("Pinhole 0.1.60", true, Vec::new()),
+        unknown("iD 2.43.1", true, Vec::new()),
+    ];
+    let record = std::slice::from_ref(&case.record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    phone.until_one(TicketState::Sent);
+    let osm = backend.osm.lock();
+    let is_open: Vec<_> = osm.changesets.iter().map(|one| one.is_open).collect();
+    // What the mapper does with another app is none of our business.
+    assert_eq!(is_open[..2], [false, true]);
+    assert_eq!(osm.uploads(), 1);
+    assert_eq!(plain(&osm.objects), plain(&case.map));
+}
+
+#[test]
+fn without_knowing_what_was_sent_before_no_place_is_added() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    // Whatever the reason, it is no refusal of the place or of the mapper.
+    for status in [500, 404, 403, 401] {
+        backend.osm.reset(&before.objects);
+        backend.osm.lock().list_status = Some(status);
+        let credentials = Credentials::memory();
+        let record = std::slice::from_ref(&before.case("a new place").record);
+        let name = format!("phone-{status}");
+        let phone = phone_with(&backend, &name, &credentials, record);
+        publish(&phone);
+        let waits = phone.until("it waits", |all| all[0].problem.is_some());
+        assert_eq!(waits[0].state, TicketState::Ready, "{status}");
+        assert!(waits[0].problem.as_ref().unwrap().contains("keeps trying"));
+        assert_eq!(backend.osm.lock().uploads(), 0, "{status}");
+        assert!(permit_of(&credentials, 1).is_some(), "{status}");
+        backend.osm.lock().list_status = None;
+        phone.send(Command::Visible(true));
+        phone.until_one(TicketState::Sent);
+        assert_eq!(backend.osm.lock().uploads(), 1, "{status}");
+    }
+    // Existing places do not need it, because OpenStreetMap checks their version.
+    backend.osm.reset(&before.objects);
+    backend.osm.lock().list_status = Some(500);
+    let record = std::slice::from_ref(&before.case("hours").record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    phone.until_one(TicketState::Sent);
+}
+
+#[test]
+fn edits_by_others_are_kept() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    let case = before.case("hours");
+    backend.osm.reset(&before.objects);
+    backend.osm.set_mood(common::osm::Mood::Overtaken);
+    let record = std::slice::from_ref(&case.record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    phone.until_one(TicketState::Sent);
+    let osm = backend.osm.lock();
+    let there = &osm.objects["node/1"];
+    assert_eq!(there["tags"]["name"], "Another name");
+    let hours = &case.map["node/1"]["tags"]["opening_hours"];
+    assert_eq!(&there["tags"]["opening_hours"], hours);
+    assert_eq!(osm.uploads(), 1);
+    let tries = osm.requests.iter().filter(|one| one.ends_with("/upload"));
+    assert_eq!(tries.count(), 2, "the first one was refused");
+}
+
+#[test]
+fn a_place_is_only_replaced_as_the_mapper_saw_it() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    let case = before.case("in place of another");
+    for (why, words) in [
+        ("changed", "map changed"),
+        ("gone", "map changed"),
+        ("used", "part of a building"),
+    ] {
+        backend.osm.reset(&before.objects);
+        let record = std::slice::from_ref(&case.record);
+        let name = format!("phone-{why}");
+        let phone = phone_with(&backend, &name, &Credentials::memory(), record);
+        let ticket = phone.until_one(TicketState::NeedsReview);
+        {
+            let mut osm = backend.osm.lock();
+            match why {
+                "gone" => drop(osm.objects.remove("node/4")),
+                "used" => osm.change("node/4", |old| old["used"] = true.into()),
+                _ => osm.change("node/4", |old| old["tags"]["name"] = "Older".into()),
+            }
+        }
+        phone.act(&ticket, Act::Done);
+        let back = phone.until_one(TicketState::NeedsChoice);
+        assert!(back.problem.unwrap().contains(words), "{why}");
+        assert!(back.place.is_none(), "{why}");
+        let osm = backend.osm.lock();
+        assert_eq!(osm.uploads(), 0, "{why}");
+        assert_eq!(osm.objects.contains_key("node/4"), why != "gone");
+    }
+}
+
 #[test]
 fn a_photo_that_is_on_the_map_can_go_and_its_edit_stays_known() {
     let backend = Backend::start(1.0);
@@ -607,92 +778,70 @@ fn signing_in_again_soon_keeps_the_permission() {
     phone.until_one(TicketState::Sent);
 }
 
-/// As an app from before the update left it: finished, and perhaps handed over.
-fn handed_over(record: &Record, id: &str) -> Record {
+/// As an app from before the update left it: finished, and perhaps sent by our server.
+fn handed_over(record: &Record) -> Record {
     let mut record = record.clone();
-    record.done(id.to_owned(), 1, [], 5).unwrap();
+    record.done(new_id(), 1, [], 5).unwrap();
     record.sending.as_mut().unwrap().by = SentBy::Server;
     record
 }
 
+/// Our server cannot be asked any more, and nobody else knows what became of such an edit. So it is never sent by
+/// itself. If the mapper publishes it again, it is on the map once, whatever the server had done.
 #[test]
-fn an_edit_from_before_the_update_is_sent_by_one_of_both() {
+fn an_edit_that_the_server_may_have_sent_waits_for_the_mapper() {
     let backend = Backend::start(1.0);
     let before = before();
-    backend.osm.reset(&before.objects);
-    backend.world.change(|world| world.is_offline = true);
-    let (old, new) = (before.case("hours"), before.case("a building"));
-    let old = handed_over(&old.record, &new_id());
-    let credentials = Credentials::memory();
-    let phone = phone_with(
-        &backend,
-        "phone",
-        &credentials,
-        &[old.clone(), new.record.clone()],
-    );
-    let is = |id: &str, state| {
-        let id = id.to_owned();
-        move |all: &[Ticket]| all.iter().any(|one| one.id == id && one.state == state)
-    };
-    let all = phone.until("both", |all| all.len() == 2);
-    let next = all.iter().find(|one| one.id == new.record.id).unwrap();
-    phone.act(next, Act::Done);
-    // The new one goes out without our server. The old one waits, because only that knows.
-    phone.until("the new one", is(&new.record.id, TicketState::Sent));
-    thread::sleep(Duration::from_millis(1500));
-    assert_eq!(backend.osm.lock().uploads(), 1);
-    phone.until("the old one waits", is(&old.id, TicketState::Ready));
-    // It never got it.
-    backend.world.change(|world| world.is_offline = false);
-    phone.send(Command::Visible(true));
-    phone.until("the old one", is(&old.id, TicketState::Sent));
-    assert_eq!(backend.osm.lock().uploads(), 2);
-}
-
-/// Everything about one edit that the server has, as before the update.
-fn give_to_server(backend: &Backend, id: &str, record: &Record, payload: &Payload) {
-    let payload = serde_json::to_string(payload).unwrap().replace('\'', "''");
-    let (walk, ticket) = (&record.walk_id, &record.id);
-    backend.change(format!(
-        "PRAGMA foreign_keys = OFF;
-         INSERT INTO walks (id, created_at, user_id)
-             SELECT '{walk}', 1, id FROM users WHERE osm_id = 1;
-         INSERT INTO tickets (id, walk_id, state, place_answer, place_answered_by, target_type, target_id,
-                              created_at, updated_at)
-             VALUES ('{ticket}', '{walk}', 'ready', 'same', 'user', 'node', 1, 1, 1);
-         INSERT INTO edits (id, ticket_id, rules_version, status, created_at, updated_at)
-             VALUES ('edit', '{ticket}', 1, 'approved', 1, 1);
-         INSERT INTO approvals (id, ticket_id, edit_id, payload_json, approved_at)
-             VALUES ('{id}', '{ticket}', 'edit', '{payload}', 1);"
-    ));
-}
-
-#[test]
-fn what_the_server_has_is_finished_there_or_comes_back() {
-    let before = before();
-    let case = before.case("hours");
-    for can_send in [true, false] {
-        let backend = Backend::start(1.0);
-        backend.osm.reset(&before.objects);
-        let id = new_id();
-        let old = handed_over(&case.record, &id);
-        let payload = &old.sending.as_ref().unwrap().payload;
-        if !can_send {
-            // The mapper has withdrawn the permission that the server had.
-            backend.change("UPDATE users SET osm_token = NULL");
+    for about in ["hours", "a building", "a new place", "in place of another"] {
+        let case = before.case(about);
+        for was_sent in [false, true] {
+            let step = format!("{about}, {was_sent}");
+            backend.osm.reset(&before.objects);
+            if was_sent {
+                // In the name of the same mapper, and no phone knows of it.
+                let record = std::slice::from_ref(&case.record);
+                let credentials = Credentials::memory();
+                let server = phone_with(
+                    &backend,
+                    &format!("server for {step}"),
+                    &credentials,
+                    record,
+                );
+                publish(&server);
+                server.until_one(TicketState::Sent);
+                server.stop();
+            }
+            let uploads = || backend.osm.lock().uploads();
+            assert_eq!(uploads(), usize::from(was_sent), "{step}");
+            let credentials = Credentials::memory();
+            let old = handed_over(&case.record);
+            let name = format!("phone for {step}");
+            let phone = phone_with(&backend, &name, &credentials, std::slice::from_ref(&old));
+            let waits = phone.until_one(TicketState::NeedsReview);
+            assert!(waits.problem.unwrap().contains("on the map already"));
+            assert_eq!(waits.changes.len(), case.record.changes.len(), "{step}");
+            phone.send(Command::Visible(true));
+            thread::sleep(Duration::from_millis(700));
+            assert_eq!(uploads(), usize::from(was_sent), "{step}");
+            phone.stop();
+            // The same after a restart.
+            let phone = backend.open(&name, credentials);
+            publish(&phone);
+            phone.until_one(TicketState::Sent);
+            assert_eq!(uploads(), 1, "{step}");
+            assert_eq!(
+                plain(&backend.osm.lock().objects),
+                plain(&case.map),
+                "{step}"
+            );
+            phone.stop();
         }
-        give_to_server(&backend, &id, &old, payload);
-        backend.wake.notify_one();
-        let phone = phone_with(&backend, "phone", &Credentials::memory(), &[old]);
-        phone.send(Command::Visible(true));
-        let sent = phone.until_one(TicketState::Sent);
-        assert!(sent.map_url.unwrap().ends_with("/node/1"));
-        let osm = backend.osm.lock();
-        assert_eq!(osm.uploads(), 1);
-        assert_eq!(plain(&osm.objects), plain(&case.map));
-        let by_phone = osm.changesets[0].tags["created_by"] == "Pinhole dev";
-        assert_eq!(by_phone, !can_send);
     }
+    let asked = backend.world.get(|world| world.paths.clone());
+    assert!(
+        asked.iter().all(|path| path.ends_with("/servers")),
+        "{asked:?}"
+    );
 }
 
 #[test]

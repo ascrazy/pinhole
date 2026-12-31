@@ -20,6 +20,8 @@ use crate::{
 
 /// Why a ticket is back: someone else has changed the place.
 pub const CHANGED: &str = "changed";
+/// Why an edit from before phones published themselves is back: nobody can tell any more what became of it.
+const UNKNOWN: &str = "unknown";
 /// The longest value OpenStreetMap accepts.
 const LONGEST: usize = 255;
 /// How many places the mapper sees first.
@@ -137,11 +139,12 @@ pub struct Decided {
     pub by_user: bool,
 }
 
-/// Who sends a finished edit. Never both.
+/// Who sends a finished edit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SentBy {
-    /// From before phones did it themselves, so our server may have it. Only that knows.
+    /// From before phones did it themselves, so our server may have sent it. It cannot be asked any more, see
+    /// [`Record::settle_from_before`].
     #[default]
     Server,
     Phone,
@@ -1030,14 +1033,16 @@ impl Record {
         sending.filter(|_| self.state == TicketState::Ready)
     }
 
-    /// The server does not have it, so this phone sends it.
-    pub fn send_from_here(&mut self) {
-        if self.state == TicketState::Ready
-            && let Some(sending) = &mut self.sending
-        {
-            sending.by = SentBy::Phone;
-            self.send_problem = None;
+    /// Lets the mapper check an edit that our server may have sent, before phones did that. Nobody knows whether it
+    /// did, so nobody may send it by themselves. All decisions are kept. Returns whether it was one.
+    pub fn settle_from_before(&mut self, now: i64) -> bool {
+        let is_unknown = self
+            .on_its_way()
+            .is_some_and(|sending| sending.by == SentBy::Server);
+        if is_unknown {
+            self.refused(UNKNOWN, now);
         }
+        is_unknown
     }
 
     /// The upload of this edit goes into a changeset now, or nothing of it has arrived. False if this edit is

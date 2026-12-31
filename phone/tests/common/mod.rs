@@ -37,7 +37,6 @@ use pinhole::{
     api::{self, Context},
     config::Config,
     gateway::Gateway,
-    send::Courier,
     store::{self, Store},
 };
 use pinhole_api::{Activated, Ticket, TicketState};
@@ -208,48 +207,23 @@ impl World {
     }
 }
 
-/// The developer's account on the server, from before phones kept everything.
-pub(crate) mod before {
-    use std::path::Path;
-
-    use pinhole::{store::users, vault::Vault};
-    use rune::credentials::Credentials;
-    use sha2::{Digest, Sha256};
-    use sqlx::SqliteConnection;
-
-    const TOKEN: &str = "of-an-older-app";
-
-    pub(crate) async fn account(data: &Path, db: &mut SqliteConnection) {
-        let (id, now) = ("developer", pinhole::app::now());
-        users::invite(db, "Developer", now).await.unwrap();
-        assert!(users::use_invite(db, 1, "Developer").await.unwrap());
-        users::put(db, id, 1, "Developer", now).await.unwrap();
-        // With this, the server finishes what it got.
-        let sealed = Vault::open(data).unwrap().seal(id, "fake").unwrap();
-        users::set_token(db, id, &sealed).await.unwrap();
-        let hash = Sha256::digest(TOKEN);
-        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        users::add_session(db, &hash, id, now).await.unwrap();
-    }
-
-    /// Leaves the session where an older app kept it.
-    pub(crate) fn sign_in(credentials: &Credentials) {
-        let session = serde_json::json!({ "token": TOKEN, "osm_id": 1, "name": "Developer" });
-        let session = session.to_string().into_bytes();
-        credentials
-            .write("me.ascrazy.pinhole", "session", &session)
-            .unwrap();
+/// Leaves the session of an older app, which needed an account for Pinhole AI, and one that only fetched what the
+/// server had.
+pub(crate) fn sign_in_as_before(credentials: &Credentials) {
+    let session = serde_json::json!({ "token": "t", "osm_id": 1, "name": "Developer" });
+    let session = session.to_string().into_bytes();
+    for service in OLD_SESSIONS {
+        credentials.write(service, "session", &session).unwrap();
     }
 }
+
+pub(crate) const OLD_SESSIONS: [&str; 2] = ["me.ascrazy.pinhole", "me.ascrazy.pinhole.errand"];
 
 pub(crate) struct Backend {
     pub(crate) runtime: tokio::runtime::Runtime,
     pub(crate) address: SocketAddr,
     pub(crate) folder: TempDir,
     pub(crate) world: World,
-    pub(crate) store: Arc<Store>,
-    /// Tells the backend that there is something to send.
-    pub(crate) wake: Arc<tokio::sync::Notify>,
     pub(crate) openai: Arc<OpenAi>,
     pub(crate) osm: Arc<OpenStreetMap>,
     /// Where the stand-in for the map server is.
@@ -289,8 +263,6 @@ impl Backend {
         let config = Config {
             overpass_url: format!("http://{out}/map"),
             tiles_url: format!("http://{out}/tiles/{{z}}/{{x}}/{{y}}"),
-            osm_url: Some(format!("http://{out}/osm")),
-            osm_client_id: Some("client".into()),
             ai_budget_per_device: dollars,
             ai_budget_per_day: 1000.0,
             ..Config::default()
@@ -298,16 +270,7 @@ impl Backend {
         let data = folder.path().join("server");
         let store = Arc::new(runtime.block_on(Store::open(&data)).unwrap());
         let gateway = Gateway::new(&format!("http://{out}"), "gw", "secret").unwrap();
-        let context = Context::with_gateway(Arc::clone(&store), &config, Some(gateway)).unwrap();
-        let wake = Arc::clone(&context.send);
-        let courier = Courier {
-            store: Arc::clone(&store),
-            accounts: Arc::clone(&context.accounts),
-            site: format!("http://{out}/osm"),
-            wake: Arc::clone(&context.send),
-            pause: Duration::from_millis(300),
-        };
-        runtime.spawn(courier.run());
+        let context = Context::with_gateway(store, &config, Some(gateway)).unwrap();
         let between = world.clone();
         let router = api::router(Arc::new(context)).layer(from_fn(move |request, next| {
             between.clone().between(request, next)
@@ -323,7 +286,6 @@ impl Backend {
         });
         runtime.block_on(async {
             let mut db = store::connect(&data).await.unwrap();
-            before::account(&data, &mut db).await;
             let token = pinhole::activation::dev_token(&mut db).await;
             std::fs::write(data.join("session"), token.unwrap()).unwrap();
         });
@@ -332,8 +294,6 @@ impl Backend {
             address,
             folder,
             world,
-            store,
-            wake,
             openai,
             osm,
             overpass: format!("http://{out}/map"),
@@ -393,13 +353,6 @@ impl Backend {
         Activated {
             token: std::fs::read_to_string(token).unwrap(),
         }
-    }
-
-    /// The same, with an app that was updated. With the one before, Pinhole AI needed an account.
-    pub(crate) fn phone_from_before(&self, name: &str) -> Phone {
-        let credentials = Credentials::memory();
-        before::sign_in(&credentials);
-        self.phone_with(name, credentials)
     }
 
     /// A phone that publishes for the developer, and does not use Pinhole AI.

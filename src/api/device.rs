@@ -3,7 +3,7 @@
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Request, State},
-    http::{StatusCode, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     middleware::Next,
     response::Response,
     routing::{get, post},
@@ -12,7 +12,6 @@ use pinhole_api as json;
 
 use super::{
     Shared,
-    auth::bearer,
     error::{Body, Problem},
 };
 use crate::{
@@ -70,6 +69,11 @@ impl FromRequestParts<Shared> for Phone {
             .cloned()
             .ok_or_else(not_active)
     }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?;
+    value.to_str().ok()?.strip_prefix("Bearer ")
 }
 
 /// Lets only phones through that use Pinhole AI.

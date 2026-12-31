@@ -22,12 +22,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::signer::Signer;
-
 /// Where people come back to.
 const BACK: &str = "me.ascrazy.pinhole://openstreetmap";
-/// For editing, and for only saying who someone is.
-const SCOPES: [&str; 2] = ["openid read_prefs write_api", "openid read_prefs"];
+/// What the app may ask for.
+const SCOPE: &str = "read_prefs write_api";
 
 /// The number of the first changeset. Tests with older data have smaller ones.
 const FIRST: usize = 5001;
@@ -76,9 +74,7 @@ pub(crate) struct Changeset {
 
 struct Grant {
     challenge: String,
-    nonce: String,
     who: (i64, String),
-    scope: String,
 }
 
 pub(crate) struct Inner {
@@ -93,8 +89,6 @@ pub(crate) struct Inner {
     /// Those that are valid. Everyone has one at most, on however many phones.
     pub(crate) tokens: HashMap<String, i64>,
     pub(crate) revoked: usize,
-    /// Those that only say who someone is. They cannot edit.
-    pub(crate) notes: HashMap<String, i64>,
     /// All requests of the editing API since the last [`OpenStreetMap::cut_at`], such as `PUT changeset/create`.
     pub(crate) requests: Vec<String>,
     /// The connection ends at the request with this number, and there is none afterwards.
@@ -108,6 +102,8 @@ pub(crate) struct Inner {
     pub(crate) status: Option<u16>,
     /// What it answers to every upload.
     pub(crate) upload_status: Option<u16>,
+    /// The same for whoever asks which changesets there are.
+    pub(crate) list_status: Option<u16>,
     /// The next one is applied after someone else was faster.
     is_overtaken: bool,
     mood: Mood,
@@ -118,8 +114,7 @@ pub(crate) struct Inner {
 
 pub(crate) struct OpenStreetMap {
     inner: Mutex<Inner>,
-    signer: Signer,
-    /// Its own address, which is in the notes that it signs.
+    /// Its own address.
     pub(crate) site: String,
 }
 
@@ -133,10 +128,6 @@ fn tags_of(node: Node) -> BTreeMap<String, String> {
 
 fn elements<'a>(node: Node<'a, 'a>) -> impl Iterator<Item = Node<'a, 'a>> {
     node.children().filter(Node::is_element)
-}
-
-fn now() -> i64 {
-    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).timestamp()
 }
 
 impl Changeset {
@@ -175,7 +166,6 @@ impl Inner {
             // For development, without signing in.
             tokens: HashMap::from([("fake".to_owned(), 1)]),
             revoked: 0,
-            notes: HashMap::new(),
             requests: Vec::new(),
             cut: None,
             is_cut_off: false,
@@ -184,6 +174,7 @@ impl Inner {
             is_blocked: false,
             status: None,
             upload_status: None,
+            list_status: None,
             is_overtaken: false,
             mood: Mood::Well,
             made: 1000,
@@ -338,7 +329,6 @@ impl OpenStreetMap {
     pub(crate) fn new(site: &str, who: (i64, &str)) -> Shared {
         Arc::new(Self {
             inner: Mutex::new(Inner::new((who.0, who.1.to_owned()))),
-            signer: Signer::new(),
             site: site.to_owned(),
         })
     }
@@ -414,14 +404,15 @@ impl OpenStreetMap {
             (BACK.into(), "code".into())
         );
         let scope = get("scope").replace("%20", " ");
-        assert!(SCOPES.contains(&scope.as_str()) && get("code_challenge_method") == "S256");
+        assert_eq!(
+            (scope.as_str(), get("code_challenge_method")),
+            (SCOPE, "S256".into())
+        );
         let mut inner = self.lock();
         let code = format!("code-{}", inner.granted);
         let grant = Grant {
             challenge: get("code_challenge"),
-            nonce: get("nonce"),
             who: inner.who.clone(),
-            scope,
         };
         inner.granted += 1;
         inner.codes.insert(code.clone(), grant);
@@ -442,30 +433,15 @@ impl OpenStreetMap {
         if challenge != grant.challenge || form.get("redirect_uri")? != BACK {
             return None;
         }
-        let (id, name) = grant.who;
-        let can_edit = grant.scope == SCOPES[0];
+        let (id, _) = grant.who;
         let known = inner
             .tokens
             .iter()
             .find(|(token, owner)| **owner == id && *token != "fake");
         let known = known.map(|(token, _)| token.clone());
-        let token = if can_edit {
-            let token = known.unwrap_or_else(|| format!("token-{id}-{}", inner.revoked));
-            inner.tokens.insert(token.clone(), id);
-            token
-        } else {
-            let token = format!("note-{id}-{}", inner.granted);
-            inner.notes.insert(token.clone(), id);
-            token
-        };
-        let note = json!({
-            "iss": self.site, "sub": id.to_string(), "aud": form.get("client_id")?, "iat": now(),
-            "exp": now() + 120, "nonce": grant.nonce, "preferred_username": name,
-        });
-        Some(
-            json!({ "access_token": token, "token_type": "Bearer", "scope": grant.scope,
-                     "id_token": self.signer.sign(&note) }),
-        )
+        let token = known.unwrap_or_else(|| format!("token-{id}-{}", inner.revoked));
+        inner.tokens.insert(token.clone(), id);
+        Some(json!({ "access_token": token, "token_type": "Bearer", "scope": SCOPE }))
     }
 }
 
@@ -614,7 +590,7 @@ struct Filter {
 }
 
 /// Newest first.
-async fn list(State(osm): State<Shared>, Query(filter): Query<Filter>) -> Json<Value> {
+async fn list(State(osm): State<Shared>, Query(filter): Query<Filter>) -> Response {
     let area = filter.bbox.map(|area| {
         let sides = area.split(',').map(|side| side.parse::<f64>().unwrap());
         sides.collect::<Vec<_>>()
@@ -630,6 +606,9 @@ async fn list(State(osm): State<Shared>, Query(filter): Query<Filter>) -> Json<V
         })
     };
     let inner = osm.lock();
+    if let Some(status) = inner.list_status {
+        return StatusCode::from_u16(status).unwrap().into_response();
+    }
     let all = inner.changesets.iter().enumerate().rev();
     let found = all
         .filter(|(_, one)| one.uid == filter.user)
@@ -637,7 +616,7 @@ async fn list(State(osm): State<Shared>, Query(filter): Query<Filter>) -> Json<V
         .map(|(n, one)| one.view(FIRST + n))
         .filter(is_there)
         .take(filter.limit.unwrap_or(100));
-    Json(json!({ "changesets": found.collect::<Vec<_>>() }))
+    Json(json!({ "changesets": found.collect::<Vec<_>>() })).into_response()
 }
 
 async fn show(State(osm): State<Shared>, Path(id): Path<String>) -> Response {
@@ -660,10 +639,7 @@ async fn download(State(osm): State<Shared>, Path(id): Path<usize>) -> Response 
 
 async fn details(State(osm): State<Shared>, headers: HeaderMap) -> Response {
     let inner = osm.lock();
-    let bearer = headers.get(header::AUTHORIZATION);
-    let token = bearer.and_then(|it| it.to_str().ok()?.strip_prefix("Bearer "));
-    let only_says_who = token.and_then(|token| inner.notes.get(token).copied());
-    let id = match only_says_who.map_or_else(|| inner.may_edit(&headers), Ok) {
+    let id = match inner.may_edit(&headers) {
         Ok(id) => id,
         Err(refusal) if !inner.is_blocked => return refusal,
         // A blocked account can still say who it is.
@@ -695,13 +671,9 @@ async fn authorize(State(osm): State<Shared>, request: axum::http::Uri) -> Respo
         )
     };
     let (yes, no) = (form(&back, "Authorize"), form(&no, "Deny"));
-    let what = match page.contains("write_api") {
-        true => "edit",
-        false => "know you",
-    };
     let page = format!(
         "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
-         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to {what} as {name}?</p>{yes}{no}"
+         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as {name}?</p>{yes}{no}"
     );
     Html(page).into_response()
 }
@@ -720,14 +692,9 @@ async fn token(State(osm): State<Shared>, Form(form): Form<HashMap<String, Strin
 
 async fn revoke(State(osm): State<Shared>, Form(form): Form<HashMap<String, String>>) {
     let mut inner = osm.lock();
-    inner.notes.remove(&form["token"]);
     if inner.tokens.remove(&form["token"]).is_some() {
         inner.revoked += 1;
     }
-}
-
-async fn keys(State(osm): State<Shared>) -> Json<Value> {
-    Json(osm.signer.keys())
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>(osm: &Shared) -> Router<S> {
@@ -735,7 +702,6 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>(osm: &Shared) -> Router<S
         .route("/oauth2/authorize", get(authorize).post(answered))
         .route("/oauth2/token", post(token))
         .route("/oauth2/revoke", post(revoke))
-        .route("/oauth2/discovery/keys", get(keys))
         .route("/api/0.6/user/details.json", get(details))
         .route("/api/0.6/changeset/create", put(create))
         .route("/api/0.6/changeset/{id}/upload", post(upload))

@@ -133,15 +133,12 @@ up() {
     port=$((20000 + 0x$id % 10000 * 2))
     while taken $port || taken $((port + 1)); do port=$((port + 2)); done
     echo $port >"$state/port"
-    local world=http://127.0.0.1:$((port + 1)) backend=http://127.0.0.1:$port
+    local world=http://127.0.0.1:$((port + 1))
     cat >"$state/config.toml" <<END
 data_dir = "$state/data"
 bind = ["127.0.0.1:$port"]
-osm_url = "$world"
 overpass_url = "$world/overpass"
 tiles_url = "$world/tiles/{z}/{x}/{y}.png"
-osm_client_id = "pinhole"
-public_url = "$backend"
 ai_budget_per_device = 1
 ai_budget_per_day = 100
 END
@@ -152,7 +149,7 @@ END
     answers "$world"
     serve
     "$state/bin/pinhole" --config "$state/config.toml" dev-token | tail -1 >"$state/session"
-    echo "The backend runs at $backend."
+    echo "The backend runs at http://127.0.0.1:$port."
 }
 
 need_world() {

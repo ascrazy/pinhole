@@ -1,4 +1,4 @@
-//! What the app shows of a mapper's edits, from a fake OpenStreetMap. Phones read it with the same code.
+//! What the app shows of a mapper's edits, from a fake OpenStreetMap.
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -13,11 +13,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use pinhole::osm::{Client, history::History};
 use pinhole_api::{Deed, EditDetail};
-use pinhole_core::{edits, remote::RemoteError};
+use pinhole_core::{edits, osm::history::History, remote::RemoteError};
+use pinhole_phone::osm::{Site, Wire, done};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, runtime::Runtime};
 
 /// An account's number, and someone else's.
 const MINE: i64 = 7;
@@ -92,11 +92,12 @@ async fn nodes(
 struct Service {
     fake: Fake,
     site: String,
-    history: History<Client>,
+    history: History<Wire>,
+    _runtime: Runtime,
 }
 
 impl Service {
-    async fn new() -> Self {
+    fn new() -> Self {
         let fake = Fake::default();
         let routes = Router::new()
             .route("/api/0.6/changesets.json", get(changesets))
@@ -104,25 +105,32 @@ impl Service {
             .route("/api/0.6/changeset/{id}/download", get(download))
             .route("/api/0.6/nodes.json", get(nodes))
             .with_state(Arc::clone(&fake));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let runtime = Runtime::new().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0");
+        let listener = runtime.block_on(listener).unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
-        let history = History::new(&site, Client::new().unwrap());
+        runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let history = Site {
+            url: site.clone(),
+            client_id: "client".into(),
+        }
+        .history();
         Self {
             fake,
             site,
             history,
+            _runtime: runtime,
         }
     }
 
-    async fn detail(&self, id: i64) -> Result<Option<EditDetail>, RemoteError> {
-        edits::detail(&self.history, &self.site, MINE, id).await
+    fn detail(&self, id: i64) -> Result<Option<EditDetail>, RemoteError> {
+        done(edits::detail(&self.history, &self.site, MINE, id))
     }
 }
 
-#[tokio::test]
-async fn all_edits_of_the_account_can_be_paged_through() {
-    let service = Service::new().await;
+#[test]
+fn all_edits_of_the_account_can_be_paged_through() {
+    let service = Service::new();
     {
         let mut world = service.fake.lock().unwrap();
         for n in 0..120 {
@@ -144,7 +152,7 @@ async fn all_edits_of_the_account_can_be_paged_through() {
     }
     let (mut ids, mut before, mut pages) = (Vec::new(), None, 0);
     loop {
-        let page = edits::page(&service.history, &service.site, MINE, before).await;
+        let page = done(edits::page(&service.history, &service.site, MINE, before));
         let page = page.unwrap();
         if pages == 0 {
             let newest = &page.edits[0];
@@ -168,9 +176,9 @@ async fn all_edits_of_the_account_can_be_paged_through() {
     assert_eq!((ids, pages), (expected, 3));
 }
 
-#[tokio::test]
-async fn an_edit_shows_what_was_there_before() {
-    let service = Service::new().await;
+#[test]
+fn an_edit_shows_what_was_there_before() {
+    let service = Service::new();
     {
         let mut world = service.fake.lock().unwrap();
         let tags = json!({ "comment": "Tea is open longer", "created_by": "Pinhole 0.1.60" });
@@ -200,7 +208,7 @@ async fn an_edit_shows_what_was_there_before() {
             world.versions.insert(name.into(), version);
         }
     }
-    let detail = service.detail(1).await.unwrap().unwrap();
+    let detail = service.detail(1).unwrap().unwrap();
     assert_eq!((detail.bare_points, detail.left_out), (1, 0));
     let [tea, florist] = &detail.objects[..] else {
         panic!("{:?}", detail.objects)
@@ -216,21 +224,21 @@ async fn an_edit_shows_what_was_there_before() {
     assert_eq!(florist.tags["shop"], "florist");
 
     // An import is not even fetched.
-    let import = service.detail(3).await.unwrap().unwrap();
+    let import = service.detail(3).unwrap().unwrap();
     assert_eq!((import.objects.len(), import.left_out), (0, 9000));
     assert_eq!(import.edit.comment, None);
 
     // Someone else's, and one that does not exist.
     for id in [2, 4] {
-        assert_eq!(service.detail(id).await.unwrap(), None);
+        assert_eq!(service.detail(id).unwrap(), None);
     }
 }
 
-#[tokio::test]
-async fn trouble_at_openstreetmap_has_a_name() {
-    let service = Service::new().await;
+#[test]
+fn trouble_at_openstreetmap_has_a_name() {
+    let service = Service::new();
     service.fake.lock().unwrap().is_down = true;
-    let error = edits::page(&service.history, &service.site, MINE, None).await;
+    let error = done(edits::page(&service.history, &service.site, MINE, None));
     let error = error.unwrap_err();
     assert_eq!((error.status, error.code), (Some(502), "unavailable"));
 }

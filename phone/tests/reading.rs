@@ -36,9 +36,7 @@ fn photos_are_read_and_their_places_found() {
         let photos = names(&backend, "phone");
         photos.len() == 10 && !photos.iter().any(|name| name.starts_with("original-"))
     });
-    // The server knows nothing about photos or places, and forgets what it was asked.
-    let tickets = "SELECT (SELECT count(*) FROM photos) + (SELECT count(*) FROM tickets)";
-    assert_eq!(backend.number(tickets), 0);
+    // The server forgets what it was asked.
     until("forgotten", || {
         backend.number("SELECT count(*) FROM ai_questions") == 0
     });

@@ -5,10 +5,16 @@ mod common;
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
-use common::{ME, WALK, hand_over};
-use pinhole::store::{MIGRATIONS, OpenError, Store, backup, database_path, jobs, tickets};
-use pinhole_api::TicketState;
-use sqlx::{ConnectOptions, Connection, migrate::Migrator, sqlite::SqliteConnectOptions};
+use common::activate;
+use pinhole::store::{MIGRATIONS, OpenError, Store, backup, database_path};
+use sqlx::{
+    ConnectOptions, Connection, SqliteConnection,
+    migrate::Migrator,
+    sqlite::{SqliteAutoVacuum, SqliteConnectOptions},
+};
+
+/// The last migration before the one that deletes the tables from before the server was only Pinhole AI.
+const BEFORE: i64 = 20_261_231_081_658;
 
 async fn count(store: &Store, table: &'static str) -> i64 {
     let mut tx = store.read().await.unwrap();
@@ -44,7 +50,7 @@ async fn a_database_from_before_the_new_name_stays_in_use() {
 #[tokio::test]
 async fn files_are_private() {
     let (dir, store) = common::store().await;
-    hand_over(&store, ME, WALK, 1).await;
+    activate(&store, "phone").await;
     let data = dir.path().join("data");
     let copy = backup::run(&data, &dir.path().join("backups"), None)
         .await
@@ -58,14 +64,18 @@ async fn files_are_private() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn backups_taken_while_edits_arrive_restore_completely() {
+async fn backups_taken_while_phones_arrive_restore_completely() {
     let (dir, store) = common::store().await;
     let store = Arc::new(store);
     let writer = {
         let store = Arc::clone(&store);
         tokio::spawn(async move {
             for n in 0..150 {
-                hand_over(&store, ME, WALK, n).await;
+                let id = activate(&store, &format!("phone {n}")).await;
+                let mut tx = store.write().await.unwrap();
+                let sql = "INSERT INTO ai_reservations (device_id, amount, at) VALUES (?1, 1, 1)";
+                sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+                tx.commit().await.unwrap();
             }
         })
     };
@@ -84,19 +94,16 @@ async fn backups_taken_while_edits_arrive_restore_completely() {
         fs::create_dir(&restored).unwrap();
         fs::copy(copy, database_path(&restored)).unwrap();
         let restored = Store::open(&restored).await.unwrap();
-        let tickets = count(&restored, "tickets").await;
-        for table in ["edits", "approvals"] {
-            assert_eq!(count(&restored, table).await, tickets, "{table}");
-        }
-        hand_over(&restored, ME, WALK, 1000 + n).await;
-        assert_eq!(count(&restored, "tickets").await, tickets + 1);
+        let phones = count(&restored, "devices").await;
+        activate(&restored, "another").await;
+        assert_eq!(count(&restored, "devices").await, phones + 1);
     }
 }
 
 #[tokio::test]
 async fn old_backups_are_removed_but_other_files_are_not() {
     let (dir, store) = common::store().await;
-    hand_over(&store, ME, WALK, 1).await;
+    activate(&store, "phone").await;
     let target = dir.path().join("backups");
     fs::create_dir(&target).unwrap();
     for name in [
@@ -126,7 +133,15 @@ async fn old_backups_are_removed_but_other_files_are_not() {
 async fn check_finds_damage() {
     let (dir, store) = common::store().await;
     for n in 0..20 {
-        hand_over(&store, ME, WALK, n).await;
+        let id = activate(&store, &format!("phone {n}")).await;
+        let mut tx = store.write().await.unwrap();
+        // Several pages of the file.
+        let sql = "INSERT INTO ai_questions (device_id, id, answer_json, asked_at)
+                   VALUES (?1, printf('%036d', 1), ?2, 1)";
+        let answer = format!("\"{}\"", "a".repeat(20_000));
+        let question = sqlx::query(sql).bind(id).bind(answer);
+        question.execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
     }
     let copy = backup::run(&dir.path().join("data"), &dir.path().join("b"), None)
         .await
@@ -147,80 +162,107 @@ async fn check_finds_damage() {
     assert!(!backup::check(&unrelated).await.unwrap().is_empty());
 }
 
+/// Everything that production had when the server became only Pinhole AI. Its phones, and what they have spent, must
+/// still be there afterwards, and nothing else.
 #[tokio::test]
-async fn an_older_database_is_backed_up_and_updated() {
+async fn an_older_database_is_backed_up_and_only_the_phones_stay() {
     let dir = tempfile::tempdir().unwrap();
     let options = SqliteConnectOptions::new()
         .filename(database_path(dir.path()))
-        .create_if_missing(true);
+        .create_if_missing(true)
+        // As the service makes it.
+        .auto_vacuum(SqliteAutoVacuum::Incremental);
     let mut old = options.connect().await.unwrap();
-    let first: Vec<_> = MIGRATIONS.iter().take(1).cloned().collect();
-    Migrator::with_migrations(first)
+    let first = MIGRATIONS.iter().filter(|one| one.version <= BEFORE);
+    Migrator::with_migrations(first.cloned().collect())
         .run(&mut old)
         .await
         .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO walks VALUES ('w', NULL, 1);
-         INSERT INTO tickets (id, walk_id, state, created_at, updated_at)
-         VALUES ('t', 'w', 'needs_choice', 1, 1), ('s', 'w', 'skipped', 1, 1);
-         INSERT INTO tickets (id, walk_id, state, lat, lon, location_source, created_at, updated_at)
-         VALUES ('here', 'w', 'needs_choice', 1, 1, 'user', 1, 1);
-         INSERT INTO jobs (id, ticket_id, kind, generation, input_json, status, run_after, created_at)
-         VALUES ('j1', 't', 'read_photos', 1, '{}', 'failed', 1, 1),
-                ('j2', 't', 'read_photos', 1, '{}', 'succeeded', 1, 2),
-                ('j3', 's', 'read_photos', 1, '{}', 'succeeded', 1, 1),
-                ('j4', 'here', 'find_place', 1, '{}', 'succeeded', 1, 1);
-         INSERT INTO photos (id, sha256, mime_type, byte_size, width, height, imported_at)
-         VALUES ('p', printf('%064d', 1), 'image/jpeg', 1, 1, 1, 1);
-         INSERT INTO ticket_photos VALUES ('s', 'p', 0), ('here', 'p', 0);
-         INSERT INTO readings (id, photo_id, status, model, prompt_version, schema_version,
-             sent_sha256, sent_width, sent_height, started_at)
-         VALUES ('r1', 'p', 'succeeded', 'm', 1, 1, 'x', 1, 1, 1),
-                ('r2', 'p', 'succeeded', 'm', 1, 1, 'x', 1, 1, 2),
-                ('r3', 'p', 'failed', 'm', 1, 1, 'x', 1, 1, 3);",
-    )
-    .execute(&mut old)
-    .await
-    .unwrap();
-    old.close().await.unwrap();
-
-    let store = Store::open(dir.path()).await.unwrap();
-    let mut tx = store.read().await.unwrap();
-    // Those without a location waited for the mapper to say it, which is not possible any more.
-    for (id, state) in [
-        ("t", TicketState::Working),
-        ("s", TicketState::Skipped),
-        ("here", TicketState::NeedsChoice),
-    ] {
-        let ticket = tickets::get(&mut tx, id).await.unwrap().unwrap();
-        assert_eq!((ticket.state, ticket.revision), (state, 1), "{id}");
-    }
-    // What was read before stays for everyone who has the photo.
-    let readings: Vec<String> = sqlx::query_scalar("SELECT reading_id FROM ticket_photos")
-        .fetch_all(&mut *tx)
+    let account = "INSERT INTO users (id, osm_id, name, osm_token, created_at, signed_in_at)
+                       VALUES ('the-user', 7, 'Mapper', x'00', 1, 1);
+                   INSERT INTO invites (name, osm_id, invited_at) VALUES ('Mapper', 7, 1);
+                   INSERT INTO sessions VALUES ('s', 'the-user', 1, 1);";
+    let phones = "INSERT INTO devices VALUES (3, printf('%064d', 3), 'token', 500, 12500, 9),
+                                             (4, printf('%064d', 4), NULL, 0, 700, 8);
+                  INSERT INTO ai_days VALUES (20818, 13200);
+                  INSERT INTO ai_reservations VALUES (5, 3, 40, 9);
+                  INSERT INTO ai_questions VALUES (3, printf('%036d', 1), '{\"a\":1}', 5, 6, 9);";
+    let pictures = "INSERT INTO photo_blobs SELECT id, zeroblob(500000), zeroblob(9) FROM photos;";
+    let rows = include_str!("data/before.sql");
+    let sql = format!(
+        "PRAGMA defer_foreign_keys = ON; BEGIN; {account} {rows}; {phones} {pictures} COMMIT;"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&mut old)
         .await
         .unwrap();
-    assert_eq!(readings, ["r2", "r2"]);
-    let failed: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM jobs WHERE error_code = 'no_location' ORDER BY id")
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(failed, ["j2", "j3"]);
-    drop(tx);
+    let kept = async |db: &mut SqliteConnection| {
+        let mut all = Vec::new();
+        for sql in [
+            "SELECT json_group_array(json_array(id, android_hash, token_sha256, extra, spent, activated_at))
+             FROM devices",
+            "SELECT json_group_array(json_array(day, spent)) FROM ai_days",
+            "SELECT json_group_array(json_array(id, device_id, amount, at)) FROM ai_reservations",
+            "SELECT json_group_array(json_array(device_id, id, answer_json, input_tokens, output_tokens,
+                                                asked_at)) FROM ai_questions",
+        ] {
+            let rows: String = sqlx::query_scalar(sql).fetch_one(&mut *db).await.unwrap();
+            assert_ne!(rows, "[]", "{sql}");
+            all.push(rows);
+        }
+        all
+    };
+    let before = kept(&mut old).await;
+    old.close().await.unwrap();
+    let size = || fs::metadata(database_path(dir.path())).unwrap().len();
+    assert!(size() > 3_000_000, "{}", size());
+
+    let store = Store::open(dir.path()).await.unwrap();
+    store.shrink().await.unwrap();
     let mut tx = store.read().await.unwrap();
-    let progress = jobs::progress_of_walk(&mut tx, "w").await.unwrap();
-    let stuck = progress.iter().filter(|progress| progress.stuck());
-    assert_eq!(stuck.count(), 2);
-    let backups: Vec<_> = fs::read_dir(dir.path().join("backups"))
+    assert_eq!(kept(&mut tx).await, before);
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let stay = [
+        "_sqlx_migrations",
+        "ai_days",
+        "ai_questions",
+        "ai_reservations",
+        "devices",
+    ];
+    assert_eq!(tables, stay);
+    drop(tx);
+    let path = database_path(dir.path());
+    assert_eq!(backup::check(&path).await.unwrap(), Vec::<String>::new());
+    store.close().await;
+    assert!(size() < 200_000, "the disk has the space back: {}", size());
+
+    // The copy still has everything, for as long as it is kept.
+    let copies: Vec<_> = fs::read_dir(dir.path().join("backups"))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .map(|entry| entry.unwrap().path())
         .collect();
-    assert_eq!(backups.len(), 1);
-    assert!(
-        backups[0].starts_with("before-update-of-schema-1-"),
-        "{backups:?}"
-    );
+    let [copy] = &copies[..] else {
+        panic!("{copies:?}")
+    };
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    let start = format!("before-update-of-schema-{BEFORE}-");
+    assert!(name.starts_with(&start), "{name}");
+    let mut copy = SqliteConnectOptions::new()
+        .filename(copy)
+        .connect()
+        .await
+        .unwrap();
+    let tickets: i64 = sqlx::query_scalar("SELECT count(*) FROM tickets")
+        .fetch_one(&mut copy)
+        .await
+        .unwrap();
+    assert_eq!(tickets, 6);
+    assert_eq!(kept(&mut copy).await, before);
 }
 
 /// Branches are merged in any order, so a migration can arrive after a later one has run.
@@ -234,7 +276,7 @@ async fn a_migration_that_arrives_late_is_backed_up_and_run() {
     let mut old = options.connect().await.unwrap();
     let others: Vec<_> = MIGRATIONS
         .iter()
-        .filter(|migration| migration.version != LATE)
+        .filter(|migration| migration.version != LATE && migration.version <= BEFORE)
         .cloned()
         .collect();
     Migrator::with_migrations(others)

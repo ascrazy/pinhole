@@ -16,11 +16,11 @@ use pinhole::{
     activity,
     api::{self, Context},
     config::Config,
-    export, forget,
-    store::{backup, photos},
+    store::backup,
 };
 use pinhole_api::Problem;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -268,7 +268,7 @@ async fn the_landing_page_has_all_that_it_loads() {
 }
 
 #[tokio::test]
-async fn a_public_service_wants_a_session_for_all_but_the_app() {
+async fn a_public_service_wants_an_active_phone_for_all_but_the_app() {
     let (dir, store) = common::store().await;
     let config = Config {
         public: true,
@@ -277,9 +277,9 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
         allowed_clients: vec!["100.64.0.2".parse().unwrap()],
         ..Config::default()
     };
-    let context = Arc::new(Context::new(Arc::new(store), &config).unwrap());
-    let router = api::router(Arc::clone(&context));
-    let status = async |path: &str, bearer: Option<&str>| {
+    common::activate(&store, "my-phone").await;
+    let router = api::router(Arc::new(Context::new(Arc::new(store), &config).unwrap()));
+    let answer = async |path: &str, bearer: Option<&str>| {
         let mut request = request("GET", path, "");
         from(&mut request, "203.0.113.5");
         let headers = request.headers_mut();
@@ -288,32 +288,70 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
         if let Some(value) = bearer {
             headers.insert("authorization", value.parse().unwrap());
         }
-        router.clone().oneshot(request).await.unwrap().status()
+        router.clone().oneshot(request).await.unwrap()
     };
+    let status = async |path: &str, bearer: Option<&str>| answer(path, bearer).await.status();
     std::fs::write(dir.path().join("pinhole-0.1.50.apk"), "the app").unwrap();
     for path in [
         "/",
         "/app/",
         "/app/logo.svg",
         "/app/files/pinhole-0.1.50.apk",
+        "/api/v1/servers",
+        "/healthz",
     ] {
         assert_eq!(status(path, None).await, 200, "{path} is for everyone");
     }
-    for path in ["/api/v1/export", "/api/v1/changesets", "/healthz"] {
-        for wrong in [None, Some("my-session"), Some("Bearer "), Some("Bearer x")] {
+    for path in ["/api/v1/device", "/api/v1/ai"] {
+        for wrong in [None, Some("my-phone"), Some("Bearer "), Some("Bearer x")] {
             assert_eq!(status(path, wrong).await, 401, "{path} {wrong:?}");
         }
         assert_eq!(status(path, Some(common::BEARER)).await, 200, "{path}");
     }
     assert_eq!(status("/nothing", None).await, 404);
+    // Nobody else learns how the disk is.
+    let health = answer("/healthz", None).await.into_body();
+    let health = health.collect().await.unwrap().to_bytes();
+    let health: Value = serde_json::from_slice(&health).unwrap();
+    assert_eq!(
+        health,
+        json!({ "status": "ok", "version": pinhole::VERSION })
+    );
+}
+
+/// Apps up to 0.2.156 ask for these if they have something from before phones published themselves. With any other
+/// answer, they would wait forever, or send something twice.
+#[tokio::test]
+async fn an_app_that_needs_what_is_gone_is_told_to_update() {
+    let api = Api::new().await;
+    for (method, path) in [
+        ("POST", "session"),
+        ("DELETE", "session"),
+        ("GET", "export"),
+        ("GET", "changesets"),
+        ("GET", "publish/0193f0c2-0000-7000-8000-000000000001"),
+    ] {
+        let reply = api
+            .send(request(method, &format!("/api/v1/{path}"), "{}"))
+            .await;
+        assert_eq!(reply.problem(), (426, "app_too_old".into()), "{path}");
+    }
 }
 
 #[tokio::test]
-async fn an_unused_service_stops_only_after_its_work() {
+async fn a_known_device_hears_how_the_disk_is() {
+    let api = Api::new().await;
+    let health: Value = api.send(request("GET", "/healthz", "")).await.json();
+    assert!(health["free_disk_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(health["last_backup_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_unused_service_stops() {
     const AFTER: Duration = Duration::from_millis(40);
     let api = Api::new().await;
     let stops = async || {
-        let unused = activity::unused(&api.context.activity, &api.context.store, true, AFTER);
+        let unused = activity::unused(&api.context.activity, AFTER);
         tokio::time::timeout(AFTER * 10, unused).await.is_ok()
     };
     assert!(stops().await);
@@ -323,44 +361,7 @@ async fn an_unused_service_stops_only_after_its_work() {
     let asking = Arc::clone(&api.context.activity).keep_awake();
     assert!(!stops().await, "the AI was asked, and nobody waits for it");
     drop(asking);
-    // Phones do the work, so what was left of it before changes nothing. The place on its way waits until the
-    // mapper has signed in again.
-    common::before(&api.context.store, common::ME).await;
     assert!(stops().await);
-}
-
-#[tokio::test]
-async fn uploaded_pictures_are_deleted_and_nothing_else() {
-    let (_dir, store) = common::store().await;
-    common::before(&store, common::ME).await;
-    common::upload_all(&store, &[7; 500_000]).await;
-    let export = async || export::of_user(&store, common::ME, None).await.unwrap();
-    let before = export().await;
-    let count = async || {
-        let mut tx = store.read().await.unwrap();
-        photos::pictures(&mut tx).await.unwrap()
-    };
-    let all = count().await;
-    assert_eq!(
-        (all.photos, all.mappers, all.unread, all.to_check),
-        (6, 1, 1, 2)
-    );
-    let size = async || {
-        let sql = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
-        let mut tx = store.read().await.unwrap();
-        sqlx::query_scalar::<_, i64>(sql)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap()
-    };
-    assert!(size().await > 6_000_000);
-
-    assert_eq!(forget::all(&store).await.unwrap(), 6);
-    assert_eq!((count().await.photos, count().await.bytes), (0, 0));
-    assert!(size().await < 1_000_000, "the disk has the space back");
-    // Everything else about them stays, and a second start finds nothing to do.
-    assert_eq!(export().await, before);
-    assert_eq!(forget::all(&store).await.unwrap(), 0);
 }
 
 #[test]
@@ -402,9 +403,8 @@ async fn a_service_that_moved_only_offers_the_app() {
     let router = api::router(Arc::new(context));
     for (method, path, expected) in [
         ("GET", "/app/", 200),
-        ("GET", "/api/v1/export", 503),
         ("GET", "/api/v1/servers", 503),
-        ("PUT", &format!("/api/v1/publish/{}", common::WALK), 503),
+        ("GET", "/api/v1/device", 503),
     ] {
         let response = router.clone().oneshot(request(method, path, "{}")).await;
         assert_eq!(response.unwrap().status(), expected, "{method} {path}");

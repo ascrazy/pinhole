@@ -14,8 +14,6 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::app;
-
 #[derive(Debug)]
 pub(crate) struct Problem {
     status: StatusCode,
@@ -77,17 +75,6 @@ impl IntoResponse for Problem {
             response.headers_mut().insert(header::RETRY_AFTER, wait);
         }
         response
-    }
-}
-
-impl From<app::Error> for Problem {
-    fn from(error: app::Error) -> Self {
-        let detail = error.to_string();
-        match error {
-            app::Error::NoHandover => Self::new(StatusCode::NOT_FOUND, "no_handover", detail),
-            app::Error::Sending => Self::new(StatusCode::CONFLICT, "sending", detail),
-            app::Error::Database(error) => error.into(),
-        }
     }
 }
 

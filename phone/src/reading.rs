@@ -352,7 +352,7 @@ impl Desk {
                                 (self.nudge)();
                             }
                         }
-                        // The courier notices as well.
+                        // The allowance notices as well.
                         Err(refusal) if matches!(refusal.status, 401 | 426) => {}
                         Err(refusal) => {
                             self.connection

@@ -296,17 +296,11 @@ fn sweep(files: &Path, cache: &Path) {
 }
 
 /// Deletes all photos, and everything that is known and decided about them. From here on, nothing brings it back:
-/// if it is stopped, [`finish_deleting`] does the rest at the next start. `accounts` are those of which our server
-/// may still have something.
+/// if it is stopped, [`finish_deleting`] does the rest at the next start.
 ///
 /// Nobody else may have a file open there.
-pub fn delete(files: &Path, cache: &Path, accounts: &[i64]) -> local::Result<()> {
-    let accounts = serde_json::to_vec(accounts)?;
-    let mark = deleting(files);
-    let partial = mark.with_extension("partial");
-    fs::write(&partial, accounts)?;
-    File::open(&partial)?.sync_all()?;
-    fs::rename(partial, mark)?;
+pub fn delete(files: &Path, cache: &Path) -> local::Result<()> {
+    File::create(deleting(files))?.sync_all()?;
     sync(files)?;
     finish_deleting(files, cache)
 }
@@ -319,16 +313,14 @@ pub fn give_up_deleting(files: &Path) {
 
 pub fn finish_deleting(files: &Path, cache: &Path) -> local::Result<()> {
     let mark = deleting(files);
-    let accounts = match fs::read(&mark) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        accounts => serde_json::from_slice::<Vec<i64>>(&accounts?).unwrap_or_default(),
-    };
+    if !mark.try_exists()? {
+        return Ok(());
+    }
     // Something may still be in the old folders, if there was a problem with them.
     let old = old_owners(files, cache, GUEST)?;
-    let accounts: Vec<_> = accounts.into_iter().chain(old.iter().copied()).collect();
     let library = folder(files);
     step()?;
-    Local::open(&library)?.clear(&accounts)?;
+    Local::open(&library)?.clear()?;
     let put_away = |path: PathBuf, within: &Path| {
         step()?;
         fs::rename(
@@ -464,7 +456,6 @@ mod tests {
                 .collect();
             known.sort();
             known.extend(local.walks().iter().map(|walk| format!("{walk:?}")));
-            known.push(format!("{:?}", local.may_miss_any().unwrap()));
             drop(local);
             let mut files = contents(&folder(&self.files));
             files.retain(|name, _| !name.starts_with("pinhole.db"));
@@ -562,8 +553,6 @@ mod tests {
         let sent = local.of_changeset(5001).unwrap().unwrap();
         assert_eq!(local.record(&sent).unwrap().state, TicketState::Sent);
         assert!(local.of_changeset(5002).unwrap().is_some());
-        // All of them came after phones kept everything, so our server has nothing of theirs.
-        assert!(!local.may_miss_any().unwrap());
         // Anna had chosen. Nobody was signed in, so it is not certain that it was her phone.
         assert_eq!(Choice::load(&phone.files).first, Ai::ChatGpt);
     }
@@ -642,9 +631,6 @@ mod tests {
         let cached = fs::read(folder(&phone.cache).join("unread-c.photo")).unwrap();
         assert_eq!(cached, b"only copy");
         assert!(edits_file(&phone.cache, 7).exists() && phone.is_tidy());
-        // Without the list, only our server knows what there was.
-        assert!(phone.local().may_miss_some(7).unwrap());
-        assert!(!phone.local().may_miss_some(42).unwrap());
         assert_eq!(count(&phone, TicketState::Sent), 1);
     }
 
@@ -668,7 +654,7 @@ mod tests {
             phone.put("library/set-aside/user-7/original-a", b"another");
             fs::create_dir_all(folder(&phone.cache)).unwrap();
             fs::write(folder(&phone.cache).join("large-a.jpg"), b"a").unwrap();
-            let delete = || delete(&phone.files, &phone.cache, &[42]);
+            let delete = || delete(&phone.files, &phone.cache);
             let is_stopped = stopped_after(steps, delete);
             finish_deleting(&phone.files, &phone.cache).unwrap();
             let left: Vec<_> = contents(&phone.files).into_keys().collect();
@@ -679,7 +665,7 @@ mod tests {
             assert!(left.iter().all(stays), "{steps}: {left:?}");
             assert!(contents(&phone.cache).is_empty());
             let local = phone.local();
-            assert!(local.records().is_empty() && local.is_imported(42).unwrap());
+            assert!(local.records().is_empty() && local.walks().is_empty());
             assert_eq!(Choice::load(&phone.files).first, Ai::ChatGpt);
             // What is added from now on stays at the next start.
             phone.put("library/photos/original-new", b"new");
@@ -697,7 +683,7 @@ mod tests {
     fn a_deletion_that_failed_does_not_touch_what_comes_later() {
         let phone = phone("mapper");
         phone.gather().unwrap();
-        assert!(stopped_after(0, || delete(&phone.files, &phone.cache, &[])));
+        assert!(stopped_after(0, || delete(&phone.files, &phone.cache)));
         give_up_deleting(&phone.files);
         let before = phone.library();
         finish_deleting(&phone.files, &phone.cache).unwrap();

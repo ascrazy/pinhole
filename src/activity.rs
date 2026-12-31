@@ -1,4 +1,4 @@
-//! Notices when nobody uses the service and no work is left, so that it can stop until the next
+//! Notices when nobody uses the service, so that it can stop until the next
 //! request. A host such as Fly.io starts it again then, and costs almost nothing in between.
 
 use std::{
@@ -7,8 +7,6 @@ use std::{
 };
 
 use tokio::time::sleep;
-
-use crate::store::{Store, sending};
 
 /// The requests of clients that may use the service.
 #[derive(Debug)]
@@ -78,31 +76,14 @@ impl Drop for Awake {
     }
 }
 
-/// Whether nothing is left to do. Photos that nobody has read do not count: phones do that, and each of
-/// their requests keeps the service awake.
-async fn is_done(store: &Store, sends: bool) -> sqlx::Result<bool> {
-    if !sends {
-        return Ok(true);
-    }
-    // Without those whose owner has to sign in again first.
-    let waiting = sending::waiting(&mut *store.read().await?).await?;
-    Ok(waiting.is_empty())
-}
-
-/// Returns once there was no request for that long and no work is left.
-pub async fn unused(activity: &Activity, store: &Store, sends: bool, after: Duration) {
+/// Returns once there was no request for that long. Phones do the work, and each of their questions keeps the service
+/// awake.
+pub async fn unused(activity: &Activity, after: Duration) {
     loop {
         let quiet = activity.quiet_for();
-        if quiet < after {
-            sleep(after - quiet).await;
-            continue;
+        if quiet >= after {
+            return;
         }
-        match is_done(store, sends).await {
-            // A request may have come in while the database was asked.
-            Ok(true) if activity.quiet_for() >= after => return,
-            Ok(_) => {}
-            Err(error) => tracing::error!(%error, "cannot tell whether work is left"),
-        }
-        sleep(after.min(Duration::from_secs(15))).await;
+        sleep(after - quiet).await;
     }
 }

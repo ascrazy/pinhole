@@ -1,5 +1,4 @@
-//! Who someone is, as another service says it in a signed ID token of OpenID Connect: OpenAI about a ChatGPT plan,
-//! and OpenStreetMap about a mapper.
+//! Who someone is, as another service says it in a signed ID token of OpenID Connect: OpenAI about a ChatGPT plan.
 
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -43,15 +42,13 @@ struct Claims {
     nonce: Option<String>,
     sub: String,
     email: Option<String>,
-    preferred_username: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Identity {
-    /// It never changes, in contrast to the address and the name.
+    /// It never changes, in contrast to the address.
     pub subject: String,
     pub email: Option<String>,
-    pub name: Option<String>,
 }
 
 /// What an ID token has to be for.
@@ -96,7 +93,6 @@ pub fn verify(token: &str, keys: &Keys, expected: &Expected<'_>) -> Option<Ident
         && claims.exp > expected.now - TOLERANCE;
     is_valid.then_some(Identity {
         email: claims.email,
-        name: claims.preferred_username,
         subject: claims.sub,
     })
 }

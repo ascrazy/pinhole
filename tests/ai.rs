@@ -123,7 +123,7 @@ impl Service {
         servers.spawn(async move { axum::serve(listener, routes).await.unwrap() });
 
         let (dir, store) = common::store().await;
-        assert_eq!(common::activate(&store, "my-session").await, PHONE);
+        assert_eq!(common::activate(&store, "my-phone").await, PHONE);
         let store = Arc::new(store);
         let mut config = Config {
             overpass_url: "https://overpass.example/map".into(),
@@ -382,7 +382,7 @@ async fn turning_it_off_deletes_answers_and_gives_nothing_back() {
         (401, &json!("activation_needed"))
     );
     // The same phone again.
-    assert_eq!(common::activate(&service.store, "my-session").await, PHONE);
+    assert_eq!(common::activate(&service.store, "my-phone").await, PHONE);
     assert_eq!(service.device().await, before);
     assert_eq!(service.spent().await, PHOTO);
     // Only the owner of the service can let it start again.
@@ -393,7 +393,7 @@ async fn turning_it_off_deletes_answers_and_gives_nothing_back() {
         .unwrap();
     assert_eq!(devices::by_code(&mut tx, &before.code).await.unwrap(), None);
     tx.commit().await.unwrap();
-    common::activate(&service.store, "my-session").await;
+    common::activate(&service.store, "my-phone").await;
     assert_eq!(service.device().await.photos_left, 2);
 }
 
@@ -444,7 +444,7 @@ async fn a_real_server_only_accepts_our_app_on_a_real_phone() {
     let refused = |status, code: &str| (status, code.to_owned(), 0);
     let nothing = |_: &mut Value| {};
     let real = Config {
-        osm_url: Some("https://www.openstreetmap.org".into()),
+        public: true,
         ..Config::default()
     };
     assert_eq!(
@@ -483,7 +483,7 @@ fn ask_path(id: &str, kind: &str, waiting: u32) -> String {
 }
 
 #[tokio::test]
-async fn a_question_of_a_phone_is_paid_once_and_needs_no_task() {
+async fn a_question_of_a_phone_is_paid_once() {
     let service = Service::new(10).await;
     let (status, offer) = service.call("GET", "/ai", &Value::Null).await;
     assert_eq!((status, &offer["photos_left"]), (200, &json!(10)));
@@ -520,7 +520,6 @@ async fn a_question_of_a_phone_is_paid_once_and_needs_no_task() {
         .call("POST", &ask_path(OTHER, "find", 0), &place)
         .await;
     assert_eq!((status, service.spent().await), (200, PHOTO + FOUND));
-    assert_eq!(service.number("SELECT count(*) FROM tickets").await, 0);
 }
 
 #[tokio::test]

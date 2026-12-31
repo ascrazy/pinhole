@@ -1,10 +1,9 @@
 //! HTTP routes and JSON. No SQL here.
 
-mod auth;
+mod ai;
 mod device;
 mod download;
 mod error;
-mod phone;
 mod site;
 
 use std::{
@@ -20,15 +19,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{any, get},
 };
 use pinhole_api::{GENERATION, GENERATION_HEADER};
 use pinhole_core::edit::Servers;
 use serde::Serialize;
-use tokio::sync::Notify;
 
 use crate::{
-    accounts::Accounts,
     activation::Activation,
     activity::Activity,
     budget::Budget,
@@ -41,11 +38,8 @@ use error::Problem;
 
 pub struct Context {
     pub store: Arc<Store>,
-    pub accounts: Arc<Accounts>,
     pub activation: Activation,
-    /// Tells the courier that something can be sent.
-    pub send: Arc<Notify>,
-    /// The requests of phones that use Pinhole AI, and of people who are signed in.
+    /// The requests of phones that use Pinhole AI.
     pub activity: Arc<Activity>,
     /// Asks the AI for phones.
     pub relay: Relay,
@@ -53,7 +47,6 @@ pub struct Context {
     allowed_origins: Vec<String>,
     app_dir: Option<PathBuf>,
     moved: bool,
-    osm_url: Option<String>,
     /// Whom phones ask about the map.
     servers: Servers,
     budget: Budget,
@@ -100,16 +93,13 @@ impl Context {
     ) -> anyhow::Result<Self> {
         let activity = Arc::<Activity>::default();
         Ok(Self {
-            accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
             activation: Activation::new(Arc::clone(&store), config)?,
-            send: Arc::default(),
             relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,
             activity,
             access: Access::new(config),
             allowed_origins: lower(&config.allowed_origins),
             app_dir: config.app_dir.clone(),
             moved: config.moved,
-            osm_url: config.osm_url.clone(),
             servers: Servers {
                 overpass_url: config.overpass_url.clone(),
                 tiles_url: config.tiles_url.clone(),
@@ -126,7 +116,6 @@ pub fn router(context: Shared) -> Router {
     // The landing page leads to the app, so there is only one with the other.
     let app = context.app_dir.as_deref();
     let app = app.map(|folder| download::routes(folder).merge(site::routes()));
-    let session = middleware::from_fn_with_state(context.clone(), auth::guard);
     let api = if context.moved {
         // The phone keeps what it could not send, until its next version knows the new address.
         Router::new().fallback(|| async {
@@ -138,21 +127,15 @@ pub fn router(context: Shared) -> Router {
         })
     } else {
         let active = middleware::from_fn_with_state(context.clone(), device::guard);
-        let ai = device::routes().merge(phone::ai_routes()).layer(active);
-        auth::routes()
-            .merge(phone::routes())
-            .layer(session.clone())
-            .merge(ai)
-            .merge(auth::public_routes())
+        device::routes()
+            .merge(ai::routes())
+            .layer(active)
             .merge(device::public_routes())
-            .merge(phone::public_routes())
-    };
-    let health = match context.access {
-        Access::Devices { .. } => get(health),
-        Access::Public => get(health).layer(session),
+            .merge(ai::public_routes())
+            .merge(gone())
     };
     Router::new()
-        .route("/healthz", health)
+        .route("/healthz", get(health))
         .merge(app.unwrap_or_default())
         .nest("/api/v1", api)
         .fallback(|| async { Problem::not_found("no such endpoint") })
@@ -168,15 +151,28 @@ pub fn router(context: Shared) -> Router {
         .with_state(context)
 }
 
-/// Lets a request in, or answers it with a refusal. Signing in comes after that.
+/// What the server did until phones kept and published everything themselves. Apps up to 0.2.156 still ask here if they
+/// have something from before that. They cannot go on without the answer, and the next one can.
+fn gone() -> Router<Shared> {
+    ["/session", "/export", "/changesets", "/publish/{id}"]
+        .into_iter()
+        .fold(Router::new(), |router, path| {
+            router.route(path, any(|| async { too_old() }))
+        })
+}
+
+fn too_old() -> Problem {
+    Problem::new(
+        StatusCode::UPGRADE_REQUIRED,
+        "app_too_old",
+        "this version of the app is too old; update it",
+    )
+}
+
+/// Lets a request in, or answers it with a refusal. The tokens of phones come after that.
 async fn guard(State(context): State<Shared>, request: Request, next: Next) -> Response {
     if is_too_old(request.headers(), GENERATION) {
-        return Problem::new(
-            StatusCode::UPGRADE_REQUIRED,
-            "app_too_old",
-            "this version of the app is too old; update it",
-        )
-        .into_response();
+        return too_old().into_response();
     }
     let access = match &context.access {
         Access::Devices { clients, hosts } => from_known_device(&request, clients, hosts),
@@ -289,6 +285,13 @@ async fn log(request: Request, next: Next) -> Response {
 struct Health {
     status: &'static str,
     version: &'static str,
+    /// Only for known devices, because it is nobody else's business.
+    #[serde(flatten)]
+    disk: Option<Disk>,
+}
+
+#[derive(Serialize)]
+struct Disk {
     last_backup_at: Option<String>,
     free_disk_bytes: Option<u64>,
 }
@@ -296,12 +299,17 @@ struct Health {
 async fn health(State(context): State<Shared>) -> Result<Json<Health>, Problem> {
     // Fails if the database does not answer.
     drop(context.store.read().await?);
-    let disk = rustix::fs::statvfs(context.store.dir()).ok();
+    let disk = || {
+        let disk = rustix::fs::statvfs(context.store.dir()).ok();
+        Disk {
+            last_backup_at: backup::last_backup(context.store.dir()).map(rfc3339),
+            free_disk_bytes: disk.map(|disk| disk.f_bavail * disk.f_frsize),
+        }
+    };
     Ok(Json(Health {
         status: "ok",
         version: crate::VERSION,
-        last_backup_at: backup::last_backup(context.store.dir()).map(rfc3339),
-        free_disk_bytes: disk.map(|disk| disk.f_bavail * disk.f_frsize),
+        disk: matches!(context.access, Access::Devices { .. }).then(disk),
     }))
 }
 
