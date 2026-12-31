@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO ai_questions (device_id, id, answer_json, input_tokens, output_tokens, asked_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "8424ab2fd4e0cb1f39d8e88525ea715a7ac368b382dc140a8dff24cb313b8e7f"
+}

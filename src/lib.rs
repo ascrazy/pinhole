@@ -9,9 +9,11 @@ pub const VERSION: &str = match option_env!("PINHOLE_VERSION") {
 pub use pinhole_core::{places, rules};
 
 pub mod accounts;
+pub mod activation;
 pub mod activity;
 pub mod api;
 pub mod app;
+pub mod attestation;
 pub mod budget;
 pub mod config;
 pub mod export;

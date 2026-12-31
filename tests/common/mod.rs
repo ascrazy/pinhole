@@ -5,7 +5,7 @@ pub(crate) mod handover;
 use handover::Handover;
 use pinhole::{
     app,
-    store::{Store, users},
+    store::{Store, devices, users},
 };
 use pinhole_api::Location;
 use pinhole_core::edit::{ApprovedChange, Payload};
@@ -37,6 +37,22 @@ pub(crate) async fn sign_in(store: &Store, id: &str, osm_id: i64, name: &str, se
         .await
         .unwrap();
     tx.commit().await.unwrap();
+}
+
+/// Turns Pinhole AI on for a phone with this token, and says which number it has here.
+pub(crate) async fn activate(store: &Store, token: &str) -> i64 {
+    let hash = |text: &str| -> String {
+        let digest = Sha256::digest(text);
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    let mut tx = store.write().await.unwrap();
+    let android = hash(&format!("phone of {token}"));
+    devices::activate(&mut tx, &android, &hash(token), 1)
+        .await
+        .unwrap();
+    let phone = devices::of_token(&mut tx, &hash(token)).await.unwrap();
+    tx.commit().await.unwrap();
+    phone.unwrap().id
 }
 
 /// What the server had for a mapper before phones kept everything themselves. See `tests/data/before.sql`.

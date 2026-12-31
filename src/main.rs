@@ -3,17 +3,18 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Du
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use pinhole::{
-    accounts, activity, api, app, budget,
+    accounts, activation, activity, api, app, budget,
     config::Config,
     forget,
     gateway::Gateway,
     give_back,
     send::{self, Courier},
     store::{
-        self, Store, backup, budgets, database_path, photos,
+        self, Store, backup, budgets, database_path,
+        devices::{self, Device},
+        photos,
         users::{self, Forgotten},
     },
-    vault::Vault,
 };
 use sqlx::{Connection as _, SqliteConnection};
 use tokio::{net::TcpListener, signal::unix::SignalKind, sync::watch, task::JoinSet};
@@ -48,39 +49,34 @@ enum Command {
         #[arg(long)]
         keep: Option<usize>,
     },
-    /// Let someone sign in with their OpenStreetMap account. Safe while the service runs.
-    Invite {
-        /// The name on their OpenStreetMap profile.
-        name: String,
+    /// List the phones that have used Pinhole AI, the newest first, and what is left of their budgets.
+    Phones,
+    /// Give a phone more to spend on the AI, on top of what is left. Safe while the service runs, which then
+    /// goes on with its photos.
+    Give {
+        /// The code in the settings of the app, such as 1A2B-3C4D.
+        code: String,
+        /// Such as 0.50. The answer says about how many photos that is.
+        dollars: f64,
     },
-    /// Take an invitation back. It signs them out, but keeps their walks and photos.
-    Uninvite { name: String },
-    /// Delete everything about someone, also their invitation and their AI budget. Invited again, they start
-    /// like someone new. What is on their phone and on the map stays. Safe while the service runs.
+    /// Delete everything about a phone. It can turn Pinhole AI on again, with a new budget. What is on the phone
+    /// stays. Safe while the service runs.
+    ForgetPhone {
+        /// The code in the settings of the app.
+        code: String,
+    },
+    /// Delete everything about a mapper who had an account, from before phones kept their photos. What is on their
+    /// phone and on the map stays. Safe while the service runs.
     Forget {
         /// The name on their OpenStreetMap profile.
         name: String,
     },
-    /// List who is invited, and what is left of their AI budget.
-    Invites,
-    /// Give someone more to spend on the AI, on top of what is left. Safe while the service runs,
-    /// which then goes on with their photos.
-    Give {
-        /// The name on their OpenStreetMap profile. They must have signed in once.
-        name: String,
-        /// Such as 0.50. The answer says about how many photos that is.
-        dollars: f64,
-    },
     /// Count the pictures that older versions of the app uploaded. Changes nothing, and is safe while the
     /// service runs.
     Pictures,
-    /// Print a session for the app, without signing in. Only for development: the server must not be
-    /// public, and `osm_url` must be missing or on this computer.
-    DevSession {
-        /// Someone who has an account in this database, such as in a copy of the real one. By
-        /// default, a made-up mapper.
-        name: Option<String>,
-    },
+    /// Print a token for a made-up phone. Only for development: the server must not be public, and `osm_url` must be
+    /// missing or on this computer.
+    DevToken,
     /// Look for damage in the database, or in a backup.
     Check {
         /// A backup file. By default, the service's own database.
@@ -99,29 +95,38 @@ async fn main() -> anyhow::Result<ExitCode> {
             let copy = backup::run(&config.data_dir, &dir, keep).await?;
             println!("{}", copy.display());
         }
-        Command::Invite { name } => {
+        Command::Phones => {
             let mut db = database(&config).await?;
-            let name = name.trim();
-            if users::invite(&mut db, name, app::now()).await? {
-                println!("{name} can sign in now.");
-            } else {
-                println!("{name} was invited before.");
+            let budget = config.budget()?;
+            for phone in devices::all(&mut db).await? {
+                let left = budgets::balance(&mut db, phone.id, &budget, 0).await?;
+                let left = left.photos_left(&budget);
+                let off = if phone.is_active { "" } else { ", turned off" };
+                println!("{} (about {left} photos left{off})", phone.code());
             }
         }
-        Command::Uninvite { name } => {
+        Command::Give { code, dollars } => {
+            let amount = budget::from_dollars(dollars)?;
+            let budget = config.budget()?;
             let mut db = database(&config).await?;
-            if !users::uninvite(&mut db, name.trim()).await? {
-                eprintln!("{name} is not invited");
-                return Ok(ExitCode::FAILURE);
-            }
-            println!("{name} cannot sign in any more.");
+            let phone = phone(&mut db, &code).await?;
+            budgets::give(&mut db, phone.id, amount).await?;
+            let left = budgets::balance(&mut db, phone.id, &budget, 0).await?;
+            let left = left.photos_left(&budget);
+            println!("{} can read about {left} more photos now.", phone.code());
+        }
+        Command::ForgetPhone { code } => {
+            let mut db = database(&config).await?;
+            let phone = phone(&mut db, &code).await?;
+            devices::forget(&mut db, phone.id).await?;
+            println!("Everything about {} is deleted.", phone.code());
         }
         Command::Forget { name } => {
             let mut db = database(&config).await?;
             let name = name.trim();
             let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
             let Some(osm_id) = users::osm_id_of(&mut tx, name).await? else {
-                eprintln!("{name} has not signed in yet; uninvite takes an invitation back");
+                eprintln!("{name} has no account here");
                 return Ok(ExitCode::FAILURE);
             };
             if users::forget(&mut tx, osm_id).await? == Forgotten::NotYet {
@@ -132,38 +137,7 @@ async fn main() -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
             tx.commit().await?;
-            println!(
-                "Everything about {name} is deleted. They need a new invitation for Pinhole AI."
-            );
-        }
-        Command::Invites => {
-            let mut db = database(&config).await?;
-            let budget = config.budget()?;
-            for (name, osm_id) in users::invites(&mut db).await? {
-                let note = match osm_id {
-                    Some(id) => {
-                        let left = budgets::balance(&mut db, id, &budget, 0).await?;
-                        format!("about {} photos left", left.photos_left(&budget))
-                    }
-                    None => "not signed in yet".into(),
-                };
-                println!("{name} ({note})");
-            }
-        }
-        Command::Give { name, dollars } => {
-            let amount = budget::from_dollars(dollars)?;
-            let budget = config.budget()?;
-            let mut db = database(&config).await?;
-            let Some(osm_id) = users::osm_id_of(&mut db, name.trim()).await? else {
-                eprintln!("{name} has not signed in yet");
-                return Ok(ExitCode::FAILURE);
-            };
-            budgets::give(&mut db, osm_id, amount).await?;
-            let left = budgets::balance(&mut db, osm_id, &budget, 0).await?;
-            println!(
-                "{name} can read about {} more photos now.",
-                left.photos_left(&budget)
-            );
+            println!("Everything about {name} is deleted.");
         }
         Command::Pictures => {
             let found = photos::pictures(&mut database(&config).await?).await?;
@@ -176,15 +150,15 @@ async fn main() -> anyhow::Result<ExitCode> {
                 found.to_check
             );
         }
-        Command::DevSession { name } => {
+        Command::DevToken => {
             anyhow::ensure!(
                 accounts::is_for_development(&config),
-                "this server has real accounts"
+                "this server is not for development"
             );
-            let mut db = database(&config).await?;
-            let vault = Vault::open(&config.data_dir)?;
-            let session = accounts::dev_session(&mut db, &vault, name.as_deref()).await?;
-            println!("{session}");
+            println!(
+                "{}",
+                activation::dev_token(&mut database(&config).await?).await?
+            );
         }
         Command::Check { file } => {
             let path = file.unwrap_or_else(|| database_path(&config.data_dir));
@@ -201,6 +175,11 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn phone(db: &mut SqliteConnection, code: &str) -> anyhow::Result<Device> {
+    let found = devices::by_code(db, code).await?;
+    found.with_context(|| format!("no phone, or more than one, has the code {code}"))
 }
 
 async fn database(config: &Config) -> anyhow::Result<SqliteConnection> {

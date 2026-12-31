@@ -270,25 +270,3 @@ async fn deleting_a_ticket_removes_everything_about_it() {
         assert_eq!(count, 0, "{table}");
     }
 }
-
-#[tokio::test]
-async fn who_has_an_account_already_can_go_on_after_the_update() {
-    let (_dir, store) = common::store().await;
-    common::sign_in(&store, "anna", 42, "Anna", "hers").await;
-    let mut tx = store.write().await.unwrap();
-    for sql in [
-        "DROP TABLE ai_reservations",
-        "DROP TABLE ai_budgets",
-        "CREATE TABLE ai_uses (id INTEGER PRIMARY KEY)",
-        include_str!("../migrations/20261229082444_give_everyone_an_ai_budget.sql"),
-    ] {
-        // Unlike a prepared statement, this can be several.
-        sqlx::raw_sql(sql).execute(&mut *tx).await.unwrap();
-    }
-    let budgets: Vec<(i64, i64, i64)> =
-        sqlx::query_as("SELECT osm_id, extra, spent FROM ai_budgets ORDER BY osm_id")
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(budgets, [(7, 1_000_000, 0), (42, 1_000_000, 0)]);
-}

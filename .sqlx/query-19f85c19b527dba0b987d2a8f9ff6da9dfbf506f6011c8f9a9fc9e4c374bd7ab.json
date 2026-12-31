@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT coalesce((SELECT spent FROM ai_days WHERE day = ?1), 0)\n                + coalesce((SELECT sum(amount) FROM ai_reservations), 0) AS \"spent!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "spent!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "19f85c19b527dba0b987d2a8f9ff6da9dfbf506f6011c8f9a9fc9e4c374bd7ab"
+}

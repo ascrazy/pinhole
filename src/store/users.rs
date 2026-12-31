@@ -275,8 +275,7 @@ pub enum Forgotten {
     NotYet,
 }
 
-/// Deletes an account, and also what [`delete`] keeps: the invitation and the budget. Invited again, they start
-/// like someone new. Call it in a transaction.
+/// Deletes an account, and also the invitation. Call it in a transaction.
 pub async fn forget(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<Forgotten> {
     let user = sqlx::query!(
         r#"SELECT id, osm_token IS NOT NULL AS "has_token!: bool" FROM users WHERE osm_id = ?1"#,
@@ -291,24 +290,14 @@ pub async fn forget(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<Forg
         }
         delete(db, &user.id).await?;
     }
-    sqlx::query!("DELETE FROM ai_questions WHERE osm_id = ?1", osm_id)
-        .execute(&mut *db)
-        .await?;
     sqlx::query!("DELETE FROM invites WHERE osm_id = ?1", osm_id)
-        .execute(&mut *db)
+        .execute(db)
         .await?;
-    super::budgets::forget(db, osm_id).await?;
     Ok(Forgotten::Yes)
 }
 
 /// Deletes an account with everything in it. What is on the map stays there.
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "DELETE FROM ai_questions WHERE osm_id = (SELECT osm_id FROM users WHERE id = ?1)",
-        id
-    )
-    .execute(&mut *db)
-    .await?;
     let photos = sqlx::query_scalar!(
         "SELECT DISTINCT tp.photo_id FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1",

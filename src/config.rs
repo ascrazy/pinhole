@@ -38,9 +38,14 @@ pub struct Config {
     pub overpass_url: String,
     /// Draws the map, with `{z}`, `{x}` and `{y}` in place of the numbers.
     pub tiles_url: String,
-    /// What each OpenStreetMap account can spend on the AI, in dollars. It does not renew, and nothing
-    /// is given back after a photo or the account is deleted. `pinhole give` adds to it.
-    pub ai_budget_per_user: f64,
+    /// What each phone can spend on the AI, in dollars. It does not renew, and nothing is given back after a photo is
+    /// deleted, or Pinhole AI turned off. `pinhole give` adds to it.
+    pub ai_budget_per_device: f64,
+    /// What all phones together can spend on a day in UTC, in dollars. Afterwards, photos wait for the next one.
+    pub ai_budget_per_day: f64,
+    /// The SHA-256 of the certificates with which our app is signed, in hexadecimal. Only that app can activate
+    /// Pinhole AI, and only on phones that nobody has changed.
+    pub app_signers: Vec<String>,
     /// The OpenStreetMap site that says who someone is, and to which places are sent from before phones did that.
     pub osm_url: Option<String>,
     /// The application registered on that site, with which people sign in on their phones.
@@ -75,7 +80,9 @@ impl Default for Config {
             decision_model: "typesafe/jev-1.14.0".into(),
             overpass_url: "https://overpass-api.de/api/interpreter".into(),
             tiles_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
-            ai_budget_per_user: 0.0125,
+            ai_budget_per_device: 0.0125,
+            ai_budget_per_day: 1.0,
+            app_signers: Vec::new(),
         }
     }
 }
@@ -83,7 +90,8 @@ impl Default for Config {
 impl Config {
     pub fn budget(&self) -> anyhow::Result<Budget> {
         Budget::new(
-            self.ai_budget_per_user,
+            self.ai_budget_per_device,
+            self.ai_budget_per_day,
             &self.vision_model,
             &self.decision_model,
         )
@@ -121,10 +129,12 @@ mod tests {
         assert_eq!(example.decision_model, defaults.decision_model);
         assert_eq!(example.overpass_url, defaults.overpass_url);
         assert_eq!(example.tiles_url, defaults.tiles_url);
-        assert_eq!(
-            example.budget().unwrap().per_user,
-            defaults.budget().unwrap().per_user
-        );
+        let budgets = |config: &Config| {
+            let budget = config.budget().unwrap();
+            (budget.per_device, budget.per_day)
+        };
+        assert_eq!(budgets(&example), budgets(&defaults));
+        assert!(example.app_signers.is_empty() && defaults.app_signers.is_empty());
         assert!(
             defaults
                 .bind

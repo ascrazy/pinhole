@@ -24,7 +24,8 @@ use uuid::Uuid;
 
 use super::{
     Shared,
-    auth::{Viewer, not_signed_in},
+    auth::Viewer,
+    device::Phone,
     error::{Params, Problem},
 };
 use crate::{
@@ -33,7 +34,7 @@ use crate::{
     handover,
     relay::{Outcome, Question, Refusal, Relay},
     remote::{RemoteError, Retry},
-    store::{budgets, questions, sending, users},
+    store::{budgets, questions, sending},
 };
 
 /// How long a request waits for a result. Cloudflare's proxy gives up after 100 seconds, and the phone
@@ -44,13 +45,19 @@ const LONGEST: Duration = Duration::from_secs(280);
 /// More photos than this never wait for their place. The number only keeps budget back.
 const MOST_WAITING: u32 = 1000;
 
-pub(crate) fn routes() -> Router<Shared> {
+/// For phones that use Pinhole AI.
+pub(crate) fn ai_routes() -> Router<Shared> {
     let ask = post(ask)
         // Photos are text in a question, which is a third longer than they are. This makes up for it.
         .layer::<_, Infallible>(RequestDecompressionLayer::new());
     Router::new()
         .route("/ai", get(offer))
         .route("/ai/{id}", ask.get(answer).delete(forget))
+}
+
+/// For whoever had photos here before.
+pub(crate) fn routes() -> Router<Shared> {
+    Router::new()
         .route("/changesets", get(changesets))
         .route("/export", get(everything).layer(CompressionLayer::new()))
 }
@@ -66,12 +73,6 @@ async fn servers(State(context): State<Shared>) -> Json<Servers> {
     Json(context.servers.clone())
 }
 
-async fn osm_id(context: &Shared, viewer: &Viewer) -> Result<i64, Problem> {
-    let mut tx = context.store.read().await?;
-    let user = users::get(&mut tx, &viewer.id).await?;
-    Ok(user.ok_or_else(not_signed_in)?.osm_id)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Waiting {
@@ -81,13 +82,13 @@ struct Waiting {
 
 async fn offer(
     State(context): State<Shared>,
-    viewer: Viewer,
+    Phone(device): Phone,
     Params(params): Params<Waiting>,
 ) -> Result<Json<AiOffer>, Problem> {
-    let (relay, osm_id) = (&context.relay, osm_id(&context, &viewer).await?);
+    let relay = &context.relay;
     let waiting = i64::from(params.waiting.min(MOST_WAITING));
     let mut tx = context.store.read().await?;
-    let balance = budgets::balance(&mut tx, osm_id, &relay.budget, waiting).await?;
+    let balance = budgets::balance(&mut tx, device.id, &relay.budget, waiting).await?;
     Ok(Json(AiOffer {
         models: relay.is_on().then(|| relay.models.clone()),
         photos_left: balance.photos_left(&relay.budget),
@@ -175,6 +176,12 @@ impl From<Refusal> for Problem {
                 "budget_used_up",
                 "your AI budget is used up",
             ),
+            // As when Cloudflare's cap is reached, so photos wait and nothing counts as failed.
+            Refusal::NotToday => Self::new(
+                StatusCode::FAILED_DEPENDENCY,
+                "ai_limit",
+                "all phones together have used what there is for today",
+            ),
             Refusal::NoGateway => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "no_ai",
@@ -200,13 +207,13 @@ fn refused(error: &RemoteError) -> Problem {
 /// Asks the AI. Asking again with the same ID is safe, and gives the same answer.
 async fn ask(
     State(context): State<Shared>,
-    viewer: Viewer,
+    Phone(device): Phone,
     Path(id): Path<String>,
     Params(asking): Params<Asking>,
     body: Raw,
 ) -> Result<Response, Problem> {
     let which = Question {
-        osm_id: osm_id(&context, &viewer).await?,
+        device_id: device.id,
         id: valid(&id)?,
         waiting: asking.waiting.min(MOST_WAITING),
     };
@@ -220,29 +227,28 @@ async fn ask(
 /// The answer to a question that was asked before.
 async fn answer(
     State(context): State<Shared>,
-    viewer: Viewer,
+    Phone(device): Phone,
     Path(id): Path<String>,
 ) -> Result<Response, Problem> {
-    let (osm_id, id) = (osm_id(&context, &viewer).await?, valid(&id)?);
+    let id = valid(&id)?;
     let which = Question {
-        osm_id,
+        device_id: device.id,
         id: id.clone(),
         waiting: 0,
     };
     if let Some(flight) = context.relay.running(&which) {
         return wait_for(flight).await;
     }
-    known(questions::get(&mut *context.store.read().await?, osm_id, &id).await?)
+    known(questions::get(&mut *context.store.read().await?, device.id, &id).await?)
 }
 
 async fn forget(
     State(context): State<Shared>,
-    viewer: Viewer,
+    Phone(device): Phone,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Problem> {
-    let osm_id = osm_id(&context, &viewer).await?;
     let mut tx = context.store.write().await?;
-    questions::delete(&mut tx, osm_id, &valid(&id)?).await?;
+    questions::delete(&mut tx, device.id, &valid(&id)?).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -29,7 +29,8 @@ pub use work::{Match, Models, Nearby, NewFact};
 /// 3. The app keeps the pictures. Before, it uploaded them.
 /// 4. The app keeps everything: places, decisions and what is left to do. Before, the backend did.
 /// 5. The app signs in with OpenStreetMap and publishes by itself. Before, the backend did.
-pub const GENERATION: u32 = 5;
+/// 6. Pinhole AI is activated on the phone. Before, it needed an account.
+pub const GENERATION: u32 = 6;
 
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
@@ -124,23 +125,41 @@ text_enum!(
     }
 );
 
-/// `GET /account`: whoever uses Pinhole AI.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Account {
-    /// OpenStreetMap's number for this mapper, which never changes.
-    pub osm_id: i64,
-    pub name: String,
-    /// About how many photos the mapper's AI budget was enough for so far, and how many in all. Older
-    /// apps take them for photos in 24 hours, and explain that there are no more once both are equal.
-    pub photos_read: u32,
+/// `GET /device`: this phone, as it uses Pinhole AI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// By which whoever runs the server finds it, such as `1A2B-3C4D`.
+    pub code: String,
+    /// About how many photos its budget is enough for in all, and how many more.
     pub photos_limit: u32,
-    /// About how many more the rest is enough for. At zero, new photos wait until there is more. None
-    /// from a server before there were budgets.
-    #[serde(default)]
-    pub photos_left: Option<u32>,
+    pub photos_left: u32,
 }
 
-/// `POST /session`: who someone is that wants to use Pinhole AI. The server gets no permission to do anything in
+/// `GET /device/challenge`: what the phone's secure hardware has to sign, within a few minutes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Challenge {
+    pub challenge: String,
+}
+
+/// `POST /device`: turns Pinhole AI on for a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Activate {
+    pub challenge: String,
+    /// Android's number for this phone and our app.
+    pub android_id: String,
+    /// The certificates in which the secure hardware confirms both, in Base64, from the key's own up to the root.
+    /// Empty where there is no such hardware, which only a server for development accepts.
+    pub certificates: Vec<String>,
+}
+
+/// The app sends `token` with every request to Pinhole AI, as `Authorization: Bearer`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activated {
+    pub token: String,
+}
+
+/// `POST /session`: who someone is that may have photos on the server from before phones kept them. The server gets no permission to do anything in
 /// their name.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,7 +170,7 @@ pub struct Introduce {
     pub secret: String,
 }
 
-/// The app sends `token` with every request, as `Authorization: Bearer`.
+/// With this, the app fetches what was there, and then ends it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignedIn {
     pub token: String,
