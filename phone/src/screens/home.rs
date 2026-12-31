@@ -33,6 +33,9 @@ use crate::{
     review::Tab,
 };
 
+/// Above the name of the list, and below it.
+const ABOVE_HEADING: f32 = 16.0;
+const BELOW_HEADING: f32 = 4.0;
 /// Between what floats.
 const GAP: f32 = 8.0;
 /// Between photos.
@@ -48,6 +51,7 @@ const LOOK: Look = Look {
     disc: 36.0,
 };
 /// The steps before the first photo. The last one is where the walk ends.
+const STEPS_TITLE: &str = "How it works";
 const STEPS: [(&Icon, &str); 3] = [
     (&CAMERA, "Photograph shop signs on a walk"),
     (&PLUS, "Add the photos with the + button"),
@@ -56,14 +60,22 @@ const STEPS: [(&Icon, &str); 3] = [
         "Check what changed, and publish it to OpenStreetMap",
     ),
 ];
-/// Canals and streets of Amsterdam, from OpenStreetMap: SVG paths of the water, the wide streets and the narrow
-/// ones, a line each. `phone/map/make.py` made it.
-const CANALS: &str = include_str!("../../map/canals.txt");
-const CANALS_SIZE: [f32; 2] = [1000.0, 2200.0];
+/// Cambridge around the registered office of the OpenStreetMap Foundation, from OpenStreetMap: SVG paths of the
+/// water, the wide streets and the narrow ones, a line each. `phone/map/make.py` made it.
+const MAP: &str = include_str!("../../map/cambridge.txt");
+pub(crate) const MAP_SIZE: [f32; 2] = [1500.0, 3300.0];
+/// Where the office is on it. The pin of the last step points there.
+pub(crate) const OFFICE: [f32; 2] = [100.0, 1300.0];
+/// How large the map is at least. A phone then shows about two kilometres.
+const MAP_SCALE: f32 = 0.41;
 /// How much of the map can be seen. It is only there for the mood.
-const MAP_STRENGTH: f32 = 0.045;
+const MAP_STRENGTH: f32 = 0.022;
 /// How high the part is where it fades out.
 const MAP_FADE: f32 = 160.0;
+/// Where the pin ends, below the upper edge of its mark.
+pub(crate) const PIN_TIP: f32 = 38.5;
+/// Above the title of the steps, and below it.
+const ABOVE_STEPS: f32 = 24.0;
 /// The mark of a step, and the space beside and below it.
 const STOP: f32 = 40.0;
 const STOP_GAP: f32 = 14.0;
@@ -96,9 +108,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let page = col()
         .w_full()
         .h_full()
-        .gap(4.0)
+        .gap(BELOW_HEADING)
         .child(
-            col().w_full().pt(16.0).px(MARGIN).child(
+            col().w_full().pt(ABOVE_HEADING).px(MARGIN).child(
                 row()
                     .w_full()
                     .h(t.size.high(44.0, HEADING))
@@ -133,7 +145,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .children(add);
     el().w_full()
         .h_full()
-        .children(is_first_visit(s).then(|| canals(ui)))
+        .children(is_first_visit(s).then(|| town(ui)))
         .child(page)
         .children(is_first_visit(s).then(|| credit(t)))
         .child(bars)
@@ -493,24 +505,49 @@ fn is_first_visit(s: &State) -> bool {
     s.tab == Tab::Inbox && !has_photos && !s.is_partial && is_known
 }
 
+/// Width of the words of a step.
+fn step_width(ui: &Ui) -> f32 {
+    ui.width - 2.0 * MARGIN - STOP - STOP_GAP
+}
+
+/// The first line is beside the middle of the mark, whatever the size of the text.
+fn above_words(t: &Theme) -> f32 {
+    ((STOP - t.size.line(NAME)) / 2.0).max(0.0)
+}
+
+/// From the top of a step to the next one.
+fn step_height(ui: &Ui, words: &str) -> f32 {
+    let t = &ui.theme;
+    let words = t.size.height_of(words, NAME, step_width(ui));
+    (above_words(t) + words).max(STOP) + BETWEEN_STEPS
+}
+
+/// Where the pin of the last step points, from the upper left corner of the screen, before anything is scrolled.
+fn pin_tip(ui: &Ui) -> [f32; 2] {
+    let size = ui.theme.size;
+    let title = size.height_of(STEPS_TITLE, TITLE, ui.width - 2.0 * MARGIN);
+    let steps = &STEPS[..STEPS.len() - 1];
+    let steps: f32 = steps.iter().map(|(_, words)| step_height(ui, words)).sum();
+    let top = ui.top + ABOVE_HEADING + size.high(44.0, HEADING) + BELOW_HEADING;
+    let y = top + ABOVE_STEPS + title + ABOVE_STEPS + steps + PIN_TIP;
+    [MARGIN + STOP / 2.0, y]
+}
+
 /// The start page before the first photo: how the app works, as stops of a walk that ends at a pin.
 fn welcome(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let width = ui.width - 2.0 * MARGIN - STOP - STOP_GAP;
+    let width = step_width(ui);
     let last = STEPS.len() - 1;
     let steps = STEPS.into_iter().enumerate().map(|(n, (sign, words))| {
-        // The first line is beside the middle of the mark, whatever the size of the text.
-        let above = ((STOP - t.size.line(NAME)) / 2.0).max(0.0);
         let mark = el().size(STOP, STOP).center();
         let mark = if n == last {
-            mark.child(icon(sign, STOP))
+            mark.key("welcome-pin").child(icon(sign, STOP))
         } else {
             mark.radius(STOP / 2.0)
                 .fill(t.brand)
                 .child(icon(sign, 21.0).color(t.bg))
         };
-        let high = (above + t.size.height_of(words, NAME, width)).max(STOP) + BETWEEN_STEPS;
-        let way = (n != last).then(|| way(t, high - STOP));
+        let way = (n != last).then(|| way(t, step_height(ui, words) - STOP));
         row()
             .label(format!("{}. {words}", n + 1))
             .w_full()
@@ -521,7 +558,7 @@ fn welcome(s: &State, ui: &Ui) -> El {
                     .font(t.font(NAME))
                     .color(t.text)
                     .w(width)
-                    .pt(above)
+                    .pt(above_words(t))
                     .wrap(),
             )
     });
@@ -537,13 +574,13 @@ fn welcome(s: &State, ui: &Ui) -> El {
             col()
                 .w_full()
                 .px(MARGIN)
-                .pt(24.0)
+                .pt(ABOVE_STEPS)
                 .pb(room(s, ui))
                 .child(
-                    text("How it works")
+                    text(STEPS_TITLE)
                         .font(t.font(TITLE))
                         .color(t.text)
-                        .pb(24.0),
+                        .pb(ABOVE_STEPS),
                 )
                 .children(steps)
                 .child(
@@ -570,15 +607,23 @@ fn way(t: &Theme, length: f32) -> El {
         .children((0..dots).map(|_| dot()))
 }
 
-/// The pale map behind the first steps. It is also behind the clock, and fades out
+/// The pale map behind the first steps, with the office of the OpenStreetMap Foundation below the pin. It is also behind the clock, and fades out
 /// towards Android's own buttons, where the page ends.
-fn canals(ui: &Ui) -> El {
+fn town(ui: &Ui) -> El {
     let t = &ui.theme;
     let ink = t.text;
-    let [width, height] = CANALS_SIZE;
-    let scale = (ui.width / width).max(ui.height / height);
+    let [width, height] = MAP_SIZE;
+    let [x, y] = pin_tip(ui);
+    // Large enough to reach every edge of the screen from the office, also on a tablet.
+    let scale = [
+        x / OFFICE[0],
+        (ui.width - x) / (width - OFFICE[0]),
+        y / OFFICE[1],
+        (ui.height - y) / (height - OFFICE[1]),
+    ];
+    let scale = scale.into_iter().fold(MAP_SCALE, f32::max);
     let map = canvas_with(move |_, _| {
-        let mut paths = CANALS.lines();
+        let mut paths = MAP.lines();
         let mut next = || paths.next().unwrap_or_default();
         let (water, wide, narrow) = (next(), next(), next());
         let street = ink.alpha(0.5);
@@ -597,10 +642,12 @@ fn canals(ui: &Ui) -> El {
         (1.0, 1.0),
     ];
     let fade = fade.map(|(at, alpha)| (at, t.bg.alpha(alpha)));
-    el().pin(Some(0.0), Some(-ui.top), Some(0.0), Some(0.0))
+    // The space for the clock is inside the page, so this starts at the edge of the screen.
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .clip_rounded(0.0)
         .child(
-            map.absolute(0.0, 0.0)
+            map.key("town")
+                .absolute(x - OFFICE[0] * scale, y - OFFICE[1] * scale)
                 .size(width * scale, height * scale)
                 .a11y_hidden()
                 .layer_opacity(MAP_STRENGTH),
@@ -615,7 +662,7 @@ fn canals(ui: &Ui) -> El {
 /// Whose map that is, beside the button, with a way to its licence.
 fn credit(t: &Theme) -> El {
     let words = "© OpenStreetMap contributors";
-    el().key("canals-authors")
+    el().key("map-credit")
         .label(words)
         .pin(Some(MARGIN - 6.0), None, None, Some(MARGIN - 6.0))
         .px(6.0)

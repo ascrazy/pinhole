@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Makes canals.txt, the map behind the first steps, from OpenStreetMap. Needs Shapely: uv run --with shapely
-phone/map/make.py. Its three lines are SVG paths, 1000 wide and 2200 high: water, wide streets, narrow streets."""
+"""Makes cambridge.txt, the map behind the first steps, from OpenStreetMap. Needs Shapely: uv run --with shapely
+phone/map/make.py. Its three lines are SVG paths: water, wide streets, and narrow streets with railways."""
 
 import json
 import math
@@ -11,22 +11,30 @@ import urllib.request
 from shapely import LineString, Polygon, box, unary_union
 from shapely.ops import linemerge, polygonize
 
-# The middle, and how many metres are 1000 units.
-LAT, LON, METRES = 52.3735, 4.8850, 900
-WIDTH, HEIGHT = 1000, 2200
-WIDE = {"primary", "secondary", "tertiary"}
+# St John's Innovation Centre, where the OpenStreetMap Foundation has its registered office.
+LAT, LON = 52.2350847, 0.1537908
+# Where that is on the map, whose size is below, and how many metres are 1000 units. `home.rs` knows these, too.
+OFFICE = (100, 1300)
+WIDTH, HEIGHT = 1500, 3300
+METRES = 1900
+WIDE = {"motorway", "trunk", "primary", "secondary", "tertiary"}
 NARROW = {"unclassified", "residential", "living_street", "pedestrian"}
 
-UNITS = 111_320 * WIDTH / METRES
+UNITS = 111_320 * 1000 / METRES
+FLAT = math.cos(math.radians(LAT))
 FRAME = box(-20, -20, WIDTH + 20, HEIGHT + 20)
 
 
 def fetch():
-    down, side = HEIGHT / 2 / UNITS * 1.03, WIDTH / 2 / UNITS / math.cos(math.radians(LAT)) * 1.03
-    area = f"({LAT - down},{LON - side},{LAT + down},{LON + side})"
+    south, north = LAT - (HEIGHT - OFFICE[1] + 40) / UNITS, LAT + (OFFICE[1] + 40) / UNITS
+    west, east = (LON + (x - OFFICE[0]) / UNITS / FLAT for x in (-40, WIDTH + 40))
+    area = f"({south},{west},{north},{east})"
+    # The basins of the sewage works next door are water as well.
+    water = '[natural=water][water!~"^(wastewater|basin)$"]'
     query = f"""[out:json][timeout:60];(
         way[highway~"^({"|".join(sorted(WIDE | NARROW))})$"][area!=yes]{area};
-        way[natural=water]{area}; rel[natural=water]{area};);out geom;"""
+        way[railway=rail][!service]{area};
+        way{water}{area}; rel{water}{area};);out geom;"""
     body = urllib.parse.urlencode({"data": query}).encode()
     request = urllib.request.Request(
         "https://overpass-api.de/api/interpreter", body, {"User-Agent": "map-asset-script"}
@@ -38,8 +46,8 @@ def fetch():
 def points(geometry):
     return [
         (
-            WIDTH / 2 + (p["lon"] - LON) * UNITS * math.cos(math.radians(LAT)),
-            HEIGHT / 2 - (p["lat"] - LAT) * UNITS,
+            OFFICE[0] + (p["lon"] - LON) * UNITS * FLAT,
+            OFFICE[1] - (p["lat"] - LAT) * UNITS,
         )
         for p in geometry
     ]
@@ -72,7 +80,9 @@ def parts(shape):
 
 def streets(elements, kinds):
     lines = [
-        LineString(points(e["geometry"])) for e in elements if e["tags"].get("highway") in kinds
+        LineString(points(e["geometry"]))
+        for e in elements
+        if e["tags"].get("highway", e["tags"].get("railway")) in kinds
     ]
     whole = linemerge(unary_union(lines)).intersection(FRAME).simplify(1.5)
     return path(line for line in parts(whole) if line.length > 12)
@@ -82,5 +92,5 @@ elements = fetch()
 water = unary_union([water_of(e) for e in elements if e["tags"].get("natural") == "water"])
 water = water.intersection(FRAME).buffer(1).simplify(1.5)
 rings = [r for p in parts(water) if p.area > 200 for r in (p.exterior, *p.interiors)]
-lines = [path(rings, "Z"), streets(elements, WIDE), streets(elements, NARROW)]
-pathlib.Path(__file__).with_name("canals.txt").write_text("\n".join(lines) + "\n")
+lines = [path(rings, "Z"), streets(elements, WIDE), streets(elements, NARROW | {"rail"})]
+pathlib.Path(__file__).with_name("cambridge.txt").write_text("\n".join(lines) + "\n")

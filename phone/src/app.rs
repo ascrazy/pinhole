@@ -2719,11 +2719,34 @@ mod tests {
             let (words, add) = (ends(&rt, "welcome-privacy"), ends(&rt, "add"));
             assert!(words.1 <= add.0, "{words:?} {add:?} at {scale}");
             // Everyone has to be able to read whose map is behind them.
-            let [x, _, width, _] = place_of(&rt, "canals-authors");
+            let [x, _, width, _] = place_of(&rt, "map-credit");
             assert!(x + width <= place_of(&rt, "add")[0], "at {scale}");
-            tap(&mut rt, "canals-authors");
+            tap(&mut rt, "map-credit");
             let asked = format!("{:?}", rt.take_url_requests());
             assert!(asked.contains("openstreetmap.org/copyright"), "{asked}");
+        }
+    }
+
+    #[test]
+    fn the_pin_of_the_last_step_is_on_the_office() {
+        use crate::screens::home::{MAP_SIZE, OFFICE, PIN_TIP};
+        for size in [(360.0, 640.0), (411.0, 914.0), (1280.0, 800.0)] {
+            for scale in [0.85, 1.0, 1.3, 2.0] {
+                let mut rt = runtime_of(size);
+                rt.set_safe_area([32.0, 0.0, 20.0, 0.0]);
+                rt.set_system_text_scale(scale);
+                tell(&mut rt, everything(vec![], vec![]));
+                settle(&mut rt);
+                let [x, y, width, height] = place_of(&rt, "town");
+                let part = width / MAP_SIZE[0];
+                let office = (x + OFFICE[0] * part, y + OFFICE[1] * part);
+                let [pin_x, pin_y, pin_width, _] = place_of(&rt, "welcome-pin");
+                let tip = (pin_x + pin_width / 2.0, pin_y + PIN_TIP);
+                let is_there = (office.0 - tip.0).abs() < 1.0 && (office.1 - tip.1).abs() < 1.0;
+                assert!(is_there, "{office:?} {tip:?} at {size:?}, {scale}");
+                let fills = x <= 0.0 && y <= 0.0 && x + width >= size.0 && y + height >= size.1;
+                assert!(fills, "{x} {y} {width} {height} at {size:?}, {scale}");
+            }
         }
     }
 
