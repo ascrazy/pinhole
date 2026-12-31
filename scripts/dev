@@ -11,7 +11,9 @@ export MISE_TRUSTED_CONFIG_PATHS=$root
 
 usage() {
     cat >&2 <<'END'
-scripts/dev up                              start a backend and everything that it needs, from scratch
+scripts/dev up                              start a backend and everything that it needs, from scratch.
+                                            BUDGET=0.0065 before it lets Pinhole AI read only about five
+                                            photos on a phone, so that free photos run out
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
                                             THEME=dark before it shows the dark theme, and PHONE=<name>
                                             keeps what the app saved for the next picture with that name.
@@ -142,7 +144,7 @@ overpass_url = "$world/overpass"
 tiles_url = "$world/tiles/{z}/{x}/{y}.png"
 osm_client_id = "pinhole"
 public_url = "$backend"
-ai_budget_per_device = 1
+ai_budget_per_device = ${BUDGET:-1}
 ai_budget_per_day = 100
 END
     # A copy, so that the next build does not disturb it.

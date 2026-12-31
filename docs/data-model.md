@@ -84,7 +84,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 | The service stopped in the middle | The estimate, at the stop or at the next start |
 | The end could not be written down | The estimate, after an hour |
 
-**Used up.** Photos wait on the phone. Places are searched without the AI, and the mapper chooses from the closest ones.
+**Used up.** Photos wait on the phone, and can be checked by hand. Places are searched without the AI, and the mapper chooses from the closest ones.
 
 **Someone's own AI** costs nothing here, because the question does not pass through the server.
 

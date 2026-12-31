@@ -16,9 +16,12 @@ use crate::{
     app::{Ask, State, Ui},
     chatgpt::{Plan, Stop, USAGE_PAGE, sign_in::Problem},
     labels::count,
+    sign::Pause,
 };
 
 const CONNECT: &str = "Continue with ChatGPT";
+const LIMIT: &str = "Your ChatGPT plan has reached its limit, or the one you set for Pinhole. Codex and other \
+                     apps count, too.";
 const TURN_OFF: &str = "Turn off and clear data";
 
 /// What the clock of this phone shows at a time in milliseconds since 1970.
@@ -39,26 +42,30 @@ fn time_words(at: i64, now: i64) -> Option<String> {
     Some(at.format(format).to_string())
 }
 
+/// About when a limit ends, if that is known.
+pub(crate) fn until(stop: Stop) -> Option<String> {
+    let Stop::Limit { until, .. } = stop else {
+        return None;
+    };
+    let now = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default();
+    let now = i64::try_from(now.as_millis()).unwrap_or_default();
+    until
+        .filter(|until| *until > now)
+        .and_then(|until| time_words(until, now))
+}
+
 fn stop_words(stop: Stop) -> String {
     match stop {
-        Stop::Limit { until, .. } => {
-            let now = std::time::SystemTime::UNIX_EPOCH
-                .elapsed()
-                .unwrap_or_default();
-            let now = i64::try_from(now.as_millis()).unwrap_or_default();
-            let until = until
-                .filter(|until| *until > now)
-                .and_then(|until| time_words(until, now));
-            let goes_on = match until {
+        Stop::Limit { .. } => {
+            let goes_on = match until(stop) {
                 Some(time) => format!("Photos wait until about {time}."),
                 None => {
                     "Photos wait, and Pinhole tries again every 15 minutes while it is open.".into()
                 }
             };
-            format!(
-                "Your ChatGPT plan has reached its limit, or the one you set for Pinhole. Codex and other \
-                 apps count, too. {goes_on}"
-            )
+            format!("{LIMIT} {goes_on}")
         }
         Stop::Ended => "Your ChatGPT sign-in has ended, so photos wait. Sign in again, or use \
                         Pinhole AI first."
@@ -406,8 +413,8 @@ pub(super) fn reader(ui: &Ui, ticket_id: &str) -> Vec<El> {
             )
             .on_press(move |s: &mut State| s.read_with(ai, &id))
     };
-    let words = "An AI finds the place, and suggests what to change. What you entered yourself stays. It also reads \
-                 your other photos that you have not touched yet.";
+    let words = "An AI finds the place, and suggests what to change. What you entered yourself stays. It reads this \
+                 photo first, and then your others that you have not touched yet.";
     let heading = "Which AI should read it?";
     let head = text(heading).font(t.font(TITLE)).color(t.text);
     let content = vec![
@@ -430,6 +437,71 @@ pub(super) fn reader(ui: &Ui, ticket_id: &str) -> Vec<El> {
     ];
     let close = |s: &mut State, tx: &mut Tx| s.decline(tx);
     drawer(t, "reader", ui.bottom, heading, close, content)
+}
+
+/// What the mapper can do about a pause, if waiting is not enough.
+pub(super) fn way_on(s: &State, pause: &Pause) -> Option<&'static str> {
+    match pause {
+        Pause::UsedUp if s.plan.plan.is_some() => Some("Use ChatGPT first"),
+        Pause::UsedUp => Some("Use ChatGPT"),
+        Pause::Plan(Stop::Ended) => Some("Sign in again"),
+        Pause::Plan(Stop::NotAllowed | Stop::Unsupported) => Some("Try again"),
+        Pause::Plan(Stop::Limit { .. }) | Pause::Trouble(_) => None,
+    }
+}
+
+/// Why no photo is read for now, for the panel in the inbox.
+pub(super) fn pause_words(pause: &Pause) -> String {
+    let by_hand = "Until then, you can check photos yourself.";
+    match pause {
+        Pause::UsedUp => {
+            "Your free photos are used up. Check these yourself, or let ChatGPT read them.".into()
+        }
+        Pause::Plan(stop @ Stop::Limit { .. }) if until(*stop).is_some() => {
+            format!("{LIMIT} {by_hand}")
+        }
+        Pause::Plan(stop) => format!("{} {by_hand}", stop_words(*stop)),
+        Pause::Trouble(why) => format!("{why} {by_hand}"),
+    }
+}
+
+/// Why this photo is not read for now, and what helps.
+pub(super) fn why_paused(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
+    let Some(pause) = s.pause() else {
+        return Vec::new();
+    };
+    let title = match &pause {
+        Pause::UsedUp => "No free photos left",
+        Pause::Plan(Stop::Limit { .. }) => "ChatGPT is at its limit",
+        Pause::Plan(_) => "ChatGPT cannot read this now",
+        Pause::Trouble(_) => "The AI cannot read this now",
+    };
+    let words = if pause == Pause::UsedUp {
+        "Pinhole AI reads a few photos for free on each phone, and they do not renew. With ChatGPT, this photo is \
+         read first. You can also check it yourself, as without an AI."
+            .into()
+    } else {
+        pause_words(&pause)
+    };
+    if let Some(way) = way_on(s, &pause) {
+        let asked = Confirmation {
+            title,
+            words,
+            confirm: way,
+            cancel: "Check it myself",
+            effect: Effect::Plain,
+        };
+        return super::ask(ui, &Ask::Paused(ticket_id.to_owned()), asked);
+    }
+    let t = &ui.theme;
+    let head = text(title).font(t.font(TITLE)).color(t.text);
+    let content = vec![
+        head.w_full().wrap(),
+        soft(t, words),
+        button(t, "confirm", "OK").on_press(|s: &mut State, tx: &mut Tx| s.decline(tx)),
+    ];
+    let close = |s: &mut State, tx: &mut Tx| s.decline(tx);
+    drawer(t, "ask", ui.bottom, title, close, content)
 }
 
 /// Asks before an AI is disconnected, or ours turned off. None if the question is another one.

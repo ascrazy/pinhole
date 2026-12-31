@@ -2,8 +2,9 @@
 
 use pinhole_api::TicketState;
 use pinhole_design::{
-    BODY, CARD_RADIUS, NAME, SMALL, Style, TITLE, TextSize, Theme, button, drawer, floating,
-    icons::{ERROR, PLUS},
+    BODY, CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, NAME, SMALL, Style, TITLE, TextSize, Theme,
+    breaking, button, drawer, floating, half, half_of,
+    icons::{CLOCK, ERROR, PLUS},
     raised, shortened, soft,
 };
 use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -14,7 +15,9 @@ use crate::{
     ai::Ai,
     app::{Ask, State, Ui, pick},
     batch::{Stage, View},
+    chatgpt::Stop,
     labels::{count, left_out},
+    sign::Pause,
 };
 
 /// Height of the panel with normal text, and the space above it.
@@ -23,10 +26,6 @@ const PANEL: f32 = 70.0;
 const INSIDE: f32 = 14.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "No connection, 88 photos wait";
-const USED_UP: &str = "Your free photos are used up, so the others wait. To go on, sign in with ChatGPT in the settings.";
-/// With a plan that comes second.
-const USED_UP_BUT_PLAN: &str = "Your free photos are used up, so the others wait. To go on, use ChatGPT first in \
-                                the settings.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 const OFFERED: &str = "Show progress when you leave the app";
@@ -41,6 +40,8 @@ const LEFT_OUT: f32 = 40.0;
 const SIGN: f32 = 17.0;
 const LEFT_OUT_GAP: f32 = 8.0;
 const WHY: &str = "Why?";
+/// Above and below what the panel says while the AI is paused.
+const PAUSED_EDGE: f32 = 14.0;
 /// The button for more photos while others wait, and the space beside it.
 const MORE: f32 = 44.0;
 const MORE_EDGE: f32 = 9.0;
@@ -59,6 +60,25 @@ pub(super) struct Look {
 /// What the panel takes at the end of the list, which is `width` wide.
 pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     let size = ui.theme.size;
+    if let Some(pause) = shown_pause(s) {
+        let words = size.height_of(&ai::pause_words(&pause), BODY, width - 2.0 * INSIDE);
+        let buttons = size.high(COMPACT_HEIGHT, BODY);
+        let left_out = if s.left_out.photos > 0 {
+            left_out_height(s, ui, width)
+        } else {
+            0.0
+        };
+        // With large text, the two can be below each other.
+        let rows = if size.is_large() { 2.0 } else { 1.0 };
+        let words = words.min(resting_height(ui));
+        return 2.0 * PAUSED_EDGE
+            + size.line(CHOSEN)
+            + 4.0
+            + words
+            + 12.0
+            + rows * (buttons + 8.0)
+            + left_out;
+    }
     let words_width = words_width(s, width);
     let grown = line_height(ui, words_width) - TextSize::NORMAL.line(BODY);
     let mut room = PANEL + grown.max(0.0);
@@ -70,7 +90,7 @@ pub fn panel_room(s: &State, ui: &Ui, width: f32) -> f32 {
     } else {
         0.0
     };
-    let words = if let Some(words) = waits_for_ai(s) {
+    let words = if let Some(words) = unreachable(s) {
         words
     } else if let Some(problem) = trouble(s) {
         problem.into()
@@ -100,6 +120,9 @@ fn line_height(ui: &Ui, width: f32) -> f32 {
 /// shows none.
 pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
     let t = &ui.theme;
+    if let Some(pause) = shown_pause(s) {
+        return paused(s, ui, view, &pause, width);
+    }
     let is_finished = s.is_batch_finished();
     let progress = col()
         .grow(1.0)
@@ -152,17 +175,84 @@ pub fn panel(s: &State, ui: &Ui, view: &View, width: f32) -> El {
         .children(offers(s, view).then(|| offer(t)))
 }
 
+/// What the panel says while the AI reads nothing: why, and what the mapper can do. It stays until they know.
+fn paused(s: &State, ui: &Ui, view: &View, pause: &Pause, width: f32) -> El {
+    let t = &ui.theme;
+    let words = |words: String, style: Style| text(words).font(t.font(style)).w_full().wrap();
+    let why = col()
+        .key("limit")
+        .w_full()
+        .child(soft(t, ai::pause_words(pause)));
+    let why = if t.size.is_large() {
+        why.max_h(resting_height(ui)).scroll(ScrollSpec::default())
+    } else {
+        why
+    };
+    let way = ai::way_on(s, pause).map(|way| {
+        half_of(t, "pause-way", way, t.bg)
+            .fill(t.text)
+            .on_press(|s: &mut State| s.leave_pause(None))
+    });
+    let known = half(t, "pause-ok", "OK")
+        .fill(t.control_track)
+        .on_press(|s: &mut State, tx: &mut Tx| s.accept_pause(tx));
+    let buttons = breaking(t, row()).w_full().gap(8.0).pt(8.0);
+    let content = col()
+        .w_full()
+        .px(INSIDE)
+        .py(PAUSED_EDGE)
+        .gap(4.0)
+        .child(words(paused_title(view, pause), CHOSEN).color(t.text))
+        .child(why)
+        .child(buttons.child(known).children(way));
+    // A tap beside the buttons would reach the photo below.
+    let shield = el()
+        .key("panel-shield")
+        .a11y_hidden()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|_: &mut State| {});
+    raised(t, col().key("panel").w_full().radius(CARD_RADIUS))
+        .transition(rising())
+        .child(shield)
+        .child(content)
+        .children((s.left_out.photos > 0).then(|| left_out_line(s, ui, width)))
+}
+
+fn paused_title(view: &View, pause: &Pause) -> String {
+    let left = view.paused;
+    let read = view.total - left - view.failed;
+    match pause {
+        Pause::Plan(stop) if ai::until(*stop).is_some() => {
+            let time = ai::until(*stop).unwrap_or_default();
+            format!("{} until about {time}", waiting(left))
+        }
+        Pause::Plan(Stop::Limit { .. }) | Pause::Trouble(_) => waiting(left),
+        _ if read > 0 => format!("{} read, {left} not", count(read, "photo")),
+        _ => format!("{} not read", count(left, "photo")),
+    }
+}
+
+/// Why nothing goes on, once nothing is left that does, and if the mapper has not accepted it yet.
+fn shown_pause(s: &State) -> Option<Pause> {
+    let pause = s.pause()?;
+    let stages = s.stages();
+    let view = s.batch.view(&stages, s.copying());
+    let is_known = s.batch.accepted.as_ref() == Some(&pause);
+    (is_at_rest(&view) && view.queued() == 0 && view.paused > 0 && !is_known).then_some(pause)
+}
+
 /// Whether the panel offers to show the progress in a notification. Not while it has to say something
 /// more important.
 pub fn offers(s: &State, view: &View) -> bool {
-    s.may_offer() && s.left_out.photos == 0 && reason(s, view).is_none()
+    let says_more = reason(s, view).is_some() || shown_pause(s).is_some();
+    s.may_offer() && s.left_out.photos == 0 && !says_more
 }
 
 /// Whether all photos wait for something that can take long, so that nothing goes on.
 fn can_add_more(s: &State) -> bool {
     let stages = s.stages();
     let view = s.batch.view(&stages, s.copying());
-    let waits = s.offline.is_some() || waits_for_ai(s).is_some();
+    let waits = s.offline.is_some() || unreachable(s).is_some();
     waits && is_at_rest(&view) && view.queued() > 0
 }
 
@@ -333,7 +423,7 @@ fn bar(t: &Theme, view: &View) -> El {
 /// Why the photos are not read, or what they need for it.
 fn reason(s: &State, view: &View) -> Option<String> {
     if rests(s, view) {
-        return waits_for_ai(s);
+        return unreachable(s);
     }
     let is_waiting = is_at_rest(view) && view.queued() > 0;
     let keep_open = s.only_in_front && view.finished < view.total;
@@ -343,23 +433,12 @@ fn reason(s: &State, view: &View) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Why no AI can read photos for this mapper right now.
-fn waits_for_ai(s: &State) -> Option<String> {
-    let plan = s.plan.plan.as_ref();
-    match s.used_ai() {
-        // Then the mapper checks them by hand.
-        None => None,
-        Some(Ai::ChatGpt) => plan.and_then(ai::why),
-        Some(Ai::Pinhole) => {
-            s.device.as_ref().filter(|device| device.photos_left == 0)?;
-            let words = if plan.is_some() {
-                USED_UP_BUT_PLAN
-            } else {
-                USED_UP
-            };
-            Some(words.into())
-        }
-    }
+/// What the panel says if OpenAI cannot be reached. That usually ends soon, so photos stay in line.
+fn unreachable(s: &State) -> Option<String> {
+    let plan = s.plan.plan.as_ref()?;
+    (s.used_ai() == Some(Ai::ChatGpt) && plan.stop.is_none())
+        .then(|| ai::why(plan))
+        .flatten()
 }
 
 /// What went wrong with a photo that will be tried again.
@@ -382,7 +461,7 @@ fn resting_height(ui: &Ui) -> f32 {
 
 /// Whether the photos wait for nothing but the AI.
 fn rests(s: &State, view: &View) -> bool {
-    waits_for_ai(s).is_some() && is_at_rest(view) && view.queued() > 0
+    unreachable(s).is_some() && is_at_rest(view) && view.queued() > 0
 }
 
 fn waiting(photos: usize) -> String {
@@ -411,6 +490,12 @@ pub(super) fn with_stage(t: &Theme, kit: &Kit, photo: El, stage: Stage, look: &L
     };
     match stage {
         Stage::Queued | Stage::Elsewhere => photo.child(cover(0.55)),
+        Stage::Paused => photo,
+        // The mapper asked for it.
+        Stage::Next => {
+            let sign = icon(&CLOCK, look.mark).color(Color::WHITE);
+            photo.child(cover(0.55).center().child(sign))
+        }
         Stage::Reading | Stage::FindingPlace => {
             let spinner = Spinner::new().size(look.mark).color(Color::WHITE);
             let disc = el()

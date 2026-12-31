@@ -893,6 +893,7 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
             effect: Effect::Plain,
         },
         Some(Confirm::Reader(id)) if *id == ticket.id => return super::ai::reader(ui, id),
+        Some(Confirm::Paused(id)) if *id == ticket.id => return super::ai::why_paused(s, ui, id),
         _ => return super::anywhere(s, ui),
     };
     let ask = s.ask.as_ref();

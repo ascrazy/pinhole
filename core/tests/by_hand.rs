@@ -3,11 +3,11 @@
 
 use pinhole_api::{
     AnswerPlace, Decide, Decision, Match, NewFact, ObjectId, Outcome, Owner, Photo, PlaceAnswer,
-    ReadingState, Tags, Ticket, TicketState,
+    ReadingState, Tags, Ticket, TicketState, Turn,
 };
 use pinhole_core::{
     places::{Element, overpass::Area},
-    record::{CHANGED, Error, Record, Work},
+    record::{CHANGED, Error, Reader, Record, Work},
 };
 
 const HERE: (f64, f64) = (52.0, 21.0);
@@ -114,17 +114,52 @@ fn shown(ticket: &Ticket) -> Vec<(&str, Option<&str>, Decision, &str)> {
 }
 
 #[test]
+fn a_photo_is_only_out_of_reach_while_an_ai_gets_to_it() {
+    let of = |record: &Record, reader, is_running| {
+        let ticket = record.view(reader, is_running);
+        (ticket.state, ticket.turn)
+    };
+    use TicketState::{NeedsChoice, NeedsReview, Working};
+    let mut record = record();
+    assert_eq!(of(&record, Reader::None, false), (NeedsChoice, Turn::None));
+    assert_eq!(of(&record, Reader::Ready, false), (Working, Turn::InLine));
+    for reader in [Reader::UsedUp, Reader::Stopped] {
+        assert_eq!(of(&record, reader, false), (NeedsChoice, Turn::Paused));
+        assert_eq!(of(&record, reader, true).0, Working, "it is read right now");
+    }
+    // Asking twice does not lose its place in the line.
+    record.retry("q".into(), 7).unwrap();
+    record.retry("q".into(), 9).unwrap();
+    assert_eq!(record.task.as_ref().unwrap().asked_at, 7);
+    assert_eq!(of(&record, Reader::Ready, false), (Working, Turn::Next));
+
+    let mut read = record.clone();
+    read.read("m", vec![fact("name", "Tea")], ids(), 10);
+    assert_eq!(read.task.as_ref().unwrap().asked_at, 7);
+    // Places are still looked for without a budget, but not without the mapper's plan.
+    assert_eq!(of(&read, Reader::UsedUp, false), (Working, Turn::None));
+    assert_eq!(of(&read, Reader::Stopped, false), (NeedsChoice, Turn::None));
+
+    // What the mapper began stays with them.
+    record.answer_place(&at(1), Some(&area()), 11).unwrap();
+    assert_eq!(of(&record, Reader::Ready, false), (NeedsReview, Turn::Next));
+}
+
+#[test]
 fn without_an_ai_the_mapper_does_everything() {
     let mut record = record();
-    assert_eq!(record.view(true, false).state, TicketState::Working);
-    let ticket = record.view(false, false);
+    assert_eq!(
+        record.view(Reader::Ready, false).state,
+        TicketState::Working
+    );
+    let ticket = record.view(Reader::None, false);
     assert_eq!(
         (ticket.state, ticket.reading),
         (TicketState::NeedsChoice, ReadingState::Waiting)
     );
 
     record.answer_place(&at(1), Some(&area()), 2).unwrap();
-    let ticket = record.view(false, false);
+    let ticket = record.view(Reader::None, false);
     assert_eq!(
         ticket.outcome(),
         Outcome::StillCorrect,
@@ -136,7 +171,7 @@ fn without_an_ai_the_mapper_does_everything() {
     record
         .decide(&write("website", "https://tea.example"), 3)
         .unwrap();
-    let ticket = record.view(false, false);
+    let ticket = record.view(Reader::None, false);
     use Decision::Accepted;
     assert_eq!(
         shown(&ticket),
@@ -167,7 +202,7 @@ fn without_an_ai_the_mapper_does_everything() {
         .decide(&write("phone", "+48 22 111 22 33"), 4)
         .unwrap();
     record.decide(&write("website", " "), 4).unwrap();
-    assert_eq!(shown(&record.view(false, false)).len(), 3);
+    assert_eq!(shown(&record.view(Reader::None, false)).len(), 3);
 
     record.done("edit".into(), 1, [], 5).unwrap();
     let sending = record.sending.unwrap();
@@ -184,21 +219,21 @@ fn another_name_asks_about_old_details_as_if_it_was_read() {
     let mut record = record();
     record.answer_place(&at(1), Some(&area()), 2).unwrap();
     record.decide(&write("name", "Coffee"), 3).unwrap();
-    let ticket = record.view(false, false);
+    let ticket = record.view(Reader::None, false);
     assert_eq!(
         ticket.pending(),
         1,
         "the phone number may belong to the tea shop"
     );
     record.decide(&write("name", "Tea"), 4).unwrap();
-    assert_eq!(record.view(false, false).pending(), 0);
+    assert_eq!(record.view(Reader::None, false).pending(), 0);
     // Another kind is only a change if the mapper says so.
     let kind = AnswerPlace {
         kind: Some("shop=coffee".into()),
         ..at(1)
     };
     record.answer_place(&kind, Some(&area()), 5).unwrap();
-    let ticket = record.view(false, false);
+    let ticket = record.view(Reader::None, false);
     assert_eq!(
         shown(&ticket)[0],
         (
@@ -211,7 +246,7 @@ fn another_name_asks_about_old_details_as_if_it_was_read() {
     assert!(ticket.changes[0].issues.is_empty(), "it is no guess");
     record.answer_place(&at(2), Some(&area()), 6).unwrap();
     assert_eq!(
-        shown(&record.view(false, false)).len(),
+        shown(&record.view(Reader::None, false)).len(),
         1,
         "it was about the other place"
     );
@@ -268,7 +303,7 @@ fn an_ai_that_comes_later_overwrites_nothing() {
     ];
     record.read("m", facts, ids(), 5);
     assert_eq!(record.task, None, "its place is known");
-    let ticket = record.view(true, false);
+    let ticket = record.view(Reader::Ready, false);
     assert_eq!(ticket.place.as_ref().unwrap().object, at(1).object);
     let all = shown(&ticket);
     assert!(all.contains(&("name", Some("Tea & Co"), Decision::Accepted, "user")));
@@ -339,7 +374,7 @@ fn a_task_that_stops_the_app_each_time_is_given_up() {
     let mut record = record();
     assert_eq!((0..10).filter(|_| record.start()).count(), 10);
     assert!(!record.start());
-    let ticket = record.view(true, false);
+    let ticket = record.view(Reader::Ready, false);
     assert!(ticket.stuck && ticket.problem_is_error && ticket.reading == ReadingState::Failed);
     record.retry("q2".into(), 3).unwrap();
     assert_eq!(record.due(9).unwrap().question, "q2");
@@ -393,7 +428,7 @@ fn only_what_is_on_its_way_comes_back() {
     let mut now = area().places[0].clone();
     now.tags.insert("name".into(), "Tea Two".into());
     record.check_again(Some(&now), CHANGED, 6);
-    let ticket = record.view(true, false);
+    let ticket = record.view(Reader::Ready, false);
     assert_eq!(ticket.state, TicketState::NeedsReview);
     assert!(shown(&ticket).contains(&("name", Some("Tea & Co"), Decision::Accepted, "user")));
     assert_eq!(

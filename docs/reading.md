@@ -37,7 +37,15 @@ Then nothing waits. A photo can be checked right after it was added, on the same
 
 **If an AI is there later,** it reads the photos for which nothing was entered yet, by itself. On the others, a button on the photo asks for it. What the mapper entered stays: the place, and each detail that they wrote or decided about. The AI's suggestions for the rest are added. Without any AI, the same button leads to the two providers.
 
-An AI that is there and cannot go on is something else. Then photos wait.
+**If the AI cannot go on,** because the free photos are used up, a plan has stopped or the service does not work, photos keep their place in the line, and until then the mapper can check them like any others. So an AI never makes less possible than none. Only what is really about to be read is out of reach. Without a connection, photos stay in line.
+
+## The line
+
+1. Places of photos that are read already.
+2. Photos that the mapper asked for, in the order in which they did.
+3. All others in the order of the inbox, newest first.
+
+Of the last free photos, no more are read at once than are left, so what comes first gets them. Each ticket says [whose turn it is](../api/src/lib.rs) (`Turn`), and every screen shows that.
 
 ## A ChatGPT plan
 
@@ -103,7 +111,7 @@ database of the phone            phone                           Overpass, Pinho
 | No connection | Keeps the task, and tries again until there is one |
 | An answer that is of no use | Asks once more after 30 seconds, which costs again |
 | The photo is damaged, or was refused | Gives up |
-| The budget is used up | Photos wait. The app asks every 15 seconds while it is on the screen. Places are listed without a suggestion |
+| The budget is used up | Photos wait, and can be checked by hand. The app asks every 15 seconds while it is on the screen. Places are listed without a suggestion |
 | The app ends each time that it does this | Gives up after ten times, because it is probably the reason |
 
 **In the background,** a [job](../phone/android/src/Work.kt) keeps reading going, from Android 14 on. Tried on the emulator with Android 16:

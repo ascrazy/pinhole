@@ -39,6 +39,7 @@ pub mod screens;
 pub mod selection;
 pub mod server;
 pub mod session;
+pub mod sign;
 pub mod thumbnails;
 pub mod tile_queue;
 pub mod viewer;

@@ -5,6 +5,7 @@
 //! already does not cost anything. See docs/reading.md.
 
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
@@ -54,6 +55,8 @@ const UNPAID: Duration = Duration::from_secs(5 * 60);
 const DOWN: Duration = Duration::from_secs(60);
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// Overpass did not answer, which is not about an AI. See `core/src/words.rs`.
+const NO_MAP: &str = "osm_unavailable";
 /// How often to look whether nobody needs this any more, while waiting.
 const STEP: Duration = Duration::from_millis(250);
 /// How often to ask whether there is more budget, while the app is on the screen.
@@ -102,6 +105,8 @@ struct Shared {
     offer: Mutex<Option<AiOffer>>,
     /// Walks around which the map is known better than before.
     mapped: Mutex<Vec<String>>,
+    /// Why the AI has not worked for longer than a moment, by the code of the reason.
+    failing: Mutex<Option<String>>,
     /// Our server was asked something, so less of the budget can be left.
     has_spent: AtomicBool,
 }
@@ -207,6 +212,11 @@ impl Reading {
         self.shared.has_spent.swap(false, Ordering::Relaxed)
     }
 
+    /// Why the AI in use has not worked for longer than a moment.
+    pub fn failing(&self) -> Option<String> {
+        lock(&self.shared.failing).clone()
+    }
+
     /// None if our server has not said it yet.
     pub fn offer(&self) -> Option<AiOffer> {
         lock(&self.shared.offer).clone()
@@ -248,6 +258,14 @@ impl Desk {
 
     fn works(&self, service: Service) {
         if self.connection.works(service) {
+            (self.nudge)();
+        }
+    }
+
+    /// Whether the AI works, and if not, why.
+    fn fails(&self, code: Option<&str>) {
+        let old = std::mem::replace(&mut *lock(&self.shared.failing), code.map(str::to_owned));
+        if old.as_deref() != code {
             (self.nudge)();
         }
     }
@@ -309,6 +327,8 @@ impl Desk {
                         }
                     }
                     Order::Insist => {
+                        // It can be another AI now.
+                        self.fails(None);
                         rest = None;
                         asked_offer = None;
                         pause = FIRST_PAUSE;
@@ -387,13 +407,18 @@ impl Desk {
             let count = |doing: &HashMap<Key, Option<Work>>, work| {
                 doing.values().filter(|it| **it == Some(work)).count()
             };
+            // Of the last ones, those that come first in the line get them, and not whichever is faster.
+            let reads = match &offer {
+                Some(offer) if used == Some(Ai::Pinhole) => READS.min(offer.photos_left as usize),
+                _ => READS,
+            };
             let mut due = self.due();
             due.retain(|due| !doing.contains_key(&Key::Ticket(due.ticket_id.clone())));
             for Due { ticket_id, work } in due {
                 let is_free = match work {
                     // Without an AI, the mapper chooses from the closest places.
                     Work::Find => (used.is_none() || can_ask) && count(&doing, Work::Find) < FINDS,
-                    Work::Read => can_ask && !is_used_up && count(&doing, Work::Read) < READS,
+                    Work::Read => can_ask && !is_used_up && count(&doing, Work::Read) < reads,
                 };
                 if !is_free || rest.is_some() || is_trial && !doing.is_empty() {
                     continue;
@@ -481,7 +506,8 @@ impl Desk {
         self.local.each(needs).len()
     }
 
-    /// Everything that can be done now, first what gives the mapper something to do.
+    /// Everything that can be done now, first what gives the mapper something to do. What they asked for comes
+    /// before the rest, which is in the order of the inbox.
     fn due(&self) -> Vec<Due> {
         let now = now_ms();
         let mut all = self.local.each(|record| {
@@ -489,15 +515,17 @@ impl Desk {
             if work == Work::Read && !self.can_read(record) {
                 return None;
             }
-            let time = record
-                .photos
-                .first()
-                .and_then(|photo| photo.captured_local.clone());
+            let asked_at = record.task.as_ref().map_or(0, |task| task.asked_at);
+            let photo = record.photos.first();
+            // As in `review::sort_newest_first`.
+            let time = photo.and_then(|photo| photo.captured_local.clone());
+            let sha256 = photo.map(|photo| photo.sha256.clone());
+            let place = (time.is_none(), Reverse(time), sha256, record.id.clone());
             let due = Due {
                 ticket_id: record.id.clone(),
                 work,
             };
-            Some(((work == Work::Read, time, record.id.clone()), due))
+            Some(((work == Work::Read, asked_at == 0, asked_at, place), due))
         });
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all.into_iter().map(|(_, due)| due).collect()
@@ -598,7 +626,7 @@ impl Desk {
                     self.works(Service::Atlas);
                     Trouble::Later(Why {
                         at_least: wait,
-                        ..Why::new("osm_unavailable", format!("{status}: {why}"))
+                        ..Why::new(NO_MAP, format!("{status}: {why}"))
                     })
                 }
             })?;
@@ -679,6 +707,9 @@ impl Desk {
         match done {
             Ok(()) => {
                 is_over = true;
+                if used.is_some() {
+                    self.fails(None);
+                }
                 self.transfer.worked();
             }
             Err(Trouble::Over) => is_over = true,
@@ -693,11 +724,16 @@ impl Desk {
             // This phone cannot save.
             Err(Trouble::Unsaved(_)) => rest = Some(DOWN),
             Err(Trouble::Unpaid(why)) => {
+                self.fails(Some(&why.code));
                 let pause = UNPAID.max(why.at_least.unwrap_or_default());
                 write(why, Some(pause), false, false);
                 rest = Some(pause);
             }
             Err(Trouble::Later(why)) => {
+                // Once can be bad luck. Without the map, nobody could choose a place by hand either.
+                if task.failures > 0 && why.code != NO_MAP {
+                    self.fails(Some(&why.code));
+                }
                 let next = pause_after(task.failures);
                 let next = next.map(|pause| pause.max(why.at_least.unwrap_or_default()));
                 write(why, next, true, false);

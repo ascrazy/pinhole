@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pinhole_api::{ReadingState, Ticket, TicketState};
+use pinhole_api::{ReadingState, Ticket, TicketState, Turn};
 
-use crate::cells::Cell;
+use crate::{cells::Cell, review::to_check, sign::Pause};
 
 /// How long the good news stays on the screen, in seconds.
 pub const GOOD_NEWS: f64 = 4.0;
@@ -14,6 +14,10 @@ pub const MIXED_NEWS: f64 = 10.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Queued,
+    /// The same, and before all others, because the mapper asked for it.
+    Next,
+    /// The AI cannot go on, so the mapper can check it by hand.
+    Paused,
     Reading,
     FindingPlace,
     /// Its result is known.
@@ -25,13 +29,18 @@ pub enum Stage {
 
 impl Stage {
     pub fn is_pending(self) -> bool {
-        matches!(self, Self::Queued | Self::Reading | Self::FindingPlace)
+        matches!(
+            self,
+            Self::Queued | Self::Next | Self::Reading | Self::FindingPlace
+        )
     }
 
     /// What the signs on a photo say, for those who cannot see them.
     pub fn words(self) -> &'static str {
         match self {
-            Self::Queued => "waiting to be read",
+            Self::Queued => "in line to be read",
+            Self::Next => "next in line to be read",
+            Self::Paused => "not read",
             Self::Reading => "being read",
             Self::FindingPlace => "finding its place",
             Self::Done => "ready",
@@ -53,6 +62,10 @@ pub fn stage(ticket: Option<&Ticket>, can_be_read: impl Fn(&Ticket) -> bool) -> 
     };
     match ticket.reading {
         _ if ticket.stuck => Stage::Failed,
+        ReadingState::Reading if to_check(ticket) => Stage::Reading,
+        ReadingState::Waiting if ticket.turn == Turn::Paused => Stage::Paused,
+        ReadingState::Waiting if ticket.turn == Turn::Next => Stage::Next,
+        ReadingState::Waiting if ticket.turn == Turn::InLine => Stage::Queued,
         _ if ticket.state != TicketState::Working => Stage::Done,
         ReadingState::Done => Stage::FindingPlace,
         ReadingState::Failed => Stage::Failed,
@@ -92,6 +105,8 @@ pub struct Batch {
     pub is_done: bool,
     /// Since when the good news is on the screen.
     pub shown_at: Option<f64>,
+    /// The mapper knows that the AI reads nothing for now, and why.
+    pub accepted: Option<Pause>,
 }
 
 impl Batch {
@@ -99,18 +114,34 @@ impl Batch {
         self.photos.is_empty()
     }
 
-    /// Adds what is new, and notices when everything is done.
-    pub fn update(&mut self, stages: &[(Cell, Stage)], copying: usize) {
-        let pending = stages.iter().filter(|(_, stage)| stage.is_pending());
+    /// Adds what is new, and notices when everything is done. Photos for which the AI is paused belong to it until
+    /// the mapper has accepted why.
+    pub fn update(&mut self, stages: &[(Cell, Stage)], copying: usize, pause: Option<&Pause>) {
+        if !stages.iter().any(|(_, stage)| *stage == Stage::Paused) {
+            self.accepted = None;
+        }
+        // Without a reason, that is about to come.
+        let says_why =
+            self.accepted.is_none() || pause.is_some_and(|it| Some(it) != self.accepted.as_ref());
+        let is_open = |stage: Stage| stage.is_pending() || says_why && stage == Stage::Paused;
+        let pending = stages.iter().filter(|(_, stage)| is_open(*stage));
         let pending: Vec<_> = pending.map(|(cell, _)| cell.sha256.clone()).collect();
         if pending.is_empty() && copying == 0 {
             self.is_done = !self.photos.is_empty();
             return;
         }
         if self.is_done || self.photos.is_empty() {
-            *self = Self::default();
+            *self = self.next();
         }
         self.photos.extend(pending);
+    }
+
+    /// For the photos after these. What the mapper knows stays.
+    pub fn next(&self) -> Self {
+        Self {
+            accepted: self.accepted.clone(),
+            ..Self::default()
+        }
     }
 
     pub fn view<'a>(&self, stages: &'a [(Cell, Stage)], copying: usize) -> View<'a> {
@@ -125,6 +156,7 @@ impl Batch {
             finding: count(|stage| stage == Stage::FindingPlace),
             finished: count(|stage| !stage.is_pending()),
             failed: count(|stage| stage == Stage::Failed),
+            paused: count(|stage| stage == Stage::Paused),
             photos,
         }
     }
@@ -144,6 +176,8 @@ pub struct View<'a> {
     /// Done or failed.
     pub finished: usize,
     pub failed: usize,
+    /// Not read, because the AI cannot go on.
+    pub paused: usize,
 }
 
 impl View<'_> {
@@ -157,7 +191,7 @@ impl View<'_> {
     pub fn queued(&self) -> usize {
         self.photos
             .iter()
-            .filter(|(_, stage)| *stage == Stage::Queued)
+            .filter(|(_, stage)| matches!(stage, Stage::Queued | Stage::Next))
             .count()
     }
 
@@ -181,7 +215,7 @@ impl View<'_> {
         }
         let queued = self.queued() + self.copying;
         if queued > 0 {
-            parts.push(format!("{queued} queued"));
+            parts.push(format!("{queued} in line"));
         }
         parts.join(" · ")
     }
@@ -261,6 +295,26 @@ mod tests {
     }
 
     #[test]
+    fn paused_photos_are_news_until_the_mapper_knows_why() {
+        let stages = |stage| vec![(cell("a"), Stage::Done), (cell("b"), stage)];
+        let mut batch = Batch::default();
+        batch.update(&stages(Stage::Queued), 0, None);
+        // The reason comes a moment later, and nothing is ready in between.
+        batch.update(&stages(Stage::Paused), 0, None);
+        batch.update(&stages(Stage::Paused), 0, Some(&Pause::UsedUp));
+        assert!(!batch.is_done && !batch.is_empty());
+        assert_eq!(batch.view(&stages(Stage::Paused), 0).paused, 1);
+        batch.accepted = Some(Pause::UsedUp);
+        batch = batch.next();
+        batch.update(&stages(Stage::Paused), 0, Some(&Pause::UsedUp));
+        assert!(batch.is_empty());
+        // Once it went on, the next time is news again.
+        batch.update(&stages(Stage::Reading), 0, None);
+        batch.update(&stages(Stage::Paused), 0, Some(&Pause::UsedUp));
+        assert!(!batch.is_done && !batch.is_empty());
+    }
+
+    #[test]
     fn a_batch_stays_together_until_it_is_done() {
         let photos = |stages: [Stage; 4]| -> Vec<_> {
             let names = ["old", "a", "b", "c"].iter().zip(stages);
@@ -269,23 +323,23 @@ mod tests {
         use Stage::{Done, Elsewhere, Failed, FindingPlace, Queued, Reading};
         let mut batch = Batch::default();
         // What another phone has to do is not on its way here.
-        batch.update(&photos([Elsewhere, Done, Done, Done]), 0);
+        batch.update(&photos([Elsewhere, Done, Done, Done]), 0, None);
         assert!(!batch.is_done && batch.is_empty());
 
         // Three new ones, of which nothing is known at first.
-        batch.update(&[], 3);
+        batch.update(&[], 3, None);
         assert_eq!(batch.view(&[], 3).title(false), "Getting your photos…");
-        batch.update(&photos([Done, Queued, Queued, Queued]), 0);
+        batch.update(&photos([Done, Queued, Queued, Queued]), 0, None);
         let now = photos([Done, Done, FindingPlace, Queued]);
-        batch.update(&now, 0);
+        batch.update(&now, 0, None);
         assert!(!batch.is_done);
         let view = batch.view(&now, 0);
         assert_eq!((view.total, view.read, view.finished), (3, 2, 1));
         assert_eq!(view.progress(), (2.0 / 3.0, 1.0 / 3.0));
-        assert_eq!(view.title(false), "Finding places · 1 queued");
+        assert_eq!(view.title(false), "Finding places · 1 in line");
         assert_eq!(view.title(true), "No connection, 2 photos wait");
         let now = photos([Done, Reading, Reading, Queued]);
-        assert_eq!(batch.view(&now, 0).title(false), "Reading 2 · 1 queued");
+        assert_eq!(batch.view(&now, 0).title(false), "Reading 2 · 1 in line");
         let now = photos([Done, Done, Done, FindingPlace]);
         assert_eq!(batch.view(&now, 0).title(false), "Finding places");
         assert_eq!(
@@ -294,7 +348,7 @@ mod tests {
         );
 
         let end = photos([Done, Done, Failed, Done]);
-        batch.update(&end, 0);
+        batch.update(&end, 0, None);
         assert!(batch.is_done);
         assert_eq!(
             batch.view(&end, 0).result(),
@@ -303,7 +357,7 @@ mod tests {
 
         // The next ones are a new batch.
         let more = photos([Reading, Done, Done, Done]);
-        batch.update(&more, 0);
+        batch.update(&more, 0, None);
         assert_eq!(batch.view(&more, 0).total, 1);
         assert!(!batch.is_done);
     }
