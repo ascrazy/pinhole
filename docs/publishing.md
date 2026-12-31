@@ -44,7 +44,7 @@ These are public edits in people's names. The app can be ended at any moment, th
 
 ## Who sends it
 
-An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`](../core/src/record.rs)). All photos on a phone are in one library, so another mapper can sign in while it waits. Then it stays where it is, and only goes out once its author is back. An edit without an author is never sent.
+An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`](../app/core/src/record.rs)). All photos on a phone are in one library, so another mapper can sign in while it waits. Then it stays where it is, and only goes out once its author is back. An edit without an author is never sent.
 
 | Its author is | Nothing was uploaded yet | An upload has begun, and nobody knows how it ended |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`
 
 Until 2026-12-30, phones handed their edits over to our server. A phone that was not opened since then can have one of which it does not know whether the server has sent it. The server cannot be asked any more, and it has no permission of anybody, so nothing of it can still arrive.
 
-**The phone never sends such an edit by itself.** It goes back to the mapper with all decisions, and says that it may be on the map already ([`settle_from_before`](../core/src/record.rs)). If they publish it again, it is a new decision, and the rules above apply: a new place is looked for among their own edits first, and a detail that has the value already needs no edit.
+**The phone never sends such an edit by itself.** It goes back to the mapper with all decisions, and says that it may be on the map already ([`settle_from_before`](../app/core/src/record.rs)). If they publish it again, it is a new decision, and the rules above apply: a new place is looked for among their own edits first, and a detail that has the value already needs no edit.
 
 ## Signing in
 

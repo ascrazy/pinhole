@@ -18,7 +18,7 @@ How Pinhole works without an account of its own, in four steps:
 
 ## The parts
 
-**[`core/`](../core/src/lib.rs)** has the rules: matching, comparing, opening hours and the finished edit. They were the server's own code, moved and not rewritten. A ticket is one document ([`Record`](../core/src/record.rs)), and each step is a function that changes it. A function either does all of it or returns an error and changes nothing. It knows neither a database nor a network, so the same photo gives the same result wherever it runs. Before the server's old way was removed, a test sent 600 random histories through both and compared every ticket. They were the same.
+**[`app/core/`](../app/core/src/lib.rs)** has the rules: matching, comparing, opening hours and the finished edit. They were the server's own code, moved and not rewritten. A ticket is one document ([`Record`](../app/core/src/record.rs)), and each step is a function that changes it. A function either does all of it or returns an error and changes nothing. It knows neither a database nor a network, so the same photo gives the same result wherever it runs. Before the server's old way was removed, a test sent 600 random histories through both and compared every ticket. They were the same.
 
 **The phone's database** is SQLite, one file for the phone: `<files>/library/pinhole.db`. Each ticket is a row with its document as JSON, and what is around the photos of a walk is a row as well. Every change is one transaction that is on the disk before the app says that it is done. The schema has a version (`user_version`), and an app that meets a newer one than it knows does not touch it.
 
@@ -42,14 +42,14 @@ Connecting, disconnecting or changing one of them moves, hides or deletes nothin
 
 ### From before there was one library
 
-Until 2026-12-31, each mapper had a folder of their own, `<files>/user-<number>/`, and what was added without an account was in `user-0`. At the first start after the update, everything moves to the library ([library.rs](../phone/src/library.rs)):
+Until 2026-12-31, each mapper had a folder of their own, `<files>/user-<number>/`, and what was added without an account was in `user-0`. At the first start after the update, everything moves to the library ([library.rs](../app/src/library.rs)):
 
 1. The app looks into every list first. If a newer app has used one, nothing is touched.
 2. Then one folder after the other: the pictures move, then photos that wait, decisions and answers of an AI. All rows of its list follow in one transaction. Each edit on its way gets the number of its folder as its author, and keeps its ID and changeset.
 3. The library is opened anew, and has to have everything that the old list has.
 4. Only then does the old folder go, by getting another name first, so that half a folder is never taken for a whole one.
 
-It can be stopped at any point, and each start does what is left. Tests stop it before every single change on the disk, with [folders that the app before really made](../phone/tests/data/phones/README.md). If it does not work five times, for example because the phone is full, the app says so and goes on with what is there. The rest stays in its folder until the next start.
+It can be stopped at any point, and each start does what is left. Tests stop it before every single change on the disk, with [folders that the app before really made](../app/tests/data/phones/README.md). If it does not work five times, for example because the phone is full, the app says so and goes on with what is there. The rest stays in its folder until the next start.
 
 - **The same photo in two folders:** the ticket that is further along stays. Of two on their way, it is the one that may be on the map already.
 - **What does not fit** goes to `library/set-aside/`: a damaged list, or another file with the same name. Nothing is thrown away.

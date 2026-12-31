@@ -7,7 +7,9 @@
 # a release, and Android installs the next release with a newer app over it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(phone ':!phone/gallery' ai core protocol deploy/build-app.sh)
+parts=(app ':!app/gallery' protocol deploy/build-app.sh)
+# Where all that was until the end of 2026. A branch from before needs it to find its version.
+parts+=(phone ':!phone/gallery' ai core)
 changed() { git log -1 --first-parent --abbrev=8 --format="$1" "$2" -- "${parts[@]}"; }
 
 head=$(git rev-parse HEAD)

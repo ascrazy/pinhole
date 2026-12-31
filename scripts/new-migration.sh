@@ -7,7 +7,7 @@ if ! [[ ${1:-} =~ ^[a-z0-9_]+$ ]]; then
     echo "usage: scripts/new-migration.sh <what_it_does>" >&2
     exit 1
 fi
-file=migrations/$(date -u +%Y%m%d%H%M%S)_$1.sql
+file=server/migrations/$(date -u +%Y%m%d%H%M%S)_$1.sql
 set -o noclobber
 : >"$file"
 echo "$file"

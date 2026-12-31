@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes phone/src/presets.tsv: the types that the iD editor knows, for the search of the phone app.
+"""Writes app/src/presets.tsv: the types that the iD editor knows, for the search of the phone app.
 
 Run it with a newer VERSION to get newer ones, and look at the difference before committing it.
 """
@@ -16,7 +16,7 @@ URL = f"https://registry.npmjs.org/@openstreetmap/id-tagging-schema/-/id-tagging
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The same keys, and the same things that are no businesses, as in the rest of Pinhole.
-RUST = (ROOT / "core/src/data/kinds.rs").read_text()
+RUST = (ROOT / "app/core/src/data/kinds.rs").read_text()
 
 
 def words(constant):
@@ -74,7 +74,7 @@ def main():
         *read("LICENSE.md").strip().splitlines(),
     ]
     about = [f"# {line}".rstrip() for line in about]
-    out = ROOT / "phone/src/presets.tsv"
+    out = ROOT / "app/src/presets.tsv"
     out.write_text("\n".join([*about, *sorted(lines.values())]) + "\n")
     print(f"{len(lines)} types, {out.stat().st_size // 1024} KB")
 

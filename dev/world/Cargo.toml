@@ -1,0 +1,30 @@
+[package]
+name = "pinhole-world"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "Stands in for every service that Pinhole uses, for scripts/dev"
+
+[[bin]]
+name = "pinhole-world"
+path = "main.rs"
+
+[dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+pinhole-ai = { path = "../../app/ai" }
+pinhole-core = { path = "../../app/core" }
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }
+uuid = { version = "1.30", features = ["v4"] }
+
+[lints]
+workspace = true

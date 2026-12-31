@@ -6,12 +6,12 @@ How Pinhole uses OpenStreetMap, and which rules apply. All policies were read at
 
 ## Map tiles
 
-[Tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Since 2026-12-30, the phone asks tile.openstreetmap.org itself ([atlas.rs](../phone/src/atlas.rs)). Before, our server did it for all phones, which the policy generally does not recommend.
+[Tile usage policy](https://operations.osmfoundation.org/policies/tiles/). Since 2026-12-30, the phone asks tile.openstreetmap.org itself ([atlas.rs](../app/src/atlas.rs)). Before, our server did it for all phones, which the policy generally does not recommend.
 
 | | Rule | How |
 | --- | --- | --- |
 | Must | A user agent that names the app, and not that of a library | `Pinhole/<version> (Android; +<address of our server>)`. That page leads to the app and to its source |
-| Must | Follow the caching headers | Each tile is kept with [what they say](../core/src/tiles.rs), in the app's cache. On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
+| Must | Follow the caching headers | Each tile is kept with [what they say](../app/core/src/tiles.rs), in the app's cache. On 2026-12-25 a tile was fresh for 3.5 hours and could be shown for 7 more days while a new one is fetched, so nobody waits. Without headers: 7 days |
 | Must | Ask for old tiles with a condition | `If-None-Match` and `If-Modified-Since`. An unchanged tile is an empty answer instead of about 10 to 30 KB |
 | Must | No bulk download, no fetching ahead, no offline maps | Only what is on the screen, one tile at a time. A new view replaces what is left of the old one. The quiet map behind the place of a photo is fetched when the photo opens, usually one or two tiles. Without a connection, there is only what was on the screen before |
 | Must | Attribution on the map, never covered | Bottom right, above everything else, and a link to the licence |
@@ -27,7 +27,7 @@ After an error, the server is left alone for 2 seconds, or a minute if it refuse
 
 **The map behind the place of a photo only says "© OSM"** (ours). It is a pale strip of about 7,500 m² without room for more, and a tap on it opens the map that has the whole name and the link. The [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) make an exception for small thumbnails, and for pictures of less than 10,000 m² (read on 2026-12-29). The tile policy itself names no exception, so the strip has the short form.
 
-**The map behind the first steps** is no tile. It is a piece of Cambridge that comes with the app, as outlines of water, streets and railways ([cambridge.txt](../phone/map/cambridge.txt), under the Open Database License like all of this data). [make.py](../phone/map/make.py) asked Overpass for it once, so no phone ever does. The pin of the last step points to the [registered office](https://osmfoundation.org/wiki/Contact) of the OpenStreetMap Foundation. The map has the whole attribution, with a link to the licence.
+**The map behind the first steps** is no tile. It is a piece of Cambridge that comes with the app, as outlines of water, streets and railways ([cambridge.txt](../app/map/cambridge.txt), under the Open Database License like all of this data). [make.py](../app/map/make.py) asked Overpass for it once, so no phone ever does. The pin of the last step points to the [registered office](https://osmfoundation.org/wiki/Contact) of the OpenStreetMap Foundation. The map has the whole attribution, with a link to the licence.
 
 ## Places nearby
 

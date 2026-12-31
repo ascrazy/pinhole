@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Makes the commit that a release is built from, and prints its hash. It is the commit that is checked
-# out, with the app's version written into phone/AndroidManifest.xml. Only the tag of the release leads
+# out, with the app's version written into app/AndroidManifest.xml. Only the tag of the release leads
 # to it: main keeps a placeholder, so pull requests never touch the version, and nothing is pushed to
 # main. This changes no branch and no file here.
 #
 # The result is always the same for the same commit, so every job on GitHub can make it by itself.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-file=phone/AndroidManifest.xml
+file=app/AndroidManifest.xml
 app=$(deploy/app-version.sh)
 if [[ $app == *-* ]]; then
     echo "Releases are only made from main." >&2

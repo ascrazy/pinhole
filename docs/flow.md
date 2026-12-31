@@ -66,7 +66,7 @@ A button on the photo, "Let an AI read this", leads to the two AIs. It is in nob
 
 ## My changesets
 
-The settings lead to a list of all the mapper's changesets, newest first and grouped by day. That is OpenStreetMap's word for what is published at once, so mappers know it from there. Here and in the code, they are also called edits. Those from iD, StreetComplete and other apps are in the list as well. Older ones load while scrolling. Those made with Pinhole have its logo, and all others a grey pencil and the name of their app. ([Screens](../phone/docs/edits/screens.png))
+The settings lead to a list of all the mapper's changesets, newest first and grouped by day. That is OpenStreetMap's word for what is published at once, so mappers know it from there. Here and in the code, they are also called edits. Those from iD, StreetComplete and other apps are in the list as well. Older ones load while scrolling. Those made with Pinhole have its logo, and all others a grey pencil and the name of their app. ([Screens](../app/docs/edits/screens.png))
 
 Tapping one opens it at once with what the list knows: a small map, the comment, the time and the app. What it changed follows a moment later, one card per object. Changed tags use the same order, marks, colours and opening hours as [while checking](#checking-a-photo), with old values struck out above the new ones. Only the photo has filters and unchanged tags. For a whole object added or deleted, the heading says so once and the tags share one background. Moves and changes to shapes or relation members appear below the object name. Points without a name or any other tag are only counted. An edit with more than 1000 objects is not taken apart, but its page on OpenStreetMap is in the menu, like for all others.
 

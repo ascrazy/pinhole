@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 config=~/.config/pinhole/config.toml
 if [ ! -f "$config" ]; then
-    echo "Create $config first, for example from pinhole.example.toml." >&2
+    echo "Create $config first, for example from server/pinhole.example.toml." >&2
     exit 1
 fi
 cargo build --release
