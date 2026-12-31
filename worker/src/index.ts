@@ -48,6 +48,11 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 async function answer(request: Request, url: URL): Promise<Response> {
+	if (url.protocol === "http:" && url.hostname !== "127.0.0.1") {
+		const secure = new URL(url);
+		secure.protocol = "https:";
+		return Response.redirect(secure.href, 301);
+	}
 	if (isTooOld(request.headers)) {
 		throw tooOld();
 	}

@@ -382,6 +382,16 @@ it("tells apps to update that need what is gone", async () => {
 	}
 });
 
+it("leads to the encrypted address", async () => {
+	const answer = await exports.default.fetch("http://pinhole.example/api/v1/servers?a=b", {
+		redirect: "manual",
+	});
+	expect([answer.status, answer.headers.get("location")]).toEqual([
+		301,
+		"https://pinhole.example/api/v1/servers?a=b",
+	]);
+});
+
 it("has no pages", async () => {
 	for (const path of ["/", "/app", "/app/", "/app/files/pinhole-0.2.155.apk"]) {
 		expect((await exports.default.fetch(`https://pinhole.example${path}`)).status, path).toBe(404);
