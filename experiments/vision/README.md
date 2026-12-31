@@ -40,3 +40,17 @@ The same signs from the original 12-megapixel photos, read twice by Muse Ember a
 | 4000 | 29/30 | 4/4 | 0 | 5065 |
 
 Beyond 3000 pixels the token count stays the same, so the model shrinks the image itself. All misses are the distant Żabka door, always marked as unsure.
+
+## Reasoning effort, 2026-12-31
+
+The same 15 photos at 3000 pixels, with prompt and schema version 3, each read three times by Muse Ember. The app used `medium` before, and uses `minimal` since.
+
+| Effort | Name | Hours | Wrong hours, but "clear" | Own phone | Own website | Wrong contacts | Hours box right | Output tokens | Seconds | $ per photo |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `medium` | 42/42 | 42/45 | 0 | 6/6 | 9/9 | 0 | 38/39 | 1275 | 5.8 | 0.00085 |
+| `low` | 42/42 | 43/45 | 0 | 6/6 | 9/9 | 0 | 39/39 | 911 | 5.1 | 0.00071 |
+| `minimal` | 42/42 | 43/45 | 0 | 6/6 | 9/9 | 0 | 39/39 | 485 | 3.5 | 0.00056 |
+
+With `low` and `minimal`, one of three readings got the hours of a sign wrong that `medium` read correctly each time. It was marked as unsure. The other misses are the distant Żabka door.
+
+`google/gemini-2.5-flash-lite` without reasoning costs $0.0008 and read only 9 of 14 names, with wrong contacts on 3 of 15 photos. `@cf/google/gemma-4-26b-a4b-it` took over a minute for one photo and cost more than Ember.
