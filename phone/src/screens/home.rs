@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use pinhole_api::{Ticket, TicketState};
 use pinhole_design::{
-    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Theme, centered, empty, icon_button,
-    icons::{CHATGPT, DOWN, LOGO, PLUS},
-    menu_choice, middle, soft, title_menu,
+    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, TITLE, Theme, empty, icon_button,
+    icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
+    menu_choice, soft, title_menu,
 };
 use rune::{
-    Color, El, GrowthSpec, ScrollSpec, SurfaceFit, Transition, Tx, Vec2, col, el, icon, row, text,
+    Color, El, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx, Vec2,
+    canvas_with, col, el, icon, row, text,
 };
 use rune_kit::{Kit, Spinner};
 
@@ -24,7 +25,7 @@ use super::{
 };
 use crate::{
     ai::Ai,
-    app::{APP_NAME, Menu, Page, State, Ui, pick},
+    app::{Menu, Page, State, Ui, pick},
     batch::Stage,
     edits::today,
     home::{Line, Shot},
@@ -46,6 +47,36 @@ const LOOK: Look = Look {
     from_edge: 6.0,
     disc: 36.0,
 };
+/// The steps before the first photo. The last one is where the walk ends.
+const STEPS: [(&Icon, &str); 3] = [
+    (&CAMERA, "Photograph shop signs on a walk"),
+    (&PLUS, "Add the photos with the + button"),
+    (
+        &MAP_PIN,
+        "Check what changed, and publish it to OpenStreetMap",
+    ),
+];
+/// The streets of no real town: from where to where, as parts of the page's longer side, and how wide. A phone
+/// shows about the left half.
+const STREETS: [([f32; 2], [f32; 2], f32); 10] = [
+    ([-0.02, 0.21], [1.02, 0.47], 16.0),
+    ([0.33, -0.02], [0.25, 1.02], 16.0),
+    ([0.78, -0.02], [0.70, 1.02], 16.0),
+    ([-0.02, 0.43], [0.29, 0.51], 9.0),
+    ([0.29, 0.51], [1.02, 0.42], 9.0),
+    ([0.12, -0.02], [0.07, 1.02], 9.0),
+    ([-0.02, 0.72], [1.02, 0.81], 9.0),
+    ([0.43, 0.32], [0.40, 1.02], 9.0),
+    ([-0.02, 0.91], [0.26, 0.87], 9.0),
+    ([0.58, 0.36], [0.54, 1.02], 9.0),
+];
+/// The mark of a step, and the space beside and below it.
+const STOP: f32 = 40.0;
+const STOP_GAP: f32 = 14.0;
+const BETWEEN_STEPS: f32 = 36.0;
+/// A dot between two steps, and from one to the next.
+const DOT: f32 = 4.0;
+const DOT_STEP: f32 = 9.0;
 /// How many lines above and below a line get their photos together with it, so that they are there
 /// before they are on the screen.
 const ABOVE: usize = 4;
@@ -108,6 +139,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .children(add);
     el().w_full()
         .h_full()
+        .children(is_first_visit(s).then(|| streets(ui)))
         .child(page)
         .child(bars)
         .children(lists(s, ui))
@@ -424,8 +456,8 @@ fn nothing(s: &State, ui: &Ui) -> El {
     if !has_photos && !s.knows_walks && s.offline.is_none() {
         return el().w_full().grow(1.0);
     }
-    if !has_photos && s.tab == Tab::Inbox {
-        return welcome(t);
+    if is_first_visit(s) {
+        return welcome(s, ui);
     }
     let (title, words) = match s.tab {
         Tab::Inbox if s.new_photos() > 0 => (None, "Your photos appear here in a moment.".into()),
@@ -459,19 +491,104 @@ fn checked(s: &State) -> String {
     }
 }
 
-/// The start page before the first photo.
-fn welcome(t: &Theme) -> El {
-    let words = "Photograph shop doors on a walk. Then add the photos here, and turn them into \
-                 pins on OpenStreetMap.";
-    middle(t)
+/// Whether nobody has added a photo yet, which is not certain right after the start.
+fn is_first_visit(s: &State) -> bool {
+    let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
+    let is_known = s.knows_walks || s.offline.is_some();
+    s.tab == Tab::Inbox && !has_photos && !s.is_partial && is_known
+}
+
+/// The start page before the first photo: how the app works, as stops of a walk that ends at a pin.
+fn welcome(s: &State, ui: &Ui) -> El {
+    let t = &ui.theme;
+    let width = ui.width - 2.0 * MARGIN - STOP - STOP_GAP;
+    let last = STEPS.len() - 1;
+    let steps = STEPS.into_iter().enumerate().map(|(n, (sign, words))| {
+        // The first line is beside the middle of the mark, whatever the size of the text.
+        let above = ((STOP - t.size.line(NAME)) / 2.0).max(0.0);
+        let mark = el().size(STOP, STOP).center();
+        let mark = if n == last {
+            mark.child(icon(sign, STOP))
+        } else {
+            mark.radius(STOP / 2.0)
+                .fill(t.brand)
+                .child(icon(sign, 21.0).color(t.bg))
+        };
+        let high = (above + t.size.height_of(words, NAME, width)).max(STOP) + BETWEEN_STEPS;
+        let way = (n != last).then(|| way(t, high - STOP));
+        row()
+            .label(format!("{}. {words}", n + 1))
+            .w_full()
+            .gap(STOP_GAP)
+            .child(col().w(STOP).items_center().child(mark).children(way))
+            .child(
+                text(words)
+                    .font(t.font(NAME))
+                    .color(t.text)
+                    .w(width)
+                    .pt(above)
+                    .wrap(),
+            )
+    });
+    let privacy = "Your photos stay on this phone. Only the AI that you choose sees them.";
+    col()
         .key("welcome")
-        .gap(14.0)
-        .child(icon(&LOGO, 104.0))
-        .child(text(APP_NAME).font(t.font(HEADING)).color(t.text))
-        .child(centered(t, words, BODY))
-        .child(centered(
-            t,
-            "Your photos stay on this phone. Only the AI that you choose sees them.",
-            SMALL,
-        ))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // Large text can need more than a screen.
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .px(MARGIN)
+                .pt(24.0)
+                .pb(room(s, ui))
+                .child(
+                    text("How it works")
+                        .font(t.font(TITLE))
+                        .color(t.text)
+                        .pb(24.0),
+                )
+                .children(steps)
+                .child(
+                    text(privacy)
+                        .key("welcome-privacy")
+                        .font(t.font(SMALL))
+                        .color(t.text_secondary)
+                        .w(width)
+                        .ml(STOP + STOP_GAP)
+                        .mt(BETWEEN_STEPS)
+                        .wrap(),
+                ),
+        )
+}
+
+/// The dots from one step to the next.
+fn way(t: &Theme, length: f32) -> El {
+    let dots = ((length - 2.0 * DOT) / DOT_STEP).round().max(1.0) as usize;
+    let dot = || el().size(DOT, DOT).radius(DOT / 2.0).fill(t.brand);
+    col()
+        .h(length)
+        .justify_center()
+        .gap(DOT_STEP - DOT)
+        .children((0..dots).map(|_| dot()))
+}
+
+/// The pale map behind the first steps. It fills the page, also behind the clock.
+fn streets(ui: &Ui) -> El {
+    let t = &ui.theme;
+    let ink = t.map_ink.alpha(1.0);
+    let map = canvas_with(move |[width, height], _| {
+        let side = width.max(height);
+        let on = |[x, y]: [f32; 2]| [x * side, y * side];
+        STREETS.iter().fold(Shape::new(), |map, (from, to, wide)| {
+            map.line(on(*from), on(*to), *wide, LineCap::Butt, ink)
+        })
+    });
+    map.pin(Some(-ui.top), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0)
+        .a11y_hidden()
+        // For all streets at once, or crossings would be darker.
+        .layer_opacity(t.map_ink.a)
 }

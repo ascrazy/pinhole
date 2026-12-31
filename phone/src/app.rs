@@ -2706,6 +2706,21 @@ mod tests {
         assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
     }
 
+    #[test]
+    fn the_first_steps_fit_or_scroll_at_every_text_size() {
+        for scale in [1.0, 2.0] {
+            let mut rt = runtime_of((360.0, 640.0));
+            rt.set_safe_area([32.0, 0.0, 20.0, 0.0]);
+            rt.set_system_text_scale(scale);
+            tell(&mut rt, everything(vec![], vec![]));
+            settle(&mut rt);
+            rt.update(|_, tx| tx.scroll_to_y("welcome", 1.0e6));
+            settle(&mut rt);
+            let (words, add) = (ends(&rt, "welcome-privacy"), ends(&rt, "add"));
+            assert!(words.1 <= add.0, "{words:?} {add:?} at {scale}");
+        }
+    }
+
     fn device(photos_left: u32) -> Device {
         Device {
             code: "1A2B-3C4D".into(),
