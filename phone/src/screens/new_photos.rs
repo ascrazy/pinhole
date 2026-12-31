@@ -15,7 +15,6 @@ use crate::{
     app::{Ask, State, Ui, pick},
     batch::{Stage, View},
     labels::{count, left_out},
-    worker::is_used_up,
 };
 
 /// Height of the panel with normal text, and the space above it.
@@ -24,11 +23,10 @@ const PANEL: f32 = 70.0;
 const INSIDE: f32 = 14.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "No connection, 88 photos wait";
-const USED_UP: &str =
-    "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT in the settings.";
+const USED_UP: &str = "Your free photos are used up, so the others wait. To go on, sign in with ChatGPT in the settings.";
 /// With a plan that comes second.
-const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go on, use ChatGPT first in the \
-                                settings.";
+const USED_UP_BUT_PLAN: &str = "Your free photos are used up, so the others wait. To go on, use ChatGPT first in \
+                                the settings.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 const OFFERED: &str = "Show progress when you leave the app";
@@ -353,7 +351,7 @@ fn waits_for_ai(s: &State) -> Option<String> {
         None => None,
         Some(Ai::ChatGpt) => plan.and_then(ai::why),
         Some(Ai::Pinhole) => {
-            s.account.as_ref().filter(|account| is_used_up(account))?;
+            s.device.as_ref().filter(|device| device.photos_left == 0)?;
             let words = if plan.is_some() {
                 USED_UP_BUT_PLAN
             } else {

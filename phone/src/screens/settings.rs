@@ -310,7 +310,7 @@ fn question(s: &State, ui: &Ui) -> Vec<El> {
                 1 => " 1 place is not sent yet, and never will be.".into(),
                 n => format!(" {n} places are not sent yet, and never will be."),
             };
-            let is_connected = s.is_signed_in || s.has_pinhole() || s.plan.plan.is_some();
+            let is_connected = s.is_signed_in || s.has_pinhole || s.plan.plan.is_some();
             let stays = if is_connected {
                 " You stay signed in."
             } else {

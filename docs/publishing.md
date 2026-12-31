@@ -80,24 +80,20 @@ Asking needs no session, only the ID of the edit, which is random and which nobo
 | 403: the account may not edit now, because it is blocked or has to look at the terms | Signing in again would not help. The app says so, leads to the website, and tries again later |
 | 429: too many changes in an hour | The app waits for as long as it was told |
 
-## Pinhole AI
+## What the server still has of someone
 
-It needs to know who someone is, because it costs money. But our server gets no token. With the token, OpenStreetMap also gives the app a signed note that says "this is mapper 42", made for Pinhole and valid for two minutes (an ID token of OpenID Connect). If the mapper wants to use Pinhole AI, the phone shows that note to our server, which checks the signature and the invitation, and starts a session. The note cannot be used for anything else.
+Someone from before phones kept everything may have photos on our server that never reached the phone. When they sign in to publish, the phone gets them those, once.
 
-So:
+For that, our server has to know who they are, but it gets no token. With the token, OpenStreetMap also gives the app a signed note that says "this is mapper 42", made for Pinhole and valid for two minutes (an ID token of OpenID Connect). The phone shows it to our server, which checks the signature and starts a session, only for this. The note contains the hash of a secret that the phone sends along, so nobody else can use a stolen one.
 
-- Someone who only publishes never contacts our server, and it does not know them.
-- It is another connection than the one for publishing, and can be another account. Neither connects the other, so someone who wants both sees OpenStreetMap's page twice.
-- For Pinhole AI, the app asks OpenStreetMap only to know who someone is (`openid read_prefs`), and not to edit. It gives that token back as soon as our server has the note.
-- Someone from before phones kept everything may have photos on our server that never reached the phone. When they sign in to publish, the note gets them those, once.
-- The note contains the hash of a secret that the phone sends along, so nobody else can use a stolen one.
+Everyone else never tells our server who they are. [Pinhole AI](activation.md) does not need it.
 
 ## The switch
 
 | Before | After the update |
 | --- | --- |
 | The server has everyone's token | It keeps them for what it still has to send. Nobody's token goes to a phone, so everyone signs in once more |
-| A session for the server | Stays, and Pinhole AI goes on |
+| A session for the server | Is used to fetch what is missing, and then ends |
 | Photos, places and decisions on the phone | Stay |
 | "Publish" that waits for a connection | The phone sends it, once the mapper has signed in |
 | Apps from before | Are told to update. What they saved is taken over |

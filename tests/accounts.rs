@@ -28,10 +28,13 @@ use pinhole::{
     config::Config,
     give_back,
     osm::login::challenge,
-    store::{Store, users},
+    store::{
+        Store,
+        users::{self, Forgotten},
+    },
     vault::Vault,
 };
-use pinhole_api::{Account, Problem, SignedIn};
+use pinhole_api::{Problem, SignedIn};
 use pinhole_core::edit::Export;
 use serde_json::{Value, json};
 use signer::Signer;
@@ -184,10 +187,10 @@ impl Service {
         tx.commit().await.unwrap();
     }
 
-    async fn account(&self, bearer: &str) -> Account {
-        self.call("GET", "/api/v1/account", bearer, Vec::new())
-            .await
-            .json()
+    /// Whether this session is valid.
+    async fn knows(&self, bearer: &str) -> bool {
+        let reply = self.call("GET", "/api/v1/changesets", bearer, Vec::new());
+        reply.await.status == 200
     }
 
     /// The walks that someone has here.
@@ -240,9 +243,7 @@ async fn an_invited_mapper_comes_in_without_giving_a_permission() {
     assert_eq!(stolen.problem(), (400, "sign_in_expired".into()));
     let session: SignedIn = service.introduce(&note, SECRET).await.json();
     assert_eq!((session.osm_id, session.name.as_str()), (42, "Anna B"));
-    let account = service.account(&format!("Bearer {}", session.token)).await;
-    assert_eq!((account.photos_read, account.photos_limit), (0, 10));
-    assert_eq!(account.photos_left, Some(10));
+    assert!(service.knows(&format!("Bearer {}", session.token)).await);
     assert_eq!(service.count("users WHERE osm_token IS NOT NULL").await, 0);
 
     // Nothing that opens a door is readable in the database.
@@ -291,10 +292,10 @@ async fn others_stay_outside() {
     assert_eq!(reply.problem(), (403, "not_invited".into()));
     assert_eq!(service.count("users").await, 1);
     for bearer in ["", "Bearer nope", "Basic my-session"] {
-        for path in ["/export", "/account", "/ai", "/changesets"] {
+        for path in ["/export", "/device", "/ai", "/changesets"] {
             let path = format!("/api/v1{path}");
             let reply = service.call("GET", &path, bearer, Vec::new()).await;
-            assert_eq!(reply.problem(), (401, "sign_in_needed".into()), "{path}");
+            assert_eq!(reply.problem().0, 401, "{path}");
         }
     }
     // What there was before phones published themselves is gone.
@@ -328,7 +329,7 @@ async fn an_invitation_belongs_to_the_account_and_not_to_the_name() {
     assert!(users::uninvite(&mut db, "Anna").await.unwrap());
     assert!(!users::uninvite(&mut db, "Anna").await.unwrap());
     let reply = service
-        .call("GET", "/api/v1/account", &anna, Vec::new())
+        .call("GET", "/api/v1/changesets", &anna, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
 }
@@ -360,7 +361,7 @@ async fn nobody_reaches_the_things_of_others() {
     assert_eq!(gone.status, 204);
     assert_eq!(service.fake.lock().unwrap().revoked, ["token-of-42"]);
     let reply = service
-        .call("GET", "/api/v1/account", &anna, Vec::new())
+        .call("GET", "/api/v1/changesets", &anna, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
     assert_eq!(
@@ -423,6 +424,35 @@ async fn an_account_is_deleted_with_everything_in_it() {
 }
 
 #[tokio::test]
+async fn the_owner_can_forget_a_mapper() {
+    let service = Service::new().await;
+    common::before(&service.store, ME).await;
+    service.invite("Anna").await;
+    service.mapper(42, "Anna");
+    let anna = service.sign_in().await;
+    let forget = async || {
+        let mut tx = service.store.write().await.unwrap();
+        let forgotten = users::forget(&mut tx, 42).await.unwrap();
+        tx.commit().await.unwrap();
+        forgotten
+    };
+    // Her permission has to be ended first, for which the server needs it.
+    service.had_permission(42).await;
+    assert_eq!(forget().await, Forgotten::NotYet);
+    let accounts = Accounts::new(Arc::clone(&service.store), &service.config).unwrap();
+    give_back::once(&service.store, &accounts).await.unwrap();
+    assert_eq!(forget().await, Forgotten::Yes);
+    let reply = service
+        .call("GET", "/api/v1/changesets", &anna, Vec::new())
+        .await;
+    assert_eq!(reply.problem().0, 401);
+    // Only what is mine is left.
+    for table in ["users", "walks", "invites"] {
+        assert_eq!(service.count(table).await, 1, "{table}");
+    }
+}
+
+#[tokio::test]
 async fn permissions_are_given_back_once_nobody_needs_them() {
     let service = Service::new().await;
     common::before(&service.store, ME).await;
@@ -452,8 +482,8 @@ async fn permissions_are_given_back_once_nobody_needs_them() {
         service.fake.lock().unwrap().revoked,
         ["token-of-42", "token-of-7"]
     );
-    // Pinhole AI does not need it.
-    assert_eq!(service.account(&anna).await.osm_id, 42);
+    // The session does not need it.
+    assert!(service.knows(&anna).await);
 }
 
 #[tokio::test]
@@ -467,10 +497,10 @@ async fn signing_out_ends_only_this_session() {
         .await;
     assert_eq!(out.status, 204);
     let reply = service
-        .call("GET", "/api/v1/account", &phone, Vec::new())
+        .call("GET", "/api/v1/changesets", &phone, Vec::new())
         .await;
     assert_eq!(reply.problem().0, 401);
-    assert_eq!(service.account(&tablet).await.osm_id, 42);
+    assert!(service.knows(&tablet).await);
 }
 
 #[tokio::test]
@@ -489,8 +519,8 @@ async fn sessions_last_as_long_as_they_are_used() {
     assert_eq!(user(530).await, None);
 }
 
-#[tokio::test]
-async fn sessions_without_signing_in_are_only_for_development() {
+#[test]
+fn only_some_servers_are_for_development() {
     let config = |public, site: Option<&str>| Config {
         public,
         osm_url: site.map(Into::into),
@@ -513,22 +543,4 @@ async fn sessions_without_signing_in_are_only_for_development() {
         let is_for_development = accounts::is_for_development(&config(public, site));
         assert_eq!(is_for_development, expected, "{public} {site:?}");
     }
-    let service = Service::new().await;
-    common::before(&service.store, ME).await;
-    let mut db = pinhole::store::connect(service.store.dir()).await.unwrap();
-    let vault = Vault::open(service.store.dir()).unwrap();
-    // In a copy of real data, someone's own walks are there.
-    let session = accounts::dev_session(&mut db, &vault, Some("Mapper"))
-        .await
-        .unwrap();
-    let session = format!("Bearer {session}");
-    assert_eq!(service.walks(&session).await, [WALK]);
-    assert_eq!(service.account(&session).await.osm_id, 7);
-    assert!(
-        accounts::dev_session(&mut db, &vault, Some("Nobody"))
-            .await
-            .is_err()
-    );
-    let session = accounts::dev_session(&mut db, &vault, None).await.unwrap();
-    assert!(service.walks(&format!("Bearer {session}")).await.is_empty());
 }

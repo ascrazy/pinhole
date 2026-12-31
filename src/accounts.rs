@@ -1,4 +1,4 @@
-//! Who may use Pinhole AI, by invitation. See docs/publishing.md.
+//! Whoever had photos on the server before phones kept them, and may fetch them once. See docs/publishing.md.
 //!
 //! Someone signs in with OpenStreetMap on their phone, which gets a permission to edit in their name and keeps it.
 //! With that comes a note, signed by OpenStreetMap, that says who they are. The phone shows us only the note, and
@@ -10,10 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Context;
 use pinhole_core::identity::{self, Expected, Keys};
 use sha2::{Digest, Sha256};
-use sqlx::SqliteConnection;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -129,13 +127,13 @@ impl Issuer {
     }
 }
 
-fn hash(secret: &str) -> String {
+pub(crate) fn hash(secret: &str) -> String {
     let digest = Sha256::digest(secret);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// 244 random bits.
-fn secret() -> String {
+pub(crate) fn secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
@@ -148,32 +146,6 @@ pub fn is_for_development(config: &Config) -> bool {
         matches!(host, "127.0.0.1" | "localhost")
     };
     !config.public && config.osm_url.as_ref().is_none_or(is_local)
-}
-
-/// A session without signing in, for development. Without a name, it belongs to a made-up mapper, who
-/// gets the walks without an owner. The token for OpenStreetMap is a made-up one: `fake`.
-pub async fn dev_session(
-    db: &mut SqliteConnection,
-    vault: &Vault,
-    name: Option<&str>,
-) -> anyhow::Result<String> {
-    let (token, now) = (secret(), app::now());
-    let id = match name {
-        Some(name) => {
-            let id = users::by_name(db, name).await?;
-            id.with_context(|| format!("{name} has never signed in here"))?
-        }
-        None => {
-            users::invite(db, "Developer", now).await?;
-            users::use_invite(db, 1, "Developer").await?;
-            let id = users::put(db, &new_id(), 1, "Developer", now).await?;
-            users::claim_walks(db, &id).await?;
-            id
-        }
-    };
-    users::set_token(db, &id, &vault.seal(&id, "fake")?).await?;
-    users::add_session(db, &hash(&token), &id, now).await?;
-    Ok(token)
 }
 
 impl Accounts {
@@ -248,8 +220,8 @@ impl Accounts {
         tx.commit().await
     }
 
-    /// Deletes everything about someone, and gives back their OpenStreetMap token, if there still is one. Two things stay:
-    /// the invitation, and for 24 hours how many photos were read for that OpenStreetMap account.
+    /// Deletes everything about someone but their invitation, and gives back their OpenStreetMap token, if there
+    /// still is one.
     pub async fn delete(&self, user_id: &str) -> app::Result<()> {
         let token = self.token(user_id).await?;
         app::delete_account(&self.store, user_id).await?;

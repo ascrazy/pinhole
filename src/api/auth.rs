@@ -1,12 +1,12 @@
-//! Who may use Pinhole AI, and who is asking.
+//! Who had photos here before phones kept them, and is asking for them.
 
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Request, State},
-    http::{StatusCode, header, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     middleware::Next,
     response::Response,
-    routing::{delete, get, post},
+    routing::{delete, post},
 };
 use pinhole_api as json;
 
@@ -14,11 +14,7 @@ use super::{
     Shared,
     error::{Body, Problem},
 };
-use crate::{
-    accounts::Error,
-    app::now,
-    store::{budgets, users},
-};
+use crate::{accounts::Error, app::now};
 
 /// For those who are not signed in yet.
 pub(crate) fn public_routes() -> Router<Shared> {
@@ -27,7 +23,7 @@ pub(crate) fn public_routes() -> Router<Shared> {
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
-        .route("/account", get(account).delete(remove))
+        .route("/account", delete(remove))
         .route("/session", delete(sign_out))
 }
 
@@ -73,15 +69,18 @@ impl FromRequestParts<Shared> for Viewer {
     }
 }
 
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?;
+    value.to_str().ok()?.strip_prefix("Bearer ")
+}
+
 /// Lets only signed-in users through.
 pub(crate) async fn guard(
     State(context): State<Shared>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, Problem> {
-    let token = request.headers().get(header::AUTHORIZATION);
-    let token = token
-        .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
+    let token = bearer(request.headers())
         .ok_or_else(not_signed_in)?
         .to_owned();
     let id = context.accounts.user(&token, now()).await?;
@@ -104,26 +103,6 @@ async fn introduce(
         token: session.token,
         osm_id: session.osm_id,
         name: session.name,
-    }))
-}
-
-/// What the app shows about whoever is asking.
-async fn account(
-    State(context): State<Shared>,
-    viewer: Viewer,
-) -> Result<Json<json::Account>, Problem> {
-    let mut tx = context.store.read().await?;
-    let user = users::get(&mut tx, &viewer.id).await?;
-    let user = user.ok_or_else(not_signed_in)?;
-    let balance = budgets::balance(&mut tx, user.osm_id, &context.budget, 0).await?;
-    let left = balance.photos_left(&context.budget);
-    let limit = context.budget.photos(balance.total);
-    Ok(Json(json::Account {
-        photos_read: limit.saturating_sub(left),
-        photos_limit: limit,
-        photos_left: Some(left),
-        osm_id: user.osm_id,
-        name: user.name,
     }))
 }
 

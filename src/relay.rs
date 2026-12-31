@@ -1,4 +1,4 @@
-//! The Pinhole provider: passes what a phone asks on to the AI gateway, and charges the mapper's budget.
+//! The Pinhole provider: passes what a phone asks on to the AI gateway, and charges its budget.
 //!
 //! A question has an ID that the phone makes, and there is one answer for each. It is kept until the phone
 //! has made something of it. So nothing is paid twice if the phone is cut off, and asks again.
@@ -40,9 +40,11 @@ const MAX_WORDS: usize = 32 * 1024;
 #[derive(Debug, Clone)]
 pub enum Refusal {
     Gateway(RemoteError),
-    /// The mapper's other questions hold the rest of their budget.
+    /// The phone's other questions hold the rest of their budget.
     Busy,
     UsedUp,
+    /// All phones together have spent what they may today.
+    NotToday,
     /// This server has no gateway.
     NoGateway,
     Internal,
@@ -53,15 +55,15 @@ pub type Outcome = Result<Arc<str>, Refusal>;
 /// Which question it is, and who pays for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    pub osm_id: i64,
+    pub device_id: i64,
     pub id: String,
-    /// How many photos of this mapper were read and still need their place, for which the budget is kept.
+    /// How many photos of this phone were read and still need their place, for which the budget is kept.
     pub waiting: u32,
 }
 
 impl Question {
     fn key(&self) -> String {
-        format!("{}/{}", self.osm_id, self.id)
+        format!("{}/{}", self.device_id, self.id)
     }
 }
 
@@ -180,18 +182,26 @@ struct Asked {
 
 impl Asked {
     async fn known(&self, tx: &mut Tx) -> sqlx::Result<Option<String>> {
-        questions::get(tx, self.which.osm_id, &self.which.id).await
+        questions::get(tx, self.which.device_id, &self.which.id).await
     }
 
     async fn reserve(&self, tx: &mut Tx) -> sqlx::Result<Reserved> {
-        let (osm_id, budget) = (self.which.osm_id, &self.budget);
-        let balance = budgets::balance(tx, osm_id, budget, self.which.waiting.into()).await?;
-        budgets::reserve(tx, osm_id, &balance, budget, self.kind, now()).await
+        let (device_id, budget) = (self.which.device_id, &self.budget);
+        let balance = budgets::balance(tx, device_id, budget, self.which.waiting.into()).await?;
+        budgets::reserve(tx, device_id, &balance, budget, self.kind, now()).await
     }
 
     async fn keep(&self, tx: &mut Tx, answer: &str, tokens: Tokens) -> sqlx::Result<()> {
         questions::tidy(tx, now() - millis(KEPT)).await?;
-        questions::add(tx, self.which.osm_id, &self.which.id, answer, tokens, now()).await
+        questions::add(
+            tx,
+            self.which.device_id,
+            &self.which.id,
+            answer,
+            tokens,
+            now(),
+        )
+        .await
     }
 
     async fn answer(&self, question: Vec<u8>) -> anyhow::Result<Outcome> {
@@ -208,6 +218,10 @@ impl Asked {
             Reserved::Yes(id) => id,
             Reserved::Later => return Ok(Err(Refusal::Busy)),
             Reserved::UsedUp => return Ok(Err(Refusal::UsedUp)),
+            Reserved::NotToday => {
+                tracing::warn!("all phones together have spent what they may today");
+                return Ok(Err(Refusal::NotToday));
+            }
         };
         let started = std::time::Instant::now();
         let path = cloudflare::path(self.kind, &self.model);
@@ -222,7 +236,7 @@ impl Asked {
         };
         let answer = answer.map(|raw: Value| raw.to_string());
         let mut tx = self.store.write().await?;
-        budgets::settle(&mut tx, reserved, cost).await?;
+        budgets::settle(&mut tx, reserved, cost, now()).await?;
         if let Ok(answer) = &answer {
             self.keep(&mut tx, answer, tokens).await?;
         }

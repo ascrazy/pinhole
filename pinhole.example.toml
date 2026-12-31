@@ -8,7 +8,7 @@ data_dir = "data"
 bind = ["127.0.0.1:8700"]
 
 # Whether the internet can reach the service. Then allowed_clients and allowed_hosts do not matter, and
-# only signing in protects it. It needs something in front that adds HTTPS.
+# only the tokens of phones protect it. It needs something in front that adds HTTPS.
 public = false
 
 # Stops the service after this many minutes without a request, once all photos are read and all
@@ -42,15 +42,20 @@ overpass_url = "https://overpass-api.de/api/interpreter"
 # the app.
 tiles_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-# What each OpenStreetMap account can spend on the AI, in dollars, for reading photos and finding their
-# places. A photo costs about $0.0012, so this is enough for about ten. It does not renew, and nothing is
-# given back when a photo or an account is deleted. `pinhole give <name> <dollars>` gives someone more.
-# There is no limit for everyone together here: set a spend cap in Cloudflare AI Gateway.
-ai_budget_per_user = 0.0125
+# What each phone can spend on the AI, in dollars, for reading photos and finding their places. A photo costs
+# about $0.0012, so this is enough for about ten. It does not renew, and nothing is given back when a photo is
+# deleted, or Pinhole AI turned off. `pinhole give <code> <dollars>` gives a phone more.
+ai_budget_per_device = 0.0125
 
-# Who may use the AI. OpenStreetMap says who someone is, and the phone app shows that. Without both
-# settings, nobody can use it. The client ID is that of the app: see the README. Then let people in with
-# `pinhole invite <name>`.
+# What all phones together can spend in a day (UTC), in dollars: about 800 photos. Afterwards, photos wait for the
+# next day. Set a spend cap in Cloudflare AI Gateway as well.
+ai_budget_per_day = 1.0
+
+# Which app may activate Pinhole AI: the SHA-256 of the certificate that it is signed with, from
+# `apksigner verify --print-certs <app.apk>`. Without it, no phone can. See docs/activation.md.
+# app_signers = ["..."]
+
+# With these, mappers who had photos on this server before phones kept them can fetch them once.
 # osm_url = "https://www.openstreetmap.org"
 # osm_client_id = "..."
 

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT answer_json FROM ai_questions WHERE device_id = ?1 AND id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "answer_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_questions",
+            "name": "answer_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b3694e0b73813bd92e0ed22b4fb69ea3ca7cfb66bdf4b911e0aeda5fdde87727"
+}

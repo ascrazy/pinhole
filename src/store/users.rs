@@ -37,14 +37,6 @@ pub async fn uninvite(db: &mut SqliteConnection, name: &str) -> sqlx::Result<boo
     Ok(removed.rows_affected() == 1)
 }
 
-/// Everyone who is invited, and OpenStreetMap's number for them if they have signed in.
-pub async fn invites(db: &mut SqliteConnection) -> sqlx::Result<Vec<(String, Option<i64>)>> {
-    sqlx::query!("SELECT name, osm_id FROM invites ORDER BY name")
-        .map(|row| (row.name, row.osm_id))
-        .fetch_all(db)
-        .await
-}
-
 /// OpenStreetMap's number for someone who has signed in. Their present name counts before the one they
 /// were invited by, which may be somebody else's now.
 pub async fn osm_id_of(db: &mut SqliteConnection, name: &str) -> sqlx::Result<Option<i64>> {
@@ -267,14 +259,37 @@ pub async fn is_sending(db: &mut SqliteConnection, id: &str) -> sqlx::Result<boo
     .await
 }
 
+/// What came of forgetting someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgotten {
+    Yes,
+    /// Something of theirs is still to be sent, or their permission still has to be ended at OpenStreetMap.
+    NotYet,
+}
+
+/// Deletes an account, and also the invitation. Call it in a transaction.
+pub async fn forget(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<Forgotten> {
+    let user = sqlx::query!(
+        r#"SELECT id, osm_token IS NOT NULL AS "has_token!: bool" FROM users WHERE osm_id = ?1"#,
+        osm_id
+    )
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some(user) = user {
+        // Without the token, nobody could end it at OpenStreetMap any more.
+        if user.has_token || is_sending(db, &user.id).await? {
+            return Ok(Forgotten::NotYet);
+        }
+        delete(db, &user.id).await?;
+    }
+    sqlx::query!("DELETE FROM invites WHERE osm_id = ?1", osm_id)
+        .execute(db)
+        .await?;
+    Ok(Forgotten::Yes)
+}
+
 /// Deletes an account with everything in it. What is on the map stays there.
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
-    sqlx::query!(
-        "DELETE FROM ai_questions WHERE osm_id = (SELECT osm_id FROM users WHERE id = ?1)",
-        id
-    )
-    .execute(&mut *db)
-    .await?;
     let photos = sqlx::query_scalar!(
         "SELECT DISTINCT tp.photo_id FROM ticket_photos tp JOIN tickets t ON t.id = tp.ticket_id
          JOIN walks w ON w.id = t.walk_id WHERE w.user_id = ?1",

@@ -20,7 +20,7 @@ use pinhole_ai::{
     find::sign,
     photo::{self, ImageError, ModelImage},
 };
-use pinhole_api::{Models, SignedIn, TicketState};
+use pinhole_api::{Activated, Models, TicketState};
 use pinhole_core::{
     edit::AiOffer,
     places::{Near, Point, REACH, overpass::Area},
@@ -102,6 +102,8 @@ struct Shared {
     offer: Mutex<Option<AiOffer>>,
     /// Walks around which the map is known better than before.
     mapped: Mutex<Vec<String>>,
+    /// Our server was asked something, so less of the budget can be left.
+    has_spent: AtomicBool,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -137,7 +139,7 @@ impl Reading {
     /// The threads end soon after this is dropped.
     pub fn start(
         home: &Home,
-        session: Option<&SignedIn>,
+        session: Option<&Activated>,
         local: &Arc<Local>,
         photos: &Photos,
         nudge: &Nudge,
@@ -198,6 +200,11 @@ impl Reading {
     /// The walks around which the map is known better than the last time this was asked.
     pub fn mapped(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.shared.mapped))
+    }
+
+    /// Whether less of Pinhole AI can be left than before. Says so once.
+    pub fn has_spent(&self) -> bool {
+        self.shared.has_spent.swap(false, Ordering::Relaxed)
     }
 
     /// None if our server has not said it yet.
@@ -664,6 +671,10 @@ impl Desk {
                 rest = Some(DOWN);
             }
         };
+        if !is_own && pinhole.is_some() && !matches!(done, Err(Trouble::Offline(_))) {
+            self.shared.has_spent.store(true, Ordering::Relaxed);
+            (self.nudge)();
+        }
         let mut is_over = false;
         match done {
             Ok(()) => {

@@ -18,14 +18,14 @@ A provider answers two questions: what is on this photo, and which of these plac
 
 | | Pinhole | [ChatGPT](../phone/src/chatgpt.rs) |
 | --- | --- | --- |
-| Who has it | Everyone who is invited, and signs in for it | Whoever signs in with ChatGPT, also without an account |
+| Who has it | Every phone on which it is [activated](activation.md), without an account | Whoever signs in with ChatGPT, also without an account |
 | Where questions go | To our server, which passes them to Cloudflare AI Gateway. The picture in it is stored nowhere: not in the database, a log or a backup, and not in the gateway's log | From the phone straight to OpenAI |
-| Who pays | The mapper's [budget](data-model.md#budgets-for-the-ai) with us | The mapper's plan, which has one allowance for this app, Codex and others |
+| Who pays | We do, up to the phone's [budget](data-model.md#budgets-for-the-ai) | The mapper's plan, which has one allowance for this app, Codex and others |
 | Reads photos | `vision_model` in the settings | `gpt-6.2-sol` |
 | Finds places | `decision_model` in the settings | `gpt-6-luna` |
 | Keeps an answer until its result is stored | On the server | [On the phone](../phone/src/answers.rs) |
 
-**The mapper decides [which one is used](../phone/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if the mapper has signed in for it, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Someone who only signs in to publish has not asked for an AI, so that does not connect Pinhole AI.
+**The mapper decides [which one is used](../phone/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if it is activated, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Signing in to publish activates nothing.
 
 **The next one does not take over** if the first one cannot go on, for example at a limit. Photos wait, and the app says why. Only an answer that Pinhole was asked for before still counts, because it is paid.
 
@@ -98,7 +98,7 @@ database of the phone            phone                           Overpass, Pinho
 | What went wrong | What the phone does |
 | --- | --- |
 | The AI service is down, or Overpass | Tries again after 30 seconds, 2, 10 and 30 minutes, 2 and 6 hours, then gives up |
-| The AI service has reached its spend cap | Leaves it alone for five minutes, as often as it takes |
+| The AI service has reached its spend cap, or all phones together what they may spend today | Leaves it alone for five minutes, as often as it takes |
 | The mapper's own plan cannot be used | [Everything waits](#a-chatgpt-plan) |
 | No connection | Keeps the task, and tries again until there is one |
 | An answer that is of no use | Asks once more after 30 seconds, which costs again |
@@ -120,13 +120,17 @@ database of the phone            phone                           Overpass, Pinho
 
 Each question has an ID, which is in the phone's database before anybody is asked. It stays the same until there is a result, or until the answer turns out to be of no use.
 
-- **Pinhole:** there is one answer for each ID and mapper. While it is on its way, everyone who asks waits for the same one. Afterwards, the server keeps it until the phone has saved the result, or for 14 days. So a phone that lost its connection or was stopped gets the same answer. If the server stops, it waits up to 20 seconds for answers that are on their way. What is cut off is [charged with its estimate](data-model.md#budgets-for-the-ai).
+- **Pinhole:** there is one answer for each ID and phone. While it is on its way, everyone who asks waits for the same one. Afterwards, the server keeps it until the phone has saved the result, or for 14 days. So a phone that lost its connection or was stopped gets the same answer. If the server stops, it waits up to 20 seconds for answers that are on their way. What is cut off is [charged with its estimate](data-model.md#budgets-for-the-ai).
 - **ChatGPT:** the phone saves each answer as a file, together with what exactly was asked, before it does anything else with it.
 
 ## Pinhole AI
 
+[How a phone gets its token](activation.md).
+
 | Request | Answer |
 | --- | --- |
+| `GET /device` | The phone's code, and for about how many photos its budget is enough |
+| `DELETE /device` | Turns it off, and deletes the answers that are still there |
 | `GET /ai?waiting=2` | The models, and for about how many photos the budget is enough. `waiting` is how many photos were read and still need their place, for which it is kept |
 | `POST /ai/{id}?kind=read&waiting=2` | Asks. The body is the question in the format of the model, which the server only checks |
 | `GET /ai/{id}` | The answer to what was asked before, or `no_answer` |
@@ -134,6 +138,6 @@ Each question has an ID, which is in the phone's database before anybody is aske
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
 
-**What the server checks:** only the two models that the settings name, in their usual format without anything extra. At most 8 MB with one JPEG in it and 32 KB of words, and at most 8000 tokens for the answer. Someone could still ask something else with their own budget. That is accepted, because everyone is invited and has little of it.
+**What the server checks:** only the two models that the settings name, in their usual format without anything extra. At most 8 MB with one JPEG in it and 32 KB of words, and at most 8000 tokens for the answer. Someone could still ask something else with their own budget. That is accepted, because every phone has little of it, and all together have a limit.
 
 It does not hear which photo a question is about, where it was taken, or what came of it.

@@ -10,13 +10,13 @@ use std::{
 };
 
 use common::{Backend, Phone, osm::Cut, permit_of, png, until};
-use pinhole::store::{self, users};
 use pinhole_ai::chatgpt::READS;
 use pinhole_api::{
     AnswerPlace, Decide, Decision, Location, PlaceAnswer, ReadingState, Ticket, TicketState,
 };
 use pinhole_phone::{
     decisions::{Act, Decided, Decisions},
+    device,
     edits::{Answer, Wish},
     outbox::{Outbox, new_id},
     owner::GUEST,
@@ -73,14 +73,6 @@ fn until_mapped(phone: &Phone, ticket: &Ticket) {
     });
 }
 
-fn invite(backend: &Backend, name: &str) {
-    backend.runtime.block_on(async {
-        let folder = backend.folder.path().join("server");
-        let mut db = store::connect(&folder).await.unwrap();
-        users::invite(&mut db, name, 1).await.unwrap();
-    });
-}
-
 /// Who publishes with this phone, and whether they can.
 fn belongs_to(phone: &Phone, osm_id: i64, is_signed_in: bool) {
     phone.publishes_for(osm_id, is_signed_in);
@@ -129,7 +121,7 @@ fn a_new_mapper_publishes_without_our_server() {
         News::Accounts {
             owner,
             is_signed_in: true,
-            pinhole: None,
+            has_pinhole: false,
         } => (owner.name == "Anna").then_some(()),
         _ => None,
     });
@@ -211,91 +203,74 @@ fn saying_no_changes_nothing_and_nobody_else_can_sign_in() {
 }
 
 #[test]
-fn pinhole_ai_and_publishing_are_two_connections() {
-    let backend = Backend::start(1.0);
+fn pinhole_ai_needs_no_account_and_starts_only_once() {
+    let backend = Backend::start(0.0025);
     let credentials = Credentials::memory();
     let phone = backend.open("phone", credentials.clone());
     phone.add(0..1);
     phone.until_one(TicketState::NeedsChoice);
-    // Who publishes, and who uses Pinhole AI.
-    let connected = |phone: &Phone, wanted: (Option<i64>, Option<&str>)| {
-        phone.hears("the connections", |news| match news {
-            News::Accounts {
-                owner,
-                is_signed_in,
-                pinhole,
-            } => {
-                let publishes = is_signed_in.then_some(owner.osm_id);
-                ((publishes, pinhole.as_deref()) == wanted).then_some(())
-            }
-            _ => None,
-        });
-    };
-    let trouble = |phone: &Phone| {
-        phone.hears("the refusal", |news| match news {
-            News::NotSignedIn(trouble) => Some(trouble),
+    assert_eq!(backend.world.questions(), 0, "nobody has agreed to that");
+    let left = |phone: &Phone| {
+        phone.hears("what is left", |news| match news {
+            News::Device(device) => Some((device.photos_left, device.code)),
             _ => None,
         })
     };
-    let join = |phone: &Phone| {
-        let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
-        phone.send(Command::Return(link));
+    let trouble = |phone: &Phone| {
+        phone.hears("the trouble", |news| match news {
+            News::NotActivated(trouble) => Some(trouble),
+            _ => None,
+        })
     };
-    join(&phone);
-    assert_eq!(trouble(&phone), Trouble::NotInvited("Anna".into()));
+    // Our server is away.
+    backend.world.change(|world| world.is_offline = true);
+    phone.send(Command::Activate);
+    assert_eq!(trouble(&phone), device::Trouble::Unreachable);
+    backend.world.change(|world| world.is_offline = false);
 
-    // Later, she is invited. The server only gets the note, and neither a code nor a token.
-    invite(&backend, "Anna");
-    join(&phone);
-    connected(&phone, (None, Some("Anna")));
+    phone.send(Command::Activate);
+    phone.has_pinhole(true);
+    let (_, code) = left(&phone);
     let ticket = phone.until_ready(1).remove(0);
     assert_eq!(backend.world.questions(), 1);
-    let tokens =
-        backend.number("SELECT count(*) FROM users WHERE osm_id = 42 AND osm_token IS NULL");
-    assert_eq!(tokens, 1);
-    // That was no permission to edit, and what said who she is has ended.
-    assert_eq!(permit_of(&credentials, 42), None);
-    assert!(!backend.osm.lock().tokens.values().any(|id| *id == 42));
-    until("the note is over", || backend.osm.lock().notes.is_empty());
+    // Nobody had to say who they are.
+    let accounts = "SELECT count(*) FROM users WHERE osm_id != 1";
+    assert_eq!(backend.number(accounts), 0);
 
-    // Somebody else publishes.
-    backend.osm.lock().who = (1, "Developer".into());
-    phone.sign_in(&backend.osm);
-    connected(&phone, (Some(1), Some("Anna")));
-    let level = phone.act(&ticket, write("level", "1"));
-    phone.send(Command::Act(phone.decided(
-        &ticket,
-        Act::Done,
-        Some(&level),
-    )));
-    phone.until_one(TicketState::Sent);
-    assert_eq!(backend.osm.lock().changesets[0].uid, 1);
-    phone.send(Command::SignOut);
-    connected(&phone, (None, Some("Anna")));
-    phone.stop();
-    let phone = backend.open("phone", credentials.clone());
-    connected(&phone, (None, Some("Anna")));
+    // Whoever publishes has nothing to do with it.
     backend.osm.lock().who = (42, "Anna".into());
     phone.sign_in(&backend.osm);
-    connected(&phone, (Some(42), Some("Anna")));
-    phone.send(Command::LeavePinhole);
-    connected(&phone, (Some(42), None));
-    join(&phone);
-    connected(&phone, (Some(42), Some("Anna")));
-
-    // Without the invitation, only Pinhole AI ends.
-    backend.runtime.block_on(async {
-        let folder = backend.folder.path().join("server");
-        let mut db = store::connect(&folder).await.unwrap();
-        assert!(users::uninvite(&mut db, "Anna").await.unwrap());
-    });
-    phone.send(Command::Visible(true));
-    connected(&phone, (Some(42), None));
+    belongs_to(&phone, 42, true);
+    let level = phone.act(&ticket, write("level", "1"));
+    let done = phone.decided(&ticket, Act::Done, Some(&level));
+    phone.send(Command::Act(done));
     phone.until_one(TicketState::Sent);
-    // If our server is away, she hears what does not work.
-    backend.world.change(|world| world.is_offline = true);
-    join(&phone);
-    assert_eq!(trouble(&phone), Trouble::NoPinhole);
+    phone.send(Command::SignOut);
+    belongs_to(&phone, GUEST, false);
+    phone.stop();
+    let phone = backend.open("phone", credentials);
+    phone.has_pinhole(true);
+    let (before, _) = left(&phone);
+
+    // Turning it off and on again gives no new photos.
+    phone.send(Command::Deactivate);
+    phone.has_pinhole(false);
+    assert_eq!(backend.number("SELECT count(*) FROM ai_questions"), 0);
+    phone.send(Command::Activate);
+    phone.has_pinhole(true);
+    assert_eq!(left(&phone), (before, code.clone()));
+    // Another phone has its own.
+    let other = backend.open("other", Credentials::memory());
+    other.send(Command::Activate);
+    other.has_pinhole(true);
+    let (others, others_code) = left(&other);
+    assert!(others > before && others_code != code);
+
+    // If the server does not know the phone any more, only Pinhole AI ends.
+    backend.change("UPDATE devices SET token_sha256 = NULL");
+    phone.send(Command::Visible(true));
+    phone.has_pinhole(false);
+    phone.until_one(TicketState::Sent);
 }
 
 #[test]
@@ -476,14 +451,9 @@ fn deleting_everything_leaves_the_connections() {
     phone.until_ready(1);
     assert_eq!(backend.world.uploads(), 0);
 
-    // The account for Pinhole AI goes without the photos.
-    phone.send(Command::DeleteAccount);
-    phone.hears("no Pinhole AI", |news| match news {
-        News::Accounts { pinhole: None, .. } => Some(()),
-        _ => None,
-    });
-    let known = "SELECT count(*) FROM users WHERE osm_id = 1";
-    assert_eq!(backend.number(known), 0);
+    // Pinhole AI goes without the photos.
+    phone.send(Command::Deactivate);
+    phone.has_pinhole(false);
     phone.until("the same", |all| all.len() == 1);
 }
 

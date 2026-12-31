@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod budgets;
 pub mod commands;
+pub mod devices;
 pub mod edits;
 pub mod jobs;
 pub mod photos;

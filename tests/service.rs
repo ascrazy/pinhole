@@ -298,7 +298,7 @@ async fn a_public_service_wants_a_session_for_all_but_the_app() {
     ] {
         assert_eq!(status(path, None).await, 200, "{path} is for everyone");
     }
-    for path in ["/api/v1/export", "/api/v1/account", "/healthz"] {
+    for path in ["/api/v1/export", "/api/v1/changesets", "/healthz"] {
         for wrong in [None, Some("my-session"), Some("Bearer "), Some("Bearer x")] {
             assert_eq!(status(path, wrong).await, 401, "{path} {wrong:?}");
         }

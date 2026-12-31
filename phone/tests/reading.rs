@@ -114,6 +114,26 @@ fn a_photo_that_failed_can_be_tried_again() {
 }
 
 #[test]
+fn the_app_says_what_is_left_after_each_photo() {
+    // Enough for two.
+    let backend = Backend::start(0.0025);
+    let phone = backend.phone("phone");
+    let left = |wanted: u32| {
+        phone.hears("what is left", |news| match news {
+            News::Device(device) => (device.photos_left == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    left(2);
+    phone.add(0..1);
+    phone.until_ready(1);
+    left(1);
+    phone.add(1..2);
+    phone.until_ready(2);
+    left(0);
+}
+
+#[test]
 fn a_used_up_budget_waits_for_more() {
     // Enough for one photo.
     let backend = Backend::start(0.0013);
@@ -398,16 +418,13 @@ fn a_sign_in_that_does_not_work_says_why() {
 }
 
 #[test]
-fn a_plan_stays_without_the_account_for_our_ai() {
+fn a_plan_stays_without_our_ai() {
     let backend = Backend::start(1.0);
     let credentials = Credentials::memory();
     let phone = backend.phone_with("phone", credentials.clone());
     assert!(sign_in(&phone, false, "yes").plan.is_some());
-    phone.send(Command::DeleteAccount);
-    phone.hears("no Pinhole AI", |news| match news {
-        News::Accounts { pinhole: None, .. } => Some(()),
-        _ => None,
-    });
+    phone.send(Command::Deactivate);
+    phone.has_pinhole(false);
     phone.add(0..1);
     phone.until_ready(1);
     assert_eq!(backend.openai.asked(READS), 1);
@@ -437,7 +454,7 @@ fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
     assert_eq!(asked(), (1, 1));
 
     // Without ours, the plan is the only one, whatever comes first.
-    phone.send(Command::LeavePinhole);
+    phone.send(Command::Deactivate);
     phone.add(2..3);
     phone.until_ready(3);
     assert_eq!(asked(), (1, 2));
@@ -454,9 +471,7 @@ fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
     });
     until("rest", || phone.transfer.now().packed() == 0);
     assert_eq!(asked(), (1, 2));
-    backend.osm.lock().who = (1, "Developer".into());
-    let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
-    phone.send(Command::Return(link));
+    phone.send(Command::Activate);
     phone.until_ready(4);
     assert_eq!(asked(), (2, 2));
 }

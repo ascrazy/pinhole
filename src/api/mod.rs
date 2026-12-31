@@ -1,6 +1,7 @@
 //! HTTP routes and JSON. No SQL here.
 
 mod auth;
+mod device;
 mod download;
 mod error;
 mod phone;
@@ -28,6 +29,7 @@ use tokio::sync::Notify;
 
 use crate::{
     accounts::Accounts,
+    activation::Activation,
     activity::Activity,
     budget::Budget,
     config::Config,
@@ -40,9 +42,10 @@ use error::Problem;
 pub struct Context {
     pub store: Arc<Store>,
     pub accounts: Arc<Accounts>,
+    pub activation: Activation,
     /// Tells the courier that something can be sent.
     pub send: Arc<Notify>,
-    /// The requests of people who are signed in.
+    /// The requests of phones that use Pinhole AI, and of people who are signed in.
     pub activity: Arc<Activity>,
     /// Asks the AI for phones.
     pub relay: Relay,
@@ -63,7 +66,7 @@ enum Access {
         clients: Vec<IpAddr>,
         hosts: Vec<String>,
     },
-    /// The internet. Only signing in counts.
+    /// The internet. Only a token counts.
     Public,
 }
 
@@ -98,6 +101,7 @@ impl Context {
         let activity = Arc::<Activity>::default();
         Ok(Self {
             accounts: Arc::new(Accounts::new(Arc::clone(&store), config)?),
+            activation: Activation::new(Arc::clone(&store), config)?,
             send: Arc::default(),
             relay: Relay::new(Arc::clone(&store), Arc::clone(&activity), gateway, config)?,
             activity,
@@ -133,10 +137,14 @@ pub fn router(context: Shared) -> Router {
             )
         })
     } else {
+        let active = middleware::from_fn_with_state(context.clone(), device::guard);
+        let ai = device::routes().merge(phone::ai_routes()).layer(active);
         auth::routes()
             .merge(phone::routes())
             .layer(session.clone())
+            .merge(ai)
             .merge(auth::public_routes())
+            .merge(device::public_routes())
             .merge(phone::public_routes())
     };
     let health = match context.access {

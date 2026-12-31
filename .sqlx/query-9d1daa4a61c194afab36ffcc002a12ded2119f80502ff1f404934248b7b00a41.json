@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT coalesce((SELECT extra FROM ai_budgets WHERE osm_id = ?1), 0) AS \"extra!: i64\",\n                  coalesce((SELECT spent FROM ai_budgets WHERE osm_id = ?1), 0) AS \"spent!: i64\",\n                  coalesce((SELECT sum(amount) FROM ai_reservations WHERE osm_id = ?1), 0)\n                      AS \"reserved!: i64\"",
+  "query": "SELECT coalesce((SELECT extra FROM devices WHERE id = ?1), 0) AS \"extra!: i64\",\n                  coalesce((SELECT spent FROM devices WHERE id = ?1), 0) AS \"spent!: i64\",\n                  coalesce((SELECT sum(amount) FROM ai_reservations WHERE device_id = ?1), 0)\n                      AS \"reserved!: i64\"",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       false
     ]
   },
-  "hash": "c07a3e76b78f2a4a88eac8a7d6b268f053376d35b4a827d705ddc6a563484cd0"
+  "hash": "9d1daa4a61c194afab36ffcc002a12ded2119f80502ff1f404934248b7b00a41"
 }

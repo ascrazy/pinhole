@@ -1,4 +1,4 @@
-//! What AI requests cost, and how much of that each user can cause. Amounts are in millionths of a
+//! What AI requests cost, and how much of that each phone can cause. Amounts are in millionths of a
 //! dollar, so that they are whole numbers.
 
 use anyhow::{Context, ensure};
@@ -48,10 +48,12 @@ impl Price {
     }
 }
 
-/// The prices of the models in use, and what everyone gets.
+/// The prices of the models in use, and what every phone gets.
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
-    pub per_user: i64,
+    pub per_device: i64,
+    /// For all phones together.
+    pub per_day: i64,
     reading: Price,
     finding: Price,
 }
@@ -67,9 +69,15 @@ pub fn from_dollars(dollars: f64) -> anyhow::Result<i64> {
 }
 
 impl Budget {
-    pub fn new(dollars: f64, vision_model: &str, decision_model: &str) -> anyhow::Result<Self> {
+    pub fn new(
+        per_device: f64,
+        per_day: f64,
+        vision_model: &str,
+        decision_model: &str,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
-            per_user: from_dollars(dollars)?,
+            per_device: from_dollars(per_device)?,
+            per_day: from_dollars(per_day)?,
             reading: Price::of(vision_model)?,
             finding: Price::of(decision_model)?,
         })
@@ -128,9 +136,9 @@ mod tests {
     use crate::{config::Config, remote::Retry};
 
     #[test]
-    fn a_new_user_can_read_about_ten_photos() {
+    fn a_new_phone_can_read_about_ten_photos() {
         let budget = Config::default().budget().unwrap();
-        assert_eq!(budget.photos(budget.per_user), 10);
+        assert_eq!(budget.photos(budget.per_device), 10);
         assert_eq!(budget.photos(1_000_000), 811);
         assert_eq!(budget.photos(-5), 0);
     }
@@ -151,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_model_without_a_price_is_an_error() {
-        assert!(Budget::new(0.01, "meta/unknown", "typesafe/jev-1.14.0").is_err());
+        assert!(Budget::new(0.01, 1.0, "meta/unknown", "typesafe/jev-1.14.0").is_err());
         assert!(from_dollars(-1.0).is_err() && from_dollars(f64::NAN).is_err());
     }
 }

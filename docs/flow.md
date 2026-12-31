@@ -38,21 +38,25 @@ The phone reads the photos, so that goes on only while the app is running, also 
 
 ## Signing in
 
-**The app opens without it.** Only publishing needs it, and Pinhole AI. The app asks at that moment, and afterwards the mapper is back where they were, with everything they did, also if Android has closed the app in between. In the settings, they can sign in at any time.
+**The app opens without it.** Only publishing needs it. The app asks at that moment, and afterwards the mapper is back where they were, with everything they did, also if Android has closed the app in between. In the settings, they can sign in at any time.
 
 OpenStreetMap's page slides in over the app, the mapper allows it to edit in their name, and the page slides out again. The permission stays on the phone, which then sends their edits itself. Our server never gets it, and need not be there. The app is only for people who already map, so it does not offer to create an account. ([Details](publishing.md#signing-in))
 
 - **In the mapper's own browser:** all web pages open as Android's Custom Tabs. Passwords and an earlier sign-in work there, the app cannot see what is typed, and no tab stays behind. A browser that has no Custom Tabs opens them as usual.
-- **Everyone can publish.** No invitation is needed.
-- **Pinhole AI is by invitation,** and has to know who someone is. A tap on it explains that first, and then leads to the same page of OpenStreetMap. That page then only asks who they are, and not for editing. So it is another connection than publishing, and can be another account. Someone who is not invited hears so, and can do everything else.
 - **Whose photos they are:** the phone's. Everyone who uses it sees the same ones, whoever is signed in. ([Details](local-first.md#one-library-three-connections))
 - **Places that wait for signing in** are said on the home screen, with a way to do it. If they are of someone else than who is signed in now, their photos say so, and offer to take them back.
 - **OpenStreetMap does not accept it any more:** for example because the mapper withdrew the permission. Then it is as if nobody was signed in: the settings say who has to sign in again, and each photo that waits offers it. Everything else still works.
 - **OpenStreetMap does not let someone edit:** the account is blocked, or has to look at new terms. Signing in again would not help, so the photo leads to the website, which says why.
-- **AI budget used up:** the panel with the new photos says that they are read once the mapper gets more. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
 - **Disconnecting** always asks, and says how many places are not sent yet. Photos and places stay, and what waits is sent when the same mapper signs in again. OpenStreetMap gets its permission back. It gives all phones of one mapper the same one, so they have to sign in again on their others.
 - **Deleting all photos and places** always asks, and says how many are not sent yet. Nothing in the gallery or on OpenStreetMap goes, and everything stays connected.
-- **Deleting the account for Pinhole AI** is a button of its own, on that card. The photos stay. What was spent on the AI still counts after signing in again.
+
+## Pinhole AI
+
+**A few photos for free, without an account.** A tap on *Activate* in the settings, or on a photo, first says what is sent: photos that are not read yet, also in the background. Only then does anything go to our server. It takes a second or two. ([Details](activation.md))
+
+- **It does not work on every phone.** An unlocked phone or another Android hears so, with ChatGPT as the way on.
+- **Free photos used up:** the panel with the new photos says so, and leads to ChatGPT. Places can still be chosen, added and published, only without a suggestion. Deleting photos gives nothing back.
+- **Turn off and clear data** always asks, and says what the server deletes and what it keeps. There is no account to delete. The photos stay.
 
 ## Without an AI
 

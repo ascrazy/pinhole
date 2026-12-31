@@ -23,18 +23,17 @@ use axum::{
 use http_body_util::BodyExt;
 use pinhole::{
     api::{self, Context},
-    app,
     budget::Use,
     config::Config,
     gateway::Gateway,
     store::{
         Store,
         budgets::{self, Reserved},
-        users,
+        devices,
     },
 };
 use pinhole_ai::{cloudflare, photo};
-use pinhole_api::Account;
+use pinhole_api::Device;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{net::TcpListener, task::JoinSet, time::sleep};
@@ -53,6 +52,9 @@ struct Ai {
     slowness: Duration,
     asked: Vec<&'static str>,
 }
+
+/// The number of the phone in most tests.
+const PHONE: i64 = 1;
 
 struct Service {
     _dir: TempDir,
@@ -75,8 +77,13 @@ fn chat(content: &str) -> Value {
 }
 
 impl Service {
-    /// The budget of everyone, in photos.
+    /// The budget of every phone, in photos.
     async fn new(photos: i64) -> Self {
+        Self::with_limit(photos, 100_000).await
+    }
+
+    /// The same, and that of all together for a day.
+    async fn with_limit(photos: i64, today: i64) -> Self {
         let ai = Arc::new(Mutex::new(Ai {
             photo: (200, chat(&sign().to_string())),
             slowness: Duration::ZERO,
@@ -116,13 +123,15 @@ impl Service {
         servers.spawn(async move { axum::serve(listener, routes).await.unwrap() });
 
         let (dir, store) = common::store().await;
+        assert_eq!(common::activate(&store, "my-session").await, PHONE);
         let store = Arc::new(store);
         let mut config = Config {
             overpass_url: "https://overpass.example/map".into(),
             ..Config::default()
         };
         let price = config.budget().unwrap().to_reserve(Use::ReadPhoto);
-        config.ai_budget_per_user = (price * photos) as f64 / 1e6;
+        config.ai_budget_per_device = (price * photos) as f64 / 1e6;
+        config.ai_budget_per_day = (price * today) as f64 / 1e6;
         let gateway = Gateway::new(&url, "gw", "secret").unwrap();
         let context = Context::with_gateway(Arc::clone(&store), &config, Some(gateway)).unwrap();
         let context = Arc::new(context);
@@ -175,11 +184,9 @@ impl Service {
             .await
     }
 
-    async fn account(&self, who: &str) -> Account {
-        let (_, account) = self
-            .send(self.request("GET", "/account", who, Vec::new()))
-            .await;
-        serde_json::from_value(account).unwrap()
+    async fn device(&self) -> Device {
+        let (_, device) = self.call("GET", "/device", &Value::Null).await;
+        serde_json::from_value(device).unwrap()
     }
 
     async fn number(&self, sql: &'static str) -> i64 {
@@ -189,7 +196,7 @@ impl Service {
 
     async fn spent(&self) -> i64 {
         assert_eq!(self.number("SELECT count(*) FROM ai_reservations").await, 0);
-        self.number("SELECT coalesce(sum(spent), 0) FROM ai_budgets")
+        self.number("SELECT coalesce(sum(spent), 0) FROM devices")
             .await
     }
 
@@ -289,7 +296,7 @@ async fn photos_wait_while_the_budget_is_used_up() {
     let (status, problem) = service.ask(OTHER).await;
     assert_eq!((status, &problem["code"]), (402, &json!("budget_used_up")));
     let mut tx = service.store.write().await.unwrap();
-    budgets::give(&mut tx, 7, 1_000_000).await.unwrap();
+    budgets::give(&mut tx, PHONE, 1_000_000).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(service.ask(OTHER).await.0, 200);
 }
@@ -301,8 +308,8 @@ async fn a_reservation_becomes_the_real_cost() {
     let price = budget.to_reserve(Use::ReadPhoto);
     let mut tx = service.store.write().await.unwrap();
     let mut reserve = async |kind, at| {
-        let balance = budgets::balance(&mut tx, 7, &budget, 0).await.unwrap();
-        budgets::reserve(&mut tx, 7, &balance, &budget, kind, at)
+        let balance = budgets::balance(&mut tx, PHONE, &budget, 0).await.unwrap();
+        budgets::reserve(&mut tx, PHONE, &balance, &budget, kind, at)
             .await
             .unwrap()
     };
@@ -316,75 +323,159 @@ async fn a_reservation_becomes_the_real_cost() {
     // The requests before may turn out to be cheaper.
     assert_eq!(reserve(Use::ReadPhoto, 30).await, Reserved::Later);
     assert_eq!(reserve(Use::FindPlace, 30).await, Reserved::Later);
-    budgets::settle(&mut tx, first, 100).await.unwrap();
-    let balance = budgets::balance(&mut tx, 7, &budget, 0).await.unwrap();
+    budgets::settle(&mut tx, first, 100, 10).await.unwrap();
+    let balance = budgets::balance(&mut tx, PHONE, &budget, 0).await.unwrap();
     assert_eq!((balance.spent, balance.photos_left(&budget)), (100, 0));
 
     // Nobody waits for the second one any more.
     budgets::charge_lost(&mut tx, 20).await.unwrap();
-    let balance = budgets::balance(&mut tx, 7, &budget, 0).await.unwrap();
+    let balance = budgets::balance(&mut tx, PHONE, &budget, 0).await.unwrap();
     assert_eq!(balance.spent, 100);
     budgets::charge_lost(&mut tx, 21).await.unwrap();
-    let balance = budgets::balance(&mut tx, 7, &budget, 0).await.unwrap();
+    let balance = budgets::balance(&mut tx, PHONE, &budget, 0).await.unwrap();
     assert_eq!(balance.spent, 100 + price);
     // It is charged only once, also if it ends after all.
-    budgets::settle(&mut tx, first, 100).await.unwrap();
+    budgets::settle(&mut tx, first, 100, 10).await.unwrap();
     budgets::charge_lost(&mut tx, 100).await.unwrap();
-    let after = budgets::balance(&mut tx, 7, &budget, 0).await.unwrap();
+    let after = budgets::balance(&mut tx, PHONE, &budget, 0).await.unwrap();
     assert_eq!(after, balance);
-    let used_up = budgets::reserve(&mut tx, 7, &after, &budget, Use::ReadPhoto, 40).await;
+    let used_up = budgets::reserve(&mut tx, PHONE, &after, &budget, Use::ReadPhoto, 40).await;
     assert_eq!(used_up.unwrap(), Reserved::UsedUp);
 }
 
 #[tokio::test]
-async fn the_account_says_for_how_many_photos_the_budget_is_enough() {
+async fn a_phone_hears_for_how_many_photos_its_budget_is_enough() {
     let service = Service::new(10).await;
-    let account = service.account(common::BEARER).await;
-    let photos = |account: &Account| {
-        (
-            account.photos_read,
-            account.photos_limit,
-            account.photos_left,
-        )
-    };
-    assert_eq!(photos(&account), (0, 10, Some(10)));
+    let photos = |device: &Device| (device.photos_limit, device.photos_left);
+    let device = service.device().await;
+    assert_eq!(photos(&device), (10, 10));
+    assert_eq!(device.code.len(), 9);
     let change = async |spent: i64, extra: i64| {
         let mut tx = service.store.write().await.unwrap();
-        sqlx::query("REPLACE INTO ai_budgets (osm_id, spent, extra) VALUES (7, ?1, ?2)")
+        sqlx::query("UPDATE devices SET spent = ?1, extra = ?2")
             .bind(spent)
             .bind(extra)
             .execute(&mut *tx)
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        photos(&service.account(common::BEARER).await)
+        photos(&service.device().await)
     };
-    assert_eq!(change(3_000, 0).await, (3, 10, Some(7)));
-    // Older apps then say that there are no more, too.
-    assert_eq!(change(12_400, 0).await, (10, 10, Some(0)));
+    assert_eq!(change(3_000, 0).await, (10, 7));
     // A few last requests can cost a little more than expected.
-    assert_eq!(change(13_000, 0).await, (10, 10, Some(0)));
-    assert_eq!(change(13_000, 1_000_000).await, (10, 821, Some(811)));
+    assert_eq!(change(13_000, 0).await, (10, 0));
+    assert_eq!(change(13_000, 1_000_000).await, (821, 811));
 }
 
 #[tokio::test]
-async fn deleting_gives_nothing_back() {
+async fn turning_it_off_deletes_answers_and_gives_nothing_back() {
     let service = Service::new(2).await;
     assert_eq!(service.ask(MINE).await.0, 200);
-    let before = service.account(common::BEARER).await.photos_left;
-    app::delete_account(&service.store, common::ME)
+    let before = service.device().await;
+    assert_eq!(service.number("SELECT count(*) FROM ai_questions").await, 1);
+    let (status, _) = service.call("DELETE", "/device", &Value::Null).await;
+    assert_eq!(status, 204);
+    assert_eq!(service.number("SELECT count(*) FROM ai_questions").await, 0);
+    let (status, problem) = service.ask(OTHER).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (401, &json!("activation_needed"))
+    );
+    // The same phone again.
+    assert_eq!(common::activate(&service.store, "my-session").await, PHONE);
+    assert_eq!(service.device().await, before);
+    assert_eq!(service.spent().await, PHOTO);
+    // Only the owner of the service can let it start again.
+    let mut tx = service.store.write().await.unwrap();
+    let found = devices::by_code(&mut tx, &before.code.to_lowercase()).await;
+    devices::forget(&mut tx, found.unwrap().unwrap().id)
         .await
         .unwrap();
-    // The same mapper with a new account.
-    let mut tx = service.store.write().await.unwrap();
-    users::put(&mut tx, "again", 7, "Mapper", 1).await.unwrap();
+    assert_eq!(devices::by_code(&mut tx, &before.code).await.unwrap(), None);
     tx.commit().await.unwrap();
-    common::sign_in(&service.store, "anna", 42, "Anna", "hers").await;
-    service
-        .sql("UPDATE sessions SET user_id = 'again' WHERE user_id = 'anna'")
-        .await;
-    assert_eq!(service.account(ANNA).await.photos_left, before);
-    assert_eq!(service.spent().await, PHOTO);
+    common::activate(&service.store, "my-session").await;
+    assert_eq!(service.device().await.photos_left, 2);
+}
+
+#[tokio::test]
+async fn all_phones_together_have_a_limit_for_each_day() {
+    let service = Service::with_limit(10, 2).await;
+    common::activate(&service.store, "hers").await;
+    let hers = async |id: &str| {
+        let question = service.question().to_string().into_bytes();
+        let ask = service.request("POST", &ask_path(id, "read", 0), ANNA, question);
+        service.send(ask).await
+    };
+    assert_eq!(service.ask(MINE).await.0, 200);
+    assert_eq!(hers(OTHER).await.0, 200);
+    // Everyone waits, as if the gateway had no money. Nothing counts as failed.
+    let third = "0193f0c2-0000-7000-8000-0000000000cc";
+    for (status, problem) in [service.ask(third).await, hers(third).await] {
+        assert_eq!((status, &problem["code"]), (424, &json!("ai_limit")));
+    }
+    assert_eq!((service.asked(), service.spent().await), (2, 2 * PHOTO));
+    // The next day.
+    service.sql("UPDATE ai_days SET day = day - 1").await;
+    assert_eq!(service.ask(third).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_real_server_only_accepts_our_app_on_a_real_phone() {
+    let activate = async |config: Config, change: fn(&mut Value)| {
+        let (_dir, store) = common::store().await;
+        let store = Arc::new(store);
+        let context = Arc::new(Context::new(Arc::clone(&store), &config).unwrap());
+        let service = Service {
+            router: api::router(Arc::clone(&context)),
+            context,
+            store,
+            ..Service::new(1).await
+        };
+        let (_, answer) = service.call("GET", "/device/challenge", &Value::Null).await;
+        let mut body = json!({
+            "challenge": answer["challenge"], "android_id": "0123456789abcdef", "certificates": [],
+        });
+        change(&mut body);
+        let (status, answer) = service.call("POST", "/device", &body).await;
+        let phones = service.number("SELECT count(*) FROM devices").await;
+        let code = answer["code"].as_str().unwrap_or_default().to_owned();
+        (status, code, phones)
+    };
+    let refused = |status, code: &str| (status, code.to_owned(), 0);
+    let nothing = |_: &mut Value| {};
+    let real = Config {
+        osm_url: Some("https://www.openstreetmap.org".into()),
+        ..Config::default()
+    };
+    assert_eq!(
+        activate(real.clone(), nothing).await,
+        refused(503, "activation_not_set_up")
+    );
+    // Development has no secure hardware.
+    assert_eq!(
+        activate(Config::default(), nothing).await,
+        (200, String::new(), 1)
+    );
+    let late = |body: &mut Value| body["challenge"] = json!("AAAA");
+    assert_eq!(
+        activate(Config::default(), late).await,
+        refused(409, "challenge_expired")
+    );
+    let nobody = |body: &mut Value| body["android_id"] = json!("");
+    assert_eq!(
+        activate(Config::default(), nobody).await,
+        refused(400, "malformed_request")
+    );
+    // Once it knows our app, a server for development is as strict as a real one.
+    let strict = Config {
+        app_signers: vec!["00".into()],
+        ..Config::default()
+    };
+    let broken = |body: &mut Value| body["certificates"] = json!(["?"]);
+    assert_eq!(
+        activate(strict, broken).await,
+        refused(400, "malformed_request")
+    );
 }
 
 fn ask_path(id: &str, kind: &str, waiting: u32) -> String {
@@ -414,7 +505,7 @@ async fn a_question_of_a_phone_is_paid_once_and_needs_no_task() {
     assert_eq!((service.asked(), service.spent().await), (1, PHOTO));
 
     // Nobody else gets it, also not by asking with the same ID.
-    common::sign_in(&service.store, "anna", 8, "Anna", "hers").await;
+    common::activate(&service.store, "hers").await;
     let hers = service.request("GET", &path, ANNA, Vec::new());
     assert_eq!(service.send(hers).await.0, 404);
     let hers = service.request("DELETE", &path, ANNA, Vec::new());
@@ -460,31 +551,6 @@ async fn questions_of_phones_follow_the_same_rules() {
     let (status, problem) = service.call("POST", &ask, &service.question()).await;
     assert_eq!((status, &problem["code"]), (402, &json!("budget_used_up")));
     assert_eq!((service.asked(), service.spent().await), (0, 0));
-}
-
-#[tokio::test]
-async fn an_answer_that_was_paid_before_the_update_still_counts() {
-    let service = Service::new(10).await;
-    common::before(&service.store, common::ME).await;
-    service
-        .sql(
-            "INSERT INTO ai_answers (job_id, answer_json, input_tokens, output_tokens, asked_at)
-             SELECT id, '{\"paid\":true}', 1, 1, 1 FROM jobs WHERE kind = 'read_photos' AND status = 'queued'",
-        )
-        .await;
-    let (_, export) = service.call("GET", "/export", &Value::Null).await;
-    let tickets = export["walks"][0]["tickets"].as_array().unwrap();
-    let unread = tickets
-        .iter()
-        .find(|ticket| ticket["id"] == json!(common::ticket(106)))
-        .unwrap();
-    assert_eq!(unread["task"]["work"], "read");
-    let question = unread["task"]["question"].as_str().unwrap();
-    assert_eq!(service.ask(question).await, (200, json!({ "paid": true })));
-    assert_eq!(service.asked(), 0);
-    let path = format!("/ai/{question}");
-    assert_eq!(service.call("DELETE", &path, &Value::Null).await.0, 204);
-    assert_eq!(service.number("SELECT count(*) FROM ai_answers").await, 0);
 }
 
 #[tokio::test]

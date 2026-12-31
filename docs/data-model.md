@@ -1,6 +1,6 @@
 # Data model
 
-For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and since the same day, they [publish themselves](publishing.md). The server only has accounts and budgets, and finishes what it got before. The first part is about that. The second one is about the server's older tables.
+For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and since the same day, they [publish themselves](publishing.md). The server only has [phones](activation.md) and their budgets, and finishes what it got before. The first part is about that. The second one is about the server's older tables.
 
 ## On the phone
 
@@ -23,7 +23,7 @@ What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures
 
 ## The server's tables
 
-The [migrations](../migrations) have the whole schema. Except for accounts and budgets, nothing is added any more. The rest is only read for `GET /export`, for a phone that has not fetched it yet, and to finish edits that phones handed over before they sent them themselves. Such an edit is a walk, a ticket and an approval, without a photo, facts or a reading. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
+The [migrations](../migrations) have the whole schema. Except for phones and their budgets, nothing is added any more. The rest is only read for `GET /export`, for a phone that has not fetched it yet, and to finish edits that phones handed over before they sent them themselves. Such an edit is a walk, a ticket and an approval, without a photo, facts or a reading. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
 
 ```text
 walk ─── ticket ─┬─ photos ── readings ── facts
@@ -51,6 +51,8 @@ Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rule
 
 ## Accounts
 
+From before Pinhole AI was activated per phone. They are only there for whoever has not fetched their photos yet.
+
 `users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
 
 
@@ -67,9 +69,10 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 
 | Table | Contents |
 | --- | --- |
-| `ai_budgets` | What someone has spent, and what they got on top of `ai_budget_per_user`. Without a row, that is nothing |
+| `devices` | Each phone that has activated Pinhole AI: what it has spent, and what it got on top of `ai_budget_per_device` |
+| `ai_days` | What all phones together have spent on each day, for `ai_budget_per_day` |
 | `ai_reservations` | One row for each request that runs right now, with its estimate |
-| `ai_questions` | Answers that were paid for, by the ID that the phone made, until it has a result. `ai_answers` has those from before |
+| `ai_questions` | Answers that were paid for, by the ID that the phone made, until it has a result |
 
 **Reserve, then charge.** One write transaction checks the budget and sets the estimate aside, right before the request. So requests at the same time cannot use the same money. Afterwards, the real cost replaces the estimate. It can be a little higher, so a budget can be overspent by a fraction of a cent. Reading a photo needs enough for finding its place as well, and leaves enough for the photos that were read before and still wait for theirs.
 
@@ -87,7 +90,9 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
-The first two tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting an account changes nothing, and the same mapper is recognised after signing in again.
+A phone's row stays when Pinhole AI is turned off, so activating it again gives nothing new. Only `pinhole forget-phone`, which the owner of the service runs, deletes it.
+
+**The day's limit** counts what was spent since midnight in UTC, with the estimates of what runs right now. Once it is reached, phones hear the same as from a gateway without money.
 
 ## Ticket states
 

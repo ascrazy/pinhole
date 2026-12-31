@@ -8,7 +8,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -16,7 +16,8 @@ use std::{
 };
 
 use pinhole_api::{
-    Account, Cover, Edits, Outcome, Places, SignedIn, Taken, Ticket, TicketState, Walk, WalkDetail,
+    Activated, Cover, Device, Edits, Outcome, Places, SignedIn, Taken, Ticket, TicketState, Walk,
+    WalkDetail,
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
@@ -36,6 +37,7 @@ use crate::{
     connection::{Connection, SOON, Service},
     courier::{Courier, Verdict},
     decisions::{Act, Decided, Decisions},
+    device,
     edits::{Answer, Wish},
     library,
     local::{self, Local, now_ms},
@@ -88,16 +90,14 @@ pub enum Command {
     Visible(bool),
     /// Connect OpenStreetMap to publish, and then come back to this ticket if there is one.
     SignIn(Option<String>),
-    /// Tell our server who it is, for Pinhole AI, and then come back as well.
-    JoinPinhole(Option<String>),
     /// The browser opened the app with this address.
     Return(String),
     /// Do not publish for the mapper any more.
     SignOut,
-    /// Do not use Pinhole AI any more.
-    LeavePinhole,
-    /// The same, and delete what our server knows.
-    DeleteAccount,
+    /// Turn Pinhole AI on for this phone.
+    Activate,
+    /// Turn it off, and delete the answers that our server still has.
+    Deactivate,
     /// Delete all photos and places from this phone.
     DeleteAll,
     /// Connect the mapper's ChatGPT plan, perhaps with another account of theirs than before.
@@ -164,8 +164,12 @@ pub enum News {
         /// Whether what the server had before is still missing.
         is_partial: bool,
     },
-    /// What our server says about whoever uses Pinhole AI.
-    Account(Account),
+    /// How much of Pinhole AI is left for this phone.
+    Device(Device),
+    /// Whether it is being turned on right now.
+    Activating(bool),
+    /// It was not turned on.
+    NotActivated(device::Trouble),
     /// These are not added, and not kept either.
     LeftOut(LeftOut),
     /// By the photo's hash.
@@ -213,8 +217,8 @@ pub enum News {
         owner: Owner,
         /// Whether this phone can edit in their name.
         is_signed_in: bool,
-        /// The name of whoever uses Pinhole AI.
-        pinhole: Option<String>,
+        /// Whether Pinhole AI is on.
+        has_pinhole: bool,
     },
     /// All photos and places are deleted.
     Deleted,
@@ -222,11 +226,6 @@ pub enum News {
     NotSignedIn(Trouble),
     /// The ticket from which the mapper signed in.
     GoOn(String),
-}
-
-/// Whether the mapper's AI budget is not enough for another photo.
-pub fn is_used_up(account: &Account) -> bool {
-    account.photos_left == Some(0)
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -256,9 +255,11 @@ pub struct Worker {
     painter: Painter,
     /// Who is connected to OpenStreetMap, or was until that ended by itself.
     owner: Owner,
-    /// With our server, for Pinhole AI. It can be somebody else.
-    session: Option<SignedIn>,
-    /// Only to fetch once what our server still has of the owner.
+    /// With this, the phone uses Pinhole AI.
+    active: Option<Activated>,
+    /// What came of turning it on, from another thread. None if that is not going on.
+    activation: Option<Arc<OnceLock<Result<Activated, device::Trouble>>>>,
+    /// Only to fetch once what our server still has of someone.
     errand: Option<SignedIn>,
     /// The names of all who have been the owner.
     names: HashMap<i64, String>,
@@ -454,13 +455,13 @@ impl Worker {
         nudge: Nudge,
         painter: Painter,
         owner: Owner,
-        session: Option<SignedIn>,
+        active: Option<Activated>,
         errand: Option<SignedIn>,
     ) -> Option<Self> {
         let library = library::folder(&home.files);
         let local = open(&home)?;
         let photos = Photos::new(&library, &library::folder(&home.cache));
-        let who = session.as_ref();
+        let who = active.as_ref();
         let permit = home.permits.of(owner.osm_id);
         let is_signed_in = permit.is_some();
         Some(Self {
@@ -478,7 +479,8 @@ impl Worker {
             nudge,
             painter,
             owner,
-            session,
+            active,
+            activation: None,
             errand,
             is_signed_in,
             too_old: false,
@@ -540,12 +542,14 @@ impl Worker {
     }
 
     fn start(home: Home, nudge: Nudge, commands: &Receiver<Command>) {
-        let mut session = session::load(&home.credentials).unwrap_or_else(|error| {
+        let active = session::load(&home.credentials).unwrap_or_else(|error| {
             (home.tell)(News::Notice(format!(
-                "cannot read who is signed in: {error}"
+                "cannot read whether Pinhole AI is on: {error}"
             )));
             None
         });
+        // With an older app, Pinhole AI needed an account.
+        let session = session::old::load(&home.credentials);
         let mut owner = Owner::load(&home.files);
         // From before owners were written down. Later, a session says nothing about who publishes.
         let from_session = session
@@ -574,29 +578,26 @@ impl Worker {
             library::give_up_deleting(&home.files);
             tell(News::Notice(format!("Not everything is deleted: {error}")));
         }
-        // An older app had a switch for Pinhole AI. Whoever had it off does not want their photos to go there now.
-        let library = library::folder(&home.files);
-        if Choice::was_off(&library) {
-            if let Some(session) = session.take() {
-                let is_needed = Local::open(&library)
-                    .is_ok_and(|local| !local.is_imported(session.osm_id).unwrap_or(true));
-                if !is_needed {
-                    end_session(&home, &session);
-                } else if session::errand::save(&home.credentials, &session).is_err() {
-                    (home.tell)(News::Notice(
-                        "Some photos from before could not be fetched. Sign in again to get them"
-                            .into(),
-                    ));
-                }
-                session::forget(&home.credentials);
+        // The old session only fetches what the server still has. Pinhole AI asks again before it gets any photo.
+        if let Some(session) = session {
+            let library = library::folder(&home.files);
+            let is_needed = Local::open(&library)
+                .is_ok_and(|local| !local.is_imported(session.osm_id).unwrap_or(true));
+            if !is_needed {
+                end_session(&home, &session);
+            } else if session::errand::save(&home.credentials, &session).is_err() {
+                (home.tell)(News::Notice(
+                    "Some photos from before could not be fetched. Sign in again to get them"
+                        .into(),
+                ));
             }
-            Choice::load(&home.files).save(&home.files);
+            session::old::forget(&home.credentials);
         }
         let errand = session::errand::load(&home.credentials);
         home.permits.end_all();
         let painter = Painter::start(Arc::clone(&home.atlas), &home.cache, Arc::clone(&home.tell));
         let worker = is_new_enough
-            .then(|| Self::new(home, nudge, painter, owner, session, errand))
+            .then(|| Self::new(home, nudge, painter, owner, active, errand))
             .flatten();
         let Some(mut worker) = worker else {
             tell(News::TooOld);
@@ -614,7 +615,7 @@ impl Worker {
         (self.home.tell)(News::Accounts {
             owner: self.owner.clone(),
             is_signed_in: self.is_signed_in,
-            pinhole: self.session.as_ref().map(|session| session.name.clone()),
+            has_pinhole: self.active.is_some(),
         });
         (self.home.tell)(News::Ai(self.ai));
         if let Err(error) = self
@@ -649,7 +650,7 @@ impl Worker {
     }
 
     /// Goes on with other connections. All photos and places stay as they are.
-    fn go_on_as(&mut self, owner: Owner, session: Option<SignedIn>) {
+    fn go_on_as(&mut self, owner: Owner, active: Option<Activated>) {
         self.home.transfer.reads(0);
         self.home.transfer.sends(0);
         self.home.connection.forget();
@@ -666,15 +667,17 @@ impl Worker {
                 Arc::clone(&self.home.tell),
             ),
             owner,
-            session,
+            active,
             session::errand::load(&self.home.credentials),
         );
         let held = std::mem::take(&mut self.held);
+        let activation = self.activation.take();
         match new {
             Some(new) => *self = new,
             None => return self.wait_for_update(),
         }
         self.held = held;
+        self.activation = activation;
         self.enter();
         self.show();
     }
@@ -686,8 +689,7 @@ impl Worker {
         (self.home.tell)(News::TooOld);
     }
 
-    /// The session with our server has ended by itself. Everything is still here, and so is the permission to
-    /// publish.
+    /// Pinhole AI is off now. Everything is still here, and so is the permission to publish.
     fn left_pinhole(&mut self) {
         session::forget(&self.home.credentials);
         self.go_on_as(self.owner.clone(), None);
@@ -699,11 +701,11 @@ impl Worker {
         if let Some(token) = self.home.permits.of(osm_id) {
             self.home.permits.is_over(osm_id, &token);
         }
-        self.go_on_as(self.owner.clone(), self.session.clone());
+        self.go_on_as(self.owner.clone(), self.active.clone());
     }
 
-    fn sign_in(&mut self, for_pinhole: bool, ticket_id: Option<String>) {
-        match Attempt::start(&self.home.files, for_pinhole, ticket_id) {
+    fn sign_in(&mut self, ticket_id: Option<String>) {
+        match Attempt::start(&self.home.files, ticket_id) {
             Ok(attempt) => {
                 self.home.permits.settle();
                 let page = attempt.page(&self.home.osm.login());
@@ -742,24 +744,21 @@ impl Worker {
 
     /// For development only, see [`read_dev_link`].
     fn use_dev_session(&mut self, token: &str) {
-        let answer = Server::new(&self.home.address, Some(token)).account();
-        match answer {
-            Ok(account) => {
-                let mapper = Mapper {
-                    id: account.osm_id,
-                    name: account.name.clone(),
-                };
-                let session = SignedIn {
-                    token: token.to_owned(),
-                    osm_id: account.osm_id,
-                    name: account.name,
-                };
-                // The stand-in takes any token.
-                self.join(session, None);
-                self.connect(mapper, "fake", None);
-            }
-            Err(_) => self.not_signed_in(Trouble::Failed("the session is not valid".into())),
+        if Server::new(&self.home.address, Some(token))
+            .device()
+            .is_err()
+        {
+            return self.not_signed_in(Trouble::Failed("the token is not valid".into()));
         }
+        self.activated(Activated {
+            token: token.to_owned(),
+        });
+        let mapper = Mapper {
+            id: 1,
+            name: "Developer".into(),
+        };
+        // The stand-in takes any token.
+        self.connect(mapper, "fake", None);
     }
 
     fn not_signed_in(&self, trouble: Trouble) {
@@ -803,9 +802,6 @@ impl Worker {
             }
         };
         self.home.connection.works(Service::OpenStreetMap);
-        if attempt.for_pinhole {
-            return self.finish_joining(&attempt, tokens, mapper);
-        }
         // Whoever only publishes is none of our server's business, unless it still has something of theirs. Then
         // it hears of them once.
         let mut is_too_old = false;
@@ -828,30 +824,9 @@ impl Worker {
         }
     }
 
-    /// Someone wants to use Pinhole AI. That says nothing about who publishes.
-    fn finish_joining(&mut self, attempt: &Attempt, tokens: Tokens, mapper: Mapper) {
-        let joined = self.introduce(tokens.id_token.as_deref(), &attempt.secret);
-        Attempt::end(&self.home.files);
-        // The token has said who they are, and is of no more use.
-        self.home.permits.leave(tokens.access);
-        match joined {
-            Ok(session) => self.join(session, attempt.ticket_id.clone()),
-            Err(refusal) if refusal.status == 426 => self.wait_for_update(),
-            Err(refusal) if refusal.code == "not_invited" => {
-                self.not_signed_in(Trouble::NotInvited(mapper.name));
-            }
-            Err(_) => self.not_signed_in(Trouble::NoPinhole),
-        }
-    }
-
     /// Whether this mapper was here before phones kept everything, and what the server had was never fetched.
-    /// Whoever uses Pinhole AI fetches it with that.
     fn left_some_with_the_server(&self, osm_id: i64) -> bool {
-        let has_session = self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.osm_id == osm_id);
-        !has_session && self.local.may_miss_some(osm_id).unwrap_or(false)
+        self.local.may_miss_some(osm_id).unwrap_or(false)
     }
 
     /// Tells our server who the mapper is.
@@ -882,22 +857,49 @@ impl Worker {
             osm_id: mapper.id,
             name: mapper.name,
         };
-        self.go_on_as(owner, self.session.clone());
+        self.go_on_as(owner, self.active.clone());
         // What was to end before may have waited for this.
         self.home.permits.end_all();
         self.go_back_to(ticket_id);
     }
 
-    /// Someone uses Pinhole AI from now on.
-    fn join(&mut self, session: SignedIn, ticket_id: Option<String>) {
-        if let Some(old) = &self.session {
-            end_session(&self.home, old);
+    /// Turns Pinhole AI on, which takes some seconds. The app stays usable.
+    fn activate(&mut self) {
+        if self.activation.is_some() || self.active.is_some() {
+            return;
         }
-        if let Err(error) = session::save(&self.home.credentials, &session) {
-            self.notice(format!("You have to sign in again next time: {error}"));
+        (self.home.tell)(News::Activating(true));
+        let result = Arc::new(OnceLock::new());
+        self.activation = Some(Arc::clone(&result));
+        let (address, files) = (self.home.address.clone(), self.home.files.clone());
+        let nudge = Arc::clone(&self.nudge);
+        thread::spawn(move || {
+            result.get_or_init(|| device::activate(&address, &files));
+            nudge();
+        });
+    }
+
+    fn look_at_activation(&mut self) {
+        let result = self.activation.as_ref().and_then(|result| result.get());
+        let Some(result) = result.cloned() else {
+            return;
+        };
+        self.activation = None;
+        (self.home.tell)(News::Activating(false));
+        match result {
+            Ok(active) => self.activated(active),
+            Err(device::Trouble::TooOld) => self.wait_for_update(),
+            Err(trouble) => (self.home.tell)(News::NotActivated(trouble)),
         }
-        self.go_on_as(self.owner.clone(), Some(session));
-        self.go_back_to(ticket_id);
+    }
+
+    fn activated(&mut self, active: Activated) {
+        if let Err(error) = session::save(&self.home.credentials, &active) {
+            self.notice(format!(
+                "You have to turn Pinhole AI on again next time: {error}"
+            ));
+        }
+        self.go_on_as(self.owner.clone(), Some(active));
     }
 
     /// To where someone was when they signed in.
@@ -909,24 +911,17 @@ impl Worker {
 
     fn sign_out(&mut self) {
         self.home.permits.give_back(self.owner.osm_id);
-        self.go_on_as(Owner::default(), self.session.clone());
+        self.go_on_as(Owner::default(), self.active.clone());
     }
 
-    fn leave_pinhole(&mut self) {
-        if let Some(session) = &self.session {
-            end_session(&self.home, session);
-            self.left_pinhole();
-        }
-    }
-
-    /// Deletes what our server knows of whoever uses Pinhole AI. Everything on this phone stays.
-    fn delete_account(&mut self) {
-        let Some(session) = &self.session else {
+    fn deactivate(&mut self) {
+        let Some(active) = &self.active else {
             return;
         };
-        match Server::new(&self.home.address, Some(&session.token)).delete_account() {
+        match Server::new(&self.home.address, Some(&active.token)).deactivate() {
             Ok(()) | Err(Error::SignedOut) => self.left_pinhole(),
-            Err(error) => self.notice(format!("Your account is not deleted: {error}")),
+            // Otherwise, the answers would stay there, and nobody could delete them any more.
+            Err(error) => self.notice(format!("Pinhole AI is still on: {error}")),
         }
     }
 
@@ -937,7 +932,6 @@ impl Worker {
         self.held.clear();
         let accounts = [
             Some(self.owner.osm_id).filter(|osm_id| *osm_id != GUEST),
-            self.session.as_ref().map(|session| session.osm_id),
             self.errand.as_ref().map(|session| session.osm_id),
         ];
         let accounts: Vec<_> = accounts.into_iter().flatten().collect();
@@ -946,7 +940,7 @@ impl Worker {
             library::give_up_deleting(&self.home.files);
         }
         self.end_errand();
-        self.go_on_as(self.owner.clone(), self.session.clone());
+        self.go_on_as(self.owner.clone(), self.active.clone());
         match deleted {
             Ok(()) => {
                 (self.home.tell)(News::Deleted);
@@ -1083,15 +1077,19 @@ impl Worker {
             return self.refused();
         }
         match self.courier.verdict() {
-            Some(Verdict::SignedOut) if self.session.is_some() => return self.left_pinhole(),
+            Some(Verdict::SignedOut) if self.active.is_some() => return self.left_pinhole(),
             Some(Verdict::TooOld) if !self.too_old => return self.wait_for_update(),
             _ => {}
         }
+        self.look_at_activation();
         if self.courier.is_errand_over() {
             self.end_errand();
         }
         if self.courier.has_returned() {
             self.publisher.look();
+        }
+        if self.reading.has_spent() {
+            self.courier.refresh();
         }
         for walk_id in self.reading.mapped() {
             let is_there = |id: &&String| {
@@ -1146,12 +1144,11 @@ impl Worker {
 
     fn obey(&mut self, command: Command) {
         match command {
-            Command::SignIn(ticket_id) => self.sign_in(false, ticket_id),
-            Command::JoinPinhole(ticket_id) => self.sign_in(true, ticket_id),
+            Command::SignIn(ticket_id) => self.sign_in(ticket_id),
             Command::Return(link) => self.returned(&link),
             Command::SignOut => self.sign_out(),
-            Command::LeavePinhole => self.leave_pinhole(),
-            Command::DeleteAccount => self.delete_account(),
+            Command::Activate => self.activate(),
+            Command::Deactivate => self.deactivate(),
             Command::DeleteAll => self.delete_all(),
             Command::ConnectPlan { another } => self.connect_plan(another),
             Command::ChooseAi(choice) => self.choose_ai(choice),
@@ -1298,7 +1295,7 @@ impl Worker {
     fn has_ai(&self) -> bool {
         let used = self
             .ai
-            .used(self.session.is_some(), self.plan.plan.is_some());
+            .used(self.active.is_some(), self.plan.plan.is_some());
         let has_none = || {
             self.reading
                 .offer()
@@ -1346,8 +1343,7 @@ impl Worker {
             captured_local: photo.captured_local.clone(),
         });
         let mut added_to = std::mem::take(&mut self.added_to);
-        let is_partial =
-            self.errand.is_some() || self.session.is_some() && !self.courier.is_imported();
+        let is_partial = self.errand.is_some();
         let mut news = News::Everything {
             walks: walks.collect(),
             local: local.collect(),
