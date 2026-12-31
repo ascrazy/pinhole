@@ -43,13 +43,14 @@ pub fn screen(s: &State, ui: &Ui, sha256: &str) -> El {
             s.pinch_photo((size, shape), shown, at, pinch.delta);
             true
         });
+    // Only the photo is moved below the clock by the space above this page. What floats is not.
     el().w_full()
         .h_full()
         .child(photo)
-        .child(round_back(&ui.theme, "picture-back", "Back").absolute(EDGE, 6.0))
+        .child(round_back(&ui.theme, "picture-back", "Back").absolute(EDGE, ui.top + 6.0))
         .child(
             col()
-                .pin(Some(EDGE), Some(60.0), Some(EDGE), None)
+                .pin(Some(EDGE), Some(ui.top + 60.0), Some(EDGE), None)
                 .child(messages(s, ui, "picture", true)),
         )
 }
