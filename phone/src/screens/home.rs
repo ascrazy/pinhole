@@ -15,11 +15,12 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use super::{
-    account::{opener, refused},
     anywhere, countdown, message_room, messages,
     new_photos::{self, Look, with_stage},
     photo::no_picture,
-    selecting, waiting_page,
+    selecting,
+    settings::{opener, waiting_for_sign_in},
+    waiting_page,
 };
 use crate::{
     ai::Ai,
@@ -80,10 +81,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                     .items_center()
                     .justify_between()
                     .child(heading(s, t))
-                    .children(opener(s, t)),
+                    .child(opener(t)),
             ),
         )
-        .children(refused(s, t, true).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)))
+        .children(
+            waiting_for_sign_in(s, t).map(|words| col().w_full().px(MARGIN).py(4.0).child(words)),
+        )
         .child(content(s, ui));
     let countdown = countdown(s, ui, "home");
     // Nothing is beside the button. What says what goes on takes its place, and messages are above it.

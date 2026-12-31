@@ -56,6 +56,8 @@ struct Shared {
     is_over: AtomicBool,
     is_visible: AtomicBool,
     is_imported: AtomicBool,
+    /// The session that was only for fetching what the server had is not needed any more.
+    is_errand_over: AtomicBool,
     /// An edit is this phone's to send now.
     has_returned: AtomicBool,
     verdict: Mutex<Option<Verdict>>,
@@ -69,7 +71,10 @@ pub struct Courier {
 struct Desk {
     local: Arc<Local>,
     server: Server,
-    has_session: bool,
+    /// Who uses Pinhole AI, by their number on OpenStreetMap.
+    osm_id: Option<i64>,
+    /// Somebody who does not, but of whom the server still has something.
+    errand: Option<(i64, Server)>,
     photos: Photos,
     connection: Arc<Connection>,
     nudge: Nudge,
@@ -123,6 +128,7 @@ impl Courier {
     pub fn start(
         home: &Home,
         session: Option<&SignedIn>,
+        errand: Option<&SignedIn>,
         local: &Arc<Local>,
         photos: &Photos,
         nudge: &Nudge,
@@ -133,7 +139,11 @@ impl Courier {
         let desk = Desk {
             local: Arc::clone(local),
             server: Server::new(&home.address, session.map(|session| session.token.as_str())),
-            has_session: session.is_some(),
+            osm_id: session.map(|session| session.osm_id),
+            errand: errand.map(|errand| {
+                let server = Server::new(&home.address, Some(&errand.token));
+                (errand.osm_id, server)
+            }),
             photos: photos.clone(),
             connection: Arc::clone(&home.connection),
             nudge: Arc::clone(nudge),
@@ -164,6 +174,11 @@ impl Courier {
     /// Whether everything from the server is here.
     pub fn is_imported(&self) -> bool {
         self.shared.is_imported.load(Ordering::Relaxed)
+    }
+
+    /// Whether the session that was only for fetching what the server had can end.
+    pub fn is_errand_over(&self) -> bool {
+        self.shared.is_errand_over.load(Ordering::Relaxed)
     }
 
     /// Whether there is something for the publisher that the server does not send. Says so once.
@@ -250,8 +265,18 @@ impl Desk {
 
     /// Does all there is, and says when to look again.
     fn look(&mut self) -> Result<Option<Duration>, Trouble> {
-        if self.has_session {
-            self.catch_up()?;
+        if let Some((osm_id, server)) = &self.errand {
+            match self.fetch(*osm_id, server) {
+                // Then only another sign-in can fetch it.
+                Ok(()) | Err(Trouble::Verdict(Verdict::SignedOut)) => {}
+                Err(trouble) => return Err(trouble),
+            }
+            self.errand = None;
+            self.shared.is_errand_over.store(true, Ordering::Relaxed);
+            (self.nudge)();
+        }
+        if let Some(osm_id) = self.osm_id {
+            self.catch_up(osm_id)?;
         }
         let theirs = self.local.each(|record| {
             let sending = record.on_its_way()?;
@@ -270,13 +295,23 @@ impl Desk {
         Ok((waits && is_visible).then_some(pause))
     }
 
-    /// Gets what the server knows about the mapper.
-    fn catch_up(&mut self) -> Result<(), Trouble> {
+    /// Gets once what the server had of someone before phones kept everything.
+    fn fetch(&self, osm_id: i64, server: &Server) -> Result<(), Trouble> {
+        if !self.local.is_imported(osm_id)? {
+            self.local.import(server.export()?, osm_id)?;
+            (self.nudge)();
+        }
+        if !self.local.knows_changesets(osm_id)? {
+            self.local.add_changesets(&server.changesets()?)?;
+            self.local.set_knows_changesets(osm_id)?;
+        }
+        Ok(())
+    }
+
+    /// Gets what the server knows about whoever uses Pinhole AI.
+    fn catch_up(&mut self, osm_id: i64) -> Result<(), Trouble> {
         if !self.shared.is_imported.load(Ordering::Relaxed) {
-            if !self.local.is_imported()? {
-                let export = self.server.export()?;
-                self.local.import(export)?;
-            }
+            self.fetch(osm_id, &self.server)?;
             self.shared.is_imported.store(true, Ordering::Relaxed);
             (self.nudge)();
         }
@@ -284,10 +319,6 @@ impl Desk {
             let account: Account = self.server.account()?;
             self.has_account = true;
             (self.tell)(News::Account(account));
-        }
-        if !self.local.knows_changesets()? {
-            self.local.add_changesets(&self.server.changesets()?)?;
-            self.local.set_knows_changesets()?;
         }
         Ok(())
     }

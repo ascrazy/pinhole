@@ -459,7 +459,7 @@ impl Service {
                 record.decide(&accept, 3).unwrap();
             }
         }
-        record.done(app::new_id(), [], 4).unwrap();
+        record.done(app::new_id(), 1, [], 4).unwrap();
         let sending = record.sending.clone().unwrap();
         let handover = Handover {
             walk_id: walk_id.into(),

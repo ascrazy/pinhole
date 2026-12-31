@@ -7,7 +7,7 @@ use std::{
 };
 
 use pinhole_api::SignedIn;
-use pinhole_core::osm::login::{Login, challenge};
+use pinhole_core::osm::login::{Login, Purpose, challenge};
 use rune::credentials::{CredentialError, Credentials};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,6 +16,8 @@ pub use crate::osm::BACK;
 use crate::{osm::Wire, owner::Owner};
 
 const SERVICE: &str = "me.ascrazy.pinhole";
+/// Where a session is that only fetches what our server had before phones kept everything. See [`errand`].
+const ERRANDS: &str = "me.ascrazy.pinhole.errand";
 const ACCOUNT: &str = "session";
 /// How long someone can take on OpenStreetMap's page before the app stops counting on it.
 const LONGEST: Duration = Duration::from_secs(10 * 60);
@@ -26,9 +28,9 @@ pub enum Trouble {
     Denied,
     Expired,
     Failed(String),
-    /// They can publish, but not use Pinhole AI. With their name on OpenStreetMap.
+    /// They cannot use Pinhole AI. With their name on OpenStreetMap.
     NotInvited(String),
-    /// The same, because our server did not answer.
+    /// Our server did not answer, so they cannot use Pinhole AI now.
     NoPinhole,
 }
 
@@ -96,7 +98,8 @@ pub struct Attempt {
     pub verifier: String,
     /// Its hash is in the note that says who they are, so nobody else can use that.
     pub secret: String,
-    /// Whether they want to use Pinhole AI, so that our server has to know who they are.
+    /// Whether they want to use Pinhole AI, so that our server has to know who they are. Otherwise, they want to
+    /// publish. One never does the other as well.
     pub for_pinhole: bool,
     /// The ticket from which they signed in.
     pub ticket_id: Option<String>,
@@ -137,11 +140,21 @@ impl Attempt {
     }
 
     pub fn page(&self, login: &Login<Wire>) -> String {
-        login.page(&self.state, &self.verifier, &challenge(&self.secret))
+        let purpose = match self.for_pinhole {
+            true => Purpose::Identify,
+            false => Purpose::Edit,
+        };
+        login.page(
+            purpose,
+            &self.state,
+            &self.verifier,
+            &challenge(&self.secret),
+        )
     }
 }
 
-/// The name of the folder for everything of one mapper.
+/// The name under which there is something of one mapper. Before there was one library for the phone, their folder
+/// had it.
 pub fn folder(osm_id: i64) -> String {
     format!("user-{osm_id}")
 }
@@ -189,6 +202,27 @@ pub fn save(credentials: &Credentials, session: &SignedIn) -> Result<(), Credent
 pub fn forget(credentials: &Credentials) {
     #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
     let _ = credentials.delete(SERVICE);
+}
+
+/// A session that only fetches once what our server still has of someone, and then ends. They have connected
+/// OpenStreetMap, and not Pinhole AI.
+pub mod errand {
+    use super::*;
+
+    pub fn load(credentials: &Credentials) -> Option<SignedIn> {
+        let found = credentials.read(ERRANDS).ok()??;
+        serde_json::from_slice(found.secret()).ok()
+    }
+
+    pub fn save(credentials: &Credentials, session: &SignedIn) -> Result<(), CredentialError> {
+        let secret = serde_json::to_vec(session).unwrap_or_default();
+        credentials.write(ERRANDS, ACCOUNT, &secret)
+    }
+
+    pub fn forget(credentials: &Credentials) {
+        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
+        let _ = credentials.delete(ERRANDS);
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +280,10 @@ mod tests {
         let page = attempt.page(&crate::osm::Site::of_this_app().login());
         assert!(!page.contains(&attempt.verifier) && !page.contains(&attempt.secret));
         assert!(page.contains(&attempt.state) && page.contains(&challenge(&attempt.secret)));
+        // Pinhole AI may never edit anything.
+        assert!(!page.contains("write_api"));
+        let to_publish = Attempt::start(folder.path(), false, None).unwrap();
+        let page = to_publish.page(&crate::osm::Site::of_this_app().login());
+        assert!(page.contains("write_api"));
     }
 }

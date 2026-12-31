@@ -44,7 +44,12 @@ These are public edits in people's names. The app can be ended at any moment, th
 
 ## Who sends it
 
-An edit belongs to whoever owns the ticket. The token is stored under their number on OpenStreetMap, and only used for their folder. If another mapper signs in, the first one's edits wait until they are back.
+An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`](../core/src/record.rs)). All photos on a phone are in one library, so another mapper can sign in while it waits. Then it stays where it is, and only goes out once its author is back. An edit without an author is never sent.
+
+| Its author is | Nothing was uploaded yet | An upload has begun, and nobody knows how it ended |
+| --- | --- | --- |
+| signed in | It is sent | The phone finds out, and sends it again if nothing arrived |
+| not signed in | It waits. Whoever is signed in now can take it back, check it, and publish it themselves | The phone only finds out, without a permission. It cannot be taken back until then |
 
 **What the server had accepted before the update** is still sent by the server, and by nobody else. The phone cannot know which of its waiting edits that is about, because the answer may have been lost. So every edit from before the update is marked as the server's, until the server has said how it is:
 
@@ -65,7 +70,7 @@ Asking needs no session, only the ID of the edit, which is random and which nobo
 
 **The address** is one that only opens apps, not a web page of ours, so our server neither sees the code nor has to be there. Another app on the phone could claim the same address, but it has no use for the code without the secret. It could also start a sign-in of its own, but OpenStreetMap asks the mapper every time, because Pinhole is registered as an app that cannot keep a secret.
 
-**The token** is encrypted by Android, with a key that never leaves the phone. It is in no log, no backup, and is never sent anywhere but to OpenStreetMap. Signing out gives it back. Without a connection, the app remembers to do that, and forgets it if the same mapper signs in again before. OpenStreetMap gives the same token to all phones of one mapper, so signing out on one of them means that the others have to sign in again.
+**The token** is encrypted by Android, with a key that never leaves the phone. It is in no log, no backup, and is never sent anywhere but to OpenStreetMap. Disconnecting gives it back. Without a connection, the app remembers to do that, and forgets it if the same mapper signs in again before. OpenStreetMap gives the same token to all phones of one mapper, so disconnecting one of them means that the others have to sign in again.
 
 **When OpenStreetMap refuses:**
 
@@ -82,8 +87,9 @@ It needs to know who someone is, because it costs money. But our server gets no 
 So:
 
 - Someone who only publishes never contacts our server, and it does not know them.
-- Someone who begins with Pinhole AI signs in once, and can publish as well.
-- Someone who adds Pinhole AI later sees OpenStreetMap's page once more, because the note is only valid for a moment.
+- It is another connection than the one for publishing, and can be another account. Neither connects the other, so someone who wants both sees OpenStreetMap's page twice.
+- For Pinhole AI, the app asks OpenStreetMap only to know who someone is (`openid read_prefs`), and not to edit. It gives that token back as soon as our server has the note.
+- Someone from before phones kept everything may have photos on our server that never reached the phone. When they sign in to publish, the note gets them those, once.
 - The note contains the hash of a secret that the phone sends along, so nobody else can use a stolen one.
 
 ## The switch

@@ -15,10 +15,11 @@ use pinhole_api::{Ticket, TicketState};
 use pinhole_core::{
     edit::Payload,
     record::{Record, SentBy},
-    words::{BLOCKED, NOT_CONNECTED},
+    words::{BLOCKED, NOT_CONNECTED, is_other_account},
 };
 use pinhole_phone::{
     decisions::Act,
+    library,
     local::{Local, Walk},
     outbox::new_id,
     owner::GUEST,
@@ -69,7 +70,7 @@ impl Before {
 
 /// A phone of the developer that has these tickets, and nothing else.
 fn phone_with(backend: &Backend, name: &str, credentials: &Credentials, all: &[Record]) -> Phone {
-    let local = Local::open(&backend.files(name).join("user-1")).unwrap();
+    let local = Local::open(&library::folder(&backend.files(name))).unwrap();
     for record in all {
         let walk = Walk {
             id: record.walk_id.clone(),
@@ -77,10 +78,8 @@ fn phone_with(backend: &Backend, name: &str, credentials: &Credentials, all: &[R
         };
         assert_eq!(local.add(&walk, record.clone()).unwrap(), None);
     }
-    local.set_new_here().unwrap();
     local.close();
-    let owner = serde_json::json!({ "osm_id": 1, "name": "Developer" });
-    std::fs::write(backend.files(name).join("owner.json"), owner.to_string()).unwrap();
+    backend.connect_as(name, 1, "Developer");
     permit(credentials, 1, "fake");
     backend.open(name, credentials.clone())
 }
@@ -104,14 +103,7 @@ fn plain(map: &BTreeMap<String, Value>) -> Vec<Value> {
 }
 
 fn is_signed_in(phone: &Phone, osm_id: i64, wanted: bool) {
-    phone.hears("the owner", |news| match news {
-        News::Owner {
-            owner,
-            is_signed_in,
-            ..
-        } => (owner.osm_id == osm_id && is_signed_in == wanted).then_some(()),
-        _ => None,
-    });
+    phone.publishes_for(osm_id, wanted);
 }
 
 #[test]
@@ -350,7 +342,7 @@ fn a_photo_that_is_on_the_map_can_go_and_its_edit_stays_known() {
     let phone = backend.open("phone", credentials);
     is_signed_in(&phone, 1, true);
     phone.stop();
-    let local = Local::open(&backend.files("phone").join("user-1")).unwrap();
+    let local = Local::open(&library::folder(&backend.files("phone"))).unwrap();
     assert!(local.records().is_empty() && local.walks().is_empty());
     // Otherwise, the next new place could be taken for this one.
     let is_from_it = |n| local.of_changeset(n).unwrap() == Some(ticket.id.clone());
@@ -464,7 +456,7 @@ fn openstreetmap_is_left_alone_for_as_long_as_it_wants() {
 }
 
 #[test]
-fn whoever_signs_out_finds_everything_again_and_nobody_else_sends_it() {
+fn an_edit_waits_for_its_author_and_nobody_else_sends_it() {
     let backend = Backend::start(1.0);
     let before = before();
     backend.osm.reset(&before.objects);
@@ -477,7 +469,13 @@ fn whoever_signs_out_finds_everything_again_and_nobody_else_sends_it() {
     // Without a connection, the permission cannot be given back yet.
     phone.send(Command::SignOut);
     is_signed_in(&phone, GUEST, false);
-    phone.until("nothing", <[Ticket]>::is_empty);
+    let waits = |words: &str| {
+        phone.until("it waits", |all| {
+            let problem = all.first().and_then(|one| one.problem.as_deref());
+            all.len() == 1 && problem.is_some_and(|problem| problem.contains(words))
+        })
+    };
+    waits(NOT_CONNECTED);
     assert_eq!(permit_of(&credentials, 1), None);
     assert!(backend.osm.lock().tokens.contains_key("fake"));
     phone.stop();
@@ -485,13 +483,22 @@ fn whoever_signs_out_finds_everything_again_and_nobody_else_sends_it() {
     let phone = backend.open("phone", credentials.clone());
     until("given back", || backend.osm.lock().revoked == 1);
 
-    // Someone else uses the phone.
+    // Someone else signs in, and sees the same photo.
     backend.osm.lock().who = (42, "Anna".into());
     phone.sign_in(&backend.osm);
     is_signed_in(&phone, 42, true);
-    phone.until("nothing", <[Ticket]>::is_empty);
+    phone.until("it waits for its author", |all| {
+        let problem = all.first().and_then(|one| one.problem.as_deref());
+        problem.is_some_and(|it| is_other_account(it) && it.contains("as Developer"))
+    });
+    phone.send(Command::Visible(true));
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(backend.osm.lock().uploads(), 0);
+    assert_eq!(
+        phone.transfer.now().packed(),
+        0,
+        "Android need not wait for it"
+    );
     // The first one comes back, without the second one signing out.
     backend.osm.lock().who = (1, "Developer".into());
     phone.sign_in(&backend.osm);
@@ -502,6 +509,73 @@ fn whoever_signs_out_finds_everything_again_and_nobody_else_sends_it() {
     let osm = backend.osm.lock();
     assert_eq!(osm.uploads(), 1);
     assert!(osm.changesets.iter().all(|one| one.uid == 1));
+}
+
+/// It was uploaded, nobody knows how that ended, and then somebody else signed in.
+#[test]
+fn what_is_uncertain_of_somebody_else_is_only_looked_up() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    backend.osm.reset(&before.objects);
+    backend.osm.set_mood(common::osm::Mood::AnswerLost);
+    let record = std::slice::from_ref(&before.case("a new place").record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    until("cut off", || backend.osm.is_cut_off());
+    backend.osm.mend();
+    // Before the phone tries again.
+    backend.osm.lock().status = Some(503);
+    backend.osm.lock().who = (42, "Anna".into());
+    let link = phone.browse(&backend.osm, Command::SignIn(None));
+    backend.osm.lock().status = None;
+    phone.send(Command::Return(link));
+    is_signed_in(&phone, 42, true);
+    thread::sleep(Duration::from_millis(1000));
+    let ready = phone.until_one_of(&[TicketState::Ready, TicketState::Sent]);
+    if ready.state == TicketState::Ready {
+        // Nobody can take it back, because it may be on the map.
+        phone.act(&ready, Act::TakeBack);
+        phone.hears("that it stays", |news| {
+            matches!(news, News::NotSaved(..)).then_some(())
+        });
+        backend.osm.lock().changesets[0].is_open = false;
+        phone.send(Command::Visible(true));
+    }
+    phone.until_one(TicketState::Sent);
+    let osm = backend.osm.lock();
+    assert_eq!(osm.uploads(), 1);
+    assert!(osm.changesets.iter().all(|one| one.uid == 1));
+}
+
+#[test]
+fn whoever_is_there_now_can_take_an_edit_back_and_publish_it_themselves() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    backend.osm.reset(&before.objects);
+    backend.osm.cut_at(0, Cut::Before);
+    let record = std::slice::from_ref(&before.case("hours").record);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), record);
+    publish(&phone);
+    until("cut off", || backend.osm.is_cut_off());
+    let ready = phone.until_one(TicketState::Ready);
+    // As long as its author is signed in, it is on its way.
+    phone.act(&ready, Act::TakeBack);
+    phone.hears("that it stays", |news| {
+        matches!(news, News::NotSaved(..)).then_some(())
+    });
+    phone.send(Command::SignOut);
+    is_signed_in(&phone, GUEST, false);
+    backend.osm.mend();
+    backend.osm.lock().who = (42, "Anna".into());
+    phone.sign_in(&backend.osm);
+    is_signed_in(&phone, 42, true);
+    let ready = phone.until_one(TicketState::Ready);
+    phone.act(&ready, Act::TakeBack);
+    publish(&phone);
+    phone.until_one(TicketState::Sent);
+    let osm = backend.osm.lock();
+    assert_eq!(osm.uploads(), 1);
+    assert!(osm.changesets.iter().all(|one| one.uid == 42));
 }
 
 #[test]
@@ -536,7 +610,7 @@ fn signing_in_again_soon_keeps_the_permission() {
 /// As an app from before the update left it: finished, and perhaps handed over.
 fn handed_over(record: &Record, id: &str) -> Record {
     let mut record = record.clone();
-    record.done(id.to_owned(), [], 5).unwrap();
+    record.done(id.to_owned(), 1, [], 5).unwrap();
     record.sending.as_mut().unwrap().by = SentBy::Server;
     record
 }

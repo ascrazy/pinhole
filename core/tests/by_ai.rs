@@ -202,7 +202,7 @@ fn the_mapper_decides_and_the_result_is_frozen() {
     let area = around(&[place(1, 0.001, shop)]);
     let clear = chances(&[(1, 0.99)], 0.01);
     let mut record = found("t", &sign("Tao", "10:00"), Some(&clear), &area);
-    assert_eq!(record.done("e".into(), [], 4), Err(Error::Undecided));
+    assert_eq!(record.done("e".into(), 1, [], 4), Err(Error::Undecided));
     let wrong = try_decide(&mut record, "opening_hours", Accepted, Some("at noon"));
     assert!(matches!(wrong, Err(Error::Invalid(_))));
     assert!(try_decide(&mut record, "shop", Accepted, None).is_err());
@@ -213,7 +213,7 @@ fn the_mapper_decides_and_the_result_is_frozen() {
     assert_eq!(see(&record).pending(), 0);
     decide(&mut record, "internet_access", Accepted, None);
 
-    record.done("e".into(), [], 6).unwrap();
+    record.done("e".into(), 1, [], 6).unwrap();
     let payload = &record.sending.as_ref().unwrap().payload;
     assert_eq!(
         (payload.object, payload.version),
@@ -363,13 +363,13 @@ fn two_photos_do_not_add_the_same_place_twice() {
     let mut first = ready("a", "Thaim", 0.0);
     let mut second = ready("b", "THAIM", 0.0001);
     let mut third = ready("c", "Lira", 0.0002);
-    first.done("1".into(), [&second, &third], 5).unwrap();
+    first.done("1".into(), 1, [&second, &third], 5).unwrap();
     // Neither while the other is on its way nor afterwards.
-    let twice = second.done("2".into(), [&first, &third], 5);
+    let twice = second.done("2".into(), 1, [&first, &third], 5);
     assert!(matches!(twice, Err(Error::Invalid(_))));
     first.sent(None, 6);
-    assert!(second.done("2".into(), [&first], 7).is_err());
-    third.done("3".into(), [&first, &second], 7).unwrap();
+    assert!(second.done("2".into(), 1, [&first], 7).is_err());
+    third.done("3".into(), 1, [&first, &second], 7).unwrap();
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn only_a_single_pin_can_be_replaced() {
         "it is where the old one was"
     );
     accept_all(&mut record);
-    record.done("e".into(), [], 5).unwrap();
+    record.done("e".into(), 1, [], 5).unwrap();
     let old = record.sending.unwrap().payload.replaces.unwrap();
     assert_eq!(old.tags["name"], "Tea");
 }
@@ -413,6 +413,6 @@ fn without_a_budget_the_mapper_still_chooses_and_publishes() {
     assert_eq!(suggestion.places[0].object.to_string(), "node/1");
     record.answer_place(&same(1), Some(&area), 4).unwrap();
     accept_all(&mut record);
-    record.done("e".into(), [], 5).unwrap();
+    record.done("e".into(), 1, [], 5).unwrap();
     assert_eq!(record.state, TicketState::Ready);
 }

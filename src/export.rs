@@ -88,6 +88,8 @@ async fn tickets_of(tx: &mut Tx, walk_id: &str, site: Option<&str>) -> sqlx::Res
                 id: approval.approval_id,
                 payload: approval.payload,
                 by: SentBy::Server,
+                // The phone knows whose account this is.
+                author: None,
                 changeset: None,
             }),
             handled: handled

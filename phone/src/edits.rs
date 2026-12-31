@@ -137,7 +137,7 @@ pub fn today() -> NaiveDate {
 
 impl State {
     pub fn open_edits(&mut self, tx: &mut Tx) {
-        if *self.pages.top() == Page::Account {
+        if *self.pages.top() == Page::Settings {
             self.notice = None;
             NavigationStack::push(&mut self.pages, Page::Edits, tx);
             self.refresh_edits();

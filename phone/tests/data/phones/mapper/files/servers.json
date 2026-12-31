@@ -1,0 +1,1 @@
+{"servers":{"overpass_url":"http://127.0.0.1:46257/map","tiles_url":"http://127.0.0.1:46257/tiles/{z}/{x}/{y}"},"read_at":{"secs_since_epoch":1798697213,"nanos_since_epoch":806446315}}

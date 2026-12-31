@@ -127,6 +127,17 @@ impl Permits {
         self.end_all();
     }
 
+    /// A token that only had to say who someone is has done that. It could not edit anything.
+    pub fn leave(self: &Arc<Self>, token: String) {
+        {
+            let _turn = self.lock();
+            let mut leaving = self.leaving();
+            leaving.push(token);
+            self.save_leaving(&leaving);
+        }
+        self.end_all();
+    }
+
     /// Someone is about to sign in, for which there is an [`Attempt`] already. Returns once none is being ended any
     /// more, which could be the one that they get back.
     pub fn settle(&self) {

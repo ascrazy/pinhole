@@ -155,6 +155,10 @@ pub struct Sending {
     pub payload: Payload,
     #[serde(default)]
     pub by: SentBy,
+    /// Who published it, by their number on OpenStreetMap. It only ever goes there in their name. None if nobody
+    /// has written it down, and then nobody may send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<i64>,
     /// The changeset into which this phone has uploaded it, or was about to, as long as nobody knows how that
     /// ended. Nothing else may be sent for this edit until then. See docs/publishing.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,12 +361,15 @@ impl Record {
             || !self.by_hand.values.is_empty()
     }
 
-    /// Which of two tickets with the same photo stays, if a mapper has both: the one that is further along,
-    /// or the newer one.
+    /// Which of two tickets with the same photo stays, if a phone has both: the one that is further along,
+    /// or the newer one. Of what is on its way, the one stays that may be on the map already.
     pub fn is_better_than(&self, other: &Self) -> bool {
         let rank = |record: &Self| {
+            let sending = record.sending.as_ref();
             let progress = match record.state {
-                TicketState::Sent => 4,
+                TicketState::Sent => 6,
+                TicketState::Ready if sending.is_some_and(|it| it.changeset.is_some()) => 5,
+                TicketState::Ready if sending.is_some_and(|it| it.by == SentBy::Server) => 4,
                 TicketState::Ready => 3,
                 _ if record.is_touched() => 2,
                 _ => i32::from(!record.is_unread()),
@@ -664,11 +671,12 @@ impl Record {
         Ok(())
     }
 
-    /// The mapper has checked everything. What was accepted is frozen, and can be sent as `id`. `others` are
-    /// the tickets of the same walk.
+    /// The mapper has checked everything. What was accepted is frozen, and can be sent as `id` in the name of
+    /// `author`. `others` are the tickets of the same walk.
     pub fn done<'a>(
         &mut self,
         id: String,
+        author: i64,
         others: impl IntoIterator<Item = &'a Self>,
         now: i64,
     ) -> Result<()> {
@@ -711,11 +719,34 @@ impl Record {
             id,
             payload,
             by: SentBy::Phone,
+            author: Some(author),
             changeset: None,
         });
         self.send_problem = None;
         self.move_to(TicketState::Ready, now);
         Ok(())
+    }
+
+    /// Takes back "Publish", as long as nothing of it can be on the map. Whoever calls this makes sure that nobody
+    /// is sending it.
+    pub fn take_back(&mut self, now: i64) -> Result<()> {
+        self.in_state(&[TicketState::Ready])?;
+        let is_here =
+            |sending: &Sending| sending.by == SentBy::Phone && sending.changeset.is_none();
+        if !self.sending.as_ref().is_some_and(is_here) {
+            return Err(Error::Sending);
+        }
+        self.sending = None;
+        self.send_problem = None;
+        self.move_to(TicketState::NeedsReview, now);
+        Ok(())
+    }
+
+    /// Writes down who published it, if that is not known yet. Older apps kept that only in the name of a folder.
+    pub fn is_by(&mut self, author: i64) {
+        if let Some(sending) = &mut self.sending {
+            sending.author.get_or_insert(author);
+        }
     }
 
     fn replaced(&self) -> Option<Replaced> {

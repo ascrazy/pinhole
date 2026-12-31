@@ -12,6 +12,7 @@ use pinhole_api::{ReadingState, Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
     chatgpt::{Plan as Connected, Stop, View, sign_in::Problem},
+    owner::GUEST,
     worker::{Command, News},
 };
 use rune::credentials::Credentials;
@@ -51,7 +52,7 @@ fn names(backend: &Backend, phone: &str) -> Vec<String> {
         .folder
         .path()
         .join(phone)
-        .join("files/user-1/photos");
+        .join("files/library/photos");
     let files = std::fs::read_dir(folder).into_iter().flatten();
     let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
     names.collect()
@@ -196,7 +197,7 @@ fn a_connected_plan_does_everything_and_costs_nobody_else_anything() {
     // Several threads needed access at once, and only one got it for all.
     assert_eq!(openai.lock().renewed, 1);
     assert_eq!((backend.world.questions(), backend.spent()), (0, 0));
-    let folder = backend.folder.path().join("phone/files/user-1/answers");
+    let folder = backend.folder.path().join("phone/files/library/answers");
     until("no answers left", || {
         std::fs::read_dir(&folder).unwrap().count() == 0
     });
@@ -258,7 +259,7 @@ fn a_reached_limit_pauses_everything_without_our_ai() {
     assert_eq!(backend.openai.asked(READS), 0);
 
     backend.openai.lock().mood = Mood::Well;
-    phone.chatgpt.try_again(1);
+    phone.chatgpt.try_again();
     phone.send(Command::Visible(true));
     phone.until_ready(5);
     assert_eq!((phone.stop_of_plan(), backend.spent()), (None, 0));
@@ -351,11 +352,13 @@ fn photos_that_waited_for_the_budget_go_on_with_a_plan() {
         (0, 2)
     );
 
-    // Signing out of Pinhole ends it, and nobody else on this phone can use it.
+    // Only disconnecting it ends it.
     phone.send(Command::SignOut);
+    phone.publishes_for(GUEST, false);
+    assert!(phone.chatgpt.plan().is_some());
+    phone.send(Command::DisconnectPlan);
     until("revoked", || backend.openai.lock().revoked == 1);
-    assert_eq!(phone.chatgpt.plan(1), None);
-    assert_eq!(phone.chatgpt.view(2), View::default());
+    assert_eq!(phone.chatgpt.view(), View::default());
 }
 
 #[test]
@@ -375,7 +378,7 @@ fn a_sign_in_that_does_not_work_says_why() {
 
     // The browser is signed in to another account now.
     phone.send(Command::DisconnectPlan);
-    until("disconnected", || phone.chatgpt.plan(1).is_none());
+    until("disconnected", || phone.chatgpt.plan().is_none());
     backend.openai.lock().subject = "another";
     let view = sign_in(&phone, false, "yes");
     assert_eq!(
@@ -390,21 +393,25 @@ fn a_sign_in_that_does_not_work_says_why() {
     phone.send(Command::ConnectPlan { another: false });
     until("connecting", || phone.chatgpt.is_connecting());
     phone.send(Command::GiveUpPlan);
-    until("given up", || !phone.chatgpt.view(1).is_connecting);
-    assert_eq!(phone.chatgpt.view(1).problem, None);
+    until("given up", || !phone.chatgpt.view().is_connecting);
+    assert_eq!(phone.chatgpt.view().problem, None);
 }
 
 #[test]
-fn a_plan_ends_with_the_account() {
+fn a_plan_stays_without_the_account_for_our_ai() {
     let backend = Backend::start(1.0);
     let credentials = Credentials::memory();
     let phone = backend.phone_with("phone", credentials.clone());
     assert!(sign_in(&phone, false, "yes").plan.is_some());
     phone.send(Command::DeleteAccount);
-    until("forgotten", || phone.chatgpt.view(1) == View::default());
-    let left = credentials.read_account("me.ascrazy.pinhole.chatgpt", "user-1");
-    assert!(left.unwrap().is_none());
-    until("revoked", || backend.openai.lock().revoked == 1);
+    phone.hears("no Pinhole AI", |news| match news {
+        News::Accounts { pinhole: None, .. } => Some(()),
+        _ => None,
+    });
+    phone.add(0..1);
+    phone.until_ready(1);
+    assert_eq!(backend.openai.asked(READS), 1);
+    assert_eq!(backend.openai.lock().revoked, 0);
 }
 
 #[test]
@@ -430,19 +437,14 @@ fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
     assert_eq!(asked(), (1, 1));
 
     // Without ours, the plan is the only one, whatever comes first.
-    let first = Ai::Pinhole;
-    let off = Choice {
-        is_pinhole_on: false,
-        first,
-    };
-    phone.send(Command::ChooseAi(off));
+    phone.send(Command::LeavePinhole);
     phone.add(2..3);
     phone.until_ready(3);
     assert_eq!(asked(), (1, 2));
 
     // Without any, the mapper checks photos by hand, until there is one again.
     phone.send(Command::DisconnectPlan);
-    until("disconnected", || phone.chatgpt.plan(1).is_none());
+    until("disconnected", || phone.chatgpt.plan().is_none());
     phone.add(3..4);
     let is_by_hand = |ticket: &Ticket| {
         ticket.reading == ReadingState::Waiting && ticket.state == TicketState::NeedsChoice
@@ -452,7 +454,9 @@ fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
     });
     until("rest", || phone.transfer.now().packed() == 0);
     assert_eq!(asked(), (1, 2));
-    phone.send(Command::ChooseAi(Choice::default()));
+    backend.osm.lock().who = (1, "Developer".into());
+    let link = phone.browse(&backend.osm, Command::JoinPinhole(None));
+    phone.send(Command::Return(link));
     phone.until_ready(4);
     assert_eq!(asked(), (2, 2));
 }

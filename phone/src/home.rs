@@ -214,10 +214,7 @@ impl State {
             }
         }
         if !missing.is_empty() {
-            self.send(Command::Thumbnails {
-                osm_id: self.osm_id,
-                photos: missing,
-            });
+            self.send(Command::Thumbnails(missing));
         }
     }
 

@@ -28,10 +28,10 @@ use crate::{
     cache,
     connection::{Connection, Service},
     edits::{Answer, Wish},
+    library,
     local::{self, Local, now_ms},
     osm::{Site, Wire, done, signature},
     photos::Photos,
-    session,
     worker::{Home, News, Nudge, Tell},
 };
 
@@ -57,11 +57,14 @@ pub struct Publisher {
 }
 
 struct Desk {
+    /// Who is connected to OpenStreetMap, or was the last time. Only what they have published goes out.
     osm_id: i64,
     site: Site,
-    /// None if the mapper has to sign in. Then the phone only finds out what became of earlier uploads.
+    /// None if nobody is connected. Then the phone only finds out what became of earlier uploads.
     token: Option<String>,
     osm: Osm<Wire>,
+    /// Without a permission. It is enough to find out about the uploads of others.
+    reads: Osm<Wire>,
     made_with: String,
     local: Arc<Local>,
     photos: Photos,
@@ -91,7 +94,7 @@ fn unsaved(error: impl ToString) -> Unsaved {
 }
 
 impl Publisher {
-    /// For this mapper, or for nobody without a number. The threads end soon after this is dropped.
+    /// For whoever is connected to OpenStreetMap, or for nobody. The threads end soon after this is dropped.
     pub fn start(
         home: &Home,
         osm_id: i64,
@@ -103,22 +106,23 @@ impl Publisher {
         let (orders, inbox) = channel();
         let (wishes, wanted) = channel();
         let shared = Arc::<Shared>::default();
+        let desk = Desk {
+            osm_id,
+            osm: home.osm.editor(token.as_deref().unwrap_or_default()),
+            reads: home.osm.editor(""),
+            site: home.osm.clone(),
+            token,
+            made_with: signature(),
+            local: Arc::clone(local),
+            photos: photos.clone(),
+            connection: Arc::clone(&home.connection),
+            transfer: Arc::clone(&home.transfer),
+            nudge: Arc::clone(nudge),
+            shared: Arc::clone(&shared),
+            rests_until: None,
+        };
+        thread::spawn(move || desk.run(&inbox));
         if osm_id != crate::owner::GUEST {
-            let desk = Desk {
-                osm_id,
-                osm: home.osm.editor(token.as_deref().unwrap_or_default()),
-                site: home.osm.clone(),
-                token,
-                made_with: signature(),
-                local: Arc::clone(local),
-                photos: photos.clone(),
-                connection: Arc::clone(&home.connection),
-                transfer: Arc::clone(&home.transfer),
-                nudge: Arc::clone(nudge),
-                shared: Arc::clone(&shared),
-                rests_until: None,
-            };
-            thread::spawn(move || desk.run(&inbox));
             let reader = Reader {
                 osm_id,
                 site: home.osm.url.clone(),
@@ -139,7 +143,7 @@ impl Publisher {
 
     /// There is probably something to send, or it may work now.
     pub fn look(&self) {
-        #[expect(clippy::let_underscore_must_use, reason = "nobody is signed in")]
+        #[expect(clippy::let_underscore_must_use, reason = "the permission is over")]
         let _ = self.orders.send(());
     }
 
@@ -228,14 +232,20 @@ impl Desk {
         }
     }
 
+    /// Whether this edit may go out now: in the name of its author, and of nobody else.
+    fn may_send(&self, record: &Record) -> bool {
+        let author = record.on_its_way().and_then(|sending| sending.author);
+        self.token.is_some() && author == Some(self.osm_id)
+    }
+
     /// Sends all there is, in the order in which it was published, up to the first problem that the others would
     /// have as well. Says when to look again, if there is a reason.
     fn send_all(&self) -> Result<Option<Duration>, Stop> {
         let mut ready = self.local.each(|record| {
             let sending = record.on_its_way()?;
             let is_ours = sending.by == SentBy::Phone;
-            // Without the permission, there is nothing to do for what was never uploaded.
-            let is_possible = self.token.is_some() || sending.changeset.is_some();
+            // Without its author, there is nothing to do for what was never uploaded.
+            let is_possible = self.may_send(record) || sending.changeset.is_some();
             (is_ours && is_possible).then(|| record.clone())
         });
         ready.sort_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)));
@@ -248,7 +258,7 @@ impl Desk {
             let Err(error) = self.send(&record) else {
                 continue;
             };
-            if self.token.is_none() {
+            if !self.may_send(&record) {
                 // The next one can be another case.
                 self.waits(&record, &error)?;
                 again = Some(UNTIL_CLOSED);
@@ -260,7 +270,7 @@ impl Desk {
                 continue;
             }
             self.waits(&record, &error)?;
-            for other in &ready {
+            for other in ready.iter().filter(|other| self.may_send(other)) {
                 let code = match code(&error) {
                     "uncertain" => "unavailable",
                     code => code,
@@ -297,8 +307,9 @@ impl Desk {
         let Some(sending) = record.on_its_way() else {
             return Ok(Outcome::Nothing);
         };
+        let may_send = self.may_send(record);
         let sender = Sender {
-            osm: &self.osm,
+            osm: if may_send { &self.osm } else { &self.reads },
             journal: &Page { desk: self, record },
             payload: &sending.payload,
             mapper: self.osm_id,
@@ -309,11 +320,10 @@ impl Desk {
             changeset: Some(changeset),
         });
         match &before {
-            Some(before) if self.token.is_none() => {
-                // Only to find out what became of it.
-                done(sender.look_up(before)).map(|_| Outcome::Nothing)
-            }
-            before => done(sender.send(before.as_ref())),
+            before if may_send => done(sender.send(before.as_ref())),
+            // Only to find out what became of it.
+            Some(before) => done(sender.look_up(before)).map(|_| Outcome::Nothing),
+            None => Ok(Outcome::Nothing),
         }
     }
 }
@@ -444,7 +454,7 @@ impl Journal for Page<'_> {
 
 /// Where the newest edits of a mapper are, to show them at once the next time.
 pub fn edits_file(cache: &Path, osm_id: i64) -> PathBuf {
-    cache.join(session::folder(osm_id)).join("edits.json")
+    library::folder(cache).join(format!("edits-{osm_id}.json"))
 }
 
 /// Reads what the mapper has changed on the map, for the pages about that. Everyone can read it, so that needs no

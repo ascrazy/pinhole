@@ -83,8 +83,8 @@ pub fn list(s: &State, ui: &Ui) -> El {
         .w_full()
         .h_full()
         .gap(TOP_GAP)
-        .child(row().w_full().child(back(t, "edits", "Account")))
-        .child(page_title(t, "Your edits"))
+        .child(row().w_full().child(back(t, "edits", "Settings")))
+        .child(page_title(t, "My edits"))
         .child(content);
     with_messages(s, ui, "edits", page)
 }

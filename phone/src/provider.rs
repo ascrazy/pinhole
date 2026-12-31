@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     answers::Answers,
     chatgpt::ChatGpt,
+    local::Local,
     server::{Refusal, Server},
 };
 
@@ -193,10 +194,9 @@ impl Provider for Pinhole<'_> {
 /// The mapper's own ChatGPT plan. It is asked from this phone, and costs nobody else anything.
 pub struct OwnPlan<'a> {
     pub chatgpt: &'a ChatGpt,
-    /// Whose plan it is.
-    pub osm_id: i64,
     pub answers: &'a Answers,
-    /// None without an account. Then nothing was paid there either.
+    pub local: &'a Local,
+    /// None if our server does not know the mapper. Then nothing was paid there either.
     pub pinhole: Option<Pinhole<'a>>,
 }
 
@@ -217,8 +217,11 @@ impl OwnPlan<'_> {
         if let Some(saved) = self.answers.get(&asking.id, about) {
             return Ok(saved);
         }
-        let answer = self.chatgpt.ask(self.osm_id, question)?;
-        self.answers.save(&asking.id, about, &answer);
+        let answer = self.chatgpt.ask(question)?;
+        // The photo may have been deleted while it was read, with everything about it.
+        if !self.local.is_closed() {
+            self.answers.save(&asking.id, about, &answer);
+        }
         Ok(answer)
     }
 

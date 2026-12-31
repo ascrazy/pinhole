@@ -4,7 +4,7 @@ For the [product flow](flow.md). Since 2026-12-30, [phones keep everything thems
 
 ## On the phone
 
-One SQLite file for each owner, `<files>/user-<number>/pinhole.db` ([local.rs](../phone/src/local.rs)). Someone without an account has the number 0.
+One SQLite file for the phone, `<files>/library/pinhole.db` ([local.rs](../phone/src/local.rs)).
 
 | Table | Contents |
 | --- | --- |
@@ -12,14 +12,14 @@ One SQLite file for each owner, `<files>/user-<number>/pinhole.db` ([local.rs](.
 | `tickets` | One business on one photo, as a document with everything about it: [`Record`](../core/src/record.rs) |
 | `areas` | What is around the photos of a walk: businesses, houses and addresses, compressed. It is deleted once nothing of the walk is left to check |
 | `changesets` | Which edits on OpenStreetMap are from here, and from which ticket |
-| `notes` | Whether the server's data was taken over |
+| `notes` | Of which accounts the server's data was taken over, or may be missing |
 
 - **Durable:** each change is one transaction, which is on the disk (`synchronous = FULL`) before the app goes on.
 - **Its schema has a version** (`user_version`), with a step from each to the next. An app that finds a newer one leaves it alone and asks for the update. New fields in the document have defaults.
 - **A damaged file** is set aside as `damaged-…`, and the app starts a new one and says so.
-- **Whoever changes something** does it through one object with a lock. When someone else signs in, it is closed first, so a thread that is still busy cannot write anything any more.
+- **Whoever changes something** does it through one object with a lock. When a connection changes, it is closed first, so a thread that is still busy cannot write anything any more.
 
-What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures-are)), `decisions/`, `answers/` of the mapper's own AI, and `ai.json` with their choice. Beside the folders are `owner.json`, which says whose is shown, and `servers.json`.
+What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures-are)), `decisions/`, `answers/` of the mapper's own AI, and `ai.json` with their choice. `mappers.json` has the names of those who have published here, for edits that still wait for one of them, and `set-aside/` what did not fit when [the folders of several mappers became one](local-first.md#from-before-there-was-one-library). Beside the folder are `owner.json`, which says who publishes, and `servers.json`.
 
 ## The server's tables
 

@@ -68,8 +68,6 @@ pub(super) struct Known {
 
 /// One visit to OpenAI's pages.
 pub(super) struct Attempt {
-    /// Who wants to connect a plan, by their number on OpenStreetMap.
-    pub osm_id: i64,
     pub known: Option<Known>,
     pub nonce: String,
     /// Proves that the app that ends the sign-in is the one that started it.
@@ -103,12 +101,11 @@ fn encode(text: &str) -> String {
 }
 
 impl Attempt {
-    pub(super) fn new(osm_id: i64, known: Option<Known>) -> io::Result<Self> {
+    pub(super) fn new(known: Option<Known>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         Ok(Self {
-            osm_id,
             known,
             nonce: secret(),
             verifier: secret(),
@@ -332,7 +329,7 @@ mod tests {
 
     #[test]
     fn only_the_right_visitor_ends_a_sign_in() {
-        let attempt = Attempt::new(1, None).unwrap();
+        let attempt = Attempt::new(None).unwrap();
         let state = attempt.state.clone();
         let (result, answers) = thread::scope(|scope| {
             let waits = scope.spawn(|| {
@@ -363,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_can_be_refused_or_given_up() {
-        let refused = Attempt::new(1, None).unwrap();
+        let refused = Attempt::new(None).unwrap();
         let path = format!("/auth/callback?error=access_denied&state={}", refused.state);
         let result = thread::scope(|scope| {
             let waits = scope.spawn(|| refused.wait(|_| panic!("there is no code")));
@@ -371,14 +368,14 @@ mod tests {
             waits.join().unwrap()
         });
         assert_eq!(result, Some(Err(Problem::Denied)));
-        let given_up = Attempt::new(1, None).unwrap();
+        let given_up = Attempt::new(None).unwrap();
         given_up.end();
         assert_eq!(given_up.wait(|_| Ok(())), None);
     }
 
     #[test]
     fn the_first_page_registers_the_app_and_later_ones_do_not() {
-        let new = Attempt::new(1, None)
+        let new = Attempt::new(None)
             .unwrap()
             .page("https://auth.example", "id");
         assert!(new.starts_with("https://auth.example/api/accounts/authorize?client_id=dynamic_"));
@@ -389,7 +386,7 @@ mod tests {
             subject: None,
             asks_again: false,
         };
-        let again = Attempt::new(1, Some(known))
+        let again = Attempt::new(Some(known))
             .unwrap()
             .page("https://auth.example", "id");
         assert!(again.contains("client_id=oaiapp_1&") && !again.contains("agent_name_hint"));

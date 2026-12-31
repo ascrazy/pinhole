@@ -20,6 +20,7 @@ pub mod facts;
 pub mod home;
 pub mod kinds;
 pub mod labels;
+pub mod library;
 pub mod local;
 pub mod map;
 pub mod notifications;

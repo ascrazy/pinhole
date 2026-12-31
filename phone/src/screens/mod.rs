@@ -1,6 +1,5 @@
 //! The screens, and what they share.
 
-pub mod account;
 mod ai;
 mod check;
 mod choose;
@@ -12,6 +11,7 @@ pub mod new_photos;
 pub mod photo;
 pub mod picture;
 mod selecting;
+pub mod settings;
 mod summary;
 
 use pinhole_api::Ticket;
@@ -71,8 +71,7 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
         Ask::NotInvited(name) => Confirmation {
             title: "Pinhole AI needs an invitation",
             words: format!(
-                "Hi, {name}. For now, only invited mappers can use Pinhole AI. Everything else works, and you can \
-                 publish."
+                "Hi, {name}. For now, only invited mappers can use Pinhole AI. Everything else works without it."
             ),
             confirm: match s.plan.plan {
                 None => "Use ChatGPT instead",
@@ -81,7 +80,7 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
             cancel: "OK",
             effect: Effect::Plain,
         },
-        Ask::JoinPinhole(_) => ai::join_question(s.is_signed_in),
+        Ask::JoinPinhole(_) => ai::join_question(),
         Ask::ConnectPlan(_) => ai::connect_question(),
         Ask::RemoveSelected => return selecting::question(s, ui),
         Ask::LeftOut => return new_photos::why_left_out(s, ui),

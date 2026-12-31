@@ -24,11 +24,11 @@ const PANEL: f32 = 70.0;
 const INSIDE: f32 = 14.0;
 /// The longest that the panel says while photos are on their way.
 const LONGEST: &str = "No connection, 88 photos wait";
-const USED_UP: &str = "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT on the page \
-                       about your account.";
+const USED_UP: &str =
+    "Your AI budget is used up, so photos wait. To go on, sign in with ChatGPT in the settings.";
 /// With a plan that comes second.
-const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go on, use ChatGPT first on the \
-                                page about your account.";
+const USED_UP_BUT_PLAN: &str = "Your AI budget is used up, so photos wait. To go on, use ChatGPT first in the \
+                                settings.";
 /// For Android before version 14, which stops an app soon after it leaves the screen.
 const KEEP_OPEN: &str = "Keep the app open until they are read.";
 const OFFERED: &str = "Show progress when you leave the app";

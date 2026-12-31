@@ -4,9 +4,9 @@ use pinhole_design::{
     Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
     SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, alert, back, button, confirmation,
-    contrast, disabled, drawer, empty, field, filled, half, hours, icon_button, icons, link_row,
-    loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_choice, menu_item,
-    message, middle, option, page_title, place_pin, plain_button, portrait, quiet_button, raised,
+    contrast, disabled, drawer, empty, field, filled, half, half_of, hours, icon_button, icons,
+    link_row, loading, locked_send_button, map_button, map_tool, menu, menu_button, menu_choice,
+    menu_item, message, middle, option, page_title, place_pin, plain_button, quiet_button, raised,
     send_button, small, soft, tick, title_menu,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
@@ -415,7 +415,8 @@ fn buttons(t: &Theme, width: f32) -> El {
         .w_full()
         .gap(8.0)
         .child(pressed(half(t, "half-1", "Edit")))
-        .child(pressed(half(t, "half-2", "Leave out")));
+        .child(pressed(half(t, "half-2", "Leave out")))
+        .child(pressed(half_of(t, "half-3", "Delete", t.danger_text)));
     let danger = filled(t, "danger", "Delete my account", t.danger, t.on_color);
     let cells = vec![
         example(t, "button", pressed(button(t, "main", "Accept"))),
@@ -544,11 +545,6 @@ fn parts(t: &Theme, width: f32) -> El {
             col().gap(2.0).child(name()).child(about),
         ))
         .child(link("link", "Corner Bakery", None, name()));
-    let people = row()
-        .gap(12.0)
-        .items_center()
-        .child(portrait(t, "Mapper", 40.0))
-        .child(portrait(t, "Mapper", 84.0));
     let alerts = |around: El| {
         let all = [
             (Alert::Warning, "The sign gives no days, so check them."),
@@ -573,7 +569,6 @@ fn parts(t: &Theme, width: f32) -> El {
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
         example(t, "link_row, with a picture and without", links),
-        example(t, "portrait", people),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
 }
