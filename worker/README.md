@@ -1,0 +1,43 @@
+# Pinhole AI on Cloudflare Workers
+
+Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is a trial: **the real service still runs on Fly.io**, and nothing here is deployed by itself.
+
+|                                      |                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| [index.ts](src/index.ts)             | The addresses that phones know                                                                                                 |
+| [ledger.ts](src/ledger.ts)           | A Durable Object, of which there is one. It remembers phones, what they have spent, and answers that they have not fetched yet |
+| [asker.ts](src/asker.ts)             | A Durable Object for each question. It asks the AI, and goes on if the phone is gone. It stores nothing                        |
+| [question.ts](src/question.ts)       | Which questions we pay for, as in `server/src/form.rs`                                                                         |
+| [attestation.ts](src/attestation.ts) | [Which phones may use it](../docs/activation.md)                                                                               |
+
+What differs from the server on Fly.io:
+
+- **The app** comes from the newest release on GitHub, because files of a Worker can have at most 25 MB. `/app/files/…` leads there.
+- **A question with a field twice** is accepted. Only the one that was checked goes on to the AI.
+- **If the AI cannot be reached at all**, the phone is charged for the question. A Worker does not hear whether it arrived.
+- **Backups:** Cloudflare can take the database back to any moment of the last 30 days. `admin.ts backup` saves the phones and what they have spent in a file.
+- It is always public. There is no list of devices that may connect.
+
+## Trying it out
+
+`SERVER=worker scripts/dev up` starts it instead of the other server. Everything else in `scripts/dev` works as before. In this folder, `npm test` runs the tests in Cloudflare's own runtime, and `npm run check` looks for mistakes.
+
+`test/data/questions.json` has questions as the app writes them. `app/ai/tests/questions.rs` fails if they are old, and says how to update them.
+
+## Deploying
+
+1. Once, sign in with only the permissions that this needs:
+
+   ```sh
+   cf auth create pinhole-workers --no-browser --scopes workers-scripts.write workers-tail.read \
+       workers-observability.read workers-observability-telemetry.write account-settings.read user-details.read
+   ```
+
+2. Once, write `~/.config/pinhole/worker.env`, readable only by you (`chmod 600`): the three `CLOUDFLARE_` values from [the README](../README.md#secrets), and `ADMIN_TOKEN`, made with `openssl rand -hex 32`.
+3. `mise exec -- worker/deploy.sh`
+
+[admin.ts](admin.ts) lists phones and changes their budgets: `PINHOLE_ADMIN_TOKEN=… node worker/admin.ts <address> phones`. Without a command, it says what else it can do.
+
+## If it becomes the real service
+
+Phones keep their tokens and budgets only if their rows move: stop the old server from answering (`moved = true`), make a copy with `pinhole backup`, and take it over with `admin.ts restore <pinhole.db>` before any phone has asked the new one.

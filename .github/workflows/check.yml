@@ -98,6 +98,33 @@ jobs:
       - name: Keep only dependencies for the cache
         run: cargo clean --package pinhole --package pinhole-world --package pinhole-ai --package pinhole-core --package pinhole-protocol
 
+  worker:
+    name: Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      MISE_ENABLE_TOOLS: node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          ../scripts/install-mise.sh
+          mise install --yes
+          mise exec -- npm ci --no-audit --no-fund
+      - name: Format, types and lints
+        run: mise exec -- npm run check
+      - name: Tests
+        run: mise exec -- npm test
+      - name: Build
+        run: mise exec -- npm run build
+
   # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
     name: Phone app
@@ -233,7 +260,7 @@ jobs:
   release:
     name: Draft release
     if: github.event_name == 'push'
-    needs: [repository, backend, phone, server, app]
+    needs: [repository, backend, worker, phone, server, app]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

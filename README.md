@@ -117,6 +117,8 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone without Pinhole AI (`ACCOUNT=osm`), or with Pinhole AI and without a permission to publish (`ACCOUNT=before`).
 
+`SERVER=worker scripts/dev up` starts [the server for Cloudflare Workers](worker/README.md) instead, which is a trial.
+
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot home.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
 The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.

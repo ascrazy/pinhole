@@ -1,0 +1,16 @@
+{
+	"compilerOptions": {
+		"target": "es2026",
+		"lib": ["es2026"],
+		"module": "preserve",
+		"moduleResolution": "bundler",
+		"types": ["node", "@cloudflare/vitest-plugin/types", "vite/client"],
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"isolatedModules": true,
+		"verbatimModuleSyntax": true,
+		"skipLibCheck": true
+	},
+	"include": ["src", "test", "*.ts", ".cloudflare/types"]
+}
