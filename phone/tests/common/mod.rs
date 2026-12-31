@@ -316,7 +316,7 @@ impl Backend {
         });
         let secret = record.to_string().into_bytes();
         credentials
-            .write_account("me.ascrazy.pinhole.chatgpt", "user-1", &secret)
+            .write_account("me.ascrazy.pinhole.chatgpt", "phone", &secret)
             .unwrap();
     }
 
@@ -352,20 +352,55 @@ impl Backend {
         self.phone_with(name, Credentials::memory())
     }
 
-    pub(crate) fn phone_with(&self, name: &str, credentials: Credentials) -> Phone {
-        let has_plan = credentials.read_account("me.ascrazy.pinhole.chatgpt", "user-1");
-        if has_plan.unwrap().is_some() {
-            FIRST.save(&self.folder.path().join(name).join("files"), 1);
-        }
+    /// With this, the developer uses Pinhole AI.
+    pub(crate) fn session(&self) -> SignedIn {
         let token = self.folder.path().join("server/session");
-        let session = SignedIn {
+        SignedIn {
             token: std::fs::read_to_string(token).unwrap(),
             osm_id: 1,
             name: "Developer".into(),
-        };
-        session::save(&credentials, &session).unwrap();
+        }
+    }
+
+    /// A phone that publishes for the developer, and does not use Pinhole AI.
+    pub(crate) fn phone_without_ai(&self, name: &str) -> Phone {
+        let credentials = Credentials::memory();
         permit(&credentials, 1, "fake");
+        self.connect_as(name, 1, "Developer");
         self.open(name, credentials)
+    }
+
+    /// Whoever was connected to OpenStreetMap last on a phone.
+    pub(crate) fn connect_as(&self, name: &str, osm_id: i64, who: &str) {
+        let owner = serde_json::json!({ "osm_id": osm_id, "name": who });
+        std::fs::create_dir_all(self.files(name)).unwrap();
+        std::fs::write(self.files(name).join("owner.json"), owner.to_string()).unwrap();
+    }
+
+    pub(crate) fn phone_with(&self, name: &str, credentials: Credentials) -> Phone {
+        let has_plan = credentials.read_account("me.ascrazy.pinhole.chatgpt", "phone");
+        if has_plan.unwrap().is_some() {
+            FIRST.save(&self.folder.path().join(name).join("files"));
+        }
+        session::save(&credentials, &self.session()).unwrap();
+        permit(&credentials, 1, "fake");
+        self.connect_as(name, 1, "Developer");
+        self.open(name, credentials)
+    }
+
+    /// Gives a phone what an older app left there: one of the folders in `tests/data/phones`.
+    pub(crate) fn restore(&self, name: &str, state: &str) -> Credentials {
+        let from = std::path::Path::new("tests/data/phones").join(state);
+        copy(&from, &self.folder.path().join(name));
+        let secrets = std::fs::read(from.join("secrets.json")).unwrap();
+        let secrets: BTreeMap<String, String> = serde_json::from_slice(&secrets).unwrap();
+        let credentials = Credentials::memory();
+        for (place, secret) in secrets {
+            let (service, account) = place.split_once(' ').unwrap();
+            let secret = secret.as_bytes();
+            credentials.write_account(service, account, secret).unwrap();
+        }
+        credentials
     }
 
     pub(crate) fn files(&self, phone: &str) -> std::path::PathBuf {
@@ -413,6 +448,19 @@ impl Backend {
     }
 }
 
+pub(crate) fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// Someone has signed in on a phone with these credentials.
 pub(crate) fn permit(credentials: &Credentials, osm_id: i64, token: &str) {
     let account = session::folder(osm_id);
@@ -430,10 +478,7 @@ pub(crate) fn permit_of(credentials: &Credentials, osm_id: i64) -> Option<String
 }
 
 /// As after connecting a plan.
-pub(crate) const FIRST: Choice = Choice {
-    is_pinhole_on: true,
-    first: Ai::ChatGpt,
-};
+pub(crate) const FIRST: Choice = Choice { first: Ai::ChatGpt };
 
 pub(crate) struct Phone {
     pub(crate) commands: Sender<Command>,
@@ -444,14 +489,14 @@ pub(crate) struct Phone {
     /// What the app shows.
     shown: RefCell<BTreeMap<String, Ticket>>,
     decided: Cell<u64>,
-    /// Whose photos these are.
+    /// Who publishes.
     pub(crate) osm_id: Cell<i64>,
 }
 
 impl Phone {
     /// Why the mapper's plan cannot be used.
     pub(crate) fn stop_of_plan(&self) -> Option<Stop> {
-        self.chatgpt.plan(1).unwrap().stop
+        self.chatgpt.plan().unwrap().stop
     }
 
     pub(crate) fn send(&self, command: Command) {
@@ -484,7 +529,7 @@ impl Phone {
             News::Removed(id) => {
                 shown.remove(id);
             }
-            News::Owner { owner, .. } => self.osm_id.set(owner.osm_id),
+            News::Accounts { owner, .. } => self.osm_id.set(owner.osm_id),
             _ => {}
         }
         Some(news)
@@ -520,6 +565,13 @@ impl Phone {
         })
     }
 
+    pub(crate) fn until_one_of(&self, states: &[TicketState]) -> Ticket {
+        let mut all = self.until("one", |all| {
+            all.len() == 1 && states.contains(&all[0].state)
+        });
+        all.remove(0)
+    }
+
     pub(crate) fn until_one(&self, state: TicketState) -> Ticket {
         let mut all = self.until(state.as_str(), |all| {
             all.len() == 1 && all[0].state == state
@@ -546,6 +598,18 @@ impl Phone {
         let decided = self.decided(ticket, act, None);
         self.send(Command::Act(decided.clone()));
         decided
+    }
+
+    /// Waits until this phone publishes for someone, or could if they signed in again.
+    pub(crate) fn publishes_for(&self, who: i64, wanted: bool) {
+        self.hears("who publishes", |news| match news {
+            News::Accounts {
+                owner,
+                is_signed_in,
+                ..
+            } => (owner.osm_id == who && is_signed_in == wanted).then_some(()),
+            _ => None,
+        });
     }
 
     /// Opens the page for signing in, and does what the browser does there. Returns the address that opens the app.

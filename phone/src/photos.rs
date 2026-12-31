@@ -1,4 +1,4 @@
-//! The pictures of one owner's photos. What is in this folder is all that Pinhole has. Android deletes it only
+//! The pictures of the photos. What is in this folder is all that Pinhole has. Android deletes it only
 //! together with the app.
 //!
 //! Each photo is known by the hash of the file that was picked, which needs neither a server nor an
@@ -15,7 +15,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, RwLock},
 };
 
 use pinhole_ai::photo::{self, ImageError};
@@ -48,6 +48,8 @@ pub struct Photos {
     folder: PathBuf,
     /// Has copies of photos that an older version of the app uploaded. Android can empty it.
     cache: PathBuf,
+    /// Whether nothing may be written any more. Threads can still be busy with a photo that is deleted now.
+    is_closed: Arc<RwLock<bool>>,
 }
 
 /// Decoded photos need much memory, so only one at a time is made smaller, except for small copies.
@@ -94,12 +96,28 @@ fn hash_in<'a>(name: &'a str, start: &str, end: &str) -> Option<&'a str> {
 }
 
 impl Photos {
-    /// `files` and `cache` are the folders of whoever these photos belong to.
+    /// `files` and `cache` are the folders of the library.
     pub fn new(files: &Path, cache: &Path) -> Self {
         Self {
             folder: files.join("photos"),
             cache: cache.to_owned(),
+            is_closed: Arc::default(),
         }
+    }
+
+    /// From now on, neither this nor any of its clones writes a file.
+    pub fn close(&self) {
+        let is_closed = self.is_closed.write();
+        *is_closed.unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// Writes something, unless that is over.
+    fn write(&self, write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let is_closed = self.is_closed.read();
+        if *is_closed.unwrap_or_else(PoisonError::into_inner) {
+            return Err(io::Error::other("the photos are closed"));
+        }
+        write()
     }
 
     fn original_path(&self, sha256: &str) -> PathBuf {
@@ -116,8 +134,10 @@ impl Photos {
 
     /// Takes a photo over from where it waited. From now on, it can be read.
     pub fn take(&self, sha256: &str, file: &Path) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
-        fs::rename(file, self.original_path(sha256))
+        self.write(|| {
+            fs::create_dir_all(&self.folder)?;
+            fs::rename(file, self.original_path(sha256))
+        })
     }
 
     /// Takes over what an older version of the app left in the cache for reading.
@@ -156,7 +176,7 @@ impl Photos {
     /// Without it, for example because the disk is full, it is made again when somebody needs it.
     pub fn put_small(&self, sha256: &str, jpeg: &[u8]) {
         #[expect(clippy::let_underscore_must_use, reason = "it can be made again")]
-        let _ = save(&self.small_path(sha256), jpeg);
+        let _ = self.write(|| save(&self.small_path(sha256), jpeg));
     }
 
     pub fn has_large(&self, sha256: &str) -> bool {
@@ -171,7 +191,7 @@ impl Photos {
                 return Ok((jpeg, true));
             }
             let jpeg = photo::large(original)?;
-            let is_saved = save(&path, &jpeg).is_ok();
+            let is_saved = self.write(|| save(&path, &jpeg)).is_ok();
             Ok((jpeg, is_saved))
         })
     }
@@ -221,12 +241,6 @@ impl Photos {
         ] {
             remove(&path);
         }
-    }
-
-    /// The account was deleted.
-    pub fn delete(&self) {
-        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -284,6 +298,19 @@ mod tests {
         assert!(!is_saved && image::load_from_memory(&shown).is_ok());
         // No half a file is left.
         assert_eq!(names(&photos.folder).count(), 2);
+    }
+
+    #[test]
+    fn nothing_is_written_after_it_was_closed() {
+        let (folder, photos) = photos();
+        let late = photos.clone();
+        photos.close();
+        late.put_small("a", b"small");
+        assert!(matches!(late.enlarge("a", SIGN), Ok((_, false))));
+        let waiting = folder.path().join("waiting");
+        fs::write(&waiting, SIGN).unwrap();
+        assert!(late.take("a", &waiting).is_err() && waiting.exists());
+        assert!(!photos.folder.exists());
     }
 
     #[test]

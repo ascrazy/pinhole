@@ -1,8 +1,7 @@
-//! Everything that a mapper has on this phone: their photos' tickets, with what is known and decided about
-//! each, and what is around them on the map. See docs/local-first.md.
+//! Everything that is on this phone: the photos' tickets, with what is known and decided about each, and what is
+//! around them on the map. See docs/local-first.md.
 //!
-//! `<folder>/pinhole.db`, a SQLite file for each owner. Whatever a function here changes is on the disk when
-//! it returns.
+//! `<folder>/pinhole.db`, a SQLite file. Whatever a function here changes is on the disk when it returns.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,6 +20,8 @@ use pinhole_core::{
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::owner::GUEST;
 
 const FILE: &str = "pinhole.db";
 /// The steps from an empty file to the newest schema. Never change one that was released, only add more.
@@ -53,11 +54,14 @@ CREATE TABLE changesets (           -- edits on OpenStreetMap that are from here
 ) STRICT;
 ",
 ];
-/// What the server had was taken over.
+/// What the server had of an account was taken over. As all notes about an account, it has the account's number on
+/// OpenStreetMap behind it. In the file of one mapper, from before there was one library, it had none.
 const IMPORTED: &str = "imported";
 /// The mapper signed in here for the first time after phones began to keep everything, so nothing of theirs is
-/// missing.
+/// missing. Only in files from before there was one library.
 const NEW_HERE: &str = "new here";
+/// The server may have photos of this account that were never here.
+const MISSING: &str = "missing";
 /// Which edits the server has sent is known.
 const KNOWS_CHANGESETS: &str = "knows changesets";
 /// Some metres more than what is around a photo, in degrees.
@@ -71,7 +75,7 @@ pub enum Error {
     File(#[from] std::io::Error),
     #[error("this phone cannot save: {0}")]
     Json(#[from] serde_json::Error),
-    /// Someone else uses the app now.
+    /// It was opened anew, or everything is being deleted.
     #[error("it is closed")]
     Closed,
     /// The edit is not on its way any more.
@@ -83,6 +87,49 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// What one mapper had, before there was one library for the phone.
+pub struct Merged<'a> {
+    pub from: &'a Local,
+    /// Their number on OpenStreetMap, or 0 for what was added without an account.
+    pub osm_id: i64,
+    /// The tickets about which something is decided that is not carried out yet.
+    pub decided: HashSet<String>,
+}
+
+/// What is taken in at once.
+#[derive(Default)]
+struct More {
+    walks: Vec<(Walk, Vec<Record>)>,
+    areas: Vec<(String, i64, Area)>,
+    changesets: Vec<Published>,
+    notes: Vec<String>,
+    decided: HashSet<String>,
+}
+
+fn about(note: &str, osm_id: i64) -> String {
+    format!("{note} {osm_id}")
+}
+
+/// The number of the account that a note is about.
+fn account_in(note: &str, name: &str) -> Option<i64> {
+    note.strip_prefix(name)?.strip_prefix(' ')?.parse().ok()
+}
+
+fn photo_of(record: &Record) -> Option<&str> {
+    record.photos.first().map(|photo| photo.sha256.as_str())
+}
+
+/// Whether a ticket is the one to keep of two with the same photo.
+fn is_better(new: &Record, known: &Record, decided: &HashSet<String>) -> bool {
+    let is_open = |record: &Record| !matches!(record.state, TicketState::Ready | TicketState::Sent);
+    let waits = |record: &Record| decided.contains(&record.id);
+    // What the mapper has decided about it would get lost.
+    if is_open(new) && is_open(known) && waits(new) != waits(known) {
+        return waits(new);
+    }
+    new.is_better_than(known)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walk {
@@ -284,6 +331,10 @@ impl Local {
     /// fails.
     pub fn close(&self) {
         self.lock().db = None;
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.lock().db.is_none()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -542,30 +593,47 @@ impl Local {
         Ok(())
     }
 
-    pub fn is_imported(&self) -> Result<bool> {
-        Ok(self.note(IMPORTED)?.is_some())
+    fn notes(&self) -> Result<Vec<String>> {
+        let mut inner = self.lock();
+        let mut query = inner.db()?.prepare("SELECT name FROM notes")?;
+        let names = query.query_map([], |row| row.get(0))?;
+        Ok(names.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn set_new_here(&self) -> Result<()> {
-        self.set_note(NEW_HERE)
+    /// Whether everything is here that the server had of this account.
+    pub fn is_imported(&self, osm_id: i64) -> Result<bool> {
+        Ok(self.note(&about(IMPORTED, osm_id))?.is_some())
     }
 
-    /// Whether the server may have photos of theirs from before that are not here.
-    pub fn may_miss_some(&self) -> Result<bool> {
-        Ok(!self.is_imported()? && self.note(NEW_HERE)?.is_none())
+    /// Whether the server may have photos of this account from before that were never here.
+    pub fn may_miss_some(&self, osm_id: i64) -> Result<bool> {
+        let is_missing = self.note(&about(MISSING, osm_id))?.is_some();
+        Ok(is_missing && !self.is_imported(osm_id)?)
     }
 
-    pub fn knows_changesets(&self) -> Result<bool> {
-        Ok(self.note(KNOWS_CHANGESETS)?.is_some())
+    /// The same for any account that has used this phone.
+    pub fn may_miss_any(&self) -> Result<bool> {
+        let notes = self.notes()?;
+        let mut missing = notes.iter().filter_map(|note| account_in(note, MISSING));
+        Ok(missing.any(|osm_id| !notes.contains(&about(IMPORTED, osm_id))))
     }
 
-    pub fn set_knows_changesets(&self) -> Result<()> {
-        self.set_note(KNOWS_CHANGESETS)
+    pub fn knows_changesets(&self, osm_id: i64) -> Result<bool> {
+        Ok(self.note(&about(KNOWS_CHANGESETS, osm_id))?.is_some())
     }
 
-    /// Takes over everything that the server had, once. Of two tickets with the same photo, the better one
-    /// stays.
-    pub fn import(&self, export: Export) -> Result<()> {
+    pub fn set_knows_changesets(&self, osm_id: i64) -> Result<()> {
+        self.set_note(&about(KNOWS_CHANGESETS, osm_id))
+    }
+
+    /// Takes over everything that the server had of this account, once. Of two tickets with the same photo, the
+    /// better one stays.
+    pub fn import(&self, mut export: Export, osm_id: i64) -> Result<()> {
+        for walk in &mut export.walks {
+            walk.tickets
+                .iter_mut()
+                .for_each(|record| record.is_by(osm_id));
+        }
         let walks = export.walks.into_iter().map(|walk| {
             let own = Walk {
                 id: walk.id,
@@ -573,51 +641,111 @@ impl Local {
             };
             (own, walk.tickets)
         });
-        self.take_in(walks.collect(), Vec::new(), true)
+        self.take_in(More {
+            walks: walks.collect(),
+            notes: vec![about(IMPORTED, osm_id)],
+            ..More::default()
+        })
     }
 
-    /// Takes over everything from the file of someone else, who is the same mapper now.
-    pub fn take_over(&self, other: &Self) -> Result<()> {
-        let mut records = other.records();
-        let mut walks = Vec::new();
-        let mut areas = Vec::new();
-        for walk in other.walks() {
+    /// Which tickets the edits are from, by the numbers of their changesets.
+    fn changesets(&self) -> Result<Vec<Published>> {
+        let mut inner = self.lock();
+        let mut query = inner
+            .db()?
+            .prepare("SELECT osm_id, ticket_id FROM changesets")?;
+        let row = |row: &rusqlite::Row| {
+            Ok(Published {
+                changeset: row.get(0)?,
+                ticket_id: row.get(1)?,
+            })
+        };
+        Ok(query.query_map([], row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes over everything that one mapper had, all of it or nothing. It can be repeated.
+    pub fn merge(
+        &self,
+        Merged {
+            from,
+            osm_id,
+            decided,
+        }: Merged,
+    ) -> Result<()> {
+        let mut records = from.records();
+        if osm_id != GUEST {
+            records.iter_mut().for_each(|record| record.is_by(osm_id));
+        }
+        let mut more = More {
+            changesets: from.changesets()?,
+            decided,
+            ..More::default()
+        };
+        for walk in from.walks() {
             let own = records.extract_if(.., |record| record.walk_id == walk.id);
             let own: Vec<_> = own.collect();
-            if let Some((read_at, area)) = other.area(&walk.id)? {
-                areas.push((walk.id.clone(), read_at, area));
+            if let Some((read_at, area)) = from.area(&walk.id)? {
+                more.areas.push((walk.id.clone(), read_at, area));
             }
-            walks.push((walk, own));
+            more.walks.push((walk, own));
         }
-        self.take_in(walks, areas, false)
+        if osm_id != GUEST {
+            let is_known = from.note(IMPORTED)?.is_some();
+            if is_known {
+                more.notes.push(about(IMPORTED, osm_id));
+            } else if from.note(NEW_HERE)?.is_none() {
+                more.notes.push(about(MISSING, osm_id));
+            }
+            if from.note(KNOWS_CHANGESETS)?.is_some() {
+                more.notes.push(about(KNOWS_CHANGESETS, osm_id));
+            }
+        }
+        self.take_in(more)
     }
 
-    fn take_in(
-        &self,
-        walks: Vec<(Walk, Vec<Record>)>,
-        areas: Vec<(String, i64, Area)>,
-        is_import: bool,
-    ) -> Result<()> {
+    /// Whether everything is here that the other one has. Where both had the same photo, one ticket is enough.
+    pub fn has_all_of(&self, other: &Self) -> Result<bool> {
+        let photos = self.each(|record| photo_of(record).map(str::to_owned));
+        let photos: HashSet<_> = photos.into_iter().collect();
+        let is_here = |record: &Record| {
+            self.record(&record.id).is_some()
+                || photo_of(record).is_some_and(|photo| photos.contains(photo))
+        };
+        let is_missing = !other.records().iter().all(is_here);
+        let known = self.changesets()?;
+        let known: HashSet<_> = known.iter().map(|one| one.changeset).collect();
+        let mut changesets = other.changesets()?.into_iter();
+        Ok(!is_missing && changesets.all(|one| known.contains(&one.changeset)))
+    }
+
+    fn take_in(&self, more: More) -> Result<()> {
         let mut inner = self.lock();
-        let hash = |record: &Record| record.photos.first().map(|photo| photo.sha256.clone());
         let known = inner.records.values();
         let known: HashMap<_, _> = known
-            .filter_map(|record| Some((hash(record)?, record.clone())))
+            .filter_map(|record| Some((photo_of(record)?.to_owned(), record.clone())))
             .collect();
         let (mut new, mut gone) = (Vec::new(), Vec::new());
-        for record in walks.iter().flat_map(|(_, records)| records) {
-            let same = hash(record).and_then(|hash| known.get(&hash));
+        // Which ticket is there now instead of another one.
+        let mut instead = HashMap::new();
+        for record in more.walks.iter().flat_map(|(_, records)| records) {
+            let same = photo_of(record).and_then(|photo| known.get(photo));
             let same = same.or_else(|| inner.records.get(&record.id));
             match same {
                 // The same start of a photo that is known already.
-                Some(known) if !record.is_better_than(known) => continue,
-                Some(known) if known.id != record.id => gone.push(known.id.clone()),
+                Some(known) if !is_better(record, known, &more.decided) => {
+                    instead.insert(record.id.clone(), known.id.clone());
+                    continue;
+                }
+                Some(known) if known.id != record.id => {
+                    instead.insert(known.id.clone(), record.id.clone());
+                    gone.push(known.id.clone());
+                }
                 _ => {}
             }
             new.push(record.clone());
         }
         let tx = inner.db()?.transaction()?;
-        for (walk, _) in &walks {
+        for (walk, _) in &more.walks {
             if new.iter().any(|record| record.walk_id == walk.id) {
                 put_walk(&tx, walk)?;
             }
@@ -628,19 +756,25 @@ impl Local {
         for record in &new {
             put_record(&tx, record)?;
         }
-        for (walk_id, read_at, area) in &areas {
+        for (walk_id, read_at, area) in &more.areas {
             if new.iter().any(|record| record.walk_id == *walk_id) {
                 put_area(&tx, walk_id, *read_at, area)?;
             }
         }
-        if is_import {
-            tx.execute(
-                "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')",
-                [IMPORTED],
-            )?;
+        for (old, now) in &instead {
+            let sql = "UPDATE changesets SET ticket_id = ?2 WHERE ticket_id = ?1";
+            tx.execute(sql, [old, now])?;
+        }
+        for one in &more.changesets {
+            let ticket = instead.get(&one.ticket_id).unwrap_or(&one.ticket_id);
+            put_changeset(&tx, one.changeset, ticket)?;
+        }
+        for note in &more.notes {
+            let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
+            tx.execute(sql, [note])?;
         }
         tx.commit()?;
-        for (walk, _) in walks {
+        for (walk, _) in more.walks {
             let is_used = new.iter().any(|record| record.walk_id == walk.id);
             if is_used && !inner.walks.iter().any(|known| known.id == walk.id) {
                 inner.walks.push(walk);
@@ -652,6 +786,31 @@ impl Local {
         for record in new {
             inner.records.insert(record.id.clone(), record);
         }
+        inner.area = None;
+        Ok(())
+    }
+
+    /// Deletes everything about all photos. What the server had of these accounts, and of those that it was asked
+    /// for before, does not come back.
+    pub fn clear(&self, accounts: &[i64]) -> Result<()> {
+        let missing = self.notes()?;
+        let missing = missing.iter().filter_map(|note| account_in(note, MISSING));
+        let all: HashSet<i64> = missing.chain(accounts.iter().copied()).collect();
+        let mut inner = self.lock();
+        let db = inner.db()?;
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM tickets; DELETE FROM areas; DELETE FROM walks; DELETE FROM changesets;",
+        )?;
+        for osm_id in all {
+            let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
+            tx.execute(sql, [about(IMPORTED, osm_id)])?;
+        }
+        tx.commit()?;
+        // Otherwise, it could still be read in the file.
+        db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        inner.records.clear();
+        inner.walks.clear();
         inner.area = None;
         Ok(())
     }
@@ -803,36 +962,71 @@ pub(crate) mod tests {
         assert_eq!(local.of_changeset(8).unwrap(), None);
     }
 
+    fn merge(into: &Local, from: &Local, osm_id: i64, decided: &[&str]) {
+        let decided = decided.iter().map(|id| (*id).to_owned()).collect();
+        into.merge(Merged {
+            from,
+            osm_id,
+            decided,
+        })
+        .unwrap();
+        assert!(into.has_all_of(from).unwrap());
+    }
+
+    fn ids(local: &Local) -> Vec<String> {
+        let mut ids = local.each(|record| Some(record.id.clone()));
+        ids.sort();
+        ids
+    }
+
+    /// The files of some mappers, each with a photo "1" and a photo "2".
+    fn files<const N: usize>(names: [&str; N]) -> (Vec<tempfile::TempDir>, [Local; N]) {
+        let folders: Vec<_> = names.iter().map(|_| tempfile::tempdir().unwrap()).collect();
+        let mut folder = folders.iter();
+        let all = names.map(|name| {
+            let local = Local::open(folder.next().unwrap().path()).unwrap();
+            for n in ["1", "2"] {
+                let record = record(&format!("{name}-{n}"), name, n);
+                local.add(&walk(name), record).unwrap();
+            }
+            local
+        });
+        (folders, all)
+    }
+
+    /// The mapper has published it, and it is on its way.
+    fn ready(record: &mut Record, by: SentBy, changeset: Option<i64>) {
+        let payload = serde_json::json!({ "format": 1, "object": "node/5", "version": 1, "location": null,
+                                          "changes": [] });
+        record.state = TicketState::Ready;
+        record.sending = Some(record::Sending {
+            id: format!("edit of {}", record.id),
+            payload: serde_json::from_value(payload).unwrap(),
+            by,
+            author: None,
+            changeset,
+        });
+    }
+
     #[test]
     fn of_two_tickets_with_the_same_photo_the_better_one_stays() {
-        let (mine, guest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (mine, guest) = (
-            Local::open(mine.path()).unwrap(),
-            Local::open(guest.path()).unwrap(),
-        );
-        for (local, id) in [(&mine, "mine"), (&guest, "guest")] {
-            for n in ["1", "2"] {
-                let record = record(&format!("{id}-{n}"), id, n);
-                local.add(&walk(id), record).unwrap();
-            }
-        }
+        let (_folders, [mine, guest]) = files(["mine", "guest"]);
         // The mapper has done something with one of each.
         mine.change("mine-1", |r| r.skip(9)).unwrap();
         mine.change("mine-1", |r| r.reopen(9)).unwrap();
         guest.change("guest-2", |r| r.skip(9)).unwrap();
         guest.add_area("guest", area(1), 0, 1).unwrap();
         for _ in 0..2 {
-            mine.take_over(&guest).unwrap();
-            let mut ids = mine.each(|record| Some(record.id.clone()));
-            ids.sort();
-            assert_eq!(ids, ["guest-2", "mine-1"]);
+            merge(&mine, &guest, GUEST, &[]);
+            assert_eq!(ids(&mine), ["guest-2", "mine-1"]);
         }
         assert_eq!(mine.walks().len(), 2);
         assert!(mine.area("guest").unwrap().is_some());
-        assert!(!mine.is_imported().unwrap());
+        assert!(!mine.is_imported(7).unwrap() && !mine.may_miss_any().unwrap());
 
         let mut sent = record("server-1", "server", "1");
-        sent.state = TicketState::Sent;
+        ready(&mut sent, SentBy::Server, None);
+        sent.sent(None, 1);
         let export = Export {
             walks: vec![ExportedWalk {
                 id: "server".into(),
@@ -840,10 +1034,76 @@ pub(crate) mod tests {
                 tickets: vec![sent, record("server-2", "server", "2")],
             }],
         };
-        mine.import(export).unwrap();
-        let mut ids = mine.each(|record| Some(record.id.clone()));
-        ids.sort();
-        assert_eq!(ids, ["guest-2", "server-1"]);
-        assert!(mine.is_imported().unwrap());
+        mine.import(export, 7).unwrap();
+        assert_eq!(ids(&mine), ["guest-2", "server-1"]);
+        assert!(mine.is_imported(7).unwrap() && !mine.is_imported(8).unwrap());
+        let sending = mine.record("server-1").unwrap().sending.unwrap();
+        assert_eq!(sending.author, Some(7));
+    }
+
+    #[test]
+    fn what_may_be_on_the_map_already_wins_and_keeps_its_author() {
+        let (_folders, [all, anna, tom]) = files(["all", "anna", "tom"]);
+        let publish = |local: &Local, id: &str, by, changeset| {
+            let step = |record: &mut Record| {
+                ready(record, by, changeset);
+                Ok(())
+            };
+            local.change(id, step).unwrap();
+        };
+        publish(&anna, "anna-1", SentBy::Phone, None);
+        publish(&anna, "anna-2", SentBy::Phone, None);
+        publish(&tom, "tom-1", SentBy::Phone, Some(70));
+        anna.goes_into("anna-2", "edit of anna-2", 71).unwrap();
+        publish(&tom, "tom-2", SentBy::Server, None);
+        for _ in 0..2 {
+            merge(&all, &anna, 7, &[]);
+            merge(&all, &tom, 8, &[]);
+        }
+        assert_eq!(ids(&all), ["anna-2", "tom-1"]);
+        let author = |id| all.record(id).unwrap().sending.unwrap().author;
+        assert_eq!((author("anna-2"), author("tom-1")), (Some(7), Some(8)));
+        assert_eq!(all.of_changeset(71).unwrap().as_deref(), Some("anna-2"));
+
+        // An edit that is on the map stays known by the photo that is left.
+        let (_folders, [all, anna]) = files(["all", "anna"]);
+        anna.goes_into("anna-1", "x", 1).unwrap_err();
+        let one = Published {
+            changeset: 72,
+            ticket_id: "anna-1".into(),
+        };
+        anna.add_changesets(&[one]).unwrap();
+        all.change("all-1", |r| r.skip(9)).unwrap();
+        merge(&all, &anna, 7, &[]);
+        assert_eq!(all.of_changeset(72).unwrap().as_deref(), Some("all-1"));
+    }
+
+    #[test]
+    fn a_ticket_with_a_decision_that_waits_stays() {
+        let (_folders, [all, anna]) = files(["all", "anna"]);
+        all.change("all-1", |r| r.skip(9)).unwrap();
+        merge(&all, &anna, 7, &["anna-1", "all-2"]);
+        assert_eq!(ids(&all), ["all-2", "anna-1"]);
+    }
+
+    #[test]
+    fn what_the_server_had_is_remembered_for_each_account() {
+        let (_folders, [all, imported, new, old]) = files(["all", "a", "b", "c"]);
+        imported.set_note(IMPORTED).unwrap();
+        imported.set_note(KNOWS_CHANGESETS).unwrap();
+        new.set_note(NEW_HERE).unwrap();
+        for (local, osm_id) in [(&imported, 1), (&new, 2), (&old, 3)] {
+            merge(&all, local, osm_id, &[]);
+        }
+        let missing = |osm_id| all.may_miss_some(osm_id).unwrap();
+        assert_eq!([1, 2, 3, 4].map(missing), [false, false, true, false]);
+        assert!(all.may_miss_any().unwrap() && all.is_imported(1).unwrap());
+        assert!(all.knows_changesets(1).unwrap() && !all.knows_changesets(3).unwrap());
+
+        // Once everything is deleted, none of it comes back.
+        all.clear(&[4]).unwrap();
+        assert!(all.records().is_empty() && all.walks().is_empty());
+        assert!([1, 3, 4].iter().all(|id| all.is_imported(*id).unwrap()));
+        assert!(!all.may_miss_any().unwrap());
     }
 }

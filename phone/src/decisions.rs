@@ -1,8 +1,7 @@
 //! What the mapper decided and is not in the database yet, as files, so that closing the app loses nothing. A
 //! tap must never wait for the database, and "Publish" waits here until it cannot be taken back any more.
 //!
-//! `<folder>/<order>_<ticket ID>_<ID>.json`. A decision counts as saved once its file is there. Each
-//! mapper has a folder of their own.
+//! `<folder>/<order>_<ticket ID>_<ID>.json`. A decision counts as saved once its file is there.
 
 use std::{
     collections::HashSet,
@@ -14,7 +13,7 @@ use std::{
 use pinhole_api::{AnswerPlace, Decide};
 use serde::{Deserialize, Serialize};
 
-use crate::{owner::GUEST, session};
+use crate::library;
 
 /// Something the mapper decided about a ticket. `expected_revision` in them is not used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +24,8 @@ pub enum Act {
     Done,
     Skip,
     Reopen,
+    /// Takes back "Publish" of someone who is not connected any more. Nothing of it is on the map.
+    TakeBack,
     /// Deletes the photo from Pinhole.
     Remove,
 }
@@ -34,8 +35,8 @@ pub enum Act {
 pub struct Decided {
     /// Stays the same however often it is tried, so that it is carried out only once.
     pub id: String,
-    /// Who decided it, by their number on OpenStreetMap, or 0 for someone without an account. It never counts
-    /// for anyone else.
+    /// Who was connected to OpenStreetMap then, by their number there, or 0 for nobody. "Publish" only ever counts
+    /// in their name. For everything else, it does not matter.
     pub osm_id: i64,
     /// Those with a smaller number come first.
     pub order: u64,
@@ -55,10 +56,9 @@ impl Decided {
     }
 }
 
-/// The folder with the decisions of one mapper.
+/// The folder with them.
 pub struct Decisions {
     folder: PathBuf,
-    osm_id: i64,
 }
 
 /// Writes a file so that it is either complete or not there, also after the battery ran out.
@@ -78,9 +78,14 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 impl Decisions {
-    pub fn new(files: &Path, osm_id: i64) -> Self {
-        let folder = files.join(session::folder(osm_id)).join("decisions");
-        Self { folder, osm_id }
+    pub fn new(files: &Path) -> Self {
+        Self::within(&library::folder(files))
+    }
+
+    /// Those of a library, or of one of the folders that each mapper had before there was one library.
+    pub(crate) fn within(folder: &Path) -> Self {
+        let folder = folder.join("decisions");
+        Self { folder }
     }
 
     fn sync(&self) -> io::Result<()> {
@@ -114,13 +119,9 @@ impl Decisions {
         Ok(())
     }
 
-    /// Deletes everything, together with the account.
-    pub fn delete(&self) {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "there may be none, and the account is gone anyway"
-        )]
-        let _ = fs::remove_dir_all(&self.folder);
+    /// The tickets that they are about.
+    pub(crate) fn tickets(&self) -> io::Result<HashSet<String>> {
+        Ok(self.files()?.iter().map(|path| ticket_of(path)).collect())
     }
 
     /// In the order in which they were made.
@@ -158,15 +159,8 @@ impl Decisions {
             };
             let decided = serde_json::from_slice::<Decided>(&bytes).ok();
             let ticket_id = ticket_of(path);
-            // What was decided before signing in moved here.
-            let is_right = |one: &Decided| {
-                [self.osm_id, GUEST].contains(&one.osm_id) && one.ticket_id == ticket_id
-            };
-            match decided.filter(is_right) {
-                Some(decided) => waiting.push(Decided {
-                    osm_id: self.osm_id,
-                    ..decided
-                }),
+            match decided.filter(|one| one.ticket_id == ticket_id) {
+                Some(decided) => waiting.push(decided),
                 None => {
                     broken.insert(ticket_id);
                 }
@@ -209,7 +203,7 @@ mod tests {
     #[test]
     fn decisions_wait_in_order_until_removed() {
         let files = tempfile::tempdir().unwrap();
-        let decisions = Decisions::new(files.path(), 7);
+        let decisions = Decisions::new(files.path());
         assert_eq!(decisions.waiting().unwrap(), (vec![], 0));
         let decide = Act::Decide(Decide {
             expected_revision: 0,
@@ -226,12 +220,10 @@ mod tests {
             decisions.save(one).unwrap();
         }
 
-        // Nothing is only in memory, and nobody else finds it.
-        let decisions = Decisions::new(files.path(), 7);
+        // Nothing is only in memory.
+        let decisions = Decisions::new(files.path());
         let (waiting, lost) = decisions.waiting().unwrap();
         assert_eq!((&waiting[..], lost), (&all[..], 0));
-        let others = Decisions::new(files.path(), 8);
-        assert_eq!(others.waiting().unwrap(), (vec![], 0));
 
         for _ in 0..2 {
             decisions.remove(&all[1]).unwrap();
@@ -243,7 +235,7 @@ mod tests {
     #[test]
     fn nothing_is_sent_that_builds_on_a_broken_file() {
         let files = tempfile::tempdir().unwrap();
-        let decisions = Decisions::new(files.path(), 7);
+        let decisions = Decisions::new(files.path());
         let broken = decided(1, "a", Act::Skip);
         for one in [
             &broken,

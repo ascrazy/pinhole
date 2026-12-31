@@ -1097,6 +1097,17 @@ fn finished(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
                 let sign_in = quiet("sign-in-to-send", "Sign in with OpenStreetMap");
                 Some(sign_in.on_press(move |s: &mut State| s.sign_in(Some(id.clone()))))
             }
+            // Whoever published it may never come back.
+            Some(problem) if words::is_other_account(problem) => {
+                let id = ticket.id.clone();
+                let words = if s.is_saving(&id) {
+                    "Saving…"
+                } else {
+                    "Take it back"
+                };
+                let look = quiet("take-back", words);
+                Some(look.on_press(move |s: &mut State| s.take_back(&id)))
+            }
             Some(words::BLOCKED) => {
                 let look = quiet("why-blocked", "Open OpenStreetMap");
                 Some(look.on_press(|s: &mut State, tx: &mut Tx| s.browse(super::WEBSITE, tx)))

@@ -26,7 +26,8 @@ use super::signer::Signer;
 
 /// Where people come back to.
 const BACK: &str = "me.ascrazy.pinhole://openstreetmap";
-const SCOPE: &str = "openid read_prefs write_api";
+/// For editing, and for only saying who someone is.
+const SCOPES: [&str; 2] = ["openid read_prefs write_api", "openid read_prefs"];
 
 /// The number of the first changeset. Tests with older data have smaller ones.
 const FIRST: usize = 5001;
@@ -62,7 +63,7 @@ pub(crate) enum Cut {
 
 pub(crate) struct Changeset {
     pub(crate) uid: i64,
-    created_at: String,
+    pub(crate) created_at: String,
     pub(crate) tags: BTreeMap<String, String>,
     pub(crate) is_open: bool,
     /// As it was sent.
@@ -77,6 +78,7 @@ struct Grant {
     challenge: String,
     nonce: String,
     who: (i64, String),
+    scope: String,
 }
 
 pub(crate) struct Inner {
@@ -91,6 +93,8 @@ pub(crate) struct Inner {
     /// Those that are valid. Everyone has one at most, on however many phones.
     pub(crate) tokens: HashMap<String, i64>,
     pub(crate) revoked: usize,
+    /// Those that only say who someone is. They cannot edit.
+    pub(crate) notes: HashMap<String, i64>,
     /// All requests of the editing API since the last [`OpenStreetMap::cut_at`], such as `PUT changeset/create`.
     pub(crate) requests: Vec<String>,
     /// The connection ends at the request with this number, and there is none afterwards.
@@ -108,6 +112,8 @@ pub(crate) struct Inner {
     is_overtaken: bool,
     mood: Mood,
     made: i64,
+    /// How often someone has allowed something.
+    granted: usize,
 }
 
 pub(crate) struct OpenStreetMap {
@@ -169,6 +175,7 @@ impl Inner {
             // For development, without signing in.
             tokens: HashMap::from([("fake".to_owned(), 1)]),
             revoked: 0,
+            notes: HashMap::new(),
             requests: Vec::new(),
             cut: None,
             is_cut_off: false,
@@ -180,6 +187,7 @@ impl Inner {
             is_overtaken: false,
             mood: Mood::Well,
             made: 1000,
+            granted: 0,
         }
     }
 
@@ -405,23 +413,17 @@ impl OpenStreetMap {
             (get("redirect_uri"), get("response_type")),
             (BACK.into(), "code".into())
         );
-        assert_eq!(
-            (
-                get("scope").replace("%20", " "),
-                get("code_challenge_method")
-            ),
-            (SCOPE.into(), "S256".into())
-        );
+        let scope = get("scope").replace("%20", " ");
+        assert!(SCOPES.contains(&scope.as_str()) && get("code_challenge_method") == "S256");
         let mut inner = self.lock();
-        let code = format!(
-            "code-{}",
-            inner.codes.len() + inner.revoked + inner.tokens.len()
-        );
+        let code = format!("code-{}", inner.granted);
         let grant = Grant {
             challenge: get("code_challenge"),
             nonce: get("nonce"),
             who: inner.who.clone(),
+            scope,
         };
+        inner.granted += 1;
         inner.codes.insert(code.clone(), grant);
         format!("{BACK}?code={code}&state={}", get("state"))
     }
@@ -441,19 +443,27 @@ impl OpenStreetMap {
             return None;
         }
         let (id, name) = grant.who;
+        let can_edit = grant.scope == SCOPES[0];
         let known = inner
             .tokens
             .iter()
             .find(|(token, owner)| **owner == id && *token != "fake");
         let known = known.map(|(token, _)| token.clone());
-        let token = known.unwrap_or_else(|| format!("token-{id}-{}", inner.revoked));
-        inner.tokens.insert(token.clone(), id);
+        let token = if can_edit {
+            let token = known.unwrap_or_else(|| format!("token-{id}-{}", inner.revoked));
+            inner.tokens.insert(token.clone(), id);
+            token
+        } else {
+            let token = format!("note-{id}-{}", inner.granted);
+            inner.notes.insert(token.clone(), id);
+            token
+        };
         let note = json!({
             "iss": self.site, "sub": id.to_string(), "aud": form.get("client_id")?, "iat": now(),
             "exp": now() + 120, "nonce": grant.nonce, "preferred_username": name,
         });
         Some(
-            json!({ "access_token": token, "token_type": "Bearer", "scope": SCOPE,
+            json!({ "access_token": token, "token_type": "Bearer", "scope": grant.scope,
                      "id_token": self.signer.sign(&note) }),
         )
     }
@@ -650,7 +660,10 @@ async fn download(State(osm): State<Shared>, Path(id): Path<usize>) -> Response 
 
 async fn details(State(osm): State<Shared>, headers: HeaderMap) -> Response {
     let inner = osm.lock();
-    let id = match inner.may_edit(&headers) {
+    let bearer = headers.get(header::AUTHORIZATION);
+    let token = bearer.and_then(|it| it.to_str().ok()?.strip_prefix("Bearer "));
+    let only_says_who = token.and_then(|token| inner.notes.get(token).copied());
+    let id = match only_says_who.map_or_else(|| inner.may_edit(&headers), Ok) {
         Ok(id) => id,
         Err(refusal) if !inner.is_blocked => return refusal,
         // A blocked account can still say who it is.
@@ -703,6 +716,7 @@ async fn token(State(osm): State<Shared>, Form(form): Form<HashMap<String, Strin
 
 async fn revoke(State(osm): State<Shared>, Form(form): Form<HashMap<String, String>>) {
     let mut inner = osm.lock();
+    inner.notes.remove(&form["token"]);
     if inner.tokens.remove(&form["token"]).is_some() {
         inner.revoked += 1;
     }

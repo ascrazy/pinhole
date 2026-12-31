@@ -24,6 +24,21 @@ pub fn explain(code: &str) -> &'static str {
 /// The account is blocked, or has to look at the terms.
 pub const BLOCKED: &str = "OpenStreetMap does not let you edit right now. Its website says why.";
 pub const NOT_CONNECTED: &str = "Sign in with OpenStreetMap to send this.";
+/// How [`other_account`] begins.
+const PUBLISHED_AS: &str = "You published this ";
+
+/// Why an edit waits while someone else than its author is signed in. It never goes out in another name.
+pub fn other_account(name: Option<&str>) -> String {
+    let who = name.map_or_else(
+        || "with another account".into(),
+        |name| format!("as {name}"),
+    );
+    format!("{PUBLISHED_AS}{who}. Sign in with that account to send it, or take it back.")
+}
+
+pub fn is_other_account(problem: &str) -> bool {
+    problem.starts_with(PUBLISHED_AS)
+}
 
 /// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
 /// `problem_is_error` of a ticket.

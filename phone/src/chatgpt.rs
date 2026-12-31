@@ -1,8 +1,8 @@
 //! The mapper's own ChatGPT plan: what the phone knows about it, and access to it.
 //!
 //! All of it stays on this phone, in the system's safe place for secrets. Our server never gets a token,
-//! and hears neither whose plan it is nor why it does not work. Each mapper has a plan of their own here, by
-//! their number on OpenStreetMap, so nobody uses the plan of someone who was signed in before.
+//! and hears neither whose plan it is nor why it does not work. A phone has one plan, whoever is connected to
+//! OpenStreetMap.
 
 mod openai;
 pub mod sign_in;
@@ -34,6 +34,9 @@ const SERVICE: &str = "me.ascrazy.pinhole.chatgpt";
 /// Under this name, there is the ID of this installation for OpenAI. It is made up, says nothing about the
 /// phone, and is another one than our server knows.
 const HOST: &str = "host";
+/// Under this name, there is the plan. Before phones had one library for everyone, it was the name of the folder of
+/// whoever had connected it.
+const PLAN: &str = "phone";
 /// How long to wait before asking OpenAI again to end a sign-in.
 const REVOKE_PAUSES: [u64; 3] = [0, 2, 10];
 /// Where the mapper sees how much of the plan is used, and can set a limit for this app.
@@ -108,7 +111,7 @@ struct Tokens {
     until: i64,
 }
 
-/// What is saved about the plan of one mapper.
+/// What is saved about the plan.
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     /// The registration of this app with their ChatGPT account. OpenAI wants to see the same one again.
@@ -131,7 +134,7 @@ impl Record {
     }
 }
 
-/// For everyone on this phone. There is only one, so that two threads never renew the same access.
+/// There is only one, so that two threads never renew the same access.
 pub struct ChatGpt {
     openai: OpenAi,
     credentials: Credentials,
@@ -145,8 +148,8 @@ pub struct ChatGpt {
 #[derive(Default)]
 struct SigningIn {
     attempt: Option<Arc<Attempt>>,
-    /// Why the last one did not work, and for whom.
-    problem: Option<(i64, Problem)>,
+    /// Why the last one did not work.
+    problem: Option<Problem>,
 }
 
 fn now() -> i64 {
@@ -201,20 +204,20 @@ impl ChatGpt {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn load(&self, osm_id: i64) -> Option<Record> {
-        let found = self
-            .credentials
-            .read_account(SERVICE, &session::folder(osm_id));
+    fn load(&self) -> Option<Record> {
+        self.load_from(PLAN)
+    }
+
+    fn load_from(&self, account: &str) -> Option<Record> {
+        let found = self.credentials.read_account(SERVICE, account);
         serde_json::from_slice(found.ok()??.secret()).ok()
     }
 
     /// Best effort. If it fails, the mapper has to sign in again some day.
-    fn save(&self, osm_id: i64, record: &Record) {
+    fn save(&self, record: &Record) {
         if let Ok(secret) = serde_json::to_vec(record) {
             #[expect(clippy::let_underscore_must_use, reason = "see above")]
-            let _ = self
-                .credentials
-                .write_account(SERVICE, &session::folder(osm_id), &secret);
+            let _ = self.credentials.write_account(SERVICE, PLAN, &secret);
         }
         self.changes.fetch_add(1, Ordering::Relaxed);
     }
@@ -224,9 +227,9 @@ impl ChatGpt {
         self.changes.load(Ordering::Relaxed)
     }
 
-    /// The plan that this mapper has connected, if any.
-    pub fn plan(&self, osm_id: i64) -> Option<Plan> {
-        let record = self.load(osm_id).filter(Record::is_connected)?;
+    /// The plan that is connected, if any.
+    pub fn plan(&self) -> Option<Plan> {
+        let record = self.load().filter(Record::is_connected)?;
         let since = *self.unreachable();
         Some(Plan {
             email: record.email.unwrap_or_default(),
@@ -257,19 +260,19 @@ impl ChatGpt {
     }
 
     /// Asks a model on the mapper's plan. Every answer counts against that, so save it.
-    pub fn ask(&self, osm_id: i64, question: &Value) -> Result<String, Trouble> {
+    pub fn ask(&self, question: &Value) -> Result<String, Trouble> {
         let question = serde_json::to_vec(question)
             .map_err(|error| Trouble::Never(Why::new("invalid_question", error)))?;
-        let mut access = self.access(osm_id, None)?;
+        let mut access = self.access(None)?;
         let mut answer = self.openai.respond(&access, &question);
         if matches!(answer, Err(Failure::NoAccess)) {
-            access = self.access(osm_id, Some(&access))?;
+            access = self.access(Some(&access))?;
             answer = self.openai.respond(&access, &question);
         }
         self.reached(!matches!(answer, Err(Failure::Unreachable(_))));
         let stop = match answer {
             Ok(answer) => {
-                self.stopped(osm_id, &access, None);
+                self.stopped(&access, None);
                 return Ok(answer);
             }
             Err(Failure::NoAccess) => Stop::Ended,
@@ -278,14 +281,14 @@ impl ChatGpt {
             Err(Failure::Unsupported) => Stop::Unsupported,
             Err(failure) => return Err(failure.into()),
         };
-        self.stopped(osm_id, &access, Some(stop));
+        self.stopped(&access, Some(stop));
         Err(Trouble::Waits)
     }
 
     /// Remembers whether the plan that was asked with this access works. By now, it may be another one.
-    fn stopped(&self, osm_id: i64, access: &str, stop: Option<Stop>) {
+    fn stopped(&self, access: &str, stop: Option<Stop>) {
         let _turn = self.lock();
-        let Some(mut record) = self.load(osm_id) else {
+        let Some(mut record) = self.load() else {
             return;
         };
         let is_same = record
@@ -299,25 +302,25 @@ impl ChatGpt {
             record.tokens = None;
         }
         record.stop = stop;
-        self.save(osm_id, &record);
+        self.save(&record);
     }
 
     /// The mapper wants to try it again, whatever went wrong before.
-    pub fn try_again(&self, osm_id: i64) {
+    pub fn try_again(&self) {
         let _turn = self.lock();
-        if let Some(mut record) = self.load(osm_id)
+        if let Some(mut record) = self.load()
             && record.tokens.is_some()
             && record.stop.take().is_some()
         {
-            self.save(osm_id, &record);
+            self.save(&record);
         }
     }
 
     /// Access for a request. It is renewed if it is about to end, or if OpenAI refused it.
-    fn access(&self, osm_id: i64, refused: Option<&str>) -> Result<String, Trouble> {
+    fn access(&self, refused: Option<&str>) -> Result<String, Trouble> {
         // Renewing gives a new secret and ends the old one, so only one thread may do it.
         let _turn = self.lock();
-        let mut record = self.load(osm_id).ok_or(Trouble::Waits)?;
+        let mut record = self.load().ok_or(Trouble::Waits)?;
         let tokens = record.tokens.clone().ok_or(Trouble::Waits)?;
         if refused != Some(tokens.access.as_str()) && tokens.until - now() > MARGIN {
             return Ok(tokens.access);
@@ -333,20 +336,20 @@ impl ChatGpt {
                     refresh: new.refresh_token.unwrap_or(tokens.refresh),
                     until: now() + new.expires_in.saturating_mul(1000),
                 });
-                self.save(osm_id, &record);
+                self.save(&record);
                 Ok(access)
             }
             Err(Failure::NoAccess) => {
                 record.tokens = None;
                 record.stop = Some(Stop::Ended);
-                self.save(osm_id, &record);
+                self.save(&record);
                 Err(Trouble::Waits)
             }
             Err(Failure::NoClient) => {
                 record.client_id = None;
                 record.tokens = None;
                 record.stop = Some(Stop::Ended);
-                self.save(osm_id, &record);
+                self.save(&record);
                 Err(Trouble::Waits)
             }
             Err(failure) => Err(failure.into()),
@@ -359,16 +362,14 @@ impl ChatGpt {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn view(&self, osm_id: i64) -> View {
-        let plan = self.plan(osm_id);
+    pub fn view(&self) -> View {
+        let plan = self.plan();
         let signing_in = self.signing_in();
-        // It is there until it is clear how it ended.
-        let is_theirs = |attempt: &Arc<Attempt>| attempt.osm_id == osm_id;
-        let problem = signing_in.problem.filter(|(who, _)| *who == osm_id);
         View {
             plan,
-            is_connecting: signing_in.attempt.as_ref().is_some_and(is_theirs),
-            problem: problem.map(|(_, problem)| problem),
+            // It is there until it is clear how it ended.
+            is_connecting: signing_in.attempt.is_some(),
+            problem: signing_in.problem,
         }
     }
 
@@ -392,18 +393,18 @@ impl ChatGpt {
         })
     }
 
-    /// Starts to connect the plan of this mapper, and returns the page to open in the browser. With
+    /// Starts to connect a plan, and returns the page to open in the browser. With
     /// `another`, they want to use another ChatGPT account than before.
-    pub fn connect(self: &Arc<Self>, osm_id: i64, another: bool) -> io::Result<String> {
+    pub fn connect(self: &Arc<Self>, another: bool) -> io::Result<String> {
         self.give_up();
-        let known = self.load(osm_id).filter(|_| !another).and_then(|record| {
+        let known = self.load().filter(|_| !another).and_then(|record| {
             Some(Known {
                 client_id: record.client_id?,
                 subject: record.subject,
                 asks_again: record.without_plan,
             })
         });
-        let attempt = Arc::new(Attempt::new(osm_id, known)?);
+        let attempt = Arc::new(Attempt::new(known)?);
         let page = attempt.page(self.openai.auth(), &self.host());
         *self.signing_in() = SigningIn {
             attempt: Some(Arc::clone(&attempt)),
@@ -417,9 +418,7 @@ impl ChatGpt {
             let is_newest = |newest: &Arc<Attempt>| Arc::ptr_eq(newest, &attempt);
             if signing_in.attempt.as_ref().is_some_and(is_newest) {
                 signing_in.attempt = None;
-                signing_in.problem = result
-                    .and_then(Result::err)
-                    .map(|problem| (osm_id, problem));
+                signing_in.problem = result.and_then(Result::err);
             }
             drop(signing_in);
             own.changes.fetch_add(1, Ordering::Relaxed);
@@ -449,7 +448,7 @@ impl ChatGpt {
         };
         let result = self.exchange(attempt, &client_id, &back.code);
         let _turn = self.lock();
-        // They gave up or signed out while OpenAI was asked.
+        // They gave up while OpenAI was asked.
         if attempt.is_over() {
             return Err(Problem::Failed);
         }
@@ -457,7 +456,7 @@ impl ChatGpt {
             Ok(found) => found,
             Err(problem) => {
                 // The next sign-in has to use the new registration.
-                if self.load(attempt.osm_id).is_none() {
+                if self.load().is_none() {
                     let record = Record {
                         client_id: Some(client_id),
                         subject: None,
@@ -466,7 +465,7 @@ impl ChatGpt {
                         stop: None,
                         without_plan: false,
                     };
-                    self.save(attempt.osm_id, &record);
+                    self.save(&record);
                 }
                 return Err(problem);
             }
@@ -491,7 +490,7 @@ impl ChatGpt {
             stop: None,
             without_plan,
         };
-        self.save(attempt.osm_id, &record);
+        self.save(&record);
         if without_plan {
             Err(Problem::WithoutPlan)
         } else {
@@ -535,71 +534,76 @@ impl ChatGpt {
         Ok((identity, tokens))
     }
 
-    /// The plan that someone connected before they signed in belongs to them now. One of theirs from before
-    /// is ended, and `tell` says whether OpenAI confirmed that.
-    pub fn move_to(self: &Arc<Self>, from: i64, to: i64, tell: impl FnOnce(bool) + Send + 'static) {
-        let Some(record) = self.load(from) else {
-            return;
-        };
-        if self.load(to).is_some_and(|known| known.tokens.is_some()) && record.tokens.is_some() {
-            self.disconnect(to, tell);
-        }
-        self.give_up();
+    /// Takes over the plan from when each mapper on this phone had one. `ids` are their numbers, and the first one
+    /// whose plan can be used keeps it. All others are ended. It can be stopped at any moment and repeated.
+    ///
+    /// Returns whether everything is in its place.
+    pub fn adopt(self: &Arc<Self>, ids: &[i64]) -> bool {
         let _turn = self.lock();
-        // A registration from before is the one that OpenAI wants to see again.
-        if record.tokens.is_some() || self.load(to).is_none() {
-            self.save(to, &record);
+        let old = ids.iter().filter_map(|id| {
+            let account = session::folder(*id);
+            Some((self.load_from(&account)?, account))
+        });
+        let old: Vec<_> = old.collect();
+        if old.is_empty() {
+            return true;
         }
-        #[expect(clippy::let_underscore_must_use, reason = "it is only there twice")]
-        let _ = self
-            .credentials
-            .delete_account(SERVICE, &session::folder(from));
-        self.changes.fetch_add(1, Ordering::Relaxed);
+        let all = self.load().into_iter();
+        let all: Vec<_> = all
+            .chain(old.iter().map(|(record, _)| record.clone()))
+            .collect();
+        // Next to a plan that works, one that needs a new sign-in is worth more than only a registration.
+        let is_usable = |record: &&Record| record.tokens.is_some();
+        let is_connected = |record: &&Record| record.is_connected();
+        let best = all.iter().find(is_usable);
+        let best = best.or_else(|| all.iter().find(is_connected));
+        let Some(best) = best.or(all.first()) else {
+            return true;
+        };
+        self.save(best);
+        let secret = |record: &Record| record.tokens.as_ref().map(|it| it.refresh.clone());
+        // Nothing may go before it is known to be there.
+        if self.load().as_ref().map(secret) != Some(secret(best)) {
+            return false;
+        }
+        for (record, account) in &old {
+            #[expect(clippy::let_underscore_must_use, reason = "it is only there twice")]
+            let _ = self.credentials.delete_account(SERVICE, account);
+            if let Some(tokens) = record
+                .tokens
+                .clone()
+                .filter(|_| secret(record) != secret(best))
+            {
+                let client_id = record.client_id.clone().unwrap_or_default();
+                self.revoke(client_id, tokens, |_| {});
+            }
+        }
+        true
     }
 
     /// Stops using the mapper's plan at once. Then it asks OpenAI to end the sign-in, and tells whether that
     /// was confirmed. The registration stays, because OpenAI wants to see the same one again.
-    pub fn disconnect(self: &Arc<Self>, osm_id: i64, tell: impl FnOnce(bool) + Send + 'static) {
-        self.leave(
-            osm_id,
-            |own, mut record| {
-                record.stop = None;
-                own.save(osm_id, &record);
-            },
-            tell,
-        );
-    }
-
-    /// The same, and forgets who the mapper is for OpenAI.
-    pub fn forget(self: &Arc<Self>, osm_id: i64) {
-        self.leave(
-            osm_id,
-            |own, _| {
-                #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-                let _ = own
-                    .credentials
-                    .delete_account(SERVICE, &session::folder(osm_id));
-                own.changes.fetch_add(1, Ordering::Relaxed);
-            },
-            |_| {},
-        );
-    }
-
-    fn leave(
-        self: &Arc<Self>,
-        osm_id: i64,
-        keep: impl FnOnce(&Self, Record),
-        tell: impl FnOnce(bool) + Send + 'static,
-    ) {
+    pub fn disconnect(self: &Arc<Self>, tell: impl FnOnce(bool) + Send + 'static) {
         self.give_up();
         let _turn = self.lock();
-        let Some(mut record) = self.load(osm_id) else {
+        let Some(mut record) = self.load() else {
             return;
         };
         let client_id = record.client_id.clone().unwrap_or_default();
         let tokens = record.tokens.take();
-        keep(self, record);
-        let Some(tokens) = tokens else { return };
+        record.stop = None;
+        self.save(&record);
+        if let Some(tokens) = tokens {
+            self.revoke(client_id, tokens, tell);
+        }
+    }
+
+    fn revoke(
+        self: &Arc<Self>,
+        client_id: String,
+        tokens: Tokens,
+        tell: impl FnOnce(bool) + Send + 'static,
+    ) {
         let own = Arc::clone(self);
         thread::spawn(move || {
             let is_done = REVOKE_PAUSES.iter().any(|pause| {
@@ -608,5 +612,97 @@ impl ChatGpt {
             });
             tell(is_done);
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// A phone with what older apps have saved, as whoever has this number.
+    fn phone(all: &[(i64, Option<&str>, Option<Stop>)]) -> (Credentials, Arc<ChatGpt>) {
+        let credentials = Credentials::memory();
+        for (id, refresh, stop) in all {
+            let record = Record {
+                client_id: Some(format!("client-{id}")),
+                subject: Some(format!("subject-{id}")),
+                email: Some(format!("{id}@example.org")),
+                tokens: refresh.map(|refresh| Tokens {
+                    access: "a".into(),
+                    refresh: refresh.into(),
+                    until: 5,
+                }),
+                stop: *stop,
+                without_plan: false,
+            };
+            let secret = serde_json::to_vec(&record).unwrap();
+            let account = session::folder(*id);
+            credentials
+                .write_account(SERVICE, &account, &secret)
+                .unwrap();
+        }
+        // Nobody is there, so nothing is ended for real.
+        let chatgpt = ChatGpt::new(Some("http://127.0.0.1:9"), credentials.clone());
+        (credentials, Arc::new(chatgpt))
+    }
+
+    fn account(chatgpt: &ChatGpt) -> Option<String> {
+        Some(chatgpt.plan()?.account_id)
+    }
+
+    #[test]
+    fn a_plan_from_before_stays_connected() {
+        let (credentials, chatgpt) = phone(&[(7, Some("r"), None), (0, None, None)]);
+        for _ in 0..2 {
+            assert!(chatgpt.adopt(&[7, 0]));
+            assert_eq!(account(&chatgpt).as_deref(), Some("subject-7"));
+            for old in ["user-7", "user-0"] {
+                assert!(credentials.read_account(SERVICE, old).unwrap().is_none());
+            }
+        }
+        // Without any, there is nothing to do.
+        let (_, chatgpt) = phone(&[]);
+        assert!(chatgpt.adopt(&[7, 0]) && chatgpt.plan().is_none());
+    }
+
+    #[test]
+    fn of_several_plans_the_first_one_that_works_stays() {
+        let ended = Some(Stop::Ended);
+        let (_, chatgpt) = phone(&[(7, None, ended), (0, Some("r"), None), (8, Some("s"), None)]);
+        assert!(chatgpt.adopt(&[7, 0, 8]));
+        assert_eq!(account(&chatgpt).as_deref(), Some("subject-0"));
+        // One that needs a new sign-in is still theirs.
+        let (_, chatgpt) = phone(&[(0, None, None), (7, None, ended)]);
+        assert!(chatgpt.adopt(&[0, 7]));
+        assert_eq!(chatgpt.plan().unwrap().stop, ended);
+        // Somebody disconnected it, so only the registration stays.
+        let (_, chatgpt) = phone(&[(7, None, None)]);
+        assert!(chatgpt.adopt(&[7]) && chatgpt.plan().is_none());
+        assert_eq!(
+            chatgpt.load().unwrap().client_id.as_deref(),
+            Some("client-7")
+        );
+    }
+
+    #[test]
+    fn it_can_be_cut_off_after_the_plan_is_in_its_place() {
+        let (credentials, chatgpt) = phone(&[(7, Some("r"), None)]);
+        let old = credentials
+            .read_account(SERVICE, "user-7")
+            .unwrap()
+            .unwrap();
+        assert!(chatgpt.adopt(&[7]));
+        credentials
+            .write_account(SERVICE, "user-7", old.secret())
+            .unwrap();
+        assert!(chatgpt.adopt(&[7]));
+        assert_eq!(account(&chatgpt).as_deref(), Some("subject-7"));
+        assert!(
+            credentials
+                .read_account(SERVICE, "user-7")
+                .unwrap()
+                .is_none()
+        );
     }
 }

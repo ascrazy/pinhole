@@ -121,8 +121,6 @@ struct Desk {
     /// None without an account.
     server: Option<Arc<Server>>,
     connection: Arc<Connection>,
-    /// Whose photos these are, by their number on OpenStreetMap.
-    osm_id: i64,
     chatgpt: Arc<ChatGpt>,
     answers: Answers,
     /// Where the mapper's choice of an AI is.
@@ -140,7 +138,6 @@ impl Reading {
     pub fn start(
         home: &Home,
         session: Option<&SignedIn>,
-        osm_id: i64,
         local: &Arc<Local>,
         photos: &Photos,
         nudge: &Nudge,
@@ -155,9 +152,8 @@ impl Reading {
             atlas: Arc::clone(&home.atlas),
             server: server.map(Arc::new),
             connection: Arc::clone(&home.connection),
-            osm_id,
             chatgpt: Arc::clone(&home.chatgpt),
-            answers: Answers::new(&home.files, osm_id),
+            answers: Answers::new(&home.files),
             files: home.files.clone(),
             photos: photos.clone(),
             transfer: Arc::clone(&home.transfer),
@@ -324,8 +320,8 @@ impl Desk {
                 continue;
             }
             rest = rest.filter(|until| *until > now);
-            let plan = self.chatgpt.plan(self.osm_id);
-            let choice = Choice::load(&self.files, self.osm_id);
+            let plan = self.chatgpt.plan();
+            let choice = Choice::load(&self.files);
             let used = choice.used(self.server.is_some(), plan.is_some());
             let mut next = Vec::new();
             // Our AI says which models it has, and whether there is a budget.
@@ -638,7 +634,7 @@ impl Desk {
         });
         let own = OwnPlan {
             chatgpt: &self.chatgpt,
-            osm_id: self.osm_id,
+            local: &self.local,
             answers: &self.answers,
             pinhole,
         };

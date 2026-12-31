@@ -1,7 +1,7 @@
 //! Answers of the mapper's own AI, from when they arrive until their results are saved. Each one
 //! counted against the mapper's plan, so none is asked for twice, also if the app is stopped in between.
 //!
-//! `<folder>/<ID of the question>.json`. Each mapper has a folder of their own.
+//! `<folder>/<ID of the question>.json`.
 
 use std::{
     fs,
@@ -12,7 +12,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{cache, session};
+use crate::{cache, library};
 
 /// By then, nobody needs them any more, for example because the photo was removed.
 const OLD: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -28,8 +28,8 @@ struct Saved {
 }
 
 impl Answers {
-    pub fn new(files: &Path, osm_id: i64) -> Self {
-        Self(files.join(session::folder(osm_id)).join("answers"))
+    pub fn new(files: &Path) -> Self {
+        Self(library::folder(files).join("answers"))
     }
 
     /// None if it is no ID, so that it cannot lead to another folder.
@@ -77,12 +77,6 @@ impl Answers {
             }
         }
     }
-
-    /// Deletes everything, together with the account.
-    pub fn delete(&self) {
-        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 #[cfg(test)]
@@ -91,15 +85,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_answer_is_only_for_its_question_and_its_mapper() {
+    fn an_answer_is_only_for_its_question() {
         let folder = tempfile::tempdir().unwrap();
-        let (mine, hers) = (
-            Answers::new(folder.path(), 1),
-            Answers::new(folder.path(), 2),
-        );
+        let mine = Answers::new(folder.path());
         let task = Uuid::new_v4().to_string();
         mine.save(&task, "q", "a");
-        assert_eq!(hers.get(&task, "q"), None);
         assert_eq!(mine.get(&task, "q").as_deref(), Some("a"));
         assert_eq!(mine.get(&task, "another"), None);
         assert!(!mine.is_there(&task));
@@ -108,7 +98,5 @@ mod tests {
         mine.save(&task, "q", "a");
         mine.tidy();
         assert!(mine.is_there(&task));
-        mine.delete();
-        assert!(!mine.is_there(&task));
     }
 }

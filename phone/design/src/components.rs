@@ -7,7 +7,7 @@ use rune::{
 use rune_kit::{Kit, Spinner};
 
 use crate::{
-    icons::{ERROR, NEXT, PERSON, PLUS, TICK, WARNING},
+    icons::{ERROR, NEXT, PLUS, TICK, WARNING},
     sizes::{
         BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE,
     },
@@ -197,6 +197,12 @@ pub fn quiet_button(t: &Theme, key: &str, words: &str, color: Color) -> El {
 /// One of two smaller buttons next to each other.
 #[must_use]
 pub fn half(t: &Theme, key: &str, words: &str) -> El {
+    half_of(t, key, words, t.text)
+}
+
+/// The same in another colour, for what deletes something.
+#[must_use]
+pub fn half_of(t: &Theme, key: &str, words: &str, color: Color) -> El {
     el().key(key.to_owned())
         .label(words.to_owned())
         .grow(1.0)
@@ -208,7 +214,7 @@ pub fn half(t: &Theme, key: &str, words: &str) -> El {
         .radius(ROW_RADIUS)
         .fill(t.card)
         .press_scale(0.98)
-        .child(on_button(t, words, BODY, t.text))
+        .child(on_button(t, words, BODY, color))
 }
 
 /// Less prominent than the main button, and just as high.
@@ -460,28 +466,6 @@ pub fn link_row_on(
         .children(picture)
         .child(words.grow(1.0).min_w(0.0))
         .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
-}
-
-/// The first letter of the name, as a picture of the mapper.
-#[must_use]
-pub fn portrait(t: &Theme, name: &str, size: f32) -> El {
-    let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let font = Style::new(size * 0.42, 600.0).fixed();
-    el().size(size, size)
-        .center()
-        .radius(size / 2.0)
-        .fill(t.brand)
-        .child(text(letter).font(font).color(t.on_color))
-}
-
-/// In the place of a portrait, for someone who is not signed in.
-#[must_use]
-pub fn nobody(t: &Theme, size: f32) -> El {
-    el().size(size, size)
-        .center()
-        .radius(size / 2.0)
-        .fill(t.control_track)
-        .child(icon(&PERSON, size * 0.6).color(t.text_secondary))
 }
 
 /// A line of a menu.

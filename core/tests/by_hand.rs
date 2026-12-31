@@ -169,7 +169,7 @@ fn without_an_ai_the_mapper_does_everything() {
     record.decide(&write("website", " "), 4).unwrap();
     assert_eq!(shown(&record.view(false, false)).len(), 3);
 
-    record.done("edit".into(), [], 5).unwrap();
+    record.done("edit".into(), 1, [], 5).unwrap();
     let sending = record.sending.unwrap();
     assert_eq!(sending.id, "edit");
     assert_eq!(
@@ -232,7 +232,7 @@ fn a_new_place_needs_what_it_is() {
     record.answer_place(&new, None, 2).unwrap();
     record.decide(&write("name", "Coffee"), 3).unwrap();
     assert!(matches!(
-        record.done("e".into(), [], 4),
+        record.done("e".into(), 1, [], 4),
         Err(Error::Invalid(_))
     ));
     let kind = AnswerPlace {
@@ -240,7 +240,7 @@ fn a_new_place_needs_what_it_is() {
         ..new
     };
     record.answer_place(&kind, None, 5).unwrap();
-    record.done("e".into(), [], 6).unwrap();
+    record.done("e".into(), 1, [], 6).unwrap();
     let changes = record.sending.unwrap().payload.changes;
     let keys: Vec<_> = changes.iter().map(|change| change.key.as_str()).collect();
     assert_eq!(keys, ["shop", "name", "check_date"]);
@@ -370,9 +370,22 @@ fn only_what_is_on_its_way_comes_back() {
         )
         .unwrap();
     record.decide(&write("name", "Tea & Co"), 4).unwrap();
-    record.done("e".into(), [], 5).unwrap();
+    record.done("e".into(), 1, [], 5).unwrap();
     assert_eq!(record.reopen(6), Err(Error::AlreadySent));
     assert_eq!(record.check_removable(), Err(Error::Sending));
+    // Whoever published it can take it back, unless something of it may be on the map.
+    assert_eq!(record.sending.as_ref().unwrap().author, Some(1));
+    let mut back = record.clone();
+    assert!(back.goes_into("e", Some(7)));
+    assert_eq!(back.take_back(6), Err(Error::Sending));
+    assert!(back.goes_into("e", None));
+    back.take_back(6).unwrap();
+    assert_eq!(
+        (back.state, &back.sending),
+        (TicketState::NeedsReview, &None)
+    );
+    back.done("f".into(), 2, [], 7).unwrap();
+    assert_eq!(back.sending.unwrap().author, Some(2));
     let mut sent = record.clone();
     sent.sent(Some("https://example.org/node/1".into()), 6);
     assert_eq!(sent.reopen(7), Err(Error::AlreadySent));

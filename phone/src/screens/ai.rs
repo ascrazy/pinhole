@@ -3,14 +3,14 @@
 
 use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use pinhole_design::{
-    Alert, BODY, CARD_RADIUS, Confirmation, Effect, NAME, SMALL, TITLE, Theme, alert, breaking,
-    button, drawer, half,
-    icons::{CHATGPT, LOGO, UP},
+    Alert, BODY, CARD_RADIUS, Confirmation, Effect, NAME, SMALL, TITLE, Theme, alert, button,
+    drawer, half, half_of,
+    icons::{CHATGPT, LOGO},
     loading, quiet_button, small, soft,
 };
 use rune::{El, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, Switch};
 
+use super::settings::{self, actions, block, line, section, sign_in, title, who};
 use crate::{
     ai::{Ai, Choice},
     app::{Ask, State, Ui},
@@ -101,53 +101,39 @@ fn ask(question: Ask) -> impl Fn(&mut State) + 'static {
     move |s: &mut State| s.ask(question.clone())
 }
 
-/// The AIs, for the page about the mapper. The one that comes first is at the top.
+/// The AIs, for the settings. The one that comes first is at the top.
 pub(super) fn blocks(s: &State, ui: &Ui) -> Vec<El> {
     let t = &ui.theme;
-    let has_both = s.ai.is_pinhole_on && s.plan.plan.is_some();
     let about = match s.used_ai() {
         None => "Without one, you say what is on each sign yourself.",
-        Some(_) if has_both => "The first one reads your photos and finds their places.",
+        Some(_) if has_both(s) => "The first one reads your photos and finds their places.",
         Some(_) => "Reads your photos and finds their places.",
     };
-    let head = col().key("ai").w_full().px(14.0).pt(8.0).gap(2.0);
-    let mut all = vec![head.child(title(t, "AI")).child(small(t, about))];
-    for (n, ai) in s.ai.order().into_iter().enumerate() {
-        let block = match ai {
-            Ai::Pinhole => pinhole(s, ui),
-            Ai::ChatGpt => chatgpt(s, ui),
-        };
-        all.push(block.children((has_both && n > 0).then(|| use_first(s, t, ai))));
-    }
+    let mut all = vec![section(t, "AI", Some(about)).key("ai")];
+    all.extend(s.ai.order().into_iter().map(|ai| match ai {
+        Ai::Pinhole => pinhole(s, ui),
+        Ai::ChatGpt => chatgpt(s, ui),
+    }));
     all
 }
 
-fn use_first(s: &State, t: &Theme, ai: Ai) -> El {
-    let choice = Choice { first: ai, ..s.ai };
-    row()
-        .key("ai-use-first")
-        .label(format!("Use {} first", ai.name()))
-        .w_full()
-        .min_h(t.size.high(44.0, BODY))
-        .gap(6.0)
-        .center()
-        .press_scale(0.98)
-        .child(icon(&UP, 16.0).color(t.action_text))
-        .child(text("Use first").font(t.font(BODY)).color(t.action_text))
-        .on_press(move |s: &mut State| s.choose_ai(choice))
+fn has_both(s: &State) -> bool {
+    s.has_pinhole() && s.plan.plan.is_some()
 }
 
-fn title(t: &Theme, words: &str) -> El {
-    text(words.to_owned())
-        .font(t.font(NAME))
-        .color(t.text)
-        .w_full()
-        .wrap()
-}
-
-fn block(t: &Theme, key: &str) -> El {
-    let block = col().key(key.to_owned()).w_full().padding(14.0).gap(10.0);
-    block.radius(CARD_RADIUS).fill(t.card)
+/// Puts an AI first, if it is the second one of two that are connected.
+fn use_first(s: &State, t: &Theme, ai: Ai) -> Option<El> {
+    let is_second = has_both(s) && s.ai.first != ai;
+    is_second.then(|| {
+        el().key("ai-use-first")
+            .label(format!("Use {} first", ai.name()))
+            .min_h(t.size.high(44.0, BODY))
+            .px(4.0)
+            .center()
+            .press_scale(0.98)
+            .child(text("Use first").font(t.font(BODY)).color(t.action_text))
+            .on_press(move |s: &mut State| s.choose_ai(Choice { first: ai }))
+    })
 }
 
 /// The logo and the name, with a line about how it is, and what can be done with it at the end.
@@ -162,16 +148,7 @@ fn heading(s: &State, t: &Theme, ai: Ai, words: &str, end: Option<El>) -> El {
     } else {
         t.text_secondary
     };
-    let line = text(words.to_owned()).font(t.font(SMALL)).color(color);
-    let names = col().grow(1.0).min_w(0.0).gap(1.0);
-    row()
-        .w_full()
-        .min_h(40.0)
-        .gap(12.0)
-        .items_center()
-        .child(el().size(32.0, 32.0).center().child(logo))
-        .child(names.child(title(t, ai.name())).child(line.w_full().wrap()))
-        .children(end)
+    settings::heading(t, logo, ai.name(), line(t, words, color), end)
 }
 
 /// For about how many photos the budget is enough, and what that means.
@@ -187,36 +164,20 @@ fn budget_words(left: u32) -> (String, &'static str) {
 
 fn pinhole(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
-    let is_on = s.ai.is_pinhole_on;
-    if !s.has_pinhole {
-        // The switch would promise something that needs more than a tap.
-        let sign_in = text("Sign in").font(t.font(BODY)).color(t.action_text);
+    let Some(name) = &s.pinhole else {
         let words = "By invitation for now";
-        let row = heading(s, t, Ai::Pinhole, words, Some(sign_in))
+        let row = heading(s, t, Ai::Pinhole, words, Some(sign_in(t)))
             .key("pinhole-sign-in")
             .label("Sign in to use Pinhole AI")
             .press_scale(0.99)
-            .on_press(|s: &mut State| s.use_pinhole(None));
+            .on_press(ask(Ask::JoinPinhole(None)));
         return block(t, "ai-pinhole").child(row);
-    }
-    let words = match (is_on, s.used_ai()) {
-        (false, _) => "Off",
-        (true, Some(Ai::Pinhole)) => "In use",
-        (true, _) => "On, but ChatGPT comes first",
     };
-    let choice = Choice {
-        is_pinhole_on: !is_on,
-        ..s.ai
+    let words = match s.used_ai() {
+        Some(Ai::Pinhole) => "In use",
+        _ => "Connected, but ChatGPT comes first",
     };
-    let switch = Switch::new(is_on)
-        .key("pinhole-switch")
-        .label(Ai::Pinhole.name())
-        .hide_label()
-        .control_size(ControlSize::Large)
-        .track_on_color(t.done)
-        .on_toggle(move |s: &mut State| s.choose_ai(choice))
-        .build(&ui.kit);
-    let budget = s.account.as_ref().filter(|_| is_on).and_then(|account| {
+    let budget = s.account.as_ref().and_then(|account| {
         let left = account.photos_left?;
         let share = left as f32 / account.photos_limit.max(1) as f32;
         let (words, about) = budget_words(left);
@@ -233,9 +194,26 @@ fn pinhole(s: &State, ui: &Ui) -> El {
         let budget = col().key("budget").w_full().gap(8.0).child(soft(t, words));
         Some(budget.child(bar).child(small(t, about)))
     });
+    // The other cards have "Disconnect" at the end, too.
+    let delete = half_of(t, "delete-account", "Delete account", t.danger_text);
+    let disconnect = half(t, "leave-pinhole", "Disconnect");
     block(t, "ai-pinhole")
-        .child(heading(s, t, Ai::Pinhole, words, Some(switch)))
+        .child(heading(
+            s,
+            t,
+            Ai::Pinhole,
+            words,
+            use_first(s, t, Ai::Pinhole),
+        ))
+        .child(who(t, name))
         .children(budget)
+        .child(actions(
+            t,
+            [
+                delete.on_press(ask(Ask::DeleteAccount)),
+                disconnect.on_press(ask(Ask::LeavePinhole)),
+            ],
+        ))
 }
 
 fn chatgpt(s: &State, ui: &Ui) -> El {
@@ -251,7 +229,13 @@ fn chatgpt(s: &State, ui: &Ui) -> El {
             (None, _) => "Connected, but Pinhole AI comes first",
         };
         return block
-            .child(heading(s, t, Ai::ChatGpt, words, None))
+            .child(heading(
+                s,
+                t,
+                Ai::ChatGpt,
+                words,
+                use_first(s, t, Ai::ChatGpt),
+            ))
             .children(problem)
             .children(connected(t, plan, s.plan.is_connecting, ui));
     }
@@ -261,8 +245,7 @@ fn chatgpt(s: &State, ui: &Ui) -> El {
             .child(heading(s, t, Ai::ChatGpt, words, None))
             .children(waiting(t, ui));
     }
-    let sign_in = text("Sign in").font(t.font(BODY)).color(t.action_text);
-    let row = heading(s, t, Ai::ChatGpt, words, Some(sign_in))
+    let row = heading(s, t, Ai::ChatGpt, words, Some(sign_in(t)))
         .key("plan-connect")
         .label("Sign in with ChatGPT")
         .press_scale(0.99)
@@ -319,14 +302,13 @@ fn connected(t: &Theme, plan: &Plan, is_connecting: bool, ui: &Ui) -> Vec<El> {
         }
         None => {}
     }
-    let action = |key: &str, words: &str| half(t, key, words).fill(t.control_track);
-    all.push(
-        breaking(t, row())
-            .w_full()
-            .gap(8.0)
-            .child(action("plan-usage", "Manage usage").on_press(usage))
-            .child(action("plan-disconnect", "Disconnect").on_press(ask(Ask::DisconnectPlan))),
-    );
+    all.push(actions(
+        t,
+        [
+            half(t, "plan-usage", "Manage usage").on_press(usage),
+            half(t, "plan-disconnect", "Disconnect").on_press(ask(Ask::DisconnectPlan)),
+        ],
+    ));
     all
 }
 
@@ -346,18 +328,13 @@ pub(super) fn connect_question() -> Confirmation<'static> {
 }
 
 /// What has to be clear before our server hears who the mapper is.
-pub(super) fn join_question(is_signed_in: bool) -> Confirmation<'static> {
-    let asks = if is_signed_in {
-        "OpenStreetMap asks you once more"
-    } else {
-        "you sign in with OpenStreetMap"
-    };
+pub(super) fn join_question() -> Confirmation<'static> {
     Confirmation {
         title: "Use Pinhole AI?",
-        words: format!(
-            "It is by invitation for now, with a small budget. Photos that are not read yet go to an AI through \
-             Pinhole's server. That server has to know who you are, so {asks}. It cannot edit in your name."
-        ),
+        words: "It is by invitation for now, with a small budget. Photos that are not read yet go to an AI through \
+                Pinhole's server. That server has to know who you are, so you sign in with OpenStreetMap. It cannot \
+                edit in your name."
+            .into(),
         confirm: "Continue with OpenStreetMap",
         cancel: "Not now",
         effect: Effect::Plain,
@@ -392,7 +369,7 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
             )
             .on_press(move |s: &mut State| s.read_with(ai, &id))
     };
-    let ours = if s.has_pinhole {
+    let ours = if s.has_pinhole() {
         "From Pinhole, with a small budget"
     } else {
         "From Pinhole, by invitation for now"
@@ -418,18 +395,42 @@ pub(super) fn reader(s: &State, ui: &Ui, ticket_id: &str) -> Vec<El> {
     drawer(t, "reader", ui.bottom, heading, close, content)
 }
 
-pub(super) fn disconnect_question(is_pinhole_on: bool) -> Confirmation<'static> {
-    Confirmation {
-        title: "Disconnect ChatGPT?",
-        words: if is_pinhole_on {
-            "Pinhole AI then reads your photos, also those that wait now.".into()
-        } else {
-            "Photos that are not read yet are then for you to check without an AI.".into()
-        },
+/// Asks before an AI is disconnected, or the account for ours deleted. None if the question is another one.
+pub(super) fn question(s: &State, ask: &Ask) -> Option<Confirmation<'static>> {
+    let waits = "Photos that are not read yet are then for you to check without an AI.";
+    let other = |ai: &str| format!("{ai} then reads your photos, also those that wait now.");
+    let without_ours = match s.plan.plan {
+        Some(_) => other("ChatGPT"),
+        None => waits.into(),
+    };
+    let disconnect = |title, words| Confirmation {
+        title,
+        words,
         confirm: "Disconnect",
         cancel: "Keep it connected",
         effect: Effect::Plain,
-    }
+    };
+    Some(match ask {
+        Ask::DisconnectPlan if s.has_pinhole() => {
+            disconnect("Disconnect ChatGPT?", other("Pinhole AI"))
+        }
+        Ask::DisconnectPlan => disconnect("Disconnect ChatGPT?", waits.into()),
+        Ask::LeavePinhole => disconnect(
+            "Disconnect Pinhole AI?",
+            format!("{without_ours} Your budget stays as it is."),
+        ),
+        Ask::DeleteAccount => Confirmation {
+            title: "Delete your Pinhole AI account?",
+            words: format!(
+                "Pinhole's server forgets who you are, and everything that it still has of yours. {without_ours} \
+                 Your photos and places stay on this phone, and your edits on OpenStreetMap."
+            ),
+            confirm: "Delete account",
+            cancel: "Keep it",
+            effect: Effect::Destroy,
+        },
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

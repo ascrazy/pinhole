@@ -179,11 +179,11 @@ example() {
     if [ "${PHOTOS:-}" = none ]; then
         mkdir -p "$1"
     elif [ "${ACCOUNT:-}" = none ]; then
-        "$state/bin/world" photos "$1/data/pinhole/user-0/outbox"
+        "$state/bin/world" photos "$1/data/pinhole/library/outbox"
     else
         # The app reads them once. Otherwise, every first picture would show it doing so.
         if [ ! -d "$state/example" ]; then
-            "$state/bin/world" photos "$state/example.partial/data/pinhole/user-1/outbox"
+            "$state/bin/world" photos "$state/example.partial/data/pinhole/library/outbox"
             ACCOUNT='' app "$state/example.partial" --at 40 --snap "$state/example.png"
             mv "$state/example.partial" "$state/example"
         fi
@@ -312,7 +312,7 @@ phone() {
         "$adb" -s "$serial" push "$state/outbox" /data/local/tmp/ >/dev/null
         # shellcheck disable=SC2016 # Runs on the emulator.
         "$adb" -s "$serial" shell 'cd /data/data/me.ascrazy.pinhole && [ ! -e files/owner.json ] &&
-            [ ! -e files/user-0 ] && mkdir -p files/user-0 && cp -r /data/local/tmp/outbox files/user-0/ &&
+            [ ! -e files/library ] && mkdir -p files/library && cp -r /data/local/tmp/outbox files/library/ &&
             chown -R "$(stat -c %u:%g .)" files && restorecon -R files; true'
     fi
     if [ "${ACCOUNT:-}" = none ]; then
