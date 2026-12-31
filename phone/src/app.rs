@@ -5783,6 +5783,19 @@ mod tests {
     }
 
     #[test]
+    fn the_way_back_from_the_whole_photo_is_below_the_clock() {
+        let mut rt = small_phone(1.0);
+        tap(&mut rt, "full-photo");
+        settle(&mut rt);
+        rt.update(|s, _| s.notice = Some("It did not work.".into()));
+        settle(&mut rt);
+        assert_eq!(ends(&rt, "picture").0, 32.0);
+        let back = ends(&rt, "picture-back");
+        assert_eq!(back.0, 32.0 + 6.0);
+        assert!(ends(&rt, "picture-notice").0 >= back.1, "below the button");
+    }
+
+    #[test]
     fn writing_goes_on_after_a_look_at_the_whole_photo() {
         let mut rt = open_checkable();
         tap(&mut rt, "ticket-t0");
