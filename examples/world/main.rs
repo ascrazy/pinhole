@@ -416,6 +416,7 @@ async fn main() {
     let world = Arc::new(World::new(&format!("http://127.0.0.1:{port}")));
     let openai = OpenAi::new(Plan(Arc::clone(&world)));
     openai.lock().slowness = Duration::from_secs(2);
+    openai.lock().id_end = "XqT7GlPFrw4mn8kZvC3YKhELVDB2u6no5CJy";
     let plan = Arc::clone(&openai);
     let routes = Router::new()
         .nest("/openai", openai::routes(&openai))

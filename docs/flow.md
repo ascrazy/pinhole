@@ -23,7 +23,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | --- | --- |
 | Inbox (home) | All photos that need the mapper, by day. The title leads to two other lists, Done and Skipped. The round button adds photos. Before the first photo, it says what the app is for |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
-| Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, and deleting everything. It looks the same whether someone is signed in or not |
+| Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, and deleting everything. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
 | My edits | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
 | Edit | One of those edits: where it was, and what was there before and after |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
