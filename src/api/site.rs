@@ -14,9 +14,9 @@ const PAGE: &str = include_str!("../../site/index.html");
 /// What the page loads, with its type.
 const FILES: [(&str, &str, &[u8]); 5] = [
     (
-        "/site/walk.webp",
+        "/site/inbox.webp",
         "image/webp",
-        include_bytes!("../../site/walk.webp"),
+        include_bytes!("../../site/inbox.webp"),
     ),
     (
         "/site/review.webp",
