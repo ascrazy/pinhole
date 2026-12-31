@@ -14,6 +14,8 @@ use tower_http::services::ServeDir;
 use super::{Shared, error::Problem};
 
 const NAME: &str = "pinhole-";
+/// `{{android}}` stands for what [`page`] knows about the newest version.
+const PAGE: &str = include_str!("../../site/app.html");
 const LOGO: &str = include_str!("../../favicon.svg");
 
 /// `/app/` is the page, and the files are next to it.
@@ -45,21 +47,17 @@ async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<
         })
         .unwrap_or_default();
     let content = match newest {
-        // Only one link, so that an updater cannot choose an old version.
+        // Only one link to a file, so that an updater cannot choose an old version.
         Some((file, version)) => format!(
-            "<p>Version {version}</p>\n<p><a href=\"/app/files/{file}\">Download</a></p>\n\
-             <p><a href=\"obtainium://add/https://{}/app/\">Add to Obtainium</a></p>",
-            host,
+            "<p>Version {version}, for Android 10 or newer</p>\n  \
+             <a class=\"button main\" href=\"/app/files/{file}\">Download APK</a>\n  \
+             <a class=\"button\" href=\"obtainium://add/https://{host}/app/\">Add to Obtainium</a>\n  \
+             <p class=\"hint\"><a href=\"https://obtainium.imranr.dev\">Obtainium</a> is an app that \
+             installs new versions for you.</p>"
         ),
         None => "<p>No version has been published yet.</p>".into(),
     };
-    Ok(Html(format!(
-        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width\">\n<title>Pinhole</title>\n\
-         <link rel=\"icon\" type=\"image/svg+xml\" href=\"/app/logo.svg\">\n\
-         <style>body {{ font: 18px system-ui; margin: 2rem }} a {{ line-height: 2.5 }}</style>\n\
-         <img src=\"/app/logo.svg\" width=\"96\" height=\"96\" alt=\"\">\n<h1>Pinhole</h1>\n{content}\n</html>\n"
-    )))
+    Ok(Html(PAGE.replace("{{android}}", &content)))
 }
 
 /// The file with the highest version, and that version. An app from a branch has the number of the
