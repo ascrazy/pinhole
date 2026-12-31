@@ -91,6 +91,24 @@ fn ask(ui: &Ui, ask: &Ask, asked: Confirmation<'_>) -> Vec<El> {
     )
 }
 
+/// Between the edges of a toast and its words.
+const TOAST_SIDE: f32 = 14.0;
+const TOAST_TOP: f32 = 12.0;
+
+/// Says something for a moment, at the bottom of a page.
+fn toast(t: &Theme, words: &str) -> El {
+    let words = text(words.to_owned()).font(t.font(BODY)).color(t.bg);
+    let toast = row()
+        .key("toast")
+        .px(TOAST_SIDE)
+        .py(TOAST_TOP)
+        .justify_center()
+        .radius(CARD_RADIUS)
+        .fill(t.text)
+        .child(words.shrink().wrap());
+    floating(toast).transition(rising())
+}
+
 /// What went wrong, if anything. Tapping a notice hides it, and tapping the line about the
 /// connection says why.
 fn messages(s: &State, ui: &Ui, page: &str, with_offline: bool) -> El {

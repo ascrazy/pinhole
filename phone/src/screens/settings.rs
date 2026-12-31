@@ -9,12 +9,15 @@ use pinhole_design::{
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::{ai, back, message_room, messages};
+use super::{ai, back, message_room, messages, toast};
 use crate::{
-    app::{Ask, Me, State, Ui},
+    app::{Ask, COPIED, Me, State, Ui},
     labels::count,
     osm::Site,
 };
+
+/// Above what Android itself shows at the bottom for a few seconds after something was copied. It covers the app.
+pub(crate) const ABOVE_CLIPBOARD: f32 = 112.0;
 
 /// Opens the settings from the home screen. It looks the same whoever is signed in.
 pub fn opener(t: &Theme) -> El {
@@ -50,8 +53,15 @@ pub(super) fn section(t: &Theme, name: &str, about: Option<&str>) -> El {
         .children(about.map(|about| small(t, about)))
 }
 
+/// Between the parts of a block.
+pub(super) const BLOCK_GAP: f32 = 10.0;
+
 pub(super) fn block(t: &Theme, key: &str) -> El {
-    let block = col().key(key.to_owned()).w_full().padding(14.0).gap(10.0);
+    let block = col()
+        .key(key.to_owned())
+        .w_full()
+        .padding(14.0)
+        .gap(BLOCK_GAP);
     block.radius(CARD_RADIUS).fill(t.card)
 }
 
@@ -254,6 +264,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
             col()
                 .pin(Some(MARGIN), None, Some(MARGIN), Some(MARGIN))
                 .child(messages(s, ui, "settings", true)),
+        )
+        .child(
+            row()
+                .pin(Some(MARGIN), None, Some(MARGIN), Some(ABOVE_CLIPBOARD))
+                .justify_center()
+                .children(s.has_copied().then(|| toast(t, COPIED))),
         )
         .children(question(s, ui))
 }
