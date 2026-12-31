@@ -9,9 +9,9 @@ Nothing is sent before that. OpenStreetMap is [only for publishing](publishing.m
 Android has a number for each phone and app (`ANDROID_ID`), which stays the same when the app is installed again. Anybody could send any number, so the phone's secure hardware confirms it, with [key attestation](https://developer.android.com/privacy-and-security/security-key-attestation):
 
 1. The app asks for a challenge: `GET /device/challenge`. It is good for five minutes.
-2. [Device.kt](../phone/android/src/Device.kt) lets the hardware make a key for the SHA-256 of the challenge and the number. The hardware signs what it knows about that key, with certificates that lead to one of Google's public keys.
+2. [Device.kt](../app/android/src/Device.kt) lets the hardware make a key for the SHA-256 of the challenge and the number. The hardware signs what it knows about that key, with certificates that lead to one of Google's public keys.
 3. The app sends them with the number: `POST /device`. The key is of no more use, and deleted.
-4. The server [checks them](../src/attestation.rs), and gives the phone a token for its questions.
+4. The server [checks them](../server/src/attestation.rs), and gives the phone a token for its questions.
 
 | What the server checks | So this does not work |
 | --- | --- |

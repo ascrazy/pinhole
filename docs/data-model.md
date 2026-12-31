@@ -4,12 +4,12 @@ For the [product flow](flow.md). Since 2026-12-30, [phones keep everything thems
 
 ## On the phone
 
-One SQLite file for the phone, `<files>/library/pinhole.db` ([local.rs](../phone/src/local.rs)).
+One SQLite file for the phone, `<files>/library/pinhole.db` ([local.rs](../app/src/local.rs)).
 
 | Table | Contents |
 | --- | --- |
 | `walks` | Photos that were added together. They share what surrounds them on the map. The app does not show walks |
-| `tickets` | One business on one photo, as a document with everything about it: [`Record`](../core/src/record.rs) |
+| `tickets` | One business on one photo, as a document with everything about it: [`Record`](../app/core/src/record.rs) |
 | `areas` | What is around the photos of a walk: businesses, houses and addresses, compressed. It is deleted once nothing of the walk is left to check |
 | `changesets` | Which edits on OpenStreetMap are from here, and from which ticket |
 | `notes` | Nothing any more. Until 2026-12-31, of which accounts the server's data was taken over |
@@ -25,13 +25,13 @@ A **ticket** is one business on one photo. Every new photo starts its own.
 
 ## On the server
 
-Only what [Pinhole AI](activation.md) needs: `devices`, `ai_days`, `ai_reservations` and `ai_questions`. The next section says what is in them, and the [migrations](../migrations) have the whole schema.
+Only what [Pinhole AI](activation.md) needs: `devices`, `ai_days`, `ai_reservations` and `ai_questions`. The next section says what is in them, and the [migrations](../server/migrations) have the whole schema.
 
-Until 2026-12-30, the server had everything that is now on phones, and more tables for that. They were deleted once nobody needed them any more, by [the migration that says so](../migrations/20261231102117_drop_what_phones_keep_themselves.sql). The names in it, such as *snapshot* and *approval*, are explained in older versions of this page.
+Until 2026-12-30, the server had everything that is now on phones, and more tables for that. They were deleted once nobody needed them any more, by [the migration that says so](../server/migrations/20261231102117_drop_what_phones_keep_themselves.sql). The names in it, such as *snapshot* and *approval*, are explained in older versions of this page.
 
 ## Budgets for the AI
 
-Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budget.rs), with Cloudflare's fee of 5% on credits.
+Amounts are in millionths of a dollar. The prices are in [budget.rs](../server/src/budget.rs), with Cloudflare's fee of 5% on credits.
 
 | Table | Contents |
 | --- | --- |
@@ -102,18 +102,18 @@ The app copies picked photos into its own storage first, because Android only le
 | `photos/large-<hash>.jpg` | At most 2000 pixels, enough for small letters | Until the photo or the account is removed |
 | `photos/small-<hash>.jpg` | At most 512 pixels, for the lists | The same |
 
-- **In the app's files, not in its cache** ([photos.rs](../phone/src/photos.rs)). Android deletes them only with the app, or when somebody clears its storage. The app has no backup, so a new phone does not get them.
+- **In the app's files, not in its cache** ([photos.rs](../app/src/photos.rs)). Android deletes them only with the app, or when somebody clears its storage. The app has no backup, so a new phone does not get them.
 - **Space:** about 0.6 MB for each photo that is read, and about 3 MB more until then. Whoever has no AI keeps the original until the place is published or the photo is removed. A thousand photos take about 0.6 GB. What is around a walk takes some hundred kilobytes, until it is checked.
 - **A full disk:** photos that do not fit are not added, and the app says so. If only the large copy does not fit, the original stays.
 - **Signing out** keeps everything, because it is nowhere else. **Deleting the account** deletes it.
 
 **Photos from older versions of the app** were uploaded, and are deleted there. A phone still shows the copies that it happens to have in its cache, until Android empties that. Adding the same file again brings the picture back, and makes no second ticket.
 
-While photos wait to be [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
+While photos wait to be [read](reading.md), a [job](../app/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../app/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
 ### Decisions
 
-Each is a file first, in `decisions/` ([decisions.rs](../phone/src/decisions.rs)), and a moment later in the database.
+Each is a file first, in `decisions/` ([decisions.rs](../app/src/decisions.rs)), and a moment later in the database.
 
 - A decision counts as saved once its file is on the disk. A thread that waits for nothing else writes it, so tapping stays instant, and a kill within the few milliseconds after a tap can still lose it.
 - "Publish" is saved at once as well, but carried out only after the countdown. If the app is killed before that, it is carried out after the next start. "Undo" deletes the file first, and only then shows the photo again.
@@ -129,7 +129,7 @@ Each is a file first, in `decisions/` ([decisions.rs](../phone/src/decisions.rs)
 
 ### The address of a pin
 
-A business on the map often has no address of its own. Whoever uses the map then takes that of the building around it. [address.rs](../core/src/data/address.rs) does the same, in this order:
+A business on the map often has no address of its own. Whoever uses the map then takes that of the building around it. [address.rs](../app/core/src/data/address.rs) does the same, in this order:
 
 1. The pin's own address.
 2. That of the building around it.
@@ -140,7 +140,7 @@ The request in step 1 above also gets all buildings and addresses. So the addres
 
 ## Sending
 
-The phone makes the finished edit, with an ID, and sends it, one place after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The code is [send.rs](../core/src/send.rs). [Why nothing is sent twice](publishing.md) is a page of its own.
+The phone makes the finished edit, with an ID, and sends it, one place after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The code is [send.rs](../app/core/src/send.rs). [Why nothing is sent twice](publishing.md) is a page of its own.
 
 `sending` in the ticket's document is the frozen edit, with the number of the changeset it was uploaded into, as long as nobody knows how that ended. The ticket is the queue, so nothing gets lost when the app stops.
 

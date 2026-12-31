@@ -1,48 +1,10 @@
-[package]
-name = "pinhole"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.101"
-license = "MIT"
-publish = false
-description = "Backend of Pinhole: passes the questions of phones to an AI"
-
-[dependencies]
-anyhow = "1.0.105"
-# Checks signatures and makes challenges. Rustls uses it as well.
-aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-base64 = "0.23.1"
-chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
-clap = { version = "4.6.10", features = ["derive"] }
-http-body-util = "0.1.5"
-pinhole-protocol = { path = "protocol" }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-rustix = { version = "1.1.7", features = ["fs"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.157"
-sha2 = "0.11.3"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
-thiserror = "2.0.24"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net", "fs", "sync"] }
-toml = "1.2.3"
-tower-http = { version = "0.6", features = ["decompression-gzip", "fs"] }
-tracing = "0.1.45"
-tracing-subscriber = "0.3.24"
-uuid = { version = "1.30", features = ["v4"] }
-# Reads the certificates with which a phone says that it is one.
-x509-parser = { version = "0.18.1", features = ["verify-aws"] }
-# Read how large a photo is, like the app, and without decoding it.
-zune-core = "0.5.6"
-zune-jpeg = "0.5.19"
-
-[lints]
-workspace = true
-
+# The server, and what is for development. The app is a workspace of its own in app/: it has other settings,
+# and Rune brings a large dependency tree. Both contain protocol/, and nothing else is in both.
 [workspace]
-members = ["ai", "core", "protocol"]
-# Rune brings its own large dependency tree, and the experiments are throwaway.
-exclude = ["phone", "experiments"]
+members = ["dev/world", "protocol", "server"]
+default-members = ["server"]
+exclude = ["app", "experiments"]
+resolver = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -53,18 +15,6 @@ dbg_macro = "warn"
 todo = "warn"
 let_underscore_must_use = "warn"
 unwrap_used = "warn"
-
-[dev-dependencies]
-# The questions of the app, which must fit.
-pinhole-ai = { path = "ai" }
-pinhole-core = { path = "core" }
-aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["form"] }
-flate2 = "1"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
-roxmltree = "0.21"
-tempfile = "3.27.0"
-tower = { version = "0.5.3", features = ["util"] }
 
 # Without this, tests with photos take many times as long.
 [profile.dev.package]

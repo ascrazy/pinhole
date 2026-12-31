@@ -130,7 +130,7 @@ up() {
     down
     mkdir -p "$state"
     cd "$root"
-    mise exec -- cargo build --locked --bins --examples
+    mise exec -- cargo build --locked --package pinhole --package pinhole-world
     # Mostly the same each time, because the address is built into the app.
     port=$((20000 + 0x$id % 10000 * 2))
     while taken $port || taken $((port + 1)); do port=$((port + 2)); done
@@ -146,7 +146,7 @@ ai_budget_per_day = 100
 END
     # A copy, so that the next build does not disturb it.
     install -D target/debug/pinhole "$state/bin/pinhole"
-    install -D target/debug/examples/world "$state/bin/world"
+    install -D target/debug/pinhole-world "$state/bin/world"
     start world -- "$state/bin/world" $((port + 1))
     answers "$world"
     serve
@@ -170,7 +170,7 @@ app() {
     [ "${ACCOUNT:-}" = none ] || [ "${ACCOUNT:-}" = before ] || session+=(PINHOLE_PERMIT=fake)
     env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_DATA_HOME="$home/data" \
         XDG_CACHE_HOME="$home/cache" PINHOLE_BROWSER=none "${session[@]}" \
-        "$root/phone/target/debug/pinhole-phone" --realtime --size 411x880 "$@" 2>"$state/shot.log" ||
+        "$root/app/target/debug/pinhole-phone" --realtime --size 411x880 "$@" 2>"$state/shot.log" ||
         fail "$(tail -5 "$state/shot.log")"
 }
 
@@ -199,7 +199,7 @@ shot() {
     out=$(realpath "$1")
     [ -z "${2:-}" ] || script=(--script "$(realpath "$2")")
     # Like the tests, so that nothing has to be compiled twice.
-    (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
+    (cd "$root/app" && mise exec -- env PINHOLE_SERVER="$server" \
         cargo build --locked --quiet --profile test --bin pinhole-phone)
     # New each time, unless PHONE names one.
     local home=$state/phone-${PHONE:-}
@@ -211,7 +211,7 @@ shot() {
 
 # Sets where the Android tools are.
 android() {
-    ANDROID_HOME=$(mise -C "$root/phone" where android-sdk)
+    ANDROID_HOME=$(mise -C "$root/app" where android-sdk)
     adb=$ANDROID_HOME/platform-tools/adb
 }
 
@@ -223,7 +223,7 @@ choose() {
         *) usage ;;
     esac
     [ -d "$ANDROID_HOME/${image//;//}" ] || fail "This Android is not installed yet. Install it with:
-mise -C phone exec -- bash -c '\$ANDROID_HOME/cmdline-tools/*/bin/android sdk install ${image//;//}'"
+mise -C app exec -- bash -c '\$ANDROID_HOME/cmdline-tools/*/bin/android sdk install ${image//;//}'"
 }
 
 # The emulator that all others with this Android are read-only copies of.
@@ -232,7 +232,7 @@ make_avd() {
     [ ! -f "$folder/ready" ] || return 0
     echo "Making the emulator that all worktrees share. This happens only once."
     # shellcheck disable=SC2016 # mise sets the variable.
-    echo no | mise -C "$root/phone" exec -- bash -c '"$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager \
+    echo no | mise -C "$root/app" exec -- bash -c '"$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager \
         --silent create avd --force --name "$1" --device pixel_6 \
         --package "$2"' - "$avd" "$image" >/dev/null
     boot
@@ -272,7 +272,7 @@ phone() {
     android
     choose "${1:-small}"
     echo "Building the app. The first time in a worktree takes several minutes."
-    (cd "$root/phone" && mise exec -- env PINHOLE_SERVER="$server" \
+    (cd "$root/app" && mise exec -- env PINHOLE_SERVER="$server" \
         rune android build --abi x86_64) >"$state/android.log" 2>&1 ||
         fail "$(tail -30 "$state/android.log")"
     # The other Android runs.
@@ -301,7 +301,7 @@ phone() {
     "$adb" -s "$serial" root >/dev/null
     "$adb" -s "$serial" wait-for-device
     "$adb" -s "$serial" install --no-incremental -r \
-        "$root/phone/target/android/pinhole-phone/pinhole-phone-x86_64.apk" >/dev/null
+        "$root/app/target/android/pinhole-phone/pinhole-phone-x86_64.apk" >/dev/null
     # On the emulator, these addresses lead to this worktree's backend and stand-in.
     "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
     "$adb" -s "$serial" reverse "tcp:$((port + 1))" "tcp:$((port + 1))" >/dev/null

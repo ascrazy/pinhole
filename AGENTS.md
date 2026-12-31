@@ -19,7 +19,7 @@ Other agents work in other worktrees at the same time, on the same computer.
 
 ## Screenshots in pull requests
 
-**A pull request that changes how the phone app looks must show it in pictures**, however small the change is: layout, colours, icons, words, or a new state or message. Describing it, or writing that you looked at pictures, is not enough. If a change in `phone/` or the backend should not be visible, say so in the pull request.
+**A pull request that changes how the phone app looks must show it in pictures**, however small the change is: layout, colours, icons, words, or a new state or message. Describing it, or writing that you looked at pictures, is not enough. If a change in `app/` or the backend should not be visible, say so in the pull request.
 
 - Show every screen and state that changes, before and after, side by side in a table. Something new only needs "after". If many change in the same way, show the most typical ones and list the others.
 - Take "before" first, before you change any code: `mkdir -p target/shots && scripts/dev shot target/shots/before.png`. Use the same taps, time and size for "after".
@@ -45,7 +45,7 @@ Other agents work in other worktrees at the same time, on the same computer.
 
 ## SQL
 
-- After changing a query in `src/store/` or a migration, **and after every merge of `main`**, run `scripts/update-queries.sh` and commit `.sqlx/`. Never edit or merge the files in it by hand. See "Changing SQL" in README.md.
+- After changing a query in `server/src/store/` or a migration, **and after every merge of `main`**, run `scripts/update-queries.sh` and commit `server/.sqlx/`. Never edit or merge the files in it by hand. See "Changing SQL" in README.md.
 - Use `sqlx::query!` and its variants, not `sqlx::query()`, unless SQLx cannot check the statement.
 
 ## Releases
@@ -54,6 +54,6 @@ Other agents work in other worktrees at the same time, on the same computer.
 
 - Only merge what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
 - Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
-- Never change the version in `phone/AndroidManifest.xml`. It is a placeholder, and each release writes the real one into the commit of its tag.
+- Never change the version in `app/AndroidManifest.xml`. It is a placeholder, and each release writes the real one into the commit of its tag.
 - To take a change back, revert it with a pull request.
 - The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.

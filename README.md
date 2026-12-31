@@ -6,16 +6,19 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 
 | Folder | Contents |
 | --- | --- |
-| `src/`, `migrations/`, `tests/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
-| `protocol/` | All that the backend and the app have to agree on, and the only code that both contain |
-| `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
-| `core/` | For the app: what it knows, finding a photo's place, comparing it with the map, and publishing, without knowing where anything is stored |
-| `ai/` | For the app: what the AI is asked, and what its answers mean |
-| `phone/design/` | How the app looks: colours, text styles, icons and components |
-| `phone/gallery/` | Web page that shows all of `phone/design/` |
+| `app/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
+| `app/core/` | What the app knows, finding a photo's place, comparing it with the map, and publishing, without knowing where anything is stored |
+| `app/ai/` | What the AI is asked, and what its answers mean |
+| `app/design/` | How the app looks: colours, text styles, icons and components |
+| `app/gallery/` | Web page that shows all of `app/design/` |
+| `server/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
+| `protocol/` | All that the app and the backend have to agree on, and the only code that both contain |
+| `dev/world/` | [Stands in](dev/world/README.md) for everything around them, for trying things out and for tests |
 | `site/` | Landing page, which the backend serves at `/` |
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
+
+`app/` and the rest are two Cargo workspaces, each with its own `Cargo.lock`. The app needs other settings, and Rune brings many dependencies. So an update for the backend is none for phones. Only tests use code from the other side: the app's run against the real backend, and the backend's check that it accepts what the app asks.
 
 Add the photos from a walk, and the app reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them, and each place that is done goes to OpenStreetMap right away. [All of that happens on the phone](docs/local-first.md), which also [publishes itself](docs/publishing.md). An account at OpenStreetMap is only needed for that. Without an AI, you say what is on each sign yourself.
 
@@ -38,13 +41,13 @@ To change a version, edit `mise.toml` (for the SQLx CLI, together with `sqlx` in
 ```sh
 cargo run -- serve                      # http://127.0.0.1:8700/healthz
 cargo test --workspace
-cd phone && cargo run                   # the app in a desktop window; it cannot pick photos there
-cd phone && cargo test                  # includes the app against a real backend
-cd phone && mise exec -- ../scripts/check-android.sh   # Clippy for Android; needs the tools of the phone app
+cd app && cargo run                   # the app in a desktop window; it cannot pick photos there
+cd app && cargo test                  # includes the app against a real backend
+cd app && mise exec -- ../scripts/check-android.sh   # Clippy for Android; needs the tools of the phone app
 scripts/update-queries.sh               # after changing SQL or a migration, see below
 scripts/check-scripts.sh                # shell scripts and workflows
 cargo deny check                        # dependencies; for the phone app, add before "check":
-                                        # --manifest-path phone/Cargo.toml --config deny.toml
+                                        # --manifest-path app/Cargo.toml --config deny.toml
 ```
 
 GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, the [migrations](#changing-the-database), the [SQL](#changing-sql), shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
@@ -56,7 +59,7 @@ Clippy does not accept an error that is ignored with `let _ =`. Handle it, or sa
 ### Changing the database
 
 ```sh
-scripts/new-migration.sh add_opening_date   # creates migrations/<time in UTC>_add_opening_date.sql
+scripts/new-migration.sh add_opening_date   # creates server/migrations/<time in UTC>_add_opening_date.sql
 scripts/check-migrations.sh                 # compares with origin/main; needs sqlite3
 ```
 
@@ -66,16 +69,16 @@ Branches are merged in any order, so a migration can reach production after a la
 
 ### Changing SQL
 
-The SQL in `src/store/` is checked while compiling: `sqlx::query!`, `query_as!` and `query_scalar!` compare names, the number of values and the types of results with the schema. What they need to know about each query is in `.sqlx/`, so building needs no database. After changing a query or adding a migration, update it and commit it as well:
+The SQL in `server/src/store/` is checked while compiling: `sqlx::query!`, `query_as!` and `query_scalar!` compare names, the number of values and the types of results with the schema. What they need to know about each query is in `server/.sqlx/`, so building needs no database. After changing a query or adding a migration, update it and commit it as well:
 
 ```sh
-scripts/update-queries.sh           # makes an empty database from migrations/, and updates .sqlx/
+scripts/update-queries.sh           # makes an empty database from server/migrations/, and updates server/.sqlx/
 scripts/update-queries.sh --check   # only looks whether it is up to date, as GitHub does
 ```
 
 Until then, a changed query does not compile, with an error about `SQLX_OFFLINE`. The script shows what is really wrong with it, if anything. Correct it and run the script again.
 
-**After merging `main`**, run the script again, also if nothing conflicts: a query from one branch may not fit a migration from the other, and an ordinary build does not notice. If files in `.sqlx/` conflict, don't edit them. Solve the other conflicts, run the script, which writes all of them anew, and `git add .sqlx`.
+**After merging `main`**, run the script again, also if nothing conflicts: a query from one branch may not fit a migration from the other, and an ordinary build does not notice. If files in `server/.sqlx/` conflict, don't edit them. Solve the other conflicts, run the script, which writes all of them anew, and `git add server/.sqlx`.
 
 SQLite does not tell everything, so some columns need a hint in their name:
 
@@ -85,17 +88,17 @@ SQLite does not tell everything, so some columns need a hint in their name:
 
 ### The design gallery
 
-Colours, text styles, sizes, icons and shared components are in `phone/design/`, and the app and the gallery use the same code. `cd phone && cargo run -p pinhole-gallery` shows the gallery in a desktop window. It can show everything at the text sizes that Android offers. As a web page:
+Colours, text styles, sizes, icons and shared components are in `app/design/`, and the app and the gallery use the same code. `cd app && cargo run -p pinhole-gallery` shows the gallery in a desktop window. It can show everything at the text sizes that Android offers. As a web page:
 
 ```sh
-cd phone && mise exec -- rustup target add wasm32-unknown-unknown   # once
+cd app && mise exec -- rustup target add wasm32-unknown-unknown   # once
 mise exec -- gallery/build.sh                                       # or --dev --watch while editing
 python3 -m http.server 8000 -d target/gallery                       # http://localhost:8000
 ```
 
 Building it needs Python 3.11 or newer.
 
-The app follows the font size that is set in Android. So a style such as `BODY` is no font yet: `t.font(BODY)` makes it one, and Clippy refuses `TextStyle::new` elsewhere. What holds text has a least height instead of a fixed one, with `t.size.high(…)` for what grows with a line of text. See `phone/design/src/text_size.rs`.
+The app follows the font size that is set in Android. So a style such as `BODY` is no font yet: `t.font(BODY)` makes it one, and Clippy refuses `TextStyle::new` elsewhere. What holds text has a least height instead of a fixed one, with `t.size.high(…)` for what grows with a line of text. See `app/design/src/text_size.rs`.
 
 ### Trying things out
 
@@ -106,7 +109,7 @@ scripts/dev phone                 # the app on an emulator, or "phone full" with
 scripts/dev down                  # stops everything and deletes the data
 ```
 
-Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](examples/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. A new phone in `shot` has the example photos, and is signed in as the made-up mapper "Developer", whose AI has read them. `ACCOUNT=none scripts/dev shot home.png` shows the same photos to someone without an account and without an AI, and `PHOTOS=none` leaves them out. Both work for the emulator, too, which gets the photos when the app is installed, and reads them itself. A ChatGPT plan can be connected as well, which is a stand-in. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing in works on the emulator with `phone full`.
+Each worktree has its own backend, data, ports and emulator, so several can do this at once. `scripts/dev` alone lists the other commands, such as tapping on the emulator. A [stand-in](dev/world/README.md) answers instead of OpenStreetMap and the AI, so nothing is published, nothing costs money, and there is no real photo in it. A new phone in `shot` has the example photos, and is signed in as the made-up mapper "Developer", whose AI has read them. `ACCOUNT=none scripts/dev shot home.png` shows the same photos to someone without an account and without an AI, and `PHOTOS=none` leaves them out. Both work for the emulator, too, which gets the photos when the app is installed, and reads them itself. A ChatGPT plan can be connected as well, which is a stand-in. For a trial with a real plan and example data, `PINHOLE_OPENAI=real` in the environment of the build makes the app ask OpenAI itself. "Publish" works as well, and `scripts/dev log` shows what would have been published. Signing in works on the emulator with `phone full`.
 
 `shot` can also tap before it takes the picture: `scripts/dev shot photo.png taps.json 9` plays the taps, such as `[{"t": 3, "type": "tap", "x": 200, "y": 170}]`, and takes it after nine seconds. `{"t": 4, "type": "file-dialog", "paths": ["/full/path.jpg"]}` picks photos after a tap on "Add photos". `THEME=dark scripts/dev shot home.png` shows the dark theme.
 
@@ -135,7 +138,7 @@ The second one only works in an app that was built for an address with `http://`
 
 The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. 
 
-1. Copy [pinhole.example.toml](pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
+1. Copy [pinhole.example.toml](server/pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
 2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, only mappers with a ChatGPT plan can have their photos read.
 3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `pinhole` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
 4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
@@ -149,7 +152,7 @@ sudo tailscale serve --service=svc:pinhole --https=443 http://127.0.0.1:8700
 Install the tools, once:
 
 ```sh
-cd phone && mise trust && mise install
+cd app && mise trust && mise install
 mise exec -- bash -c '$ANDROID_HOME/cmdline-tools/*/bin/android sdk install \
   platforms/android-36 build-tools/36.1.0 ndk/29.0.14206865 platform-tools'
 mise exec -- rustup target add aarch64-linux-android
@@ -162,13 +165,13 @@ keytool -genkeypair -keystore ~/.config/pinhole/android.keystore -storepass andr
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Pinhole
 ```
 
-`cd phone && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. It is only for commits on `main`: an app from a branch is called something like `0.1.412-dev.1a2b3c4d`, after the version of `main` that the branch started from, and the next release with a newer app installs over it. That uses `origin/main`, so `git fetch` first. The build prints harmless warnings about Kotlin metadata.
+`cd app && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. It is only for commits on `main`: an app from a branch is called something like `0.1.412-dev.1a2b3c4d`, after the version of `main` that the branch started from, and the next release with a newer app installs over it. That uses `origin/main`, so `git fetch` first. The build prints harmless warnings about Kotlin metadata.
 
 Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `PINHOLE_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
 
 ### Signing in with OpenStreetMap
 
-People sign in on the phone, which publishes in their name without this service. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
+People sign in on the phone, which publishes in their name without this service. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](app/src/osm.rs).
 
 ### Pinhole AI
 
@@ -233,7 +236,7 @@ If Cloudflare proxies the address, its encryption mode has to be *Full (strict)*
 1. A push to `main` starts the checks. Next to them, GitHub builds the backend and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
 2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it to Fly.io.
 
-The tag leads to a commit of its own, which `deploy/release-commit.sh` makes. It comes right after the commit on `main` and only writes the app's version into `phone/AndroidManifest.xml`. On `main`, that file always has a placeholder, so **a pull request never changes the version**. The release's number counts all commits on `main`. The app has the number of the last change to the app, so an app that did not change keeps its version. A release that was skipped can leave a tag behind.
+The tag leads to a commit of its own, which `deploy/release-commit.sh` makes. It comes right after the commit on `main` and only writes the app's version into `app/AndroidManifest.xml`. On `main`, that file always has a placeholder, so **a pull request never changes the version**. The release's number counts all commits on `main`. The app has the number of the last change to the app, so an app that did not change keeps its version. A release that was skipped can leave a tag behind.
 
 So a release holds exactly the programs that were deployed. The settings in `deploy/fly` are not attached: the computer gets them from the repository, at the commit of the release. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
@@ -296,4 +299,4 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## License
 
-The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `core/tests` and `experiments/m0/fixtures`, stays under the Open Database License. The types of places in `phone/src/presets.tsv` come from the [iD editor's presets](https://github.com/openstreetmap/id-tagging-schema), under the ISC license in that file. `scripts/update-presets.py` fetches newer ones.
+The code is under the [MIT license](LICENSE). Data from OpenStreetMap, such as the opening hours in `app/core/tests` and `experiments/m0/fixtures`, stays under the Open Database License. The types of places in `app/src/presets.tsv` come from the [iD editor's presets](https://github.com/openstreetmap/id-tagging-schema), under the ISC license in that file. `scripts/update-presets.py` fetches newer ones.

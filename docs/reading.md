@@ -7,27 +7,27 @@ How a photo becomes facts and a place. The phone does it: it keeps what is left 
 | Phone | Server |
 | --- | --- |
 | [Keeps the photos](data-model.md#where-the-pictures-are) and [everything about them](data-model.md#on-the-phone) | |
-| Builds the questions and understands the answers, with the code in [`ai/`](../ai/src/lib.rs) | Is the Pinhole provider, with its budgets |
-| Gets the map around a photo from Overpass, and compares it with the sign, with the code in [`core/`](../core/src/lib.rs) | Says which Overpass server that is |
+| Builds the questions and understands the answers, with the code in [`app/ai/`](../app/ai/src/lib.rs) | Is the Pinhole provider, with its budgets |
+| Gets the map around a photo from Overpass, and compares it with the sign, with the code in [`app/core/`](../app/core/src/lib.rs) | Says which Overpass server that is |
 | Decides when to try again, and when to give up | Keeps an answer until the phone has its result |
 | Goes on in the background | |
 
-What both have to agree on is in [`protocol/`](../protocol/src/lib.rs), and nothing else is in both. The server [checks the form](../src/form.rs) of each question, and its tests do so with the questions that the app builds.
+What both have to agree on is in [`protocol/`](../protocol/src/lib.rs), and nothing else is in both. The server [checks the form](../server/src/form.rs) of each question, and its tests do so with the questions that the app builds.
 
 ## Providers
 
-A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../phone/src/provider.rs). There are two:
+A provider answers two questions: what is on this photo, and which of these places is it? Each has its own models, format, limits and errors, and turns them into the same facts, chances and [kinds of trouble](../app/src/provider.rs). There are two:
 
-| | Pinhole | [ChatGPT](../phone/src/chatgpt.rs) |
+| | Pinhole | [ChatGPT](../app/src/chatgpt.rs) |
 | --- | --- | --- |
 | Who has it | Every phone on which it is [activated](activation.md), without an account | Whoever signs in with ChatGPT, also without an account |
 | Where questions go | To our server, which passes them to Cloudflare AI Gateway. The picture in it is stored nowhere: not in the database, a log or a backup, and not in the gateway's log | From the phone straight to OpenAI |
 | Who pays | We do, up to the phone's [budget](data-model.md#budgets-for-the-ai) | The mapper's plan, which has one allowance for this app, Codex and others |
 | Reads photos | `vision_model` in the settings | `gpt-6.2-sol` |
 | Finds places | `decision_model` in the settings | `gpt-6-luna` |
-| Keeps an answer until its result is stored | On the server | [On the phone](../phone/src/answers.rs) |
+| Keeps an answer until its result is stored | On the server | [On the phone](../app/src/answers.rs) |
 
-**The mapper decides [which one is used](../phone/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if it is activated, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Signing in to publish activates nothing.
+**The mapper decides [which one is used](../app/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if it is activated, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Signing in to publish activates nothing.
 
 **The next one does not take over** if the first one cannot go on, for example at a limit. Photos wait, and the app says why. Only an answer that Pinhole was asked for before still counts, because it is paid.
 
@@ -47,7 +47,7 @@ Then nothing waits. A photo can be checked right after it was added, on the same
 2. Photos that the mapper asked for, in the order in which they did.
 3. All others in the order of the inbox, newest first.
 
-Of the last free photos, no more are read at once than are left, so what comes first gets them. Each ticket says [whose turn it is](../core/src/data/mod.rs) (`Turn`), and every screen shows that.
+Of the last free photos, no more are read at once than are left, so what comes first gets them. Each ticket says [whose turn it is](../app/core/src/data/mod.rs) (`Turn`), and every screen shows that.
 
 ## A ChatGPT plan
 
@@ -57,7 +57,7 @@ OpenAI calls it [ChatGPT plan usage](https://developers.openai.com/siwc/token-sh
 - **A phone has one plan.** Like the photos, it belongs to the phone, whoever is connected to OpenStreetMap.
 - **Access lasts an hour.** The phone renews it, one thread at a time, because each renewal ends the secret before it.
 
-**Connecting** happens on the page behind the circle, or from a photo. The app first says what it will send by itself, also in the background, because the terms ask for an express consent to that. Then it opens OpenAI's page in the browser, which [comes back](../phone/src/chatgpt/sign_in.rs) to a port of 127.0.0.1. The first sign-in also registers the app for this mapper, and later ones use the same registration. While the browser is in front, a [foreground service](../phone/android/src/SignIn.kt) keeps the app awake. Without it, Android freezes the app, and the browser waits without end.
+**Connecting** happens on the page behind the circle, or from a photo. The app first says what it will send by itself, also in the background, because the terms ask for an express consent to that. Then it opens OpenAI's page in the browser, which [comes back](../app/src/chatgpt/sign_in.rs) to a port of 127.0.0.1. The first sign-in also registers the app for this mapper, and later ones use the same registration. While the browser is in front, a [foreground service](../app/android/src/SignIn.kt) keeps the app awake. Without it, Android freezes the app, and the browser waits without end.
 
 **Disconnecting** ends the access here and at OpenAI. It keeps the registration for the next time. Nothing else ends it.
 
@@ -76,7 +76,7 @@ An answer that breaks off after the question was sent probably counted against t
 
 ## When a match is settled
 
-The model says which place it is. Then [a rule decides](../core/src/places/matcher.rs) whether the mapper has to confirm that. It depends on the model, because not every one can be trusted in the same way.
+The model says which place it is. Then [a rule decides](../app/core/src/places/matcher.rs) whether the mapper has to confirm that. It depends on the model, because not every one can be trusted in the same way.
 
 In any case, the sign and the map have to agree on the name or, if the map has none, on the phone number or website. And the place must not have a new name. Besides that:
 
@@ -103,7 +103,7 @@ database of the phone            phone                           Overpass, Pinho
   │ ◀── the match, or a question ─│ forgets the answer
 ```
 
-[reading.rs](../phone/src/reading.rs) does up to three photos and one place at a time. The picture is made from the original, which stays on the phone until the photo is read.
+[reading.rs](../app/src/reading.rs) does up to three photos and one place at a time. The picture is made from the original, which stays on the phone until the photo is read.
 
 | What went wrong | What the phone does |
 | --- | --- |
@@ -116,7 +116,7 @@ database of the phone            phone                           Overpass, Pinho
 | The budget is used up | Photos wait, and can be checked by hand. The app asks every 15 seconds while it is on the screen. Places are listed without a suggestion |
 | The app ends each time that it does this | Gives up after ten times, because it is probably the reason |
 
-**In the background,** a [job](../phone/android/src/Work.kt) keeps reading going, from Android 14 on. Tried on the emulator with Android 16:
+**In the background,** a [job](../app/android/src/Work.kt) keeps reading going, from Android 14 on. Tried on the emulator with Android 16:
 
 | | Reading goes on |
 | --- | --- |
@@ -148,7 +148,7 @@ Each question has an ID, which is in the phone's database before anybody is aske
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
 
-**What the server checks:** only the two models that the settings name, in [their form](../src/form.rs) without anything extra. A question about a photo has the instructions, one JPEG of at most 3000 pixels with one text, and the schema of the answer. That is at most 8 MB with 32 KB of words, and at most 8000 tokens for the answer. A question about places has only text, of at most 256 KB. Everything else is refused at every level, such as a second photo or a link. The server then writes the question anew from what it understood, so the gateway gets only what was checked. A new field has to be in that form on the server before a phone sends it.
+**What the server checks:** only the two models that the settings name, in [their form](../server/src/form.rs) without anything extra. A question about a photo has the instructions, one JPEG of at most 3000 pixels with one text, and the schema of the answer. That is at most 8 MB with 32 KB of words, and at most 8000 tokens for the answer. A question about places has only text, of at most 256 KB. Everything else is refused at every level, such as a second photo or a link. The server then writes the question anew from what it understood, so the gateway gets only what was checked. A new field has to be in that form on the server before a phone sends it.
 
 Someone could still ask something else with their own budget. That is accepted, because every phone has little of it, all together have a limit, and no single question costs much more than a cent.
 

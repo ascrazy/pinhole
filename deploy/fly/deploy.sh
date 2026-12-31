@@ -11,7 +11,7 @@ deploy/fly/build.sh "$folder"
 install -m 644 deploy/fly/pinhole.toml deploy/fly/fly.toml "$folder/"
 # The Android tools are in the settings of that folder.
 (
-    cd phone
+    cd app
     unsigned=$(mise exec -- env PINHOLE_SERVER="${PINHOLE_URL:-https://$app.fly.dev}" ../deploy/build-app.sh)
     mise exec -- ../deploy/sign-app.sh "$unsigned" "$folder/$(basename "$unsigned" -unsigned.apk).apk"
 )

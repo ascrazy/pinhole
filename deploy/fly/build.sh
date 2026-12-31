@@ -17,5 +17,5 @@ install -m 755 target/release/pinhole "$to/pinhole"
 # The schema is how many migrations there are. The last one says too little, because one with an earlier
 # time can arrive after it.
 jq -n --arg version "$PINHOLE_VERSION" --arg commit "$(git rev-parse HEAD)" --arg base "$base" \
-    --arg schema "$(ls migrations | wc -l)" \
+    --arg schema "$(ls server/migrations | wc -l)" \
     '{version: $version, commit: $commit, schema: $schema, base: $base}' >"$to/release.json"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# For GitHub's machines: installs the tools of phone/mise.toml, and picks the parts of the Android SDK
+# For GitHub's machines: installs the tools of app/mise.toml, and picks the parts of the Android SDK
 # that README.md names. That machine has many versions, and the build would take the newest.
 set -euo pipefail
-cd "$(dirname "$0")/../phone"
+cd "$(dirname "$0")/../app"
 ../scripts/install-mise.sh
 mise install --yes
 mise exec -- rustup target add aarch64-linux-android

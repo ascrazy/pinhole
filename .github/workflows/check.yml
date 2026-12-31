@@ -55,7 +55,7 @@ jobs:
       - name: Dependencies of the backend
         run: mise exec -- cargo deny --locked check bans licenses sources
       - name: Dependencies of the phone app
-        run: mise exec -- cargo deny --manifest-path phone/Cargo.toml --locked --config deny.toml check bans licenses sources
+        run: mise exec -- cargo deny --manifest-path app/Cargo.toml --locked --config deny.toml check bans licenses sources
 
   backend:
     name: Backend
@@ -81,7 +81,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.local/share/mise/installs/cargo-sqlx-cli
             target
-          key: backend-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
+          key: backend-${{ hashFiles('mise.toml', '**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: backend-
       - name: Format
         run: cargo fmt --all --check
@@ -96,7 +96,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package pinhole --package pinhole-ai --package pinhole-core --package pinhole-protocol
+        run: cargo clean --package pinhole --package pinhole-world --package pinhole-ai --package pinhole-core --package pinhole-protocol
 
   # The tests run on this machine, not on Android. Only deploy/build-app.sh builds the real app.
   phone:
@@ -105,9 +105,9 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: phone
+        working-directory: app
     env:
-      # phone/Cargo.toml optimises dependencies, so that the app runs well on a desk. Compiling them
+      # app/Cargo.toml optimises dependencies, so that the app runs well on a desk. Compiling them
       # that way takes far longer than the tests.
       FAST: --config=profile.dev.package."*".opt-level=0
     steps:
@@ -125,8 +125,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git
-            phone/target
-          key: phone-and-android-${{ hashFiles('mise.toml', 'phone/**/Cargo.toml', 'phone/Cargo.lock') }}
+            app/target
+          key: phone-and-android-${{ hashFiles('mise.toml', 'app/**/Cargo.toml', 'app/Cargo.lock') }}
           restore-keys: phone-
       - name: Format
         run: cargo fmt --all --check
@@ -161,7 +161,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: server-${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
+          key: server-${{ hashFiles('mise.toml', '**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: server-
       - name: Build
         run: deploy/fly/build.sh dist
@@ -200,7 +200,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: built
         with:
-          path: phone/target/publish
+          path: app/target/publish
           key: app-${{ steps.app.outputs.version }}-${{ vars.PINHOLE_SERVER }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.built.outputs.cache-hit != 'true'
@@ -210,19 +210,19 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             ~/.local/share/mise/installs/cargo-https-github-com-anomalyco-rune
-            phone/target
-            !phone/target/publish
-          key: android-${{ hashFiles('mise.toml', 'phone/mise.toml', 'phone/Cargo.toml', 'phone/Cargo.lock') }}
+            app/target
+            !app/target/publish
+          key: android-${{ hashFiles('mise.toml', 'app/mise.toml', 'app/Cargo.toml', 'app/Cargo.lock') }}
           restore-keys: android-
       - name: Tools
         if: steps.built.outputs.cache-hit != 'true'
         run: scripts/install-android-tools.sh
       - name: Build
         if: steps.built.outputs.cache-hit != 'true'
-        working-directory: phone
+        working-directory: app
         run: mise exec -- ../deploy/build-app.sh
       - name: Collect
-        run: install -D -t dist phone/target/publish/*/pinhole-0.2.${{ steps.app.outputs.version }}-unsigned.apk
+        run: install -D -t dist app/target/publish/*/pinhole-0.2.${{ steps.app.outputs.version }}-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app
