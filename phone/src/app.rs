@@ -2718,6 +2718,12 @@ mod tests {
             settle(&mut rt);
             let (words, add) = (ends(&rt, "welcome-privacy"), ends(&rt, "add"));
             assert!(words.1 <= add.0, "{words:?} {add:?} at {scale}");
+            // Everyone has to be able to read whose map is behind them.
+            let [x, _, width, _] = place_of(&rt, "canals-authors");
+            assert!(x + width <= place_of(&rt, "add")[0], "at {scale}");
+            tap(&mut rt, "canals-authors");
+            let asked = format!("{:?}", rt.take_url_requests());
+            assert!(asked.contains("openstreetmap.org/copyright"), "{asked}");
         }
     }
 

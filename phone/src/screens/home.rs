@@ -1,22 +1,22 @@
 //! Home: the photos of all walks by day, in three lists. It opens with the inbox. The title is the
 //! button that leads to the others.
 
-use std::rc::Rc;
+use std::{f32::consts::PI, rc::Rc};
 
 use pinhole_api::{Ticket, TicketState};
 use pinhole_design::{
-    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, TITLE, Theme, empty, icon_button,
+    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty, icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
     menu_choice, soft, title_menu,
 };
 use rune::{
-    Color, El, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx, Vec2,
-    canvas_with, col, el, icon, row, text,
+    Color, El, FillRule, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx,
+    Vec2, canvas_with, col, el, icon, row, text,
 };
 use rune_kit::{Kit, Spinner};
 
 use super::{
-    anywhere, countdown, message_room, messages,
+    COPYRIGHT, anywhere, countdown, message_room, messages,
     new_photos::{self, Look, with_stage},
     photo::no_picture,
     selecting,
@@ -56,20 +56,14 @@ const STEPS: [(&Icon, &str); 3] = [
         "Check what changed, and publish it to OpenStreetMap",
     ),
 ];
-/// The streets of no real town: from where to where, as parts of the page's longer side, and how wide. A phone
-/// shows about the left half.
-const STREETS: [([f32; 2], [f32; 2], f32); 10] = [
-    ([-0.02, 0.21], [1.02, 0.47], 16.0),
-    ([0.33, -0.02], [0.25, 1.02], 16.0),
-    ([0.78, -0.02], [0.70, 1.02], 16.0),
-    ([-0.02, 0.43], [0.29, 0.51], 9.0),
-    ([0.29, 0.51], [1.02, 0.42], 9.0),
-    ([0.12, -0.02], [0.07, 1.02], 9.0),
-    ([-0.02, 0.72], [1.02, 0.81], 9.0),
-    ([0.43, 0.32], [0.40, 1.02], 9.0),
-    ([-0.02, 0.91], [0.26, 0.87], 9.0),
-    ([0.58, 0.36], [0.54, 1.02], 9.0),
-];
+/// Canals and streets of Amsterdam, from OpenStreetMap: SVG paths of the water, the wide streets and the narrow
+/// ones, a line each. `phone/map/make.py` made it.
+const CANALS: &str = include_str!("../../map/canals.txt");
+const CANALS_SIZE: [f32; 2] = [1000.0, 2200.0];
+/// How much of the map can be seen. It is only there for the mood.
+const MAP_STRENGTH: f32 = 0.045;
+/// How high the part is where it fades out.
+const MAP_FADE: f32 = 160.0;
 /// The mark of a step, and the space beside and below it.
 const STOP: f32 = 40.0;
 const STOP_GAP: f32 = 14.0;
@@ -139,8 +133,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .children(add);
     el().w_full()
         .h_full()
-        .children(is_first_visit(s).then(|| streets(ui)))
+        .children(is_first_visit(s).then(|| canals(ui)))
         .child(page)
+        .children(is_first_visit(s).then(|| credit(t)))
         .child(bars)
         .children(lists(s, ui))
         // Another page on top of this one asks itself.
@@ -575,20 +570,60 @@ fn way(t: &Theme, length: f32) -> El {
         .children((0..dots).map(|_| dot()))
 }
 
-/// The pale map behind the first steps. It fills the page, also behind the clock.
-fn streets(ui: &Ui) -> El {
+/// The pale map behind the first steps. It is also behind the clock, and fades out
+/// towards Android's own buttons, where the page ends.
+fn canals(ui: &Ui) -> El {
     let t = &ui.theme;
-    let ink = t.map_ink.alpha(1.0);
-    let map = canvas_with(move |[width, height], _| {
-        let side = width.max(height);
-        let on = |[x, y]: [f32; 2]| [x * side, y * side];
-        STREETS.iter().fold(Shape::new(), |map, (from, to, wide)| {
-            map.line(on(*from), on(*to), *wide, LineCap::Butt, ink)
-        })
+    let ink = t.text;
+    let [width, height] = CANALS_SIZE;
+    let scale = (ui.width / width).max(ui.height / height);
+    let map = canvas_with(move |_, _| {
+        let mut paths = CANALS.lines();
+        let mut next = || paths.next().unwrap_or_default();
+        let (water, wide, narrow) = (next(), next(), next());
+        let street = ink.alpha(0.5);
+        Shape::new()
+            .view_box(width, height)
+            .fill_svg_with(water, FillRule::EvenOdd, ink)
+            .stroke_svg(wide, 12.0, LineCap::Butt, street)
+            .stroke_svg(narrow, 5.0, LineCap::Butt, street)
     });
-    map.pin(Some(-ui.top), Some(0.0), Some(0.0), Some(0.0))
+    // Slower towards both ends, so that no line shows where it begins.
+    let fade = [
+        (0.0, 0.0),
+        (0.25, 0.16),
+        (0.5, 0.5),
+        (0.75, 0.84),
+        (1.0, 1.0),
+    ];
+    let fade = fade.map(|(at, alpha)| (at, t.bg.alpha(alpha)));
+    el().pin(Some(0.0), Some(-ui.top), Some(0.0), Some(0.0))
         .clip_rounded(0.0)
-        .a11y_hidden()
-        // For all streets at once, or crossings would be darker.
-        .layer_opacity(t.map_ink.a)
+        .child(
+            map.absolute(0.0, 0.0)
+                .size(width * scale, height * scale)
+                .a11y_hidden()
+                .layer_opacity(MAP_STRENGTH),
+        )
+        .child(
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(MAP_FADE)
+                .linear_gradient(PI, fade),
+        )
+}
+
+/// Whose map that is, beside the button, with a way to its licence.
+fn credit(t: &Theme) -> El {
+    let words = "© OpenStreetMap contributors";
+    el().key("canals-authors")
+        .label(words)
+        .pin(Some(MARGIN - 6.0), None, None, Some(MARGIN - 6.0))
+        .px(6.0)
+        .py(6.0)
+        .child(
+            text(words)
+                .font(t.size.on_map(Style::new(10.0, 500.0)))
+                .color(t.text_secondary),
+        )
+        .on_press(|s: &mut State, tx: &mut Tx| s.browse(COPYRIGHT, tx))
 }

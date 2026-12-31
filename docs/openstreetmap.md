@@ -27,6 +27,8 @@ After an error, the server is left alone for 2 seconds, or a minute if it refuse
 
 **The map behind the place of a photo only says "© OSM"** (ours). It is a pale strip of about 7,500 m² without room for more, and a tap on it opens the map that has the whole name and the link. The [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) make an exception for small thumbnails, and for pictures of less than 10,000 m² (read on 2026-12-29). The tile policy itself names no exception, so the strip has the short form.
 
+**The map behind the first steps** is no tile. It is a piece of Amsterdam that comes with the app, as outlines of water and streets ([canals.txt](../phone/map/canals.txt), under the Open Database License like all of this data). [make.py](../phone/map/make.py) asked Overpass for it once, so no phone ever does. It has the whole attribution, with a link to the licence.
+
 ## Places nearby
 
 [Overpass's guidelines](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) and the [instance's policy](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances). The phone asks this server itself, too.

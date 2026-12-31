@@ -211,10 +211,8 @@ mod tests {
         for dark in [false, true] {
             let t = Theme::new(dark, TextSize::NORMAL);
             for (name, color) in [("text", t.text), ("text_secondary", t.text_secondary)] {
-                for (below, page) in [("bg", t.bg), ("card", t.card)] {
-                    let contrast = contrast(color, on(t.map_ink, page));
-                    assert!(contrast >= 4.5, "{name} on {below}, {dark}: {contrast}");
-                }
+                let contrast = contrast(color, on(t.map_ink, t.card));
+                assert!(contrast >= 4.5, "{name}, {dark}: {contrast}");
             }
         }
     }
