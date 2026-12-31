@@ -12,18 +12,12 @@ pub struct RemoteError {
     pub detail: String,
     /// What the service answered, or None if there was no complete answer.
     pub status: Option<u16>,
-    /// Whether the request surely cost nothing, because it never arrived or was refused.
-    pub is_free: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retry {
     /// Try again later, or after at least this time.
     Later(Option<Duration>),
-    /// Like `Later`, but as often as it takes: nothing is wrong with the request.
-    Wait(Option<Duration>),
-    /// The answer was unusable, which another try may fix.
-    Once,
     Never,
 }
 
@@ -34,7 +28,6 @@ impl RemoteError {
             retry,
             detail: detail.to_string(),
             status: None,
-            is_free: false,
         }
     }
 
@@ -47,7 +40,6 @@ impl RemoteError {
         let body = String::from_utf8_lossy(&body[..body.len().min(300)]);
         let detail = format!("{words}: {body}");
         let (code, retry) = match status {
-            // Also Cloudflare's answers for a spending limit or missing credits.
             401..=403 => ("not_allowed", Retry::Later(wait)),
             429 => ("limit", Retry::Later(wait)),
             408 | 500.. => ("unavailable", Retry::Later(wait)),
@@ -55,8 +47,6 @@ impl RemoteError {
         };
         Self {
             status: Some(status),
-            // After a timeout in between, the work may have been done.
-            is_free: !matches!(status, 408 | 504 | 524),
             ..Self::new(code, retry, detail)
         }
     }
@@ -90,7 +80,7 @@ impl Request {
     }
 }
 
-/// Whatever sends requests: the server does it with another library than the phone.
+/// Whatever sends requests, so that nothing in here depends on a library for that.
 ///
 /// It must never send a request a second time by itself. See docs/publishing.md.
 pub trait Web: Clone + Send + Sync {

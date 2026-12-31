@@ -8,7 +8,7 @@ use std::{
 };
 
 use pinhole_ai::photo::hash;
-use pinhole_api::Clock;
+use pinhole_core::data::Clock;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]

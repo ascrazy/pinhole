@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Location, Tags};
+use crate::data::{Location, Tags};
 
 /// Latitude and longitude in units of 0.0000001 degrees, as OpenStreetMap stores them.
 pub type Spot = (i32, i32);

@@ -1,6 +1,6 @@
 //! New photos until they are read: a panel that floats above the inbox, and how each of them looks there.
 
-use pinhole_api::TicketState;
+use pinhole_core::data::TicketState;
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, NAME, SMALL, Style, TITLE, TextSize, Theme,
     breaking, button, drawer, floating, half, half_of,

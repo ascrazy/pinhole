@@ -1,6 +1,6 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
-use pinhole_api::Ticket;
+use pinhole_core::data::Ticket;
 use pinhole_design::{BODY, INPUT, NAME, Theme, field, small, soft};
 use rune::{El, Tx, col, row, text};
 

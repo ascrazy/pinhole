@@ -5,8 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pinhole_ai::cloudflare::{self, Tokens};
-use pinhole_api::Models;
+use pinhole_protocol::Models;
 use serde_json::Value;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
@@ -17,6 +16,7 @@ use crate::{
     activity::Activity,
     app::{millis, now},
     budget::{Budget, Use},
+    cloudflare::{self, Tokens},
     config::Config,
     flights::{Flight, Flights},
     form,

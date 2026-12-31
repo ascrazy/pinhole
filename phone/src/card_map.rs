@@ -1,6 +1,6 @@
 //! The quiet map behind the place of a photo: only its streets and houses, in the colour of the text.
 
-use pinhole_api::{Location, Ticket};
+use pinhole_core::data::{Location, Ticket};
 use pinhole_design::{PIN, ROW_SIDE};
 
 use crate::{

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{HoursRule, Location, ObjectId, Tags, text_enum};
+use crate::data::{HoursRule, Location, ObjectId, Tags, text::text_enum};
 
 text_enum!(
     /// What an edit did to an object.

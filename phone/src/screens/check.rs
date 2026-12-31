@@ -4,7 +4,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use pinhole_api::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
+use pinhole_core::data::{Change, Decision, PlaceAnswer, Ticket, TicketState, kinds};
 use pinhole_core::{
     rules::hours::{as_on_sign, is_valid},
     words,

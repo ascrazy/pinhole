@@ -13,7 +13,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use pinhole_api::{Edit, EditSource};
+use pinhole_core::data::{Edit, EditSource};
 use pinhole_core::{
     edits,
     osm::{self, Object, Osm, history::History},

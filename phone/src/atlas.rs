@@ -13,10 +13,10 @@ use std::{
 };
 
 use pinhole_core::{
-    edit::Servers,
     places::{Point, RADIUS, overpass},
     tiles::Notes,
 };
+use pinhole_protocol::Servers;
 use serde::{Deserialize, Serialize};
 use ureq::{Agent, Body, http::Response};
 

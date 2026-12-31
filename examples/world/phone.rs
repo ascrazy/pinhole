@@ -4,7 +4,7 @@
 use std::{fs, path::Path};
 
 use pinhole_ai::photo::hash;
-use pinhole_api::{Clock, Taken};
+use pinhole_core::data::{Clock, Taken};
 
 pub(crate) fn fill(outbox: &Path) {
     for file in fs::read_dir(format!("{}/photos", super::FOLDER)).unwrap() {

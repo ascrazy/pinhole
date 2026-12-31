@@ -8,7 +8,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use pinhole_api as json;
+use pinhole_protocol as json;
 
 use super::{
     Shared,

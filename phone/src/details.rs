@@ -1,6 +1,6 @@
 //! What an edit does to a place, detail by detail, and what it leaves as it is.
 
-use pinhole_api::{Action, Decision, Deed, EditedObject, PlaceAnswer, Ticket, kinds};
+use pinhole_core::data::{Action, Decision, Deed, EditedObject, PlaceAnswer, Ticket, kinds};
 use pinhole_design::Hours;
 
 use crate::review::{self, Ask, Progress, Step, Tagged, compare_hours};
@@ -363,7 +363,7 @@ fn agrees(step: &Step, key: &str, ticket: &Ticket) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Change, Day, EditedTag, HoursRule, Interval, Replaced, Tags};
+    use pinhole_core::data::{Change, Day, EditedTag, HoursRule, Interval, Replaced, Tags};
 
     use super::*;
     use crate::review::tests::{answered, change, fact};

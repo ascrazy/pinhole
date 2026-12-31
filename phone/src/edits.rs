@@ -6,7 +6,7 @@ use std::{
 };
 
 use chrono::NaiveDate;
-use pinhole_api::{Edit, EditDetail, EditSource, Edits};
+use pinhole_core::data::{Edit, EditDetail, EditSource, Edits};
 use rune::Tx;
 use rune_kit::NavigationStack;
 
@@ -336,7 +336,7 @@ impl State {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub mod tests {
-    use pinhole_api::{Bounds, Deed, EditedObject, EditedTag};
+    use pinhole_core::data::{Bounds, Deed, EditedObject, EditedTag};
 
     use super::*;
 

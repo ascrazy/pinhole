@@ -14,7 +14,7 @@ mod selecting;
 pub mod settings;
 mod summary;
 
-use pinhole_api::Ticket;
+use pinhole_core::data::Ticket;
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
     empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,

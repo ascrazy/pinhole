@@ -18,7 +18,7 @@ use pinhole::{
     config::Config,
     store::backup,
 };
-use pinhole_api::Problem;
+use pinhole_protocol::Problem;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tempfile::TempDir;

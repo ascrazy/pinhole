@@ -3,10 +3,8 @@
 
 use anyhow::{Context, ensure};
 
-use pinhole_ai::cloudflare::Tokens;
-pub use pinhole_ai::cloudflare::Use;
-
-use crate::remote::RemoteError;
+pub use crate::cloudflare::Use;
+use crate::{cloudflare::Tokens, remote::RemoteError};
 
 /// Cloudflare adds this to every purchase of credits.
 const FEE: f64 = 1.05;

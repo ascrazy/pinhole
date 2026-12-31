@@ -7,10 +7,10 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | Folder | Contents |
 | --- | --- |
 | `src/`, `migrations/`, `tests/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
-| `api/` | JSON types shared by the backend and the app |
-| `ai/` | What the AI is asked, and what its answers mean, for both as well |
-| `core/` | Finding a photo's place, comparing it with the map, and publishing, without knowing where anything is stored |
+| `protocol/` | All that the backend and the app have to agree on, and the only code that both contain |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
+| `core/` | For the app: what it knows, finding a photo's place, comparing it with the map, and publishing, without knowing where anything is stored |
+| `ai/` | For the app: what the AI is asked, and what its answers mean |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
 | `site/` | Landing page, which the backend serves at `/` |

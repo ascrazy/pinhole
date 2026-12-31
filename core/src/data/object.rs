@@ -4,7 +4,7 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{UnknownValue, text_enum};
+use crate::data::{UnknownValue, text::text_enum};
 
 text_enum!(
     #[derive(PartialOrd, Ord)]

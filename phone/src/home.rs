@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
-use pinhole_api::{Outcome, Ticket};
+use pinhole_core::data::{Outcome, Ticket};
 
 use crate::{
     ai::Ai,

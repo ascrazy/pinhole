@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pinhole_api::{ReadingState, Ticket, TicketState, Turn};
+use pinhole_core::data::{ReadingState, Ticket, TicketState, Turn};
 
 use crate::{cells::Cell, review::to_check, sign::Pause};
 
@@ -236,7 +236,7 @@ impl View<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::Photo;
+    use pinhole_core::data::Photo;
 
     use super::*;
     use crate::review::tests::ticket;

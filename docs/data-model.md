@@ -129,7 +129,7 @@ Each is a file first, in `decisions/` ([decisions.rs](../phone/src/decisions.rs)
 
 ### The address of a pin
 
-A business on the map often has no address of its own. Whoever uses the map then takes that of the building around it. [address.rs](../api/src/address.rs) does the same, in this order:
+A business on the map often has no address of its own. Whoever uses the map then takes that of the building around it. [address.rs](../core/src/data/address.rs) does the same, in this order:
 
 1. The pin's own address.
 2. That of the building around it.

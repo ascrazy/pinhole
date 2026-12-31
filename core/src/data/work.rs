@@ -2,14 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Area, HoursRule, ObjectId, Owner, Tags};
-
-/// The models behind the Pinhole provider.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Models {
-    pub reads: String,
-    pub finds: String,
-}
+use crate::data::{Area, HoursRule, ObjectId, Owner, Tags};
 
 /// A business near a photo, as far as a model needs it to recognise one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

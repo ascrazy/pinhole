@@ -39,7 +39,7 @@ use pinhole::{
     gateway::Gateway,
     store::{self, Store},
 };
-use pinhole_api::{Activated, Ticket, TicketState};
+use pinhole_core::data::{Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
     atlas::Atlas,
@@ -52,6 +52,7 @@ use pinhole_phone::{
     session,
     worker::{Command, Home, News, Worker},
 };
+use pinhole_protocol::Activated;
 use rune::{FileHandle, credentials::Credentials};
 use tempfile::TempDir;
 

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::data::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
 use chrono::NaiveDate;
-use pinhole_api::{Action, Decision, Fact, Owner, PlaceAnswer, kinds};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -559,7 +559,7 @@ pub fn only_confirms(sources: impl IntoIterator<Item = (Source, bool)>) -> bool 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Day, HoursRule, Interval};
+    use crate::data::{Day, HoursRule, Interval};
 
     use super::*;
 

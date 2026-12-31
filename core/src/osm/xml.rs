@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pinhole_api::{ObjectId, ObjectType, Tags};
+use crate::data::{ObjectId, ObjectType, Tags};
 use roxmltree::{Document, Node};
 
 use super::{Member, Object};

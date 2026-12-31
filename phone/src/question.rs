@@ -1,6 +1,8 @@
 //! What ChatGPT gets to know when the mapper is not sure how to map something.
 
-use pinhole_api::{Action, Change, Decision, Location, ObjectId, Place, PlaceAnswer, Tags, Ticket};
+use pinhole_core::data::{
+    Action, Change, Decision, Location, ObjectId, Place, PlaceAnswer, Tags, Ticket,
+};
 
 use crate::{
     facts::{self, Row},
@@ -153,7 +155,7 @@ fn change(change: &Change) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Owner, Photo, Suggestion, TicketState};
+    use pinhole_core::data::{Owner, Photo, Suggestion, TicketState};
 
     use super::*;
     use crate::review::tests as sample;
@@ -182,7 +184,7 @@ mod tests {
             captured_offset: None,
             read_by: None,
         }];
-        ticket.facts.push(pinhole_api::Fact {
+        ticket.facts.push(pinhole_core::data::Fact {
             owner: Owner::SomeoneElse,
             certain: false,
             ..sample::fact("p", "phone", "+48 800 1")

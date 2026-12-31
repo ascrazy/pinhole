@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pinhole_api::{
+use crate::data::{
     Bounds, Deed, Edit, EditDetail, EditedObject, EditedTag, Edits, Location, ObjectId, ObjectType,
     Tags, kinds,
 };

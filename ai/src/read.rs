@@ -1,7 +1,7 @@
 //! Reading a photo: what every model is asked, the JSON schema of its answer, and the translation of that
 //! into facts.
 
-use pinhole_api::{Area, Day, HoursRule, Interval, NewFact, Owner};
+use pinhole_core::data::{Area, Day, HoursRule, Interval, NewFact, Owner};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

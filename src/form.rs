@@ -11,15 +11,15 @@
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use pinhole_ai::{
-    cloudflare::{self, MAX_REQUEST_BYTES, Use},
-    photo,
-};
-use pinhole_api::Models;
+use pinhole_protocol::{MAX_OUTPUT_TOKENS, MAX_PHOTO_EDGE, MAX_QUESTION_BYTES, Models, is_claude};
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{Error, MapAccess, Visitor},
 };
+use zune_core::{bytestream::ZCursor, options::DecoderOptions};
+use zune_jpeg::JpegDecoder;
+
+use crate::budget::Use;
 
 /// The longest question about a place. 120 places and all kinds of businesses have about 40 KB.
 const MAX_PLACES: usize = 256 * 1024;
@@ -30,7 +30,7 @@ const FORM: &str = "not a question for this model";
 
 pub(crate) fn longest(kind: Use) -> usize {
     match kind {
-        Use::ReadPhoto => MAX_REQUEST_BYTES,
+        Use::ReadPhoto => MAX_QUESTION_BYTES,
         Use::FindPlace => MAX_PLACES,
     }
 }
@@ -50,7 +50,7 @@ pub(crate) fn checked(
             offered(&models.finds, &asked.model)?;
             written(&asked, question.len())
         }
-        Use::ReadPhoto if cloudflare::is_claude(&models.reads) => {
+        Use::ReadPhoto if is_claude(&models.reads) => {
             let asked: Claude = parsed(question)?;
             offered(&models.reads, &asked.model)?;
             let (FromUser { content, .. },) = &asked.messages;
@@ -94,7 +94,7 @@ fn about_photo(
     photo: &str,
     question: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
-    if longest_answer > cloudflare::MAX_OUTPUT_TOKENS {
+    if longest_answer > MAX_OUTPUT_TOKENS {
         return Err("the answer could be too long");
     }
     // The photo is counted as it was sent, so there is no need to decode one with too many words.
@@ -111,7 +111,22 @@ fn about_photo(
 /// photo depends on its size and not on what it shows.
 fn is_photo(base64: &str) -> bool {
     let jpeg = BASE64_STANDARD.decode(base64);
-    jpeg.is_ok_and(|jpeg| photo::is_for_model(&jpeg))
+    jpeg.is_ok_and(|jpeg| longest_edge(&jpeg).is_some_and(|edge| edge <= MAX_PHOTO_EDGE as usize))
+}
+
+/// None if it is not a JPEG.
+fn longest_edge(photo: &[u8]) -> Option<usize> {
+    if !photo.starts_with(&[0xff, 0xd8, 0xff]) {
+        return None;
+    }
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(usize::MAX)
+        .set_max_height(usize::MAX);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(photo), options);
+    decoder.decode_headers().ok()?;
+    let (width, height) = decoder.dimensions()?;
+    (width > 0 && height > 0).then(|| width.max(height))
 }
 
 /// Texts that always are the same.
@@ -364,7 +379,8 @@ mod tests {
     use std::io::Cursor;
 
     use image::{ImageFormat, RgbImage};
-    use pinhole_api::{Fact, Nearby, ObjectId, ObjectType, Owner};
+    use pinhole_ai::cloudflare;
+    use pinhole_core::data::{Fact, Nearby, ObjectId, ObjectType, Owner};
     use serde_json::{Value, json};
 
     use super::*;

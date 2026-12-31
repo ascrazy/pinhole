@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use pinhole_api::{Bounds, Location};
+use pinhole_core::data::{Bounds, Location};
 
 /// Side of a square in points, at its own zoom.
 const TILE: f64 = 256.0;

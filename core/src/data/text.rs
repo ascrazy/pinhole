@@ -1,4 +1,4 @@
-/// An unknown text value for an enum made with [`text_enum`](crate::text_enum).
+/// An unknown text value for an enum made with `text_enum`.
 #[derive(Debug, thiserror::Error)]
 #[error("unknown {kind}: {value}")]
 pub struct UnknownValue {
@@ -6,8 +6,7 @@ pub struct UnknownValue {
     pub value: String,
 }
 
-/// Defines an enum with one fixed text form, shared by the database and the API.
-#[macro_export]
+/// Defines an enum with one fixed text form, for storing it.
 macro_rules! text_enum {
     ($(#[$meta:meta])* $name:ident { $($(#[$variant_meta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
         $(#[$meta])*
@@ -21,12 +20,12 @@ macro_rules! text_enum {
         }
 
         impl TryFrom<String> for $name {
-            type Error = $crate::UnknownValue;
+            type Error = $crate::data::UnknownValue;
 
             fn try_from(value: String) -> Result<Self, Self::Error> {
                 match value.as_str() {
                     $($text => Ok(Self::$variant),)+
-                    _ => Err($crate::UnknownValue { kind: stringify!($name), value }),
+                    _ => Err($crate::data::UnknownValue { kind: stringify!($name), value }),
                 }
             }
         }
@@ -45,3 +44,5 @@ macro_rules! text_enum {
         }
     };
 }
+
+pub(super) use text_enum;

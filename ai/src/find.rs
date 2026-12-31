@@ -2,7 +2,7 @@
 //!
 //! The model gets the text on the sign and public map data, but neither the photo nor its position.
 
-use pinhole_api::{
+use pinhole_core::data::{
     Fact, HoursRule, Nearby, Owner, Tags,
     kinds::{KINDS, business},
 };
@@ -127,7 +127,7 @@ pub fn describe(tags: &Tags, metres: f64) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use pinhole_api::{Day, Interval};
+    use pinhole_core::data::{Day, Interval};
     use serde_json::json;
 
     use super::*;

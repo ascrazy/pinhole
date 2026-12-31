@@ -1,0 +1,14 @@
+[package]
+name = "pinhole-protocol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "What the phone app and the server have to agree on"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

@@ -15,15 +15,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pinhole_api::{
-    Activated, Cover, Device, Edits, Outcome, Places, Taken, Ticket, TicketState, Turn, Walk,
-    WalkDetail,
+use pinhole_core::data::{
+    Cover, Edits, Outcome, Places, Taken, Ticket, TicketState, Turn, Walk, WalkDetail,
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
     record::{self, Reader, Record, Sending, SentBy},
     words::{self, explain},
 };
+use pinhole_protocol::{Activated, Device};
 use rune::{FileHandle, credentials::Credentials};
 
 use crate::{

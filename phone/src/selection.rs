@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pinhole_api::{Ticket, TicketState};
+use pinhole_core::data::{Ticket, TicketState};
 use rune::{Haptic, ImpactStrength, LiveRegion, Tx};
 
 use crate::{

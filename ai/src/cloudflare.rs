@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use pinhole_api::{Fact, Match, Nearby, NewFact};
+use pinhole_core::data::{Fact, Match, Nearby, NewFact};
+use pinhole_protocol::{MAX_OUTPUT_TOKENS, is_claude};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -11,56 +12,6 @@ use crate::{
     find::{self, KIND, NO_PLACE, NONE, OTHER, PLACE, RELATION, RELATIONS, id},
     read::{self, PROMPT, QUESTION},
 };
-
-/// The longest answer about a photo. It includes what the model thinks before.
-pub const MAX_OUTPUT_TOKENS: u32 = 8000;
-/// The longest request that the backend passes on. Photos are made small enough for it.
-pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-
-/// What a request is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Use {
-    ReadPhoto,
-    FindPlace,
-}
-
-/// Claude models take Anthropic's format, and all others OpenAI's.
-pub fn is_claude(model: &str) -> bool {
-    model.starts_with("anthropic/")
-}
-
-/// Where the gateway takes such a request, after the address of the account.
-pub fn path(kind: Use, model: &str) -> &'static str {
-    match kind {
-        Use::ReadPhoto if is_claude(model) => "v1/messages",
-        Use::ReadPhoto => "v1/chat/completions",
-        Use::FindPlace => "run",
-    }
-}
-
-/// How long the question and the answer were, if the answer says so.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Tokens {
-    pub input: Option<i64>,
-    pub output: Option<i64>,
-}
-
-pub fn tokens(kind: Use, model: &str, answer: &Value) -> Tokens {
-    let (usage, [input, output]) = match kind {
-        Use::ReadPhoto if !is_claude(model) => {
-            (&answer["usage"], ["prompt_tokens", "completion_tokens"])
-        }
-        Use::ReadPhoto => (&answer["usage"], ["input_tokens", "output_tokens"]),
-        Use::FindPlace => (
-            &unwrapped(answer)["usage"],
-            ["input_tokens", "output_tokens"],
-        ),
-    };
-    Tokens {
-        input: usage[input].as_i64(),
-        output: usage[output].as_i64(),
-    }
-}
 
 /// The question about a photo, which must be a JPEG.
 pub fn read_photo(model: &str, jpeg: &[u8]) -> Value {
