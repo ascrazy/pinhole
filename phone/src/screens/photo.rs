@@ -16,7 +16,7 @@ use rune::{
 };
 use rune_kit::Spinner;
 
-use super::{back, check, countdown, map::EDGE, messages, problem, waiting, waiting_page};
+use super::{back, check, countdown, map::EDGE, messages, problem, waiting};
 use crate::{
     ai::Ai,
     app::{Look, Page, STILL, State, Ui},
@@ -185,11 +185,6 @@ fn content(
     let page = col().w_full().h_full().gap(GAP).child(top);
     let empty_height = |height: f32| height.min(EMPTY * ui.width);
     let Some(ticket) = ticket else {
-        if s.is_partial {
-            let later = "This photo appears here once there is a connection.";
-            return page
-                .child(waiting_page(s, ui, "Loading the photo…", later).key("photo-loading"));
-        }
         return page.child(empty(t, None, "This photo is not on this phone."));
     };
     let rows = facts::rows(&ticket.facts);

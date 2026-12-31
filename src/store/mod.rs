@@ -2,18 +2,8 @@
 
 pub mod backup;
 pub mod budgets;
-pub mod commands;
 pub mod devices;
-pub mod edits;
-pub mod jobs;
-pub mod photos;
-pub mod places;
 pub mod questions;
-pub mod readings;
-pub mod sending;
-pub mod tickets;
-pub mod users;
-pub mod walks;
 
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -164,8 +154,15 @@ impl Store {
         self.reader.begin().await
     }
 
-    /// Gives a few megabytes that nothing uses any more back to the disk. False if there are none.
-    pub async fn shrink_a_bit(&self) -> sqlx::Result<bool> {
+    /// Gives the space that nothing uses any more back to the disk, for example after an update of the schema has
+    /// deleted much. A bit at a time, so that nobody has to wait for it.
+    pub async fn shrink(&self) -> sqlx::Result<()> {
+        while self.shrink_a_bit().await? {}
+        Ok(())
+    }
+
+    /// Gives a few megabytes back. False if there are none.
+    async fn shrink_a_bit(&self) -> sqlx::Result<bool> {
         let unused =
             || sqlx::query_scalar::<_, i64>("PRAGMA freelist_count").fetch_one(&self.writer);
         let before = unused().await?;
@@ -212,67 +209,3 @@ async fn version_to_update(pool: &SqlitePool) -> sqlx::Result<Option<i64>> {
         .all(|migration| applied.contains(&migration.version));
     Ok(applied.last().copied().filter(|_| !complete))
 }
-
-/// Stores a domain enum as its text form.
-macro_rules! sql_text {
-    ($($name:ty),+ $(,)?) => {$(
-        impl sqlx::Type<Sqlite> for $name {
-            fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
-                <str as sqlx::Type<Sqlite>>::type_info()
-            }
-
-            fn compatible(ty: &sqlx::sqlite::SqliteTypeInfo) -> bool {
-                <str as sqlx::Type<Sqlite>>::compatible(ty)
-            }
-        }
-
-        impl<'r> sqlx::Decode<'r, Sqlite> for $name {
-            fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-                Ok(Self::try_from(<String as sqlx::Decode<Sqlite>>::decode(value)?)?)
-            }
-        }
-
-        impl sqlx::Encode<'_, Sqlite> for $name {
-            fn encode_by_ref(
-                &self,
-                buffer: &mut sqlx::sqlite::SqliteArgumentsBuffer,
-            ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
-                <&str as sqlx::Encode<Sqlite>>::encode(self.as_str(), buffer)
-            }
-        }
-    )+};
-}
-
-/// Reads an enum of the API crate, for which sqlx cannot be implemented here.
-#[derive(Debug)]
-pub struct Text<T>(pub T);
-
-impl<T> sqlx::Type<Sqlite> for Text<T> {
-    fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
-        <str as sqlx::Type<Sqlite>>::type_info()
-    }
-
-    fn compatible(ty: &sqlx::sqlite::SqliteTypeInfo) -> bool {
-        <str as sqlx::Type<Sqlite>>::compatible(ty)
-    }
-}
-
-impl<'r, T: TryFrom<String, Error = pinhole_api::UnknownValue>> sqlx::Decode<'r, Sqlite>
-    for Text<T>
-{
-    fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-        Ok(Self(T::try_from(
-            <String as sqlx::Decode<Sqlite>>::decode(value)?,
-        )?))
-    }
-}
-
-fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> sqlx::Result<T> {
-    serde_json::from_str(text).map_err(|error| sqlx::Error::Decode(error.into()))
-}
-
-fn to_json(value: &impl serde::Serialize) -> sqlx::Result<String> {
-    serde_json::to_string(value).map_err(|error| sqlx::Error::Encode(error.into()))
-}
-
-sql_text!(jobs::JobKind, tickets::Actor,);

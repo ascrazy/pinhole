@@ -40,7 +40,7 @@ const PAUSE: Duration = Duration::from_secs(1);
 
 /// Asks the server for a challenge, and answers it. Takes some seconds.
 pub fn activate(address: &str, files: &Path) -> Result<Activated, Trouble> {
-    let server = Server::for_signing_in(address);
+    let server = Server::for_activating(address);
     let once = || -> Result<Activated, Refusal> {
         let challenge = server.challenge()?.challenge;
         let proof = prove(files, &challenge).ok_or_else(|| Refusal::here(NO_PROOF))?;

@@ -36,9 +36,7 @@ fn photos_are_read_and_their_places_found() {
         let photos = names(&backend, "phone");
         photos.len() == 10 && !photos.iter().any(|name| name.starts_with("original-"))
     });
-    // The server knows nothing about photos or places, and forgets what it was asked.
-    let tickets = "SELECT (SELECT count(*) FROM photos) + (SELECT count(*) FROM tickets)";
-    assert_eq!(backend.number(tickets), 0);
+    // The server forgets what it was asked.
     until("forgotten", || {
         backend.number("SELECT count(*) FROM ai_questions") == 0
     });
@@ -222,11 +220,15 @@ fn the_ai_is_left_alone_while_it_has_no_money() {
     world.change(|world| world.ai = 429);
     let phone = backend.phone("phone");
     phone.add(0..6);
-    let tickets = phone.until("refusals", |tickets| {
-        tickets.len() == 6 && tickets.iter().any(|ticket| ticket.problem.is_some())
+    // It is said once for all of them.
+    let told = phone.hears("why", |news| match news {
+        News::Failing(why) => why,
+        _ => None,
     });
-    let told = tickets.iter().find_map(|ticket| ticket.problem.as_deref());
-    assert!(told.unwrap().contains("spending limit"));
+    assert!(told.contains("spending limit"));
+    let tickets = phone.until("all wait", |tickets| {
+        tickets.len() == 6 && tickets.iter().all(|ticket| ticket.turn == Turn::Paused)
+    });
     assert!(tickets.iter().all(|ticket| !ticket.stuck));
     std::thread::sleep(Duration::from_secs(1));
     // Only those that were on their way at once.

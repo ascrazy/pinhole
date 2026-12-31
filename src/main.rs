@@ -3,31 +3,29 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Du
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use pinhole::{
-    accounts, activation, activity, api, app, budget,
+    activation, activity, api, app, budget,
     config::Config,
-    forget,
     gateway::Gateway,
-    give_back,
-    send::{self, Courier},
     store::{
         self, Store, backup, budgets, database_path,
         devices::{self, Device},
-        photos,
-        users::{self, Forgotten},
     },
 };
-use sqlx::{Connection as _, SqliteConnection};
+use sqlx::SqliteConnection;
 use tokio::{net::TcpListener, signal::unix::SignalKind, sync::watch, task::JoinSet};
 
 /// How long requests may take to finish after a stop signal.
 const SHUTDOWN: Duration = Duration::from_secs(20);
 /// How often to look for lost AI requests, and how old they are by then. No request takes that long.
 const LOST: Duration = Duration::from_secs(60 * 60);
+/// How long to keep copies of the database from before an update of its schema: as long as Fly.io keeps its copies
+/// of the disk.
+const KEPT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 #[derive(Parser)]
 #[command(
     version = pinhole::VERSION,
-    about = "Turns photos of business signs into reviewed OpenStreetMap edits"
+    about = "Pinhole AI: passes the questions of phones on, and charges their budgets"
 )]
 struct Cli {
     /// Settings file. By default, pinhole.toml if it exists.
@@ -43,7 +41,7 @@ enum Command {
     Serve,
     /// Write a verified copy of the database. Safe while the service runs.
     Backup {
-        /// Where to put the copy. It holds private photos and locations.
+        /// Where to put the copy. It holds answers about private photos.
         dir: PathBuf,
         /// Afterwards, keep only this many of the newest backups in that folder.
         #[arg(long)]
@@ -65,17 +63,8 @@ enum Command {
         /// The code in the settings of the app.
         code: String,
     },
-    /// Delete everything about a mapper who had an account, from before phones kept their photos. What is on their
-    /// phone and on the map stays. Safe while the service runs.
-    Forget {
-        /// The name on their OpenStreetMap profile.
-        name: String,
-    },
-    /// Count the pictures that older versions of the app uploaded. Changes nothing, and is safe while the
-    /// service runs.
-    Pictures,
-    /// Print a token for a made-up phone. Only for development: the server must not be public, and `osm_url` must be
-    /// missing or on this computer.
+    /// Print a token for a made-up phone. Only for development: the server must not be public, and have no
+    /// `app_signers`.
     DevToken,
     /// Look for damage in the database, or in a backup.
     Check {
@@ -121,38 +110,9 @@ async fn main() -> anyhow::Result<ExitCode> {
             devices::forget(&mut db, phone.id).await?;
             println!("Everything about {} is deleted.", phone.code());
         }
-        Command::Forget { name } => {
-            let mut db = database(&config).await?;
-            let name = name.trim();
-            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-            let Some(osm_id) = users::osm_id_of(&mut tx, name).await? else {
-                eprintln!("{name} has no account here");
-                return Ok(ExitCode::FAILURE);
-            };
-            if users::forget(&mut tx, osm_id).await? == Forgotten::NotYet {
-                eprintln!(
-                    "Something of {name} is still being sent, or their permission has to be ended first. The \
-                     service does both by itself while it runs, so try it again later."
-                );
-                return Ok(ExitCode::FAILURE);
-            }
-            tx.commit().await?;
-            println!("Everything about {name} is deleted.");
-        }
-        Command::Pictures => {
-            let found = photos::pictures(&mut database(&config).await?).await?;
-            println!(
-                "{} pictures of {} mappers, with {} MB. {} are not read yet, and {} still have to be checked.",
-                found.photos,
-                found.mappers,
-                found.bytes / 1_000_000,
-                found.unread,
-                found.to_check
-            );
-        }
         Command::DevToken => {
             anyhow::ensure!(
-                accounts::is_for_development(&config),
+                config.is_for_development(),
                 "this server is not for development"
             );
             println!(
@@ -196,18 +156,12 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     if !context.relay.is_on() {
         tracing::warn!("photos cannot be read: the Cloudflare settings are missing");
     }
-    let mut work = start_work(&store, &context, config).await?;
+    let mut work = start_work(&store).await?;
     if !config.public && config.allowed_clients.is_empty() {
         tracing::warn!("no other device can connect until allowed_clients lists it");
     }
-    if !config.moved && !context.accounts.is_set_up() {
-        tracing::warn!("nobody can use the AI: set osm_url and osm_client_id");
-    }
-    if !config.moved && pinhole::remote::contact().is_none() {
-        tracing::warn!(
-            "OpenStreetMap's services cannot reach whoever runs this: set {}",
-            pinhole::remote::CONTACT
-        );
+    if !config.moved && config.app_signers.is_empty() && !config.is_for_development() {
+        tracing::warn!("no phone can activate Pinhole AI: set app_signers");
     }
     let (stop, stopped) = watch::channel(false);
     let mut servers = JoinSet::new();
@@ -232,12 +186,11 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
                 .into_future(),
         );
     }
-    let sends = config.osm_url.is_some();
     let unused = async {
         match config.stop_when_unused_for_minutes {
             Some(minutes) => {
                 let after = Duration::from_secs(60 * u64::from(minutes));
-                activity::unused(&context.activity, &store, sends, after).await;
+                activity::unused(&context.activity, after).await;
             }
             None => std::future::pending().await,
         }
@@ -267,29 +220,31 @@ async fn serve(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn start_work(
-    store: &Arc<Store>,
-    context: &api::Context,
-    config: &Config,
-) -> anyhow::Result<JoinSet<()>> {
+async fn start_work(store: &Arc<Store>) -> anyhow::Result<JoinSet<()>> {
     // What a crash cut off.
     charge(store, i64::MAX).await?;
     let mut tasks = JoinSet::new();
     tasks.spawn(charge_lost(Arc::clone(store)));
-    if let Some(site) = &config.osm_url {
-        let courier = Courier {
-            store: Arc::clone(store),
-            accounts: Arc::clone(&context.accounts),
-            site: site.clone(),
-            wake: Arc::clone(&context.send),
-            pause: send::PAUSE,
-        };
-        tasks.spawn(courier.run());
-    }
-    let accounts = Arc::clone(&context.accounts);
-    tasks.spawn(give_back::run(Arc::clone(store), accounts));
-    tasks.spawn(forget::run(Arc::clone(store)));
+    tasks.spawn(tidy(Arc::clone(store)));
     Ok(tasks)
+}
+
+/// Removes what an update of the schema leaves behind.
+async fn tidy(store: Arc<Store>) {
+    match backup::remove_older(&store.dir().join("backups"), KEPT) {
+        Ok(0) => {}
+        Ok(copies) => tracing::info!(copies, "deleted old copies of the database"),
+        Err(error) => tracing::error!(%error, "cannot delete old copies of the database"),
+    }
+    // It opened permissions to edit that older versions kept here. They have all been given back.
+    match std::fs::remove_file(store.dir().join("token-key")) {
+        Ok(()) => tracing::info!("deleted the key that nothing needs any more"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::error!(%error, "cannot delete the key that nothing needs any more"),
+    }
+    if let Err(error) = store.shrink().await {
+        tracing::error!(%error, "cannot give unused space back to the disk");
+    }
 }
 
 /// Charges AI requests from before this time whose answers nobody will get.

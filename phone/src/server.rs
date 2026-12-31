@@ -3,12 +3,9 @@
 use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
-use pinhole_api::{
-    Activate, Activated, Challenge, Device, GENERATION, GENERATION_HEADER, Introduce, Problem,
-    SignedIn,
-};
+use pinhole_api::{Activate, Activated, Challenge, Device, GENERATION, GENERATION_HEADER, Problem};
 use pinhole_core::{
-    edit::{AiOffer, Export, Fate, Published, Servers},
+    edit::{AiOffer, Servers},
     record::Work,
 };
 use serde::de::DeserializeOwned;
@@ -31,8 +28,8 @@ pub const ADDRESS: &str = match option_env!("PINHOLE_SERVER") {
     None => "http://127.0.0.1:8700",
 };
 
-/// What the real server gets is published on OpenStreetMap, so an app for trying things out must not
-/// be able to reach it. Only deploy/build-app.sh sets a version. An emulator reaches this computer
+/// What an app for a real server publishes is on OpenStreetMap, so one for trying things out must not
+/// be able to reach any. Only deploy/build-app.sh sets a version. An emulator reaches this computer
 /// with `adb reverse`.
 const _: () = assert!(
     VERSION.is_some() || is_this_computer(ADDRESS),
@@ -81,7 +78,7 @@ pub enum Error {
     Unavailable(String),
     #[error("this version of the app is too old for the server")]
     TooOld,
-    /// The session is over.
+    /// Pinhole AI is not on for this phone any more.
     #[error("signed out")]
     SignedOut,
     /// Anything else the server refused.
@@ -97,18 +94,18 @@ pub struct Server {
 }
 
 impl Server {
-    /// With the token of a session, if there is one.
-    pub fn new(address: &str, session: Option<&str>) -> Self {
-        Self::with_timeout(address, session, Duration::from_secs(60))
+    /// With the token for Pinhole AI, if it is on.
+    pub fn new(address: &str, token: Option<&str>) -> Self {
+        Self::with_timeout(address, token, Duration::from_secs(60))
     }
 
     /// The AI gets photos with several megabytes, and the network is slow in some streets.
-    pub fn for_reading(address: &str, session: Option<&str>) -> Self {
-        Self::with_timeout(address, session, Duration::from_secs(300))
+    pub fn for_reading(address: &str, token: Option<&str>) -> Self {
+        Self::with_timeout(address, token, Duration::from_secs(300))
     }
 
-    fn with_timeout(address: &str, session: Option<&str>, timeout: Duration) -> Self {
-        let bearer = session.and_then(|token| format!("Bearer {token}").parse().ok());
+    fn with_timeout(address: &str, token: Option<&str>, timeout: Duration) -> Self {
+        let bearer = token.and_then(|token| format!("Bearer {token}").parse().ok());
         let agent = Agent::config_builder()
             .middleware(
                 move |mut request: Request<SendBody>, next: MiddlewareNext| {
@@ -134,28 +131,6 @@ impl Server {
             .into();
         let address = format!("{}/api/v1", address.trim_end_matches('/'));
         Self { agent, address }
-    }
-
-    /// Tells the server who the mapper is, with the note that OpenStreetMap has signed, and gets a session.
-    pub fn introduce(&self, id_token: &str, secret: &str) -> Told<SignedIn> {
-        let body = serde_json::to_vec(&Introduce {
-            id_token: id_token.to_owned(),
-            secret: secret.to_owned(),
-        });
-        let request = self
-            .agent
-            .post(format!("{}/session", self.address))
-            .header("content-type", "application/json");
-        parsed(&told(request.send(body.map_err(Refusal::unreachable)?))?.1)
-    }
-
-    pub fn sign_out(&self) -> Result<()> {
-        bytes(
-            self.agent
-                .delete(format!("{}/session", self.address))
-                .call(),
-        )
-        .map(drop)
     }
 
     /// Turns Pinhole AI off for this phone, and deletes the answers that the server still has.
@@ -201,7 +176,7 @@ type Told<T> = std::result::Result<T, Refusal>;
 /// What a phone needs that keeps everything itself. See docs/local-first.md.
 impl Server {
     /// While someone waits for it.
-    pub fn for_signing_in(address: &str) -> Self {
+    pub fn for_activating(address: &str) -> Self {
         Self::with_timeout(address, None, Duration::from_secs(20))
     }
 
@@ -233,11 +208,6 @@ impl Server {
     /// What is left for this phone.
     pub fn device(&self) -> Result<Device> {
         json(self.agent.get(format!("{}/device", self.address)).call())
-    }
-
-    /// Everything that was on the server before phones kept it.
-    pub fn export(&self) -> Result<Export> {
-        json(self.agent.get(format!("{}/export", self.address)).call())
     }
 
     /// The Pinhole AI for this phone. `waiting` photos were read and still need their place.
@@ -284,22 +254,6 @@ impl Server {
     pub fn forget_answer(&self, id: &str) -> Told<()> {
         let url = format!("{}/ai/{id}", self.address);
         told(self.agent.delete(url).call()).map(drop)
-    }
-
-    /// Which of the mapper's edits on OpenStreetMap the server has sent, and what they are from.
-    pub fn changesets(&self) -> Result<Vec<Published>> {
-        json(
-            self.agent
-                .get(format!("{}/changesets", self.address))
-                .call(),
-        )
-    }
-
-    /// How an edit gets on that was handed over before phones sent them themselves. Needs no session, because
-    /// nobody else knows its ID.
-    pub fn fate(&self, id: &str) -> Told<Fate> {
-        let url = format!("{}/publish/{id}", self.address);
-        parsed(&told(self.agent.get(url).call())?.1)
     }
 }
 

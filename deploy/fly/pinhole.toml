@@ -8,8 +8,4 @@ stop_when_unused_for_minutes = 5
 # Which app may activate Pinhole AI: the one that deploy/sign-app.sh signs. This is no secret, because every app
 # contains the certificate.
 app_signers = ["04a536bb0b2bcce34d23f1beb17e6cdb1e9383434e2112f8a8a09737b2adbc26"]
-osm_url = "https://www.openstreetmap.org"
-# The OAuth 2 application registered there, with which people sign in on their phones. phone/src/osm.rs has
-# the same ID, and the README says what it needs. This is no secret.
-osm_client_id = "ugHFBvqABJYSV-Sj7eFpGZ4OUaJMGgLNPTq3VojmScE"
 # upload.sh adds public_url, which nothing uses any more.

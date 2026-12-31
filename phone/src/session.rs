@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use pinhole_api::{Activated, SignedIn};
-use pinhole_core::osm::login::{Login, challenge};
+use pinhole_api::Activated;
+use pinhole_core::osm::login::Login;
 use rune::credentials::{CredentialError, Credentials};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use crate::{osm::Wire, owner::Owner};
 const SERVICE: &str = "me.ascrazy.pinhole.ai";
 /// Where the session was with which an older app used Pinhole AI, when that needed an account.
 const OLD: &str = "me.ascrazy.pinhole";
-/// Where a session is that only fetches what our server had before phones kept everything. See [`errand`].
+/// Where one was that only fetched what our server had before phones kept everything.
 const ERRANDS: &str = "me.ascrazy.pinhole.errand";
 const ACCOUNT: &str = "session";
 /// How long someone can take on OpenStreetMap's page before the app stops counting on it.
@@ -96,8 +96,6 @@ pub struct Attempt {
     /// Comes back with the browser, so nobody else can make this app sign in.
     pub state: String,
     pub verifier: String,
-    /// Its hash is in the note that says who they are, so nobody else can use that.
-    pub secret: String,
     /// The ticket from which they signed in.
     pub ticket_id: Option<String>,
 }
@@ -111,7 +109,6 @@ impl Attempt {
         let attempt = Self {
             state: secret(),
             verifier: secret(),
-            secret: secret(),
             ticket_id,
         };
         fs::create_dir_all(files)?;
@@ -136,7 +133,7 @@ impl Attempt {
     }
 
     pub fn page(&self, login: &Login<Wire>) -> String {
-        login.page(&self.state, &self.verifier, &challenge(&self.secret))
+        login.page(&self.state, &self.verifier)
     }
 }
 
@@ -187,39 +184,21 @@ pub fn forget(credentials: &Credentials) {
     let _ = credentials.delete(SERVICE);
 }
 
-/// The session of an older app. It can only fetch what our server still has of someone.
+/// The session of an older app, which is of no use any more.
 pub mod old {
     use super::*;
 
-    pub fn load(credentials: &Credentials) -> Option<SignedIn> {
+    /// Whose it was. Their photos are in a folder with their number.
+    pub fn owner(credentials: &Credentials) -> Option<Owner> {
         let found = credentials.read(OLD).ok()??;
         serde_json::from_slice(found.secret()).ok()
     }
 
     pub fn forget(credentials: &Credentials) {
-        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = credentials.delete(OLD);
-    }
-}
-
-/// A session that only fetches once what our server still has of someone, and then ends. They have
-/// connected OpenStreetMap, or used Pinhole AI when that needed an account.
-pub mod errand {
-    use super::*;
-
-    pub fn load(credentials: &Credentials) -> Option<SignedIn> {
-        let found = credentials.read(ERRANDS).ok()??;
-        serde_json::from_slice(found.secret()).ok()
-    }
-
-    pub fn save(credentials: &Credentials, session: &SignedIn) -> Result<(), CredentialError> {
-        let secret = serde_json::to_vec(session).unwrap_or_default();
-        credentials.write(ERRANDS, ACCOUNT, &secret)
-    }
-
-    pub fn forget(credentials: &Credentials) {
-        #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
-        let _ = credentials.delete(ERRANDS);
+        for service in [OLD, ERRANDS] {
+            #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
+            let _ = credentials.delete(service);
+        }
     }
 }
 
@@ -274,10 +253,9 @@ mod tests {
         assert_eq!(Attempt::load(folder.path()), Some(attempt.clone()));
         Attempt::end(folder.path());
         assert_eq!(Attempt::load(folder.path()), None);
-        // Neither secret is in the address, which Android's log shows.
+        // The secret is not in the address, which Android's log shows.
         let page = attempt.page(&crate::osm::Site::of_this_app().login());
-        assert!(!page.contains(&attempt.verifier) && !page.contains(&attempt.secret));
-        assert!(page.contains(&attempt.state) && page.contains(&challenge(&attempt.secret)));
+        assert!(!page.contains(&attempt.verifier) && page.contains(&attempt.state));
         assert!(page.contains("write_api"));
         // One that an older app began for Pinhole AI is over.
         let mut old = serde_json::to_value(&attempt).unwrap();

@@ -43,4 +43,4 @@ There is no account to delete. **Turn off and clear data** in the settings delet
 
 Until 2026-12-31, Pinhole AI needed an invitation, and signing in with OpenStreetMap a second time. After the update, it is off until the mapper activates it, and starts with the budget of a new phone. What was left of an account's budget is gone.
 
-The old session is only used to [fetch what the server still has](local-first.md#what-exists-already), and then ended. The accounts, invitations and everything about them can go from the server together with the old photos' rows.
+The app forgets the old session, and the server has deleted the accounts, the invitations and everything about them.

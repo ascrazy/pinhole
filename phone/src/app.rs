@@ -306,8 +306,6 @@ pub struct State {
     pub walks: Vec<Walk>,
     /// Whether the app knows what is on this phone.
     pub knows_walks: bool,
-    /// Whether photos from before are still on their way from the server.
-    pub is_partial: bool,
     pub details: HashMap<String, WalkDetail>,
     pub log: Log,
     pub local: Vec<LocalPhoto>,
@@ -392,7 +390,6 @@ impl State {
             card_asked: Vec::new(),
             walks: Vec::new(),
             knows_walks: false,
-            is_partial: false,
             details: HashMap::new(),
             log: Log::default(),
             local: Vec::new(),
@@ -2157,11 +2154,9 @@ impl State {
                 walks,
                 local,
                 added_to,
-                is_partial,
             } => {
                 self.walks = walks.iter().map(|detail| detail.walk.clone()).collect();
                 self.knows_walks = true;
-                self.is_partial = is_partial;
                 self.local = local;
                 if let Some(walk_id) = added_to {
                     self.picked.remove(&walk_id);
@@ -2623,7 +2618,6 @@ mod tests {
             walks,
             local,
             added_to: None,
-            is_partial: false,
         }
     }
 
@@ -2762,16 +2756,6 @@ mod tests {
         tell(&mut rt, everything(vec![], vec![]));
         rt.frame(0.0);
         assert!(rt.find("welcome").is_some() && rt.find("add").is_some());
-        // After the update, photos from before may still be on their way.
-        let partial = News::Everything {
-            walks: vec![],
-            local: vec![],
-            added_to: None,
-            is_partial: true,
-        };
-        tell(&mut rt, partial);
-        settle(&mut rt);
-        assert!(rt.find("welcome").is_none() && rt.find("loading").is_some());
     }
 
     #[test]
@@ -2925,11 +2909,6 @@ mod tests {
         settle(&mut rt);
         let mut waiting = checkable();
         waiting.tickets[2].state = TicketState::Ready;
-        // One that our server still sends needs nothing from the mapper.
-        waiting.tickets[2].problem = Some("Pinhole's server is sending it.".into());
-        tell(&mut rt, server(waiting.clone()));
-        settle(&mut rt);
-        assert!(rt.find("sign-in-to-publish").is_none());
         waiting.tickets[2].problem = Some(words::NOT_CONNECTED.into());
         waiting.tickets[2].problem_is_error = true;
         tell(&mut rt, server(waiting));
@@ -3319,7 +3298,6 @@ mod tests {
             walks: vec![],
             local: vec![local("w", 0)],
             added_to: Some("w".into()),
-            is_partial: false,
         };
         tell(&mut rt, news);
         let mut all = read(detail("w", 1));
@@ -4039,7 +4017,6 @@ mod tests {
             walks: vec![],
             local: photos.clone(),
             added_to: Some("w".into()),
-            is_partial: false,
         };
         tell(&mut rt, on_phone);
         settle(&mut rt);
@@ -4434,7 +4411,6 @@ mod tests {
             walks: walks.to_vec(),
             local: vec![],
             added_to: None,
-            is_partial: true,
         };
         tell(&mut rt, news);
         settle(&mut rt);
@@ -4450,12 +4426,7 @@ mod tests {
             "day-2026-12-20",
             "shots-2026-12-20-0",
         ];
-        assert_eq!(keys(&rt)[..5], all);
-        assert_eq!(
-            keys(&rt)[5..],
-            ["more-photos"],
-            "those from before are not here yet"
-        );
+        assert_eq!(keys(&rt), all);
 
         // The next photo can be from another walk.
         tap(&mut rt, "ticket-evening0");
@@ -4636,7 +4607,6 @@ mod tests {
             walks: vec![checkable()],
             local: (0..left).map(|n| local("new", n as u32)).collect(),
             added_to: Some("new".into()),
-            is_partial: false,
         };
         tell(rt, news);
         pass(rt, 1.0);

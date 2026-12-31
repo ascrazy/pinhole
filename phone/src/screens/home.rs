@@ -7,13 +7,13 @@ use pinhole_api::{Ticket, TicketState};
 use pinhole_design::{
     BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty, icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
-    menu_choice, soft, title_menu,
+    menu_choice, title_menu,
 };
 use rune::{
     Color, El, FillRule, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx,
     Vec2, canvas_with, col, el, icon, row, text,
 };
-use rune_kit::{Kit, Spinner};
+use rune_kit::Kit;
 
 use super::{
     COPYRIGHT, anywhere, countdown, message_room, messages,
@@ -21,7 +21,6 @@ use super::{
     photo::no_picture,
     selecting,
     settings::{opener, waiting_for_sign_in},
-    waiting_page,
 };
 use crate::{
     ai::Ai,
@@ -282,14 +281,6 @@ fn grid(
                 }
             })
         }
-        Line::More if s.offline.is_some() => row().w_full().py(16.0).child(soft(
-            &t,
-            "Your photos from before appear here once there is a connection.",
-        )),
-        Line::More => {
-            let spinner = Spinner::new().size(20.0).color(t.text_secondary);
-            row().w_full().h(64.0).center().child(spinner.build(&kit))
-        }
     };
     col()
         // Each list keeps its own place.
@@ -314,7 +305,6 @@ fn grid(
                 .virtual_row_estimates(move |_: &State, n| match &heights[n] {
                     Line::Day { .. } => day_height,
                     Line::Shots { .. } => side + BETWEEN,
-                    Line::More => 64.0,
                 }),
         )
 }
@@ -455,10 +445,6 @@ fn badge(ai: Ai) -> El {
 fn nothing(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
-    if s.is_partial && !has_photos {
-        let later = "Your photos from before appear here once there is a connection.";
-        return waiting_page(s, ui, "Loading photos…", later).key("loading");
-    }
     // Not before it is certain, or it would flash up at every start.
     if !has_photos && !s.knows_walks && s.offline.is_none() {
         return el().w_full().grow(1.0);
@@ -502,7 +488,7 @@ fn checked(s: &State) -> String {
 fn is_first_visit(s: &State) -> bool {
     let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
     let is_known = s.knows_walks || s.offline.is_some();
-    s.tab == Tab::Inbox && !has_photos && !s.is_partial && is_known
+    s.tab == Tab::Inbox && !has_photos && is_known
 }
 
 /// Width of the words of a step.

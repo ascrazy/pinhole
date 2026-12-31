@@ -19,8 +19,7 @@ use crate::server::{self, IS_REAL, VERSION};
 /// The address that opens the app after signing in. AndroidManifest.xml has it, and so has the application at
 /// OpenStreetMap.
 pub const BACK: &str = "me.ascrazy.pinhole://openstreetmap";
-/// Pinhole's number at OpenStreetMap, which is no secret. Our server accepts nobody with another one: see
-/// deploy/fly/pinhole.toml.
+/// Pinhole's number at OpenStreetMap, which is no secret. The README says what the application there needs.
 const CLIENT_ID: &str = "ugHFBvqABJYSV-Sj7eFpGZ4OUaJMGgLNPTq3VojmScE";
 /// The download of a large edit is some megabytes.
 const LARGEST: u64 = 64 * 1024 * 1024;
@@ -168,11 +167,9 @@ pub fn signature() -> String {
 mod tests {
     use super::*;
 
-    /// Our server only believes OpenStreetMap about people who signed in to the same application.
     #[test]
-    fn the_server_expects_the_same_application() {
-        let settings = include_str!("../../deploy/fly/pinhole.toml");
-        assert!(settings.contains(&format!("osm_client_id = \"{CLIENT_ID}\"")));
+    fn the_address_after_signing_in_opens_the_app() {
+        assert_eq!(BACK, "me.ascrazy.pinhole://openstreetmap");
         assert!(include_str!("../AndroidManifest.xml").contains("android:host=\"openstreetmap\""));
     }
 

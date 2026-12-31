@@ -6,10 +6,10 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 
 | Folder | Contents |
 | --- | --- |
-| `src/`, `migrations/`, `tests/` | Backend: Rust, Axum and SQLite |
+| `src/`, `migrations/`, `tests/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
 | `api/` | JSON types shared by the backend and the app |
 | `ai/` | What the AI is asked, and what its answers mean, for both as well |
-| `core/` | Finding a photo's place and comparing it with the map, for both as well |
+| `core/` | Finding a photo's place, comparing it with the map, and publishing, without knowing where anything is stored |
 | `phone/` | Android app: Rust and [Rune](https://github.com/anomalyco/rune) |
 | `phone/design/` | How the app looks: colours, text styles, icons and components |
 | `phone/gallery/` | Web page that shows all of `phone/design/` |
@@ -79,11 +79,9 @@ Until then, a changed query does not compile, with an error about `SQLX_OFFLINE`
 
 SQLite does not tell everything, so some columns need a hint in their name:
 
-- `AS "can_send: bool"`, `AS "width: u32"` or `AS "state: Text<TicketState>"` names the Rust type. SQLite only knows numbers, text and bytes.
-- `AS "user_id!"` says that it is never NULL, for example because of the `WHERE`, or with `GROUP BY`, where SQLx often cannot tell.
+- `AS "is_active: bool"` or `AS "width: u32"` names the Rust type. SQLite only knows numbers, text and bytes.
+- `AS "device_id!"` says that it is never NULL, for example because of the `WHERE`, or with `GROUP BY`, where SQLx often cannot tell.
 - `AS "bytes?"` says that it can be NULL. Use it after a `LEFT JOIN` and for `min()` and `max()`. If SQLx wrongly takes such a column for never NULL, a field with `Option` still compiles, and reading a NULL fails.
-
-Queries that share a part are put together by a small macro, such as `tickets_from!`, because SQLx has to see the whole text.
 
 ### The design gallery
 
@@ -114,7 +112,7 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev ai unpaid` lets the stand-in refuse as with a reached spend cap, and `slow`, `down` and `well` do what they say. So waiting and stopping in the middle can be tried.
 
-`scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone whom our server does not know (`ACCOUNT=osm`), or who has not signed in since phones publish themselves (`ACCOUNT=before`).
+`scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone without Pinhole AI (`ACCOUNT=osm`), or with Pinhole AI and without a permission to publish (`ACCOUNT=before`).
 
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot home.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
@@ -124,7 +122,7 @@ The emulator has a small Android, made for tests, which needs 3 GB of memory. It
 
 ### Without activating
 
-For development, `pinhole dev-token` prints a token for a made-up phone, on which Pinhole AI is active. Start the backend once before. It refuses on a public server, and unless `osm_url` is missing or a stand-in on this computer.
+For development, `pinhole dev-token` prints a token for a made-up phone, on which Pinhole AI is active. Start the backend once before. It refuses on a public server, and on one that has `app_signers`.
 
 ```sh
 PINHOLE_SESSION=$(cargo run -q -- dev-token) # for the app in a desktop window, or as the bearer token for curl
@@ -170,11 +168,7 @@ Only this script, the one for Fly.io and [releases](#releases) build an app for 
 
 ### Signing in with OpenStreetMap
 
-People sign in on the phone, which publishes in their name without this service. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *sign in using OpenStreetMap*, *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
-
-With `osm_url` and `osm_client_id` in the settings file, mappers who had photos on this service before phones kept them can still fetch those. `pinhole forget "Some Mapper"` deletes everything about such a mapper. Their phone keeps its photos, and backups keep what they have.
-
-The database may still have encrypted OpenStreetMap tokens from before phones published themselves. The service only uses them to [finish what it got before](docs/publishing.md#who-sends-it). The key is `token-key` in the data folder and not part of backups.
+People sign in on the phone, which publishes in their name without this service. On openstreetmap.org, under *My Settings → OAuth 2 applications*, there has to be an application. Redirect URI: `me.ascrazy.pinhole://openstreetmap`. Permissions: *read user preferences* and *modify the map*. Leave *confidential* unticked. Its client ID is `CLIENT_ID` in [the app](phone/src/osm.rs).
 
 ### Pinhole AI
 
@@ -200,15 +194,11 @@ Every request that costs something counts, whatever happens to the photo afterwa
 
 Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
-### Whom OpenStreetMap can contact
-
-The service and the app ask OpenStreetMap. Whoever runs that wants to know [whom to contact](https://operations.osmfoundation.org/policies/api/) before they have to block an app. Put a public web page or an email address into the environment as `PINHOLE_CONTACT`: in `secrets.env` at home, or with `flyctl secrets set --app <app> PINHOLE_CONTACT=...` on Fly.io. OpenStreetMap then gets it with every request, and nobody else does. The phones get the map and the places themselves, and say which app they are and the address of your service instead. It is not a setting in the file, so that nobody's address ends up in the repository. Without it, the log has a warning.
-
 ### On Fly.io
 
-Instead of the computer at home. The service then has a public address, so only [the tokens of phones](docs/activation.md) protect it, and the device list does not matter. The client ID of [the OAuth application](#signing-in-with-openstreetmap) and `app_signers` are in [the settings](deploy/fly/pinhole.toml). The service stops by itself after five minutes without a request, once all places are sent, and Fly starts it again for the next request.
+Instead of the computer at home. The service then has a public address, so only [the tokens of phones](docs/activation.md) protect it, and the device list does not matter. `app_signers` is in [the settings](deploy/fly/pinhole.toml). Everyone may ask `/healthz` whether it works, but only known devices hear about its disk and its backups. The service stops by itself after five minutes without a request, and Fly starts it again for the next one.
 
-To move there with the data, stop the service at home first, so that no two services send places. Then copy a [backup](#backup) to `/data/pinhole` on the app's disk, as `pinhole.db`. At home, `moved = true` keeps offering the phone app.
+To move there with the data, stop the service at home first, so that no two services charge the budgets. Then copy a [backup](#backup) to `/data/pinhole` on the app's disk, as `pinhole.db`. At home, `moved = true` keeps offering the phone app.
 
 Once per app:
 
@@ -221,17 +211,13 @@ Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put 
 
 With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
-To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`). `PINHOLE_CONTACT` [belongs there](#whom-openstreetmap-can-contact) as well.
+To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
 
 The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `GENERATION` in `api/src/lib.rs`, and older ones ask for the update.
 
 Run its commands while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml phones"`.
 
-Photos stay on the phones. Pictures that older versions of the app uploaded are deleted when the service starts ([forget.rs](src/forget.rs)), and so are copies of the database from before an update of its schema once they are 14 days old. This counts what is left:
-
-```sh
-flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml pictures"
-```
+Copies of the database from before an update of its schema are deleted once they are 14 days old, when the service starts.
 
 #### An address of your own
 

@@ -1,6 +1,4 @@
-//! What a phone needs, which keeps its photos, tickets and decisions itself: the AI, how those edits get on that
-//! were handed over before phones sent them themselves, and once everything that was here before. See
-//! docs/reading.md.
+//! Pinhole AI for phones, and where the map is. See docs/reading.md.
 //!
 //! Slow questions are answered with 202 before a proxy gives up on them, and the phone asks again.
 
@@ -16,25 +14,22 @@ use axum::{
 };
 use http_body_util::{BodyExt, Limited};
 use pinhole_ai::cloudflare::Use;
-use pinhole_core::edit::{AiOffer, Export, Fate, Published, Servers};
+use pinhole_core::edit::{AiOffer, Servers};
 use serde::Deserialize;
 use tokio::time::timeout;
-use tower_http::{compression::CompressionLayer, decompression::RequestDecompressionLayer};
+use tower_http::decompression::RequestDecompressionLayer;
 use uuid::Uuid;
 
 use super::{
     Shared,
-    auth::Viewer,
     device::Phone,
     error::{Params, Problem},
 };
 use crate::{
-    export,
     flights::Flight,
-    handover,
     relay::{Outcome, Question, Refusal, Relay},
     remote::{RemoteError, Retry},
-    store::{budgets, questions, sending},
+    store::{budgets, questions},
 };
 
 /// How long a request waits for a result. Cloudflare's proxy gives up after 100 seconds, and the phone
@@ -46,7 +41,7 @@ const LONGEST: Duration = Duration::from_secs(280);
 const MOST_WAITING: u32 = 1000;
 
 /// For phones that use Pinhole AI.
-pub(crate) fn ai_routes() -> Router<Shared> {
+pub(crate) fn routes() -> Router<Shared> {
     let ask = post(ask)
         // Photos are text in a question, which is a third longer than they are. This makes up for it.
         .layer::<_, Infallible>(RequestDecompressionLayer::new());
@@ -55,18 +50,9 @@ pub(crate) fn ai_routes() -> Router<Shared> {
         .route("/ai/{id}", ask.get(answer).delete(forget))
 }
 
-/// For whoever had photos here before.
-pub(crate) fn routes() -> Router<Shared> {
-    Router::new()
-        .route("/changesets", get(changesets))
-        .route("/export", get(everything).layer(CompressionLayer::new()))
-}
-
-/// For everyone, also without a session: nothing about anybody, and how an edit gets on for whoever knows its ID.
+/// For everyone, also without Pinhole AI: nothing about anybody.
 pub(crate) fn public_routes() -> Router<Shared> {
-    Router::new()
-        .route("/servers", get(servers))
-        .route("/publish/{id}", get(fate))
+    Router::new().route("/servers", get(servers))
 }
 
 async fn servers(State(context): State<Shared>) -> Json<Servers> {
@@ -251,30 +237,4 @@ async fn forget(
     questions::delete(&mut tx, device.id, &valid(&id)?).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn fate(
-    State(context): State<Shared>,
-    Path(id): Path<String>,
-) -> Result<Json<Fate>, Problem> {
-    let site = context.osm_url.as_deref();
-    Ok(Json(handover::fate(&context.store, &id, site).await?))
-}
-
-async fn changesets(
-    State(context): State<Shared>,
-    viewer: Viewer,
-) -> Result<Json<Vec<Published>>, Problem> {
-    let mut tx = context.store.read().await?;
-    Ok(Json(sending::published(&mut tx, &viewer.id).await?))
-}
-
-async fn everything(
-    State(context): State<Shared>,
-    viewer: Viewer,
-) -> Result<Json<Export>, Problem> {
-    let site = context.osm_url.as_deref();
-    Ok(Json(
-        export::of_user(&context.store, &viewer.id, site).await?,
-    ))
 }

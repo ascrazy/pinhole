@@ -46,15 +46,12 @@ pub enum Line {
         key: String,
         shots: Vec<Shot>,
     },
-    /// Those from before are not here yet.
-    More,
 }
 
 impl Line {
     pub fn key(&self) -> &str {
         match self {
             Self::Day { key, .. } | Self::Shots { key, .. } => key,
-            Self::More => "more-photos",
         }
     }
 }
@@ -196,9 +193,6 @@ impl State {
                     shots: shots.iter().map(|found| found.shot.clone()).collect(),
                 });
             }
-        }
-        if !lines.is_empty() && self.is_partial {
-            lines.push(Line::More);
         }
         lines
     }

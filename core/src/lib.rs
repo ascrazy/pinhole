@@ -1,6 +1,5 @@
 //! How a photo becomes an edit: finding its place, comparing it with the map, and sending it to OpenStreetMap.
-//! Nothing in here knows where anything is stored, or which library sends requests. So the phone and the backend
-//! do the same.
+//! Nothing in here knows where anything is stored, or which library sends requests.
 
 pub mod edit;
 pub mod edits;

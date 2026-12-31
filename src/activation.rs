@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use pinhole_api::Activate;
+use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
+use uuid::Uuid;
 
 use crate::{
-    accounts::{self, is_for_development},
     app,
     attestation::{self, APP, Challenges, Expected, Flaw, Revoked, bound, hexadecimal},
     config::Config,
@@ -60,7 +61,7 @@ impl Activation {
             challenges: Challenges::new()?,
             revoked: Revoked::new()?,
             signers: config.app_signers.clone(),
-            believes_everyone: config.app_signers.is_empty() && is_for_development(config),
+            believes_everyone: config.is_for_development(),
         })
     }
 
@@ -82,15 +83,10 @@ impl Activation {
         if !self.believes_everyone {
             self.check(asked, now).await?;
         }
-        let token = accounts::secret();
+        let token = secret();
         let mut tx = self.store.write().await?;
-        devices::activate(
-            &mut tx,
-            &hash(&asked.android_id),
-            &accounts::hash(&token),
-            now,
-        )
-        .await?;
+        let phone = phone_hash(&asked.android_id);
+        devices::activate(&mut tx, &phone, &hash(&token), now).await?;
         tx.commit().await?;
         Ok(token)
     }
@@ -119,19 +115,27 @@ impl Activation {
 
     /// The phone with this token, if Pinhole AI is on there.
     pub async fn device(&self, token: &str) -> sqlx::Result<Option<Device>> {
-        devices::of_token(&mut *self.store.read().await?, &accounts::hash(token)).await
+        devices::of_token(&mut *self.store.read().await?, &hash(token)).await
     }
 }
 
 /// How a phone is known here. The number itself is not kept.
-fn hash(android_id: &str) -> String {
-    use sha2::Digest;
-    hexadecimal(&sha2::Sha256::digest(format!("pinhole:{android_id}")))
+fn phone_hash(android_id: &str) -> String {
+    hash(&format!("pinhole:{android_id}"))
+}
+
+fn hash(text: &str) -> String {
+    hexadecimal(&Sha256::digest(text))
+}
+
+/// 244 random bits.
+fn secret() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
 /// A token for a made-up phone, for development.
 pub async fn dev_token(db: &mut SqliteConnection) -> sqlx::Result<String> {
-    let token = accounts::secret();
-    devices::activate(db, &hash("developer"), &accounts::hash(&token), app::now()).await?;
+    let token = secret();
+    devices::activate(db, &phone_hash("developer"), &hash(&token), app::now()).await?;
     Ok(token)
 }

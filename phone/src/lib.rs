@@ -2,6 +2,7 @@
 
 pub mod adding;
 pub mod ai;
+pub mod allowance;
 pub mod answers;
 pub mod app;
 pub mod atlas;
@@ -12,7 +13,6 @@ pub mod card_map;
 pub mod cells;
 pub mod chatgpt;
 pub mod connection;
-pub mod courier;
 pub mod decisions;
 pub mod details;
 pub mod device;

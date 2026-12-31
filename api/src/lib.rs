@@ -35,9 +35,6 @@ pub const GENERATION: u32 = 6;
 /// The header in which the app sends its [`GENERATION`].
 pub const GENERATION_HEADER: &str = "x-app-generation";
 
-/// How the server marked a photo that waited for the mapper's own AI, while it still kept what is left to do.
-pub const OWN_AI_WAITS: &str = "own_ai_waits";
-
 /// An object's tags in OpenStreetMap.
 pub type Tags = BTreeMap<String, String>;
 
@@ -157,25 +154,6 @@ pub struct Activate {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activated {
     pub token: String,
-}
-
-/// `POST /session`: who someone is that may have photos on the server from before phones kept them. The server gets no permission to do anything in
-/// their name.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Introduce {
-    /// A note that OpenStreetMap has signed, for this app and for a moment.
-    pub id_token: String,
-    /// The secret whose SHA-256 is in it as `nonce`.
-    pub secret: String,
-}
-
-/// With this, the app fetches what was there, and then ends it.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct SignedIn {
-    pub token: String,
-    pub osm_id: i64,
-    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

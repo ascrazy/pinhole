@@ -59,7 +59,7 @@ Since 2026-12-30, the phone sends them itself, and anyone with an OpenStreetMap 
 | Should | The mapper writes the comment, not the app | **Not met**: the app writes it. See the open questions |
 | Must | Show why someone may not edit, and lead to the website (403) | A blocked account gets a button to openstreetmap.org. The wiki asks for that |
 | Must | Wait if there were too many changes (429). New accounts have 1,000 an hour | As long as OpenStreetMap says, also if the mapper taps |
-| Ours | Ask for few permissions | `openid` and `read_prefs` to know who it is, and `write_api` |
+| Ours | Ask for few permissions | `read_prefs` to know who it is, and `write_api` |
 | Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again, and a new place is looked for among the mapper's edits with this app before it is added. That takes two short requests for each new place |
 
 ## My edits

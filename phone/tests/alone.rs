@@ -233,9 +233,6 @@ fn pinhole_ai_needs_no_account_and_starts_only_once() {
     let (_, code) = left(&phone);
     let ticket = phone.until_ready(1).remove(0);
     assert_eq!(backend.world.questions(), 1);
-    // Nobody had to say who they are.
-    let accounts = "SELECT count(*) FROM users WHERE osm_id != 1";
-    assert_eq!(backend.number(accounts), 0);
 
     // Whoever publishes has nothing to do with it.
     backend.osm.lock().who = (42, "Anna".into());

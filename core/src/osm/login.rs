@@ -7,9 +7,8 @@ use sha2::{Digest, Sha256};
 use super::api;
 use crate::remote::{Method, RemoteError, Request, Web};
 
-/// What the app asks for: to send what the mapper is done with. The note is for what our server may still have of
-/// theirs.
-pub const SCOPE: &str = "openid read_prefs write_api";
+/// What the app asks for: to send what the mapper is done with, and to know who that is.
+pub const SCOPE: &str = "read_prefs write_api";
 
 pub struct Login<W> {
     web: W,
@@ -38,9 +37,6 @@ pub struct Tokens {
     /// With it, the app can edit in their name.
     #[serde(rename = "access_token")]
     pub access: String,
-    /// A signed note that says who they are, which is valid for two minutes. With it, nobody can do
-    /// anything in their name.
-    pub id_token: Option<String>,
 }
 
 /// For a form or an address.
@@ -79,15 +75,14 @@ impl<W: Web> Login<W> {
         }
     }
 
-    /// The page on which the mapper allows what the app asks for. `nonce` is in the note afterwards.
-    pub fn page(&self, state: &str, verifier: &str, nonce: &str) -> String {
+    /// The page on which the mapper allows what the app asks for.
+    pub fn page(&self, state: &str, verifier: &str) -> String {
         let query = form(&[
             ("response_type", "code"),
             ("client_id", &self.client_id),
             ("redirect_uri", &self.redirect),
             ("scope", SCOPE),
             ("state", state),
-            ("nonce", nonce),
             ("code_challenge", &challenge(verifier)),
             ("code_challenge_method", "S256"),
         ]);

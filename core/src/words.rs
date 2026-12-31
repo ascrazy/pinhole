@@ -58,8 +58,8 @@ pub fn why_not_sent(code: &str) -> (&'static str, bool) {
             "Another phone of yours has published this photo already.",
             true,
         ),
-        "with_server" => (
-            "Pinhole's server has this from before the update, and is sending it.",
+        "unknown" => (
+            "This may be on the map already. Look there before you publish it again.",
             false,
         ),
         "blocked" => (BLOCKED, true),

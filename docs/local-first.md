@@ -5,7 +5,7 @@ How Pinhole works without an account of its own, in four steps:
 1. Photos stay on the phone. Done.
 2. Finding the place, comparing it with the map, the to-do list and all decisions move to the phone. Done, and what this page is about.
 3. Signing in with OpenStreetMap and publishing move there as well. Done: [publishing.md](publishing.md).
-4. The server is only Pinhole AI. What is left is to [remove what it no longer needs](publishing.md#what-goes-later).
+4. The server is only Pinhole AI. Done: what it did and had before is [removed](#what-existed-already).
 
 ## Who does what afterwards
 
@@ -14,11 +14,11 @@ How Pinhole works without an account of its own, in four steps:
 | Photos, tickets, facts, places, decisions and progress | Which phones use Pinhole AI |
 | Asks Overpass and the tile server itself | Says which servers those are |
 | Asks ChatGPT itself, or Pinhole AI | Pinhole AI: passes questions on, and charges the budget |
-| Signs in with OpenStreetMap, makes the finished edit and sends it, exactly once | Finishes what it got before phones did that |
+| Signs in with OpenStreetMap, makes the finished edit and sends it, exactly once | |
 
 ## The parts
 
-**[`core/`](../core/src/lib.rs)** has the rules: matching, comparing, opening hours and the finished edit. They are the server's own code, moved and not rewritten. A ticket is one document ([`Record`](../core/src/record.rs)), and each step is a function that changes it. A function either does all of it or returns an error and changes nothing. It knows neither a database nor a network, so the same photo gives the same result wherever it runs. Before the server's old way was removed, a test sent 600 random histories through both and compared every ticket. They were the same.
+**[`core/`](../core/src/lib.rs)** has the rules: matching, comparing, opening hours and the finished edit. They were the server's own code, moved and not rewritten. A ticket is one document ([`Record`](../core/src/record.rs)), and each step is a function that changes it. A function either does all of it or returns an error and changes nothing. It knows neither a database nor a network, so the same photo gives the same result wherever it runs. Before the server's old way was removed, a test sent 600 random histories through both and compared every ticket. They were the same.
 
 **The phone's database** is SQLite, one file for the phone: `<files>/library/pinhole.db`. Each ticket is a row with its document as JSON, and what is around the photos of a walk is a row as well. Every change is one transaction that is on the disk before the app says that it is done. The schema has a version (`user_version`), and an app that meets a newer one than it knows does not touch it.
 
@@ -83,16 +83,18 @@ Checking the question, reserving, charging and the limits stay as they are. The 
 
 "Publish" makes the finished edit, with an ID, in the same transaction that locks the ticket. Then the phone sends it. [How, and why never twice](publishing.md).
 
-## What exists already
+## What existed already
 
-**Before the update**, the server had all tickets. The new app fetches them once, with `GET /export`: tickets with their facts, places and decisions, those on their way as well, and none of the pictures. It is one transaction together with the mark that it is done, and it is tried again until then. An account with a few hundred photos is some hundred kilobytes. For whom that was done is written down for each account, so nothing comes back that was removed. Someone who only publishes gets it as well when they sign in: with a session that is only for that, and ends right afterwards.
+**Until 2026-12-30**, the server had all tickets. For a day, the app fetched them once for each account, and asked the server how those edits ended that it had accepted before. Then the owner of the server confirmed that everyone had their data, no permission and no unsent edit was left there, and all of that was deleted.
 
-- Photos that wait in the outbox are added as before, now without a connection.
-- Decisions that wait for a connection are applied after the import. The export says which of them the server has carried out already, so a lost answer does no harm.
-- What is on its way keeps its ID, so the phone [asks how it ended](publishing.md#who-sends-it).
-- A second phone gets the same once. From then on, each phone goes its own way.
+What an update from an older app still does:
 
-The server's rows stay. Deleting them would be a pull request of its own.
+- Photos, places and decisions on the phone [move to the library](#from-before-there-was-one-library).
+- A decision about a photo that only the server had is dropped.
+- An edit that the phone had handed over to the server, without hearing how it ended, goes [back to the mapper](publishing.md#from-before-phones-published-themselves).
+- The session of an account is forgotten.
+
+Apps up to 0.2.156 that still ask for one of these get the answer to update (426). Everything else works in them.
 
 ## OpenStreetMap's servers
 

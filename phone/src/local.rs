@@ -14,7 +14,6 @@ use std::{
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use pinhole_api::{ObjectId, TicketState};
 use pinhole_core::{
-    edit::{Export, Published},
     places::{Element, Point, overpass::Area},
     record::{self, Record},
 };
@@ -54,16 +53,6 @@ CREATE TABLE changesets (           -- edits on OpenStreetMap that are from here
 ) STRICT;
 ",
 ];
-/// What the server had of an account was taken over. As all notes about an account, it has the account's number on
-/// OpenStreetMap behind it. In the file of one mapper, from before there was one library, it had none.
-const IMPORTED: &str = "imported";
-/// The mapper signed in here for the first time after phones began to keep everything, so nothing of theirs is
-/// missing. Only in files from before there was one library.
-const NEW_HERE: &str = "new here";
-/// The server may have photos of this account that were never here.
-const MISSING: &str = "missing";
-/// Which edits the server has sent is known.
-const KNOWS_CHANGESETS: &str = "knows changesets";
 /// Some metres more than what is around a photo, in degrees.
 const MARGIN: f64 = 0.02;
 
@@ -97,23 +86,19 @@ pub struct Merged<'a> {
     pub decided: HashSet<String>,
 }
 
+/// An edit on OpenStreetMap, and the ticket that it is from.
+struct Published {
+    changeset: i64,
+    ticket_id: String,
+}
+
 /// What is taken in at once.
 #[derive(Default)]
 struct More {
     walks: Vec<(Walk, Vec<Record>)>,
     areas: Vec<(String, i64, Area)>,
     changesets: Vec<Published>,
-    notes: Vec<String>,
     decided: HashSet<String>,
-}
-
-fn about(note: &str, osm_id: i64) -> String {
-    format!("{note} {osm_id}")
-}
-
-/// The number of the account that a note is about.
-fn account_in(note: &str, name: &str) -> Option<i64> {
-    note.strip_prefix(name)?.strip_prefix(' ')?.parse().ok()
 }
 
 fn photo_of(record: &Record) -> Option<&str> {
@@ -405,17 +390,6 @@ impl Local {
         Ok(())
     }
 
-    /// Remembers which tickets these edits on OpenStreetMap are from.
-    pub fn add_changesets(&self, all: &[Published]) -> Result<()> {
-        let mut inner = self.lock();
-        let tx = inner.db()?.transaction()?;
-        for one in all {
-            put_changeset(&tx, one.changeset, &one.ticket_id)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
     /// The ticket that an edit on OpenStreetMap is from.
     pub fn of_changeset(&self, changeset: i64) -> Result<Option<String>> {
         let mut inner = self.lock();
@@ -469,12 +443,16 @@ impl Local {
         Ok(())
     }
 
-    /// Builds the edits again that older rules made.
+    /// Builds the edits again that older rules made, and gives those back to the mapper that nobody can ask our
+    /// server about any more.
     pub fn refresh(&self, now: i64) -> Result<()> {
-        let old = self.each(|record| record.clone().refresh(now).then(|| record.id.clone()));
+        let step = |record: &mut Record| {
+            let is_settled = record.settle_from_before(now);
+            record.refresh(now) || is_settled
+        };
+        let old = self.each(|record| step(&mut record.clone()).then(|| record.id.clone()));
         for id in old {
-            let refresh = |record: &mut Record| Ok(record.refresh(now));
-            if let Err(Trouble::Failed(error)) = self.change(&id, refresh) {
+            if let Err(Trouble::Failed(error)) = self.change(&id, |record| Ok(step(record))) {
                 return Err(error);
             }
         }
@@ -577,77 +555,6 @@ impl Local {
         Ok(())
     }
 
-    pub fn note(&self, name: &str) -> Result<Option<String>> {
-        let found =
-            self.lock()
-                .db()?
-                .query_row("SELECT value FROM notes WHERE name = ?1", [name], |row| {
-                    row.get(0)
-                });
-        Ok(found.optional()?)
-    }
-
-    fn set_note(&self, name: &str) -> Result<()> {
-        let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
-        self.lock().db()?.execute(sql, [name])?;
-        Ok(())
-    }
-
-    fn notes(&self) -> Result<Vec<String>> {
-        let mut inner = self.lock();
-        let mut query = inner.db()?.prepare("SELECT name FROM notes")?;
-        let names = query.query_map([], |row| row.get(0))?;
-        Ok(names.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Whether everything is here that the server had of this account.
-    pub fn is_imported(&self, osm_id: i64) -> Result<bool> {
-        Ok(self.note(&about(IMPORTED, osm_id))?.is_some())
-    }
-
-    /// Whether the server may have photos of this account from before that were never here.
-    pub fn may_miss_some(&self, osm_id: i64) -> Result<bool> {
-        let is_missing = self.note(&about(MISSING, osm_id))?.is_some();
-        Ok(is_missing && !self.is_imported(osm_id)?)
-    }
-
-    /// The same for any account that has used this phone.
-    pub fn may_miss_any(&self) -> Result<bool> {
-        let notes = self.notes()?;
-        let mut missing = notes.iter().filter_map(|note| account_in(note, MISSING));
-        Ok(missing.any(|osm_id| !notes.contains(&about(IMPORTED, osm_id))))
-    }
-
-    pub fn knows_changesets(&self, osm_id: i64) -> Result<bool> {
-        Ok(self.note(&about(KNOWS_CHANGESETS, osm_id))?.is_some())
-    }
-
-    pub fn set_knows_changesets(&self, osm_id: i64) -> Result<()> {
-        self.set_note(&about(KNOWS_CHANGESETS, osm_id))
-    }
-
-    /// Takes over everything that the server had of this account, once. Of two tickets with the same photo, the
-    /// better one stays.
-    pub fn import(&self, mut export: Export, osm_id: i64) -> Result<()> {
-        for walk in &mut export.walks {
-            walk.tickets
-                .iter_mut()
-                .for_each(|record| record.is_by(osm_id));
-        }
-        let walks = export.walks.into_iter().map(|walk| {
-            let own = Walk {
-                id: walk.id,
-                created_at: walk.created_at,
-            };
-            (own, walk.tickets)
-        });
-        self.take_in(More {
-            walks: walks.collect(),
-            notes: vec![about(IMPORTED, osm_id)],
-            ..More::default()
-        })
-    }
-
     /// Which tickets the edits are from, by the numbers of their changesets.
     fn changesets(&self) -> Result<Vec<Published>> {
         let mut inner = self.lock();
@@ -688,17 +595,6 @@ impl Local {
                 more.areas.push((walk.id.clone(), read_at, area));
             }
             more.walks.push((walk, own));
-        }
-        if osm_id != GUEST {
-            let is_known = from.note(IMPORTED)?.is_some();
-            if is_known {
-                more.notes.push(about(IMPORTED, osm_id));
-            } else if from.note(NEW_HERE)?.is_none() {
-                more.notes.push(about(MISSING, osm_id));
-            }
-            if from.note(KNOWS_CHANGESETS)?.is_some() {
-                more.notes.push(about(KNOWS_CHANGESETS, osm_id));
-            }
         }
         self.take_in(more)
     }
@@ -769,10 +665,6 @@ impl Local {
             let ticket = instead.get(&one.ticket_id).unwrap_or(&one.ticket_id);
             put_changeset(&tx, one.changeset, ticket)?;
         }
-        for note in &more.notes {
-            let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
-            tx.execute(sql, [note])?;
-        }
         tx.commit()?;
         for (walk, _) in more.walks {
             let is_used = new.iter().any(|record| record.walk_id == walk.id);
@@ -790,22 +682,14 @@ impl Local {
         Ok(())
     }
 
-    /// Deletes everything about all photos. What the server had of these accounts, and of those that it was asked
-    /// for before, does not come back.
-    pub fn clear(&self, accounts: &[i64]) -> Result<()> {
-        let missing = self.notes()?;
-        let missing = missing.iter().filter_map(|note| account_in(note, MISSING));
-        let all: HashSet<i64> = missing.chain(accounts.iter().copied()).collect();
+    /// Deletes everything about all photos.
+    pub fn clear(&self) -> Result<()> {
         let mut inner = self.lock();
         let db = inner.db()?;
         let tx = db.transaction()?;
         tx.execute_batch(
             "DELETE FROM tickets; DELETE FROM areas; DELETE FROM walks; DELETE FROM changesets;",
         )?;
-        for osm_id in all {
-            let sql = "INSERT OR REPLACE INTO notes (name, value) VALUES (?1, 'yes')";
-            tx.execute(sql, [about(IMPORTED, osm_id)])?;
-        }
         tx.commit()?;
         // Otherwise, it could still be read in the file.
         db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -828,7 +712,7 @@ pub fn now_ms() -> i64 {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use pinhole_api::{Photo, Tags};
-    use pinhole_core::{edit::ExportedWalk, record::SentBy};
+    use pinhole_core::record::SentBy;
 
     use super::*;
 
@@ -947,6 +831,29 @@ pub(crate) mod tests {
         let record = local.record("a").unwrap();
         let sending = record.on_its_way().unwrap();
         assert_eq!((sending.by, sending.changeset), (SentBy::Server, None));
+        // Our server may have sent it, so it needs the mapper. Everything they had decided is still there.
+        let waits = || {
+            let record = local.record("a").unwrap();
+            let is_told = record.send_problem.is_some() && record.sending.is_none();
+            (record.state, is_told, record.changes, record.place)
+        };
+        let expected = (
+            TicketState::NeedsReview,
+            true,
+            record.changes.clone(),
+            record.place.clone(),
+        );
+        for _ in 0..2 {
+            local.refresh(9).unwrap();
+            assert_eq!(waits(), expected);
+        }
+
+        local
+            .change("a", |now| {
+                *now = record.clone();
+                Ok(())
+            })
+            .unwrap();
         // Only for the edit that it is about, and only while that is on its way.
         assert!(local.goes_into("a", "another", 7).is_err());
         local.goes_into("a", "e", 7).unwrap();
@@ -1022,23 +929,6 @@ pub(crate) mod tests {
         }
         assert_eq!(mine.walks().len(), 2);
         assert!(mine.area("guest").unwrap().is_some());
-        assert!(!mine.is_imported(7).unwrap() && !mine.may_miss_any().unwrap());
-
-        let mut sent = record("server-1", "server", "1");
-        ready(&mut sent, SentBy::Server, None);
-        sent.sent(None, 1);
-        let export = Export {
-            walks: vec![ExportedWalk {
-                id: "server".into(),
-                created_at: 1,
-                tickets: vec![sent, record("server-2", "server", "2")],
-            }],
-        };
-        mine.import(export, 7).unwrap();
-        assert_eq!(ids(&mine), ["guest-2", "server-1"]);
-        assert!(mine.is_imported(7).unwrap() && !mine.is_imported(8).unwrap());
-        let sending = mine.record("server-1").unwrap().sending.unwrap();
-        assert_eq!(sending.author, Some(7));
     }
 
     #[test]
@@ -1067,12 +957,14 @@ pub(crate) mod tests {
 
         // An edit that is on the map stays known by the photo that is left.
         let (_folders, [all, anna]) = files(["all", "anna"]);
+        publish(&anna, "anna-1", SentBy::Phone, None);
         anna.goes_into("anna-1", "x", 1).unwrap_err();
-        let one = Published {
-            changeset: 72,
-            ticket_id: "anna-1".into(),
-        };
-        anna.add_changesets(&[one]).unwrap();
+        anna.goes_into("anna-1", "edit of anna-1", 72).unwrap();
+        anna.change("anna-1", |record| {
+            record.refused("rejected", 1);
+            Ok(())
+        })
+        .unwrap();
         all.change("all-1", |r| r.skip(9)).unwrap();
         merge(&all, &anna, 7, &[]);
         assert_eq!(all.of_changeset(72).unwrap().as_deref(), Some("all-1"));
@@ -1084,26 +976,5 @@ pub(crate) mod tests {
         all.change("all-1", |r| r.skip(9)).unwrap();
         merge(&all, &anna, 7, &["anna-1", "all-2"]);
         assert_eq!(ids(&all), ["all-2", "anna-1"]);
-    }
-
-    #[test]
-    fn what_the_server_had_is_remembered_for_each_account() {
-        let (_folders, [all, imported, new, old]) = files(["all", "a", "b", "c"]);
-        imported.set_note(IMPORTED).unwrap();
-        imported.set_note(KNOWS_CHANGESETS).unwrap();
-        new.set_note(NEW_HERE).unwrap();
-        for (local, osm_id) in [(&imported, 1), (&new, 2), (&old, 3)] {
-            merge(&all, local, osm_id, &[]);
-        }
-        let missing = |osm_id| all.may_miss_some(osm_id).unwrap();
-        assert_eq!([1, 2, 3, 4].map(missing), [false, false, true, false]);
-        assert!(all.may_miss_any().unwrap() && all.is_imported(1).unwrap());
-        assert!(all.knows_changesets(1).unwrap() && !all.knows_changesets(3).unwrap());
-
-        // Once everything is deleted, none of it comes back.
-        all.clear(&[4]).unwrap();
-        assert!(all.records().is_empty() && all.walks().is_empty());
-        assert!([1, 3, 4].iter().all(|id| all.is_imported(*id).unwrap()));
-        assert!(!all.may_miss_any().unwrap());
     }
 }

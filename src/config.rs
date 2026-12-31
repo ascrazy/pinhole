@@ -23,8 +23,8 @@ pub struct Config {
     /// Whether the internet can reach the service. Then `allowed_clients` and `allowed_hosts` do not
     /// matter, and only the tokens of phones protect it.
     pub public: bool,
-    /// Stops the service after this many minutes without a request, once no work is left. For
-    /// hosts that start it again for the next request.
+    /// Stops the service after this many minutes without a request. For hosts that start it again for the
+    /// next one.
     pub stop_when_unused_for_minutes: Option<u32>,
     /// Addresses of the devices that may connect, besides this machine.
     pub allowed_clients: Vec<IpAddr>,
@@ -46,10 +46,6 @@ pub struct Config {
     /// The SHA-256 of the certificates with which our app is signed, in hexadecimal. Only that app can activate
     /// Pinhole AI, and only on phones that nobody has changed.
     pub app_signers: Vec<String>,
-    /// The OpenStreetMap site that says who someone is, and to which places are sent from before phones did that.
-    pub osm_url: Option<String>,
-    /// The application registered on that site, with which people sign in on their phones.
-    pub osm_client_id: Option<String>,
     /// Not used any more. The scripts that deploy this service still set it.
     pub public_url: Option<String>,
     /// Holds versions of the phone app, which are then offered under `/app/`.
@@ -73,8 +69,6 @@ impl Default for Config {
             allowed_origins: Vec::new(),
             app_dir: None,
             moved: false,
-            osm_url: None,
-            osm_client_id: None,
             public_url: None,
             vision_model: "meta/muse-ember-1.1".into(),
             decision_model: "typesafe/jev-1.14.0".into(),
@@ -95,6 +89,12 @@ impl Config {
             &self.vision_model,
             &self.decision_model,
         )
+    }
+
+    /// Whether it believes every phone, because an emulator has no secure hardware. A server that the internet can
+    /// reach never does, and neither does one that knows our app.
+    pub fn is_for_development(&self) -> bool {
+        !self.public && self.app_signers.is_empty()
     }
 
     /// Reads the given file. Without one, reads the default file if it exists.
@@ -141,6 +141,23 @@ mod tests {
                 .iter()
                 .all(|address| address.ip().is_loopback())
         );
+    }
+
+    #[test]
+    fn a_server_that_anyone_can_reach_is_not_for_development() {
+        for (public, signers, expected) in [
+            (false, vec![], true),
+            (true, vec![], false),
+            (false, vec!["00".to_owned()], false),
+            (true, vec!["00".to_owned()], false),
+        ] {
+            let config = Config {
+                public,
+                app_signers: signers,
+                ..Config::default()
+            };
+            assert_eq!(config.is_for_development(), expected, "{config:?}");
+        }
     }
 
     #[test]
