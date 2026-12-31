@@ -140,12 +140,14 @@ Each question has an ID, which is in the phone's database before anybody is aske
 | `GET /device` | The phone's code, and for about how many photos its budget is enough |
 | `DELETE /device` | Turns it off, and deletes the answers that are still there |
 | `GET /ai?waiting=2` | The models, and for about how many photos the budget is enough. `waiting` is how many photos were read and still need their place, for which it is kept |
-| `POST /ai/{id}?kind=read&waiting=2` | Asks. The body is the question in the format of the model, which the server only checks |
+| `POST /ai/{id}?kind=read&waiting=2` | Asks. The body is the question in the format of the model, which the server checks and writes anew |
 | `GET /ai/{id}` | The answer to what was asked before, or `no_answer` |
 | `DELETE /ai/{id}` | The phone has saved the result |
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
 
-**What the server checks:** only the two models that the settings name, in their usual format without anything extra. At most 8 MB with one JPEG in it and 32 KB of words, and at most 8000 tokens for the answer. Someone could still ask something else with their own budget. That is accepted, because every phone has little of it, and all together have a limit.
+**What the server checks:** only the two models that the settings name, in [their form](../src/form.rs) without anything extra. A question about a photo has the instructions, one JPEG of at most 3000 pixels with one text, and the schema of the answer. That is at most 8 MB with 32 KB of words, and at most 8000 tokens for the answer. A question about places has only text, of at most 256 KB. Everything else is refused at every level, such as a second photo or a link. The server then writes the question anew from what it understood, so the gateway gets only what was checked. A new field has to be in that form on the server before a phone sends it.
+
+Someone could still ask something else with their own budget. That is accepted, because every phone has little of it, all together have a limit, and no single question costs much more than a cent.
 
 It does not hear which photo a question is about, where it was taken, or what came of it.

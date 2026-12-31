@@ -51,6 +51,8 @@ struct Ai {
     photo: (u16, Value),
     slowness: Duration,
     asked: Vec<&'static str>,
+    /// The last question about a photo.
+    question: String,
 }
 
 /// The number of the phone in most tests.
@@ -88,18 +90,20 @@ impl Service {
             photo: (200, chat(&sign().to_string())),
             slowness: Duration::ZERO,
             asked: Vec::new(),
+            question: String::new(),
         }));
         let (about_photos, about_places) = (ai.clone(), ai.clone());
         let routes = Router::new()
             .route(
                 "/v1/chat/completions",
-                post(async move |headers: HeaderMap| {
+                post(async move |headers: HeaderMap, question: String| {
                     // Neither the question nor the answer belongs in the gateway's log.
                     assert_eq!(headers["cf-aig-collect-log-payload"], "false");
                     assert_eq!(headers["authorization"], "Bearer secret");
                     let slowness = {
                         let mut ai = about_photos.lock().unwrap();
                         ai.asked.push("photo");
+                        ai.question = question;
                         ai.slowness
                     };
                     sleep(slowness).await;
@@ -175,7 +179,7 @@ impl Service {
     }
 
     fn question(&self) -> Value {
-        cloudflare::read_photo(&self.context.relay.models.reads, &[0xff, 0xd8, 0xff, 1])
+        cloudflare::read_photo(&self.context.relay.models.reads, SIGN)
     }
 
     /// Asks about a photo.
@@ -261,6 +265,28 @@ async fn a_question_about_a_photo_leaves_no_picture_behind() {
         }
     }
     assert!(files >= 2);
+}
+
+#[tokio::test]
+async fn the_gateway_gets_what_was_checked_and_not_what_was_sent() {
+    let service = Service::new(10).await;
+    let question = service.question();
+    let ask = async |id, body: String| {
+        let path = ask_path(id, "read", 0);
+        let ask = service.request("POST", &path, common::BEARER, body.into_bytes());
+        service.send(ask).await
+    };
+    let spaced = serde_json::to_string_pretty(&question).unwrap();
+    assert_eq!(ask(MINE, spaced).await.0, 200);
+    assert_eq!(service.ai.lock().unwrap().question, question.to_string());
+    let mut linked = question;
+    linked["messages"][1]["content"][0]["image_url"]["url"] = json!("https://example.org/a.jpg");
+    let (status, problem) = ask(OTHER, linked.to_string()).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (422, &json!("invalid_question"))
+    );
+    assert_eq!((service.asked(), service.spent().await), (1, PHOTO));
 }
 
 #[tokio::test]
@@ -515,7 +541,11 @@ async fn a_question_of_a_phone_is_paid_once() {
     // It goes once the phone has the result. Another try costs again.
     assert_eq!(service.call("DELETE", &path, &Value::Null).await.0, 204);
     assert_eq!(service.number("SELECT count(*) FROM ai_questions").await, 0);
-    let place = json!({ "model": "typesafe/jev-1.14.0", "input": {} });
+    let name = json!({ "id": "f", "photo_id": "p", "kind": "name", "text": "Bakkerij", "hours": null,
+        "days_guessed": false, "quote": null, "owner": "business", "certain": true, "temporary": false,
+        "area": null });
+    let facts = [serde_json::from_value(name).unwrap()];
+    let place = cloudflare::find_place("typesafe/jev-1.14.0", &facts, &[]).unwrap();
     let (status, _) = service
         .call("POST", &ask_path(OTHER, "find", 0), &place)
         .await;

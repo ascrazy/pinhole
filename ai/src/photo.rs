@@ -375,6 +375,14 @@ pub fn as_sent(jpeg: Vec<u8>) -> Result<ModelImage, ImageError> {
     })
 }
 
+/// Whether [`for_model`] could have made this: a JPEG that is not too large. Reads only the header.
+pub fn is_for_model(bytes: &[u8]) -> bool {
+    let is_jpeg = matches!(image::guess_format(bytes), Ok(ImageFormat::Jpeg));
+    is_jpeg
+        && open_jpeg(bytes, MODEL_EDGE)
+            .is_ok_and(|photo| photo.width.max(photo.height) <= MODEL_EDGE)
+}
+
 /// As both sides name photos.
 pub fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -415,6 +423,7 @@ mod tests {
             (again.sha256, again.width, again.height),
             (sent.sha256, sent.width, sent.height)
         );
+        assert!(is_for_model(&sent.jpeg) && !is_for_model(&sent.jpeg[..400]));
         for copy in [small, sent.jpeg, large(SIGN).unwrap()] {
             assert!(!copy.windows(4).any(|part| part == b"Exif"));
         }
@@ -462,6 +471,7 @@ mod tests {
             let decoded = decoder.output_dimensions().unwrap().0 as u32;
             assert!((edge..width).contains(&decoded), "{decoded}");
             assert!(photo.needs() < 100 * 1024 * 1024);
+            assert!(!is_for_model(&file));
             let small = photo.picture().unwrap();
             assert_eq!(small.dimensions(), (edge, edge * 3 / 4));
             assert!(small.get_pixel(5, 5).0[0] < 10 && small.get_pixel(edge - 5, 5).0[0] > 245);
