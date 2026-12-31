@@ -37,7 +37,7 @@ These are public edits in people's names. The app can be ended at any moment, th
 | The battery is empty | Each write is on the disk before the next step (`synchronous = FULL`) |
 | The database is damaged and set aside, or the app is installed again | Its tickets are gone, so nothing sends them. If the mapper does the same place again, step 3 finds a new one, and an existing one has the values already |
 | The phone's data is copied to another phone | The key for the token stays on the old one, so the mapper has to sign in there. Then the same: step 3, or the values are there already |
-| Two phones have a photo of the same new place, and the mapper enters different details | **Not noticed.** Both are added, as with any other editor. Before, the server refused the second one if it was the same photo. That is only possible with photos from before the phones kept everything themselves |
+| Two phones have a photo of the same new place, and the mapper enters different details | **Not noticed.** Both are added, as with any other editor. Our server does not know about edits, so it cannot notice either |
 | The mapper takes "Publish" back | That only works before step 1 |
 | Someone else changes the place in the meantime | OpenStreetMap checks the version, and refuses. The phone reads it again, up to three times. If the same details differ, the mapper decides again |
 | The clock is wrong | Nothing here depends on it |
@@ -51,16 +51,11 @@ An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`
 | signed in | It is sent | The phone finds out, and sends it again if nothing arrived |
 | not signed in | It waits. Whoever is signed in now can take it back, check it, and publish it themselves | The phone only finds out, without a permission. It cannot be taken back until then |
 
-**What the server had accepted before the update** is still sent by the server, and by nobody else. The phone cannot know which of its waiting edits that is about, because the answer may have been lost. So every edit from before the update is marked as the server's, until the server has said how it is:
+### From before phones published themselves
 
-| The server says | The phone |
-| --- | --- |
-| It is waiting | Waits, and says so |
-| It is sent, or back | Takes that in, as before |
-| It cannot send it, because it has no permission of the mapper any more | Sends it itself. The server says this only once it is certain that nothing of it has arrived, and never touches it again |
-| It has never heard of it | Sends it itself. The server does not accept edits any more, so none can still be on its way |
+Until 2026-12-30, phones handed their edits over to our server. A phone that was not opened since then can have one of which it does not know whether the server has sent it. The server cannot be asked any more, and it has no permission of anybody, so nothing of it can still arrive.
 
-Asking needs no session, only the ID of the edit, which is random and which nobody else knows. If our server cannot be reached, only those edits wait. Edits from after the update never need it.
+**The phone never sends such an edit by itself.** It goes back to the mapper with all decisions, and says that it may be on the map already ([`settle_from_before`](../core/src/record.rs)). If they publish it again, it is a new decision, and the rules above apply: a new place is looked for among their own edits first, and a detail that has the value already needs no edit.
 
 ## Signing in
 
@@ -79,35 +74,3 @@ Asking needs no session, only the ID of the edit, which is random and which nobo
 | 401: the token is over, for example because the mapper withdrew the permission | The app forgets it, and asks to sign in again |
 | 403: the account may not edit now, because it is blocked or has to look at the terms | Signing in again would not help. The app says so, leads to the website, and tries again later |
 | 429: too many changes in an hour | The app waits for as long as it was told |
-
-## What the server still has of someone
-
-Someone from before phones kept everything may have photos on our server that never reached the phone. When they sign in to publish, the phone gets them those, once.
-
-For that, our server has to know who they are, but it gets no token. With the token, OpenStreetMap also gives the app a signed note that says "this is mapper 42", made for Pinhole and valid for two minutes (an ID token of OpenID Connect). The phone shows it to our server, which checks the signature and starts a session, only for this. The note contains the hash of a secret that the phone sends along, so nobody else can use a stolen one.
-
-Everyone else never tells our server who they are. [Pinhole AI](activation.md) does not need it.
-
-## The switch
-
-| Before | After the update |
-| --- | --- |
-| The server has everyone's token | It keeps them for what it still has to send. Nobody's token goes to a phone, so everyone signs in once more |
-| A session for the server | Is used to fetch what is missing, and then ends |
-| Photos, places and decisions on the phone | Stay |
-| "Publish" that waits for a connection | The phone sends it, once the mapper has signed in |
-| Apps from before | Are told to update. What they saved is taken over |
-
-Some days later, the server [gives its tokens back](#what-the-server-gives-back).
-
-### What the server gives back
-
-Each token that the server still has is ended at OpenStreetMap, and only then deleted ([give_back.rs](../src/give_back.rs)). It waits as long as the server has to send something for that mapper, or as long as OpenStreetMap does not answer. Phones have other tokens, because they ask for one permission more, so nobody has to sign in again.
-
-### What goes later
-
-Once no token is left:
-
-- The code for this and for sending on the server, `GET /publish/{id}`, the key for the tokens and their column
-
-The rows from before the phones kept everything are another question. They are the only copy for someone who has not updated yet.

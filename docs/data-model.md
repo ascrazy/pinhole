@@ -1,6 +1,6 @@
 # Data model
 
-For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and since the same day, they [publish themselves](publishing.md). The server only has [phones](activation.md) and their budgets, and finishes what it got before. The first part is about that. The second one is about the server's older tables.
+For the [product flow](flow.md). Since 2026-12-30, [phones keep everything themselves](local-first.md), and since the same day, they [publish themselves](publishing.md). The server only has [phones](activation.md) and their budgets.
 
 ## On the phone
 
@@ -12,7 +12,7 @@ One SQLite file for the phone, `<files>/library/pinhole.db` ([local.rs](../phone
 | `tickets` | One business on one photo, as a document with everything about it: [`Record`](../core/src/record.rs) |
 | `areas` | What is around the photos of a walk: businesses, houses and addresses, compressed. It is deleted once nothing of the walk is left to check |
 | `changesets` | Which edits on OpenStreetMap are from here, and from which ticket |
-| `notes` | Of which accounts the server's data was taken over, or may be missing |
+| `notes` | Nothing any more. Until 2026-12-31, of which accounts the server's data was taken over |
 
 - **Durable:** each change is one transaction, which is on the disk (`synchronous = FULL`) before the app goes on.
 - **Its schema has a version** (`user_version`), with a step from each to the next. An app that finds a newer one leaves it alone and asks for the update. New fields in the document have defaults.
@@ -21,47 +21,13 @@ One SQLite file for the phone, `<files>/library/pinhole.db` ([local.rs](../phone
 
 What else is in the folder: `photos/` and `outbox/` ([below](#where-the-pictures-are)), `decisions/`, `answers/` of the mapper's own AI, and `ai.json` with their choice. `mappers.json` has the names of those who have published here, for edits that still wait for one of them, and `set-aside/` what did not fit when [the folders of several mappers became one](local-first.md#from-before-there-was-one-library). Beside the folder are `owner.json`, which says who publishes, and `servers.json`.
 
-## The server's tables
+A **ticket** is one business on one photo. Every new photo starts its own.
 
-The [migrations](../migrations) have the whole schema. Except for phones and their budgets, nothing is added any more. The rest is only read for `GET /export`, for a phone that has not fetched it yet, and to finish edits that phones handed over before they sent them themselves. Such an edit is a walk, a ticket and an approval, without a photo, facts or a reading. Nothing uses `osm_areas` any more, and nobody works on `jobs`.
+## On the server
 
-```text
-walk ─── ticket ─┬─ photos ── readings ── facts
-                 ├─ search ── candidates
-                 ├─ place answer: which place, and what happened to it
-                 └─ edit ── changes ── approval (frozen by "Publish") ── changeset
-```
+Only what [Pinhole AI](activation.md) needs: `devices`, `ai_days`, `ai_reservations` and `ai_questions`. The next section says what is in them, and the [migrations](../migrations) have the whole schema.
 
-A **ticket** is one business seen on one walk. Every new photo starts its own ticket. Two photos of one business can share a ticket, and one photo can belong to two tickets if it shows two businesses.
-
-## What changes
-
-| Now | New | Why |
-| --- | --- | --- |
-| No walks | `walks`, and every ticket belongs to one | Photos that were added together share what surrounds them on the map. The app does not show walks any more |
-| `extractions` belong to a ticket and a chosen place | `readings` belong to a photo only | The sign is read first, and choosing another place needs no new AI request |
-| One JSON result with fixed fields | `facts`, one row each | New kinds of facts need no new schema |
-| A place is only chosen | Place answer: `same` or `new` | New places |
-| `proposals` always change an existing object | `edits`, which can also add a place | New places |
-| Changes can only set a tag | Changes can `set` or `remove` | Details of a business that has left |
-| Name-mismatch check blocks approval | Another name is a change that the mapper decides about | One question instead of two |
-| Five steps of waiting in the ticket state | One `working` state | The screens only show "still reading" |
-
-Unchanged: `photos`, `osm_snapshots`, `approvals`, `ticket_events`, and the rules for `generation` and `revision`. `jobs` only gets new kinds.
-
-## Accounts
-
-From before Pinhole AI was activated per phone. They are only there for whoever has not fetched their photos yet.
-
-`users` are known by OpenStreetMap's number for them, because names change. Every walk has a `user_id`, and tickets and photos belong to whoever owns the walk. The API checks that for every ID in an address, and says "not found" to everyone else.
-
-
-| Table | Contents |
-| --- | --- |
-| `invites` | Who may come in: by name at first, and by number from the first sign-in on |
-| `sessions` | One per phone, as a hash. Over after 180 days without use, or at once when the invitation is taken back |
-
-The way in is described in [accounts.rs](../src/accounts.rs). `users.osm_token` is encrypted, and from before phones published themselves. If OpenStreetMap refuses it, it is deleted, and that user's places [go back to their phone](publishing.md#who-sends-it).
+Until 2026-12-30, the server had everything that is now on phones, and more tables for that. They were deleted once nobody needed them any more, by [the migration that says so](../migrations/20261231102117_drop_what_phones_keep_themselves.sql). The names in it, such as *snapshot* and *approval*, are explained in older versions of this page.
 
 ## Budgets for the AI
 
@@ -105,140 +71,18 @@ A phone's row stays when Pinhole AI is turned off, so activating it again gives 
 | `sent` | Sent | – |
 | `skipped` | Skipped | Can be reopened |
 
-*Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working` with a failed job (`no_location`), and can only be removed. `location_source` is `user` where the mapper set it when that was possible.
+*Just confirm* is not a state. It means that the edit contains nothing but check dates and optional extras. Every ticket has the location of its photo, because a photo without one is refused. Tickets from before that rule can lack it. They stay in `working`, and can only be removed.
 
-The phone uses the same states. What is left to do is the ticket's `task`: `read` or `find`. [How they are done](reading.md).
-
-## Schema of the server
-
-As designed for the time when the server had everything. The migrations are what counts.
-
-```sql
-CREATE TABLE walks (
-  id          TEXT PRIMARY KEY,    -- made on the phone, so a walk can start offline
-  title       TEXT,                -- NULL: named by day and time
-  created_at  INTEGER NOT NULL
-) STRICT;
-
-CREATE TABLE tickets (
-  id                   TEXT PRIMARY KEY,
-  walk_id              TEXT NOT NULL REFERENCES walks(id),
-  state                TEXT NOT NULL CHECK (state IN ('working','needs_choice','needs_review',
-                         'ready','sent','skipped')),
-  generation           INTEGER NOT NULL DEFAULT 1,
-  revision             INTEGER NOT NULL DEFAULT 1,
-  lat                  REAL CHECK (lat BETWEEN -90 AND 90),      -- where the photo was taken
-  lon                  REAL CHECK (lon BETWEEN -180 AND 180),
-  location_source      TEXT CHECK (location_source IN ('exif','user')),
-  place_answer         TEXT CHECK (place_answer IN ('same','renamed','taken_over','new','gone')),
-  place_answered_by    TEXT CHECK (place_answered_by IN ('app','user')),
-  target_type          TEXT CHECK (target_type IN ('node','way','relation')),
-  target_id            INTEGER CHECK (target_id > 0),
-  new_lat              REAL CHECK (new_lat BETWEEN -90 AND 90),  -- where a new place goes
-  new_lon              REAL CHECK (new_lon BETWEEN -180 AND 180),
-  current_search_id    TEXT,
-  current_snapshot_id  TEXT,
-  created_at           INTEGER NOT NULL,
-  updated_at           INTEGER NOT NULL,
-  FOREIGN KEY (id, current_search_id)   REFERENCES searches(ticket_id, id),
-  FOREIGN KEY (id, current_snapshot_id) REFERENCES osm_snapshots(ticket_id, id),
-  CHECK ((lat IS NULL) = (lon IS NULL)),
-  CHECK ((lat IS NULL) = (location_source IS NULL)),
-  CHECK ((target_type IS NULL) = (target_id IS NULL)),
-  CHECK ((new_lat IS NULL) = (new_lon IS NULL)),
-  CHECK ((place_answer IS NULL) = (place_answered_by IS NULL)),
-  -- The app may only settle the ordinary case by itself.
-  CHECK (place_answered_by IS NOT 'app' OR place_answer = 'same'),
-  -- A new place has a position and no object; every other answer has an object.
-  CHECK (place_answer IS NULL OR (place_answer = 'new') = (target_id IS NULL)),
-  CHECK ((place_answer IS 'new') = (new_lat IS NOT NULL)),
-  CHECK (state NOT IN ('needs_review','ready','sent') OR place_answer IS NOT NULL)
-) STRICT;
-CREATE INDEX tickets_walk ON tickets(walk_id, created_at, id);
-
-CREATE TABLE readings (            -- one AI attempt at one photo
-  id                   TEXT PRIMARY KEY,
-  photo_id             TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
-  status               TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','interrupted')),
-  model                TEXT NOT NULL,
-  prompt_version       INTEGER NOT NULL,
-  schema_version       INTEGER NOT NULL,
-  sent_sha256          TEXT NOT NULL,      -- the resized image that was sent
-  sent_width           INTEGER NOT NULL,
-  sent_height          INTEGER NOT NULL,
-  raw_response_json    TEXT CHECK (raw_response_json IS NULL OR json_valid(raw_response_json)),
-  provider_request_id  TEXT,
-  input_tokens         INTEGER,
-  output_tokens        INTEGER,
-  error_code           TEXT,
-  started_at           INTEGER NOT NULL,
-  finished_at          INTEGER
-) STRICT;
-CREATE INDEX readings_photo ON readings(photo_id, started_at);
-CREATE INDEX readings_started ON readings(started_at);
-
-CREATE TABLE facts (               -- what a reading found; never edited
-  id          TEXT PRIMARY KEY,
-  reading_id  TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
-  kind        TEXT NOT NULL CHECK (length(kind) > 0),   -- name, hours, phone, wifi, ...
-  value_json  TEXT NOT NULL CHECK (json_valid(value_json)),
-  quote       TEXT,                -- exactly as written on the sign
-  owner       TEXT NOT NULL CHECK (owner IN ('business','someone_else','unsure')),
-  certainty   TEXT NOT NULL CHECK (certainty IN ('clear','unsure')),
-  temporary   INTEGER NOT NULL DEFAULT 0 CHECK (temporary IN (0,1)),
-  x REAL, y REAL, w REAL, h REAL,  -- place in the photo, from 0 to 1; NULL if unknown
-  CHECK ((x IS NULL) = (y IS NULL) AND (x IS NULL) = (w IS NULL) AND (x IS NULL) = (h IS NULL)),
-  CHECK (x IS NULL OR (x >= 0 AND y >= 0 AND w > 0 AND h > 0 AND x + w <= 1.001 AND y + h <= 1.001))
-) STRICT;
-CREATE INDEX facts_reading ON facts(reading_id);
-
-CREATE TABLE edits (               -- what would be sent for one ticket
-  id             TEXT PRIMARY KEY,
-  ticket_id      TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  snapshot_id    TEXT,             -- NULL: adds a new place
-  rules_version  INTEGER NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('open','approved','superseded')),
-  created_at     INTEGER NOT NULL,
-  updated_at     INTEGER NOT NULL,
-  UNIQUE (ticket_id, id),
-  FOREIGN KEY (ticket_id, snapshot_id) REFERENCES osm_snapshots(ticket_id, id)
-) STRICT;
-CREATE UNIQUE INDEX one_current_edit ON edits(ticket_id) WHERE status IN ('open','approved');
-
-CREATE TABLE changes (
-  id               TEXT PRIMARY KEY,
-  edit_id          TEXT NOT NULL REFERENCES edits(id) ON DELETE CASCADE,
-  tag_key          TEXT NOT NULL CHECK (length(tag_key) BETWEEN 1 AND 255),
-  action           TEXT NOT NULL CHECK (action IN ('set','remove')),
-  source           TEXT NOT NULL CHECK (source IN ('fact','place_answer','check_date','user')),
-  fact_id          TEXT REFERENCES facts(id) ON DELETE SET NULL,
-  optional         INTEGER NOT NULL DEFAULT 0 CHECK (optional IN (0,1)),   -- an extra
-  old_value        TEXT,           -- NULL: the tag is absent
-  suggested_value  TEXT,
-  final_value      TEXT CHECK (length(final_value) BETWEEN 1 AND 255),
-  issues_json      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(issues_json)),
-  decision         TEXT NOT NULL CHECK (decision IN ('pending','accepted','rejected')),
-  decided_by       TEXT CHECK (decided_by IN ('app','user')),
-  UNIQUE (edit_id, tag_key),
-  CHECK ((decision = 'pending') = (decided_by IS NULL)),
-  CHECK (action = 'set' OR (old_value IS NOT NULL AND final_value IS NULL)),
-  CHECK (action = 'remove' OR decision <> 'accepted'
-         OR (final_value IS NOT NULL AND final_value IS NOT old_value)),
-  -- An extra is only added by the mapper.
-  CHECK (optional = 0 OR decision <> 'accepted' OR decided_by = 'user')
-) STRICT;
-```
-
-`candidates` also gets `reasons_json`, which is not used yet. Whether a place has the hours on the sign is worked out when it is shown. `searches` gets `suggested_answer`.
+What is left to do is the ticket's `task`: `read` or `find`. [How they are done](reading.md).
 
 ## Rules
 
-- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Publish" is refused while anything is pending. It freezes the edit as an approval, which is sent.
+- **Decisions:** every change starts as `pending`, except check dates, which are `accepted` by the app, and extras, which are `rejected`. "Publish" is refused while anything is pending. It freezes the edit, which is then sent.
 - **Facts become changes only if** the owner is `business`, the fact is not temporary, and Rust has a rule for its kind. Everything else is shown as "not used".
 - **Several photos in one ticket:** their facts are combined. If two disagree, the change starts as `pending` and shows both.
 - **Check dates** use the day the photo was taken, not the day it was reviewed, and never replace a newer date. Without a known day, there is no check date.
 - **Another name:** contact details, hours, brand and the like that the photo does not show become `remove` changes with the source `place_answer`, and so does the old type if the sign shows another one. If the name is rejected, they are rejected too, and wait again once it is accepted. Address and position stay.
-- **Closed places** are not supported for now: a photo of a door sign rarely shows that. The columns for the place answer still accept `renamed`, `taken_over` and `gone` from earlier versions, but nothing writes them.
+- **Closed places** are not supported for now: a photo of a door sign rarely shows that. The app does not ask about it.
 - **New rules:** when the app starts, open edits of older rules are made again. Decisions of the mapper stay where the suggestion is still the same.
 - **What the mapper writes** where nothing was suggested is a change with the source `user`. It wins over every suggestion for the same tag, also over one that comes later, and stays when everything is compared again. The type of a place is chosen from a list instead.
 - **Changing the place answer** builds a new edit from the same facts.
@@ -263,7 +107,7 @@ The app copies picked photos into its own storage first, because Android only le
 - **A full disk:** photos that do not fit are not added, and the app says so. If only the large copy does not fit, the original stays.
 - **Signing out** keeps everything, because it is nowhere else. **Deleting the account** deletes it.
 
-**Photos from older versions of the app** were uploaded. The server [deleted their pictures](../src/forget.rs). A phone still shows the copies that it happens to have in its cache, until Android empties that. Adding the same file again brings the picture back, and makes no second ticket.
+**Photos from older versions of the app** were uploaded, and are deleted there. A phone still shows the copies that it happens to have in its cache, until Android empties that. Adding the same file again brings the picture back, and makes no second ticket.
 
 While photos wait to be [read](reading.md), a [job](../phone/android/src/Work.kt) tells Android to let the app go on without being on the screen. It only keeps the app alive: Rust works as always, and says how far it is ([background.rs](../phone/src/background.rs)). After two minutes without success, the job ends, and Android starts it again later. If Android has closed the app by then, the photos wait until it is opened.
 
@@ -296,11 +140,11 @@ The request in step 1 above also gets all buildings and addresses. So the addres
 
 ## Sending
 
-The phone makes the finished edit, with an ID, and sends it, one place after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The code is [send.rs](../core/src/send.rs), which the server uses as well for what it got before. [Why nothing is sent twice](publishing.md) is a page of its own.
+The phone makes the finished edit, with an ID, and sends it, one place after the other, each in a changeset of its own. That makes recovery simple, and allows a comment that says what changed. The code is [send.rs](../core/src/send.rs). [Why nothing is sent twice](publishing.md) is a page of its own.
 
-`sending` in the ticket's document is the frozen edit, with the number of the changeset it was uploaded into, as long as nobody knows how that ended. The ticket is the queue, so nothing gets lost when the app stops. On the server, `changesets` has one row per attempt, `sends` says which approval it was for, `results` what is on the map now, and `approval_ends` how each ended.
+`sending` in the ticket's document is the frozen edit, with the number of the changeset it was uploaded into, as long as nobody knows how that ended. The ticket is the queue, so nothing gets lost when the app stops.
 
-- A new place can replace an old one, which is then deleted in the same upload. The approval keeps the old one's tags as the mapper saw them. If they are different by now, or if the old one is gone, the mapper chooses again. The same happens if OpenStreetMap refuses, because the point is a corner of a building (`in_use`).
+- A new place can replace an old one, which is then deleted in the same upload. The edit keeps the old one's tags as the mapper saw them. If they are different by now, or if the old one is gone, the mapper chooses again. The same happens if OpenStreetMap refuses, because the point is a corner of a building (`in_use`).
 - What was sent goes into what the phone knows around all its walks, so the next photo sees the map as it is.
 - Every object is read again right before. A tag that has the value the mapper saw gets the new one. A tag that already has the new value stays. Anything else is a conflict: the ticket goes back to `needs_review` with the new values, and decisions about unchanged tags are kept. What the mapper wrote themselves is kept as well.
 - Check dates never conflict. The later one stays.
