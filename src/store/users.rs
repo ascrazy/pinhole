@@ -267,6 +267,40 @@ pub async fn is_sending(db: &mut SqliteConnection, id: &str) -> sqlx::Result<boo
     .await
 }
 
+/// What came of forgetting someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgotten {
+    Yes,
+    /// Something of theirs is still to be sent, or their permission still has to be ended at OpenStreetMap.
+    NotYet,
+}
+
+/// Deletes an account, and also what [`delete`] keeps: the invitation and the budget. Invited again, they start
+/// like someone new. Call it in a transaction.
+pub async fn forget(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<Forgotten> {
+    let user = sqlx::query!(
+        r#"SELECT id, osm_token IS NOT NULL AS "has_token!: bool" FROM users WHERE osm_id = ?1"#,
+        osm_id
+    )
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some(user) = user {
+        // Without the token, nobody could end it at OpenStreetMap any more.
+        if user.has_token || is_sending(db, &user.id).await? {
+            return Ok(Forgotten::NotYet);
+        }
+        delete(db, &user.id).await?;
+    }
+    sqlx::query!("DELETE FROM ai_questions WHERE osm_id = ?1", osm_id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query!("DELETE FROM invites WHERE osm_id = ?1", osm_id)
+        .execute(&mut *db)
+        .await?;
+    super::budgets::forget(db, osm_id).await?;
+    Ok(Forgotten::Yes)
+}
+
 /// Deletes an account with everything in it. What is on the map stays there.
 pub async fn delete(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
     sqlx::query!(

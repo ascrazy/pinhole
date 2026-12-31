@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ai_reservations WHERE osm_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ee4e3056a81186b01f04625c456c2a414ff050c3a9c2f3bca7895f42e5f76892"
+}

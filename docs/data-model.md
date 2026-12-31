@@ -87,7 +87,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../src/budg
 
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
-The first two tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting an account changes nothing, and the same mapper is recognised after signing in again.
+The first two tables use OpenStreetMap's number of the mapper and refer to nothing else. So deleting an account changes nothing, and the same mapper is recognised after signing in again. Only `pinhole forget`, which the owner of the service runs, deletes these rows as well.
 
 ## Ticket states
 

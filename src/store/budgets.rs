@@ -2,7 +2,7 @@
 //!
 //! An estimate is set aside before each request, and corrected to the real cost afterwards. All of it
 //! is kept by OpenStreetMap's number of whoever caused it, and apart from everything else. So deleting
-//! a photo, a ticket or an account gives nothing back.
+//! a photo, a ticket or an account gives nothing back. Only the owner of the service can, with `pinhole forget`.
 
 use sqlx::SqliteConnection;
 
@@ -164,5 +164,17 @@ pub async fn give(db: &mut SqliteConnection, osm_id: i64, amount: i64) -> sqlx::
     )
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Forgets what someone got and spent, so they start again with what everyone gets. A request that runs right
+/// now is then not charged to anybody.
+pub async fn forget(db: &mut SqliteConnection, osm_id: i64) -> sqlx::Result<()> {
+    sqlx::query!("DELETE FROM ai_reservations WHERE osm_id = ?1", osm_id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query!("DELETE FROM ai_budgets WHERE osm_id = ?1", osm_id)
+        .execute(db)
+        .await?;
     Ok(())
 }

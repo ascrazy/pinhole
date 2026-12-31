@@ -28,7 +28,10 @@ use pinhole::{
     config::Config,
     give_back,
     osm::login::challenge,
-    store::{Store, users},
+    store::{
+        Store, budgets,
+        users::{self, Forgotten},
+    },
     vault::Vault,
 };
 use pinhole_api::{Account, Problem, SignedIn};
@@ -420,6 +423,69 @@ async fn an_account_is_deleted_with_everything_in_it() {
     ] {
         assert_eq!(service.count(table).await, 0, "{table}");
     }
+}
+
+#[tokio::test]
+async fn whoever_is_forgotten_starts_like_someone_new() {
+    let service = Service::new().await;
+    common::before(&service.store, ME).await;
+    service.invite("Anna").await;
+    service.mapper(42, "Anna");
+    let anna = service.sign_in().await;
+    let left = async |bearer: &str| {
+        let reply = service.call("GET", "/api/v1/account", bearer, Vec::new());
+        reply.await.json::<Account>().photos_left.unwrap()
+    };
+    let new = left(&anna).await;
+    let mut tx = service.store.write().await.unwrap();
+    budgets::give(&mut tx, 42, 1_000_000).await.unwrap();
+    budgets::give(&mut tx, 7, 1_000_000).await.unwrap();
+    // One request of hers is still running.
+    sqlx::query("INSERT INTO ai_reservations (osm_id, amount, at) VALUES (42, 5, 1)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(left(&anna).await > new);
+    let forget = async || {
+        let mut tx = service.store.write().await.unwrap();
+        let forgotten = users::forget(&mut tx, 42).await.unwrap();
+        tx.commit().await.unwrap();
+        forgotten
+    };
+
+    // Her permission has to be ended first, for which the server needs it.
+    service.had_permission(42).await;
+    assert_eq!(forget().await, Forgotten::NotYet);
+    let accounts = Accounts::new(Arc::clone(&service.store), &service.config).unwrap();
+    give_back::once(&service.store, &accounts).await.unwrap();
+    assert_eq!(forget().await, Forgotten::Yes);
+    let reply = service
+        .call("GET", "/api/v1/account", &anna, Vec::new())
+        .await;
+    assert_eq!(reply.problem().0, 401);
+    // Only what is mine is left.
+    for table in ["users", "walks", "ai_budgets", "invites"] {
+        assert_eq!(service.count(table).await, 1, "{table}");
+    }
+    assert_eq!(service.count("ai_reservations").await, 0);
+
+    let note = service.sign(&service.note());
+    let reply = service.introduce(&note, SECRET).await;
+    assert_eq!(reply.problem(), (403, "not_invited".into()));
+    service.invite("Anna").await;
+    let anna = service.sign_in().await;
+    assert_eq!(left(&anna).await, new);
+
+    // It also works after she deleted her account herself.
+    let mut tx = service.store.write().await.unwrap();
+    budgets::give(&mut tx, 42, 1_000_000).await.unwrap();
+    tx.commit().await.unwrap();
+    let gone = service.call("DELETE", "/api/v1/account", &anna, Vec::new());
+    assert_eq!(gone.await.status, 204);
+    assert_eq!(service.count("ai_budgets").await, 2);
+    assert_eq!(forget().await, Forgotten::Yes);
+    assert_eq!(service.count("ai_budgets").await, 1);
 }
 
 #[tokio::test]

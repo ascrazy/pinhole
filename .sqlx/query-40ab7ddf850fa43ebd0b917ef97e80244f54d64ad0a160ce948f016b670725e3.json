@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ai_budgets WHERE osm_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "40ab7ddf850fa43ebd0b917ef97e80244f54d64ad0a160ce948f016b670725e3"
+}

@@ -181,6 +181,7 @@ People sign in with their OpenStreetMap account on the phone, which publishes in
 pinhole invite "Some Mapper"
 pinhole invites
 pinhole uninvite "Some Mapper"   # signs them out; everything about their photos stays
+pinhole forget "Some Mapper"     # deletes everything about them, also the invitation and the budget
 ```
 
 Without an invitation, everything works except for Pinhole AI. An invitation is tied to the account at the first sign-in, so a changed name does no harm. Unless the service is public, everyone also needs a device in `allowed_clients`.
@@ -194,7 +195,7 @@ pinhole give "Some Mapper" 0.50   # dollars, on top of what is left: about 400 p
 pinhole invites                   # also says about how many photos each budget is still enough for
 ```
 
-Every request that costs something counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays, with what it spent and got. The invitation stays as well, until `pinhole uninvite`. [How it is counted](docs/data-model.md#budgets-for-the-ai).
+Every request that costs something counts, whatever happens to the photo or the account afterwards. So after an account is deleted, its OpenStreetMap number stays, with what it spent and got. The invitation stays as well, until `pinhole uninvite`. Only `pinhole forget` deletes all of it, so whoever is invited again afterwards starts like someone new. Their phone keeps its photos, and backups keep what they have. [How it is counted](docs/data-model.md#budgets-for-the-ai).
 
 **The service has no limit for everyone together.** Set a spend cap on the gateway in Cloudflare's dashboard. While it is reached, or while there are no credits, all photos wait without failing. Each app asks again every five minutes while it is open.
 

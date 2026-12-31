@@ -9,10 +9,13 @@ use pinhole::{
     gateway::Gateway,
     give_back,
     send::{self, Courier},
-    store::{self, Store, backup, budgets, database_path, photos, users},
+    store::{
+        self, Store, backup, budgets, database_path, photos,
+        users::{self, Forgotten},
+    },
     vault::Vault,
 };
-use sqlx::SqliteConnection;
+use sqlx::{Connection as _, SqliteConnection};
 use tokio::{net::TcpListener, signal::unix::SignalKind, sync::watch, task::JoinSet};
 
 /// How long requests may take to finish after a stop signal.
@@ -52,6 +55,12 @@ enum Command {
     },
     /// Take an invitation back. It signs them out, but keeps their walks and photos.
     Uninvite { name: String },
+    /// Delete everything about someone, also their invitation and their AI budget. Invited again, they start
+    /// like someone new. What is on their phone and on the map stays. Safe while the service runs.
+    Forget {
+        /// The name on their OpenStreetMap profile.
+        name: String,
+    },
     /// List who is invited, and what is left of their AI budget.
     Invites,
     /// Give someone more to spend on the AI, on top of what is left. Safe while the service runs,
@@ -106,6 +115,26 @@ async fn main() -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
             println!("{name} cannot sign in any more.");
+        }
+        Command::Forget { name } => {
+            let mut db = database(&config).await?;
+            let name = name.trim();
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+            let Some(osm_id) = users::osm_id_of(&mut tx, name).await? else {
+                eprintln!("{name} has not signed in yet; uninvite takes an invitation back");
+                return Ok(ExitCode::FAILURE);
+            };
+            if users::forget(&mut tx, osm_id).await? == Forgotten::NotYet {
+                eprintln!(
+                    "Something of {name} is still being sent, or their permission has to be ended first. The \
+                     service does both by itself while it runs, so try it again later."
+                );
+                return Ok(ExitCode::FAILURE);
+            }
+            tx.commit().await?;
+            println!(
+                "Everything about {name} is deleted. They need a new invitation for Pinhole AI."
+            );
         }
         Command::Invites => {
             let mut db = database(&config).await?;
