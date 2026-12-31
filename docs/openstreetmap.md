@@ -60,7 +60,7 @@ Since 2026-12-30, the phone sends them itself, and anyone with an OpenStreetMap 
 | Ours | Ask for few permissions | `openid` and `read_prefs` to know who it is, and `write_api` |
 | Ours | Never overwrite others | The version is checked by OpenStreetMap, and the changed details by us. An unclear upload is looked up before anything is sent again, and a new place is looked for among the mapper's edits with this app before it is added. That takes two short requests for each new place |
 
-## Your edits
+## My edits
 
 The app shows what the mapper has changed, from the same API as above and under the same policy.
 
@@ -82,9 +82,9 @@ Each phone asks for itself, with its own address. The newest 50 edits are one re
 
 | | Rule | How |
 | --- | --- | --- |
-| Must | Credit OpenStreetMap, with a way to the licence | On each map (a [short form](#map-tiles) behind a place), on the account page and in the README, linked to the copyright page |
+| Must | Credit OpenStreetMap, with a way to the licence | On each map (a [short form](#map-tiles) behind a place), in the settings and in the README, linked to the copyright page |
 | Must | Share a database made from the data under the same licence, if it is made public | It is not public. Each phone keeps places near its photos. Do not publish the database without that licence |
-| Must | A notice about the trademark, and no hint at an endorsement | On the account page and in the README. No logo is used, and the name "Pinhole" has nothing of theirs. |
+| Must | A notice about the trademark, and no hint at an endorsement | In the settings and in the README. The settings show their logo next to the way to connect OpenStreetMap, as it is (3.3 of the policy), and with the notice on the same page. The name "Pinhole" has nothing of theirs. |
 
 What the model reads comes from the mapper's own photo of a sign, not from another map. It is sent the names and tags of places nearby, which the licence allows.
 
@@ -93,7 +93,7 @@ What the model reads comes from the mapper's own photo of a sign, not from anoth
 - **Tiles:** another provider or our own, with its attribution in the app. The public server gives no guarantee, and can block us without notice.
 - **Overpass:** our own instance, a paid one, or [OpenStreetMap France's](https://overpass.openstreetmap.fr/k/) with a key, which is meant for preparing edits. The public one must not be the backend of an app for everyone. `overpass_url` in the settings changes it for all phones within a day.
 - **Contact:** a public page and address that someone reads.
-- **Your edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
+- **My edits:** ask the operators of the API whether they mind, or get the changes from a service made for reading, such as [OSMCha's](https://adiffs.osmcha.org/).
 - **Edits:** anyone can publish since 2026-12-30. OpenStreetMap has no approval for editors, but expects that whoever makes one stays reachable and reacts when edits go wrong. So before many people use it: tell the community, add Pinhole to the wiki's list of editors, and look now and then at what is sent with it, for example by its `created_by` in [OSMCha](https://osmcha.org/). Consider a hint for people without experience, one changeset for several places of a walk, and a way to end publishing in versions that turn out to be wrong: today, only `GENERATION` does that, and only for those who use Pinhole AI.
 
 ## Open questions

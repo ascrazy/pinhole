@@ -311,6 +311,12 @@ pub fn delete(files: &Path, cache: &Path, accounts: &[i64]) -> local::Result<()>
     finish_deleting(files, cache)
 }
 
+/// It did not work, and the app goes on. What is added from now on must not be deleted at the next start.
+pub fn give_up_deleting(files: &Path) {
+    #[expect(clippy::let_underscore_must_use, reason = "there may be none")]
+    let _ = fs::remove_file(deleting(files));
+}
+
 pub fn finish_deleting(files: &Path, cache: &Path) -> local::Result<()> {
     let mark = deleting(files);
     let accounts = match fs::read(&mark) {
@@ -685,6 +691,17 @@ mod tests {
             steps += 1;
         }
         assert!(steps > 3);
+    }
+
+    #[test]
+    fn a_deletion_that_failed_does_not_touch_what_comes_later() {
+        let phone = phone("mapper");
+        phone.gather().unwrap();
+        assert!(stopped_after(0, || delete(&phone.files, &phone.cache, &[])));
+        give_up_deleting(&phone.files);
+        let before = phone.library();
+        finish_deleting(&phone.files, &phone.cache).unwrap();
+        assert_eq!(phone.library(), before);
     }
 
     #[test]

@@ -695,9 +695,13 @@ async fn authorize(State(osm): State<Shared>, request: axum::http::Uri) -> Respo
         )
     };
     let (yes, no) = (form(&back, "Authorize"), form(&no, "Deny"));
+    let what = match page.contains("write_api") {
+        true => "edit",
+        false => "know you",
+    };
     let page = format!(
         "<!doctype html><meta name=viewport content='width=device-width'><title>Stand-in</title>\
-         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to edit as {name}?</p>{yes}{no}"
+         <h1>Not OpenStreetMap</h1><p>Allow Pinhole to {what} as {name}?</p>{yes}{no}"
     );
     Html(page).into_response()
 }

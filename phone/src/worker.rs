@@ -571,9 +571,8 @@ impl Worker {
         }
         let tell = Arc::clone(&home.tell);
         if let Err(error) = library::finish_deleting(&home.files, &home.cache) {
-            tell(News::Notice(format!(
-                "Not everything is deleted yet: {error}"
-            )));
+            library::give_up_deleting(&home.files);
+            tell(News::Notice(format!("Not everything is deleted: {error}")));
         }
         // An older app had a switch for Pinhole AI. Whoever had it off does not want their photos to go there now.
         let library = library::folder(&home.files);
@@ -943,6 +942,9 @@ impl Worker {
         ];
         let accounts: Vec<_> = accounts.into_iter().flatten().collect();
         let deleted = library::delete(&self.home.files, &self.home.cache, &accounts);
+        if deleted.is_err() {
+            library::give_up_deleting(&self.home.files);
+        }
         self.end_errand();
         self.go_on_as(self.owner.clone(), self.session.clone());
         match deleted {
@@ -951,7 +953,7 @@ impl Worker {
                 self.show();
             }
             Err(error) => self.notice(format!(
-                "Not everything is deleted yet. The app goes on with it at the next start: {error}"
+                "Not everything is deleted. Please try it again: {error}"
             )),
         }
     }

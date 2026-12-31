@@ -18,14 +18,14 @@ A provider answers two questions: what is on this photo, and which of these plac
 
 | | Pinhole | [ChatGPT](../phone/src/chatgpt.rs) |
 | --- | --- | --- |
-| Who has it | Everyone with an account, and it can be switched off | Whoever signs in with ChatGPT, also without an account |
+| Who has it | Everyone who is invited, and signs in for it | Whoever signs in with ChatGPT, also without an account |
 | Where questions go | To our server, which passes them to Cloudflare AI Gateway. The picture in it is stored nowhere: not in the database, a log or a backup, and not in the gateway's log | From the phone straight to OpenAI |
 | Who pays | The mapper's [budget](data-model.md#budgets-for-the-ai) with us | The mapper's plan, which has one allowance for this app, Codex and others |
 | Reads photos | `vision_model` in the settings | `gpt-6.2-sol` |
 | Finds places | `decision_model` in the settings | `gpt-6-luna` |
 | Keeps an answer until its result is stored | On the server | [On the phone](../phone/src/answers.rs) |
 
-**The mapper decides [which one is used](../phone/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if it is on and the mapper is signed in, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Someone who only signs in to publish has not asked for an AI, so Pinhole AI stays off for them until they turn it on.
+**The mapper decides [which one is used](../phone/src/ai.rs).** The two are in an order, and the first one that is there does everything: Pinhole if the mapper has signed in for it, ChatGPT if a plan is connected. Connecting a plan puts it first, and the mapper can change that. The choice is for one phone, and stays there. Someone who only signs in to publish has not asked for an AI, so that does not connect Pinhole AI.
 
 **The next one does not take over** if the first one cannot go on, for example at a limit. Photos wait, and the app says why. Only an answer that Pinhole was asked for before still counts, because it is paid.
 
@@ -44,12 +44,12 @@ An AI that is there and cannot go on is something else. Then photos wait.
 OpenAI calls it [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source). Its [terms](https://openai.com/policies/sign-in-with-chatgpt-terms/) are the reason for most of this:
 
 - **Everything stays on the phone:** the tokens, whose plan it is, and why it does not work. The tokens are encrypted with a key of Android's keystore, and the app has no backup. Our server does not hear of it.
-- **A plan belongs to one mapper.** It is stored by their number on OpenStreetMap, so it never serves someone else who signs in on the same phone. One that was connected without an account goes to whoever signs in next, together with the photos.
+- **A phone has one plan.** Like the photos, it belongs to the phone, whoever is connected to OpenStreetMap.
 - **Access lasts an hour.** The phone renews it, one thread at a time, because each renewal ends the secret before it.
 
 **Connecting** happens on the page behind the circle, or from a photo. The app first says what it will send by itself, also in the background, because the terms ask for an express consent to that. Then it opens OpenAI's page in the browser, which [comes back](../phone/src/chatgpt/sign_in.rs) to a port of 127.0.0.1. The first sign-in also registers the app for this mapper, and later ones use the same registration. While the browser is in front, a [foreground service](../phone/android/src/SignIn.kt) keeps the app awake. Without it, Android freezes the app, and the browser waits without end.
 
-**Disconnecting,** signing out of Pinhole and deleting the account end the access here and at OpenAI. The first two keep the registration for the next time.
+**Disconnecting** ends the access here and at OpenAI. It keeps the registration for the next time. Nothing else ends it.
 
 **A connection is only for one phone.**
 
