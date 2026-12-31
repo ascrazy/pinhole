@@ -909,7 +909,7 @@ pub mod tests {
     use std::collections::BTreeMap;
 
     use pinhole_api::{
-        Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace,
+        Day, Fact, Interval, Location, Owner, ReadingState, Replaced, Suggestion, TicketPlace, Turn,
     };
 
     use super::*;
@@ -988,6 +988,7 @@ pub mod tests {
             }),
             photos: vec![],
             reading: ReadingState::Done,
+            turn: Turn::None,
             problem: None,
             problem_is_error: false,
             facts: vec![fact("n", "name", "THAIM")],

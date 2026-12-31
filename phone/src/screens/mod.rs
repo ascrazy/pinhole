@@ -28,6 +28,8 @@ use crate::{
     review::{problem_kind, title},
 };
 
+pub(crate) use ai::until;
+
 /// Stays on every page for as long as it is true.
 pub const OFFLINE: &str = "No connection";
 /// Between messages, and between them and what is next to them.

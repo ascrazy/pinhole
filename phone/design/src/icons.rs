@@ -164,6 +164,13 @@ pub static OTHER: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="3" fill="currentColor"/>"#,
 };
 
+/// It is its turn soon.
+pub static CLOCK: Icon = Icon {
+    name: "clock",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6V8L10.3 9.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// In the place of a photo that is not there.
 pub static NO_PICTURE: Icon = Icon {
     name: "no-picture",
@@ -172,7 +179,7 @@ pub static NO_PICTURE: Icon = Icon {
 };
 
 /// All icons, for the gallery.
-pub static ALL: [&Icon; 26] = [
+pub static ALL: [&Icon; 27] = [
     &LOGO,
     &CHATGPT,
     &UP,
@@ -198,5 +205,6 @@ pub static ALL: [&Icon; 26] = [
     &OFFICE,
     &OTHER,
     &NO_PICTURE,
+    &CLOCK,
     &GEAR,
 ];
