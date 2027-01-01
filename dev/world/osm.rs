@@ -5,6 +5,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
 };
 
 use axum::{
@@ -91,6 +92,8 @@ pub(crate) struct Inner {
     pub(crate) revoked: usize,
     /// All requests of the editing API since the last [`OpenStreetMap::cut_at`], such as `PUT changeset/create`.
     pub(crate) requests: Vec<String>,
+    /// When each of them came in.
+    pub(crate) times: Vec<Instant>,
     /// The connection ends at the request with this number, and there is none afterwards.
     cut: Option<(usize, Cut)>,
     is_cut_off: bool,
@@ -167,6 +170,7 @@ impl Inner {
             tokens: HashMap::from([("fake".to_owned(), 1)]),
             revoked: 0,
             requests: Vec::new(),
+            times: Vec::new(),
             cut: None,
             is_cut_off: false,
             held: None,
@@ -352,6 +356,7 @@ impl OpenStreetMap {
     pub(crate) fn cut_at(&self, request: usize, how: Cut) {
         let mut inner = self.lock();
         inner.requests.clear();
+        inner.times.clear();
         inner.cut = Some((request, how));
     }
 
@@ -468,6 +473,7 @@ async fn between(State(osm): State<Shared>, request: Request, next: Next) -> Res
             let n = inner.requests.len();
             let name = path.split_once("/api/0.6/").unwrap().1;
             inner.requests.push(format!("{} {name}", request.method()));
+            inner.times.push(Instant::now());
             cut = inner.cut.filter(|(at, _)| *at == n).map(|(_, how)| how);
         }
         if is_upload {

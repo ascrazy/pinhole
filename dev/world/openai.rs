@@ -68,6 +68,8 @@ pub(crate) struct Inner {
     pub mood: Mood,
     /// How long an answer takes.
     pub slowness: Duration,
+    /// No photo gets its answer before this is false again.
+    pub is_thinking: bool,
     /// What works right now.
     access: HashSet<String>,
     refresh: HashSet<String>,
@@ -103,6 +105,7 @@ impl OpenAi {
             inner: Mutex::new(Inner {
                 mood: Mood::Well,
                 slowness: Duration::ZERO,
+                is_thinking: false,
                 access: HashSet::new(),
                 refresh: HashSet::new(),
                 asked: HashMap::new(),
@@ -310,6 +313,9 @@ impl OpenAi {
                 slowness
             })
             .await;
+            while self.lock().is_thinking {
+                sleep(Duration::from_millis(5)).await;
+            }
             let jpeg = image.strip_prefix("data:image/jpeg;base64,").unwrap();
             self.models.read(&BASE64_STANDARD.decode(jpeg).unwrap())
         } else {
