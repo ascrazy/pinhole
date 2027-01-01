@@ -15,7 +15,7 @@ use common::{
     osm::{Changeset, Cut},
     permit, permit_of, until,
 };
-use pinhole_core::data::{Ticket, TicketState};
+use pinhole_core::data::{ObjectId, Ticket, TicketState};
 use pinhole_core::{
     record::{Record, SentBy},
     words::{BLOCKED, NOT_CONNECTED, is_other_account},
@@ -236,6 +236,47 @@ fn a_new_place_is_published_once_wherever_it_is_cut_off() {
 #[test]
 fn a_replaced_place_is_published_once_wherever_it_is_cut_off() {
     cut_everywhere("in place of another");
+}
+
+/// So that the map with the old places can leave them out.
+#[test]
+fn the_app_hears_which_places_an_edit_has_changed() {
+    let backend = Backend::start(1.0);
+    let before = before();
+    for (n, about) in ["hours", "a new place", "in place of another"]
+        .into_iter()
+        .enumerate()
+    {
+        let case = before.case(about);
+        backend.osm.reset(&before.objects);
+        let credentials = Credentials::memory();
+        let record = std::slice::from_ref(&case.record);
+        let phone = phone_with(&backend, &format!("phone-{n}"), &credentials, record);
+        publish(&phone);
+        let mut heard = phone.hears("what was changed", |news| match news {
+            News::Published(objects) => Some(objects),
+            _ => None,
+        });
+        phone.stop();
+        // Everything that is not as it was before, or gone.
+        let osm = backend.osm.lock();
+        let now: Vec<_> = osm.objects.values().collect();
+        let new = now.iter().filter(|object| !before.objects.contains(object));
+        let gone = before.objects.iter().filter(|old| {
+            !now.iter()
+                .any(|object| object["type"] == old["type"] && object["id"] == old["id"])
+        });
+        let mut changed: Vec<ObjectId> = new
+            .copied()
+            .chain(gone)
+            .map(|object| format!("{}/{}", object["type"].as_str().unwrap(), object["id"]))
+            .map(|name| name.parse().unwrap())
+            .collect();
+        heard.sort();
+        changed.sort();
+        assert_eq!(heard, changed, "{about}");
+        assert!(!heard.is_empty(), "{about}");
+    }
 }
 
 /// The connection ends again and again, also while the phone finds out what became of the last try.

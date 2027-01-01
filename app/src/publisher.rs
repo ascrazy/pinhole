@@ -13,7 +13,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use pinhole_core::data::{Edit, EditSource};
+use pinhole_core::data::{Edit, EditSource, ObjectId};
 use pinhole_core::{
     edits,
     osm::{self, Object, Osm, history::History},
@@ -71,6 +71,7 @@ struct Desk {
     connection: Arc<Connection>,
     transfer: Arc<Transfer>,
     nudge: Nudge,
+    tell: Tell,
     shared: Arc<Shared>,
     /// OpenStreetMap wants to be left alone until then, whatever the mapper does.
     rests_until: Option<Instant>,
@@ -118,6 +119,7 @@ impl Publisher {
             connection: Arc::clone(&home.connection),
             transfer: Arc::clone(&home.transfer),
             nudge: Arc::clone(nudge),
+            tell: Arc::clone(&home.tell),
             shared: Arc::clone(&shared),
             rests_until: None,
         };
@@ -400,6 +402,18 @@ impl Page<'_> {
         let position = seen.map(|seen| (seen.lat, seen.lon));
         object.element(position.or(self.record.location).unwrap_or_default())
     }
+
+    /// Everything on the map that this edit has changed. OpenStreetMap does not always say what is there now.
+    fn changed(&self, there: Option<&Element>) -> Vec<ObjectId> {
+        let payload = self.record.sending.as_ref().map(|sending| &sending.payload);
+        let known = payload.and_then(|payload| payload.object);
+        let replaced = payload.and_then(|payload| payload.replaces.as_ref());
+        let there = there.map(|there| there.object).or(known);
+        there
+            .into_iter()
+            .chain(replaced.map(|old| old.object))
+            .collect()
+    }
 }
 
 impl Journal for Page<'_> {
@@ -429,11 +443,15 @@ impl Journal for Page<'_> {
         self.desk.change(&self.record.id, change).map_err(unsaved)
     }
 
-    async fn arrived(&self, _: Option<&()>, object: Option<&Object>) -> Result<(), Unsaved> {
+    async fn arrived(&self, upload: Option<&()>, object: Option<&Object>) -> Result<(), Unsaved> {
         let there = object.map(|object| self.element(object));
         let url = object.map(|object| osm::page(&self.desk.site.url, object.name()));
         let (local, photos) = (&self.desk.local, &self.desk.photos);
         is_there(local, photos, self.record, url, there.as_ref()).map_err(unsaved)?;
+        // What was there already is as old as before.
+        if upload.is_some() {
+            (self.desk.tell)(News::Published(self.changed(there.as_ref())));
+        }
         (self.desk.nudge)();
         Ok(())
     }

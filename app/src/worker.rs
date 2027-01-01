@@ -16,7 +16,7 @@ use std::{
 };
 
 use pinhole_core::data::{
-    Cover, Edits, Outcome, Places, Taken, Ticket, TicketState, Turn, Walk, WalkDetail,
+    Cover, Edits, ObjectId, Outcome, Places, Taken, Ticket, TicketState, Turn, Walk, WalkDetail,
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
@@ -203,6 +203,8 @@ pub enum News {
     /// The newest edits as they were the last time.
     RememberedEdits(Edits),
     Edits(Wish, Answer),
+    /// The mapper has just changed these on OpenStreetMap.
+    Published(Vec<ObjectId>),
     /// The businesses on this part of the map, or why they are not there yet.
     Surveyed(Block, Result<Vec<Dated>, Why>),
     /// Where the mapper is, or why nobody knows.

@@ -2331,6 +2331,7 @@ impl State {
             }
             News::RememberedEdits(edits) => self.remember_edits(edits),
             News::Edits(wish, answer) => self.got_edits(wish, answer),
+            News::Published(objects) => self.survey.published(&objects),
             News::Surveyed(block, found) => self.surveyed(block, found),
             News::Located(fix) => self.located(fix),
             News::Offline(why) => self.offline = why,
@@ -7367,6 +7368,35 @@ mod tests {
         assert_eq!(*rt.state.pages.top(), Page::Settings);
         let ended = commands(&rt);
         assert!(ended.iter().any(|c| matches!(c, Command::Locate(false))));
+    }
+
+    #[test]
+    fn what_the_mapper_publishes_is_no_old_place_any_more() {
+        let mut rt = runtime();
+        open_stale(&mut rt);
+        tell(&mut rt, at(HERE));
+        settle(&mut rt);
+        let block = surveys(&rt)[0].unwrap();
+        let there = Location {
+            lat: HERE.lat + 0.0005,
+            ..HERE
+        };
+        let shops = || Ok(vec![shop(1, HERE, 900), shop(2, there, 900)]);
+        tell(&mut rt, News::Surveyed(block, shops()));
+        rt.update(|s, _| s.survey.chosen = Some("node/1".parse().unwrap()));
+        settle(&mut rt);
+        assert!(rt.find("stale-card").is_some());
+
+        tell(&mut rt, News::Published(vec!["node/1".parse().unwrap()]));
+        settle(&mut rt);
+        assert!(rt.find("stale-node/1").is_none() && rt.find("stale-card").is_none());
+        assert!(rt.find("stale-node/2").is_some());
+        assert!(surveys(&rt).is_empty(), "nobody has to be asked for that");
+        // Overpass has not heard of it yet.
+        tell(&mut rt, News::Surveyed(block, shops()));
+        settle(&mut rt);
+        assert!(rt.find("stale-node/1").is_none());
+        assert!(rt.find("stale-node/2").is_some());
     }
 
     #[test]

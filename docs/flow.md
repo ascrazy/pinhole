@@ -88,6 +88,7 @@ The pages only show edits. Reverting one may come later.
 - **Too many places:** farther out than a few streets, the map asks to zoom in. It shows at most 250 pins, the oldest ones, and says so.
 - **"Changed" is any edit**, also one that only corrected a tag from a desk. `check_date` is not looked at yet, and neither is how complete a place is.
 - **What is missing on OpenStreetMap has no pin.** Places that were changed in the last month have none either. The map below has most of them once it is close enough, so look there before adding one.
+- **What the mapper publishes loses its pin at once.** What others change is seen after 15 minutes at most, when the map is moved or opened again: until then, the phone does not ask Overpass twice about the same streets.
 
 ## The home screen
 
