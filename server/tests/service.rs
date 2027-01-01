@@ -214,6 +214,8 @@ async fn the_newest_app_is_offered() {
     assert!(page.contains("obtainium://add/https://localhost:8700/app/"));
     assert!(page.contains("src=\"/app/logo.svg\""));
     assert!(!page.contains("{{"), "{page}");
+    let (_, latest) = get("/app/latest.json", None).await;
+    assert_eq!(&latest[..], br#"{"version":"0.1.10"}"#);
     let (parts, body) = get("/app/logo.svg", None).await;
     assert_eq!(parts.headers["content-type"], "image/svg+xml");
     assert!(body.starts_with(b"<svg"));
@@ -295,6 +297,7 @@ async fn a_public_service_wants_an_active_phone_for_all_but_the_app() {
     for path in [
         "/",
         "/app/",
+        "/app/latest.json",
         "/app/logo.svg",
         "/app/files/pinhole-0.1.50.apk",
         "/api/v1/servers",

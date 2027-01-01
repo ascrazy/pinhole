@@ -4,16 +4,17 @@
 use pinhole_design::{
     BODY, CARD_RADIUS, Confirmation, Effect, MARGIN, NAME, ROW_SIDE, SMALL, TOP_GAP, Theme,
     breaking, half,
-    icons::{GEAR, OPENSTREETMAP},
+    icons::{GEAR, LOGO, OPENSTREETMAP},
     link_row, page_title, small, soft,
 };
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{ai, back, message_room, messages, toast};
 use crate::{
-    app::{Ask, COPIED, Me, State, Ui},
+    app::{APP_NAME, Ask, COPIED, Me, State, Ui},
     labels::count,
     osm::Site,
+    server::VERSION,
 };
 
 /// Above what Android itself shows at the bottom for a few seconds after something was copied. It covers the app.
@@ -237,6 +238,30 @@ fn this_phone(t: &Theme) -> [El; 2] {
     ]
 }
 
+/// Which version this is, and the way to a newer one.
+fn this_app(s: &State, t: &Theme) -> El {
+    let installed = VERSION.map_or("For development".to_owned(), |it| format!("Version {it}"));
+    let words = match &s.newer {
+        Some(newer) => format!("{installed}. {newer} is available"),
+        None => installed,
+    };
+    let update = s
+        .newer
+        .is_some()
+        .then(|| text("Update").font(t.font(BODY)).color(t.action_text));
+    let about = line(t, &words, t.text_secondary);
+    let row = heading(t, icon(&LOGO, 32.0), APP_NAME, about, update);
+    let row = match &s.newer {
+        Some(_) => row
+            .key("update")
+            .label(format!("Update {APP_NAME}. {words}"))
+            .press_scale(0.99)
+            .on_press(|s: &mut State, tx: &mut Tx| s.get_update(tx)),
+        None => row,
+    };
+    block(t, "this-app").child(row)
+}
+
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
     let page = col()
@@ -263,6 +288,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                         .children(publishing(s, t))
                         .children(ai::blocks(s, ui))
                         .children(this_phone(t))
+                        .child(this_app(s, t))
                         .child(about_the_map(t)),
                 ),
         );

@@ -56,6 +56,7 @@ use crate::{
     session::{self, Attempt, Trouble, read_dev_link, read_link},
     stale::Block,
     thumbnails,
+    update::Updates,
 };
 
 pub enum Command {
@@ -84,6 +85,8 @@ pub enum Command {
     /// The mapper answered the offer to show the progress in a notification, or left it alone, so this
     /// phone does not make it again.
     EndOffer,
+    /// The mapper answered the offer of a newer version of the app, so it is not made again for a while.
+    EndUpdate,
     /// List all places around a ticket's photo.
     Places(String),
     /// Fetch pieces of the map.
@@ -229,6 +232,11 @@ pub enum News {
     KnowsPublishing,
     /// This phone has not offered yet to show the progress in a notification.
     MayOffer,
+    /// There is a newer version of the app. Whether to offer it now, and not only in the settings.
+    Newer {
+        version: String,
+        is_offered: bool,
+    },
     /// The server only works with newer versions of the app, or a newer one was here before.
     TooOld,
     /// What this phone is connected to.
@@ -355,6 +363,7 @@ fn keep(
 ) {
     let all = Photos::new(&library::folder(files), &library::folder(cache));
     let decisions = Decisions::new(files);
+    let mut updates = Updates::start(files, tell);
     for mut command in commands {
         let mut taken_back = None;
         match &mut command {
@@ -392,6 +401,9 @@ fn keep(
             // Without the file, the app only asks once more.
             Command::KnowsPublishing => cache::write(&knows_publishing(files), &[]),
             Command::EndOffer => cache::write(&was_offered(files), &[]),
+            // Also if the worker does nothing any more, because the app is too old.
+            Command::EndUpdate => updates.answered(),
+            Command::Visible(is_visible) => updates.visible(*is_visible),
             _ => {}
         }
         if next.send(command).is_err() {
@@ -1125,7 +1137,7 @@ impl Worker {
                 self.acts.retain(|known| known.id != decided.id);
                 self.held.insert(decided.id);
             }
-            Command::KnowsPublishing | Command::EndOffer => {}
+            Command::KnowsPublishing | Command::EndOffer | Command::EndUpdate => {}
             Command::TakeBack(decided) => {
                 self.held.remove(&decided.id);
                 self.acts.retain(|known| known.id != decided.id);

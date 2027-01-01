@@ -32,6 +32,13 @@ export default {
 		if (pathname === "/app/") {
 			return download(url.host);
 		}
+		// The app asks for it, to offer an update.
+		if (pathname === "/app/latest.json") {
+			const offered = await newest();
+			return offered
+				? Response.json({ version: offered.app })
+				: Response.json({ error: "the newest version is not known now" }, { status: 503 });
+		}
 		const [, version] = /^\/app\/files\/pinhole-([\d.]+)\.apk$/.exec(pathname) ?? [];
 		if (version !== undefined) {
 			const offered = await newest();
