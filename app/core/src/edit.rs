@@ -20,6 +20,9 @@ pub struct Payload {
     /// outline only loses what is in `changes`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removes: bool,
+    /// An edit started from a map pin has no photo to establish a survey.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_map: bool,
 }
 
 impl Payload {
@@ -36,4 +39,7 @@ pub struct ApprovedChange {
     pub old: Option<String>,
     /// None removes the tag.
     pub new: Option<String>,
+    /// An explicit correction to a check date follows the usual conflict rules.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_date: bool,
 }

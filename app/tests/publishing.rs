@@ -1103,3 +1103,69 @@ fn a_removal_says_what_it_is_and_can_be_taken_back_by_who_is_there_now() {
     );
     assert!(document.contains("local knowledge"), "{document}");
 }
+
+#[test]
+fn a_pin_edit_survives_restart_and_a_conflict_without_claiming_a_survey() {
+    use pinhole_core::data::{Decide, Decision};
+    let backend = Backend::start(1.0);
+    let objects = before().objects;
+    backend.osm.reset(&objects);
+    let credentials = Credentials::memory();
+    let phone = phone_with(&backend, "pin", &credentials, &[]);
+    is_signed_in(&phone, 1, true);
+    let original = place(&objects, "node/4");
+    phone.send(Command::EditPlace(original.clone()));
+    let ticket = phone.until_one(TicketState::NeedsReview);
+    assert!(ticket.photos.is_empty() && ticket.changes.is_empty());
+    phone.act(
+        &ticket,
+        Act::Decide(Decide {
+            expected_revision: 0,
+            key: "addr:street".into(),
+            value: Some("Sea Lane".into()),
+            decision: Decision::Accepted,
+        }),
+    );
+    phone.hears("saved draft", |news| match news {
+        News::Saved(t) if t.changes.len() == 1 => Some(()),
+        _ => None,
+    });
+    phone.stop();
+    let phone = backend.open("pin", credentials);
+    is_signed_in(&phone, 1, true);
+    phone.send(Command::EditPlace(original.clone()));
+    let id = phone.hears("existing draft", |news| match news {
+        News::Editing(id) => Some(id),
+        _ => None,
+    });
+    assert_eq!(id, ticket.id);
+    backend.osm.lock().change("node/4", |object| {
+        object["tags"]["addr:street"] = "New".into()
+    });
+    publish(&phone);
+    let back = phone.until("conflicting change", |tickets| {
+        tickets
+            .iter()
+            .any(|ticket| ticket.state == TicketState::NeedsReview && ticket.problem.is_some())
+    });
+    assert_eq!(back[0].changes[0].old.as_deref(), Some("New"));
+    assert_eq!(back[0].changes[0].value.as_deref(), Some("Sea Lane"));
+    assert_eq!(backend.osm.lock().uploads(), 0);
+    phone.act(&back[0], Act::Done);
+    phone.hears("published", |news| match news {
+        News::Published(places) if places.contains(&original.object) => Some(()),
+        _ => None,
+    });
+    phone.stop();
+    let osm = backend.osm.lock();
+    assert_eq!(osm.uploads(), 1);
+    let tags = &osm.changesets[0].tags;
+    assert!(!tags.contains_key("source") && !tags["comment"].contains("sign"));
+    assert_eq!(osm.objects["node/4"]["tags"]["addr:street"], "Sea Lane");
+    assert!(
+        Local::open(&library::folder(&backend.files("pin")))
+            .unwrap()
+            .records()
+            .is_empty()
+    );
+}
