@@ -7323,6 +7323,30 @@ mod tests {
     };
 
     #[test]
+    fn places_to_update_from_a_finished_inbox() {
+        let mut rt = runtime();
+        tell(&mut rt, everything(Vec::new(), Vec::new()));
+        settle(&mut rt);
+        assert!(rt.find("inbox-stale").is_none());
+
+        let mut walk = checkable();
+        for ticket in &mut walk.tickets {
+            ticket.state = TicketState::Sent;
+        }
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        reach(&mut rt, "inbox-stale");
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        reach(&mut rt, "stale-back");
+        assert_eq!(*rt.state.pages.top(), Page::Home);
+
+        tell(&mut rt, guest());
+        settle(&mut rt);
+        assert!(rt.find("nothing").is_some());
+        assert!(rt.find("inbox-stale").is_none());
+    }
+
+    #[test]
     fn places_to_update_need_an_account() {
         let mut rt = runtime();
         tell(&mut rt, guest());
