@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Finishes the newest release on GitHub and puts it on Fly.io. A timer starts this every minute.
+# Finishes the newest release on GitHub and puts it on Cloudflare and Fly.io. A timer starts this every minute.
 #
 # GitHub builds a release as a draft, with an app that is not signed. This signs it, publishes the
 # release, and then deploys what was published. It only handles files: nothing in a release runs on
-# this computer. Needs FLY_APP, FLY_API_TOKEN and GH_REPO, and keeps notes in STATE_DIRECTORY.
+# this computer. Needs FLY_APP, FLY_API_TOKEN, GH_REPO and what upload-worker.sh needs, and keeps notes in
+# STATE_DIRECTORY.
 # See "Releases" in README.md.
 set -euo pipefail
 
@@ -52,6 +53,8 @@ deploy() {
                 flyctl volumes snapshots create "$volume" --app "$FLY_APP" || return 1
         fi
     fi
+    # Phones get the new app from Fly.io, so what it asks must be there before.
+    "$here/upload-worker.sh" "$work/release/worker.tar.gz" || return 1
     "$here/upload.sh" "$FLY_APP" "$work/release"
 }
 

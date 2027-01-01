@@ -1,6 +1,6 @@
 # Pinhole AI on Cloudflare Workers
 
-Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and is only deployed by hand. **The app still asks the server on Fly.io**, at `pinhole.ascrazy.me`.
+Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy it. **The app still asks the server on Fly.io**, at `pinhole.ascrazy.me`.
 
 |                                      |                                                                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -25,6 +25,8 @@ What differs from the server on Fly.io:
 `test/data/questions.json` has questions as the app writes them. `app/ai/tests/questions.rs` fails if they are old, and says how to update them.
 
 ## Deploying
+
+Releases do it by themselves. By hand, it is only for the first time and for new secrets, which a release does not have:
 
 1. Once, sign in with only the permissions that this needs:
 

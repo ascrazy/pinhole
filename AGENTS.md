@@ -56,4 +56,4 @@ Other agents work in other worktrees at the same time, on the same computer.
 - Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
 - Never change the version in `app/AndroidManifest.xml`. It is a placeholder, and each release writes the real one into the commit of its tag.
 - To take a change back, revert it with a pull request.
-- The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.
+- The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh`, `deploy/upload-worker.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.

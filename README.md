@@ -235,12 +235,12 @@ If Cloudflare proxies the address, its encryption mode has to be *Full (strict)*
 
 ### Releases
 
-1. A push to `main` starts the checks. Next to them, GitHub builds the backend and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
-2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it to Fly.io.
+1. A push to `main` starts the checks. Next to them, GitHub builds the backend, [the one for Cloudflare Workers](worker/README.md) and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
+2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it: first to Cloudflare, and then to Fly.io, which offers the new app. So the app never asks an older Worker.
 
 The tag leads to a commit of its own, which `deploy/release-commit.sh` makes. It comes right after the commit on `main` and only writes the app's version into `app/AndroidManifest.xml`. On `main`, that file always has a placeholder, so **a pull request never changes the version**. The release's number counts all commits on `main`. The app has the number of the last change to the app, so an app that did not change keeps its version. A release that was skipped can leave a tag behind.
 
-So a release holds exactly the programs that were deployed. The settings in `deploy/fly` are not attached: the computer gets them from the repository, at the commit of the release. GitHub has neither the signing key nor a token for Fly.io, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
+So a release holds exactly the programs that were deployed. The settings in `deploy/fly` are not attached: the computer gets them from the repository, at the commit of the release. The settings of the Worker are in its file. GitHub has neither the signing key nor a token for Fly.io or Cloudflare, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
@@ -248,15 +248,17 @@ On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks t
 
 - [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
 - The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).
-- `~/.config/pinhole/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*:
+- `~/.config/pinhole/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*. Create one for Cloudflare under [*API Tokens*](https://dash.cloudflare.com/profile/api-tokens), with the permission *Workers Scripts: Edit* for the account. Deploy the Worker once [by hand](worker/README.md#deploying) before, because its secrets are not in a release:
 
 ```sh
 FLY_APP=<app>
 FLY_API_TOKEN="FlyV1 ..."
 PINHOLE_URL=https://pinhole.example.org   # only with an address of your own
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_API_TOKEN=...
 ```
 
-Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh` or `deploy/fly/upload.sh`**, because a release cannot change what runs on that computer.
+Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh`, `deploy/upload-worker.sh` or `deploy/fly/upload.sh`**, because a release cannot change what runs on that computer.
 
 ```sh
 journalctl --user -u pinhole-deploy -f                     # what it does

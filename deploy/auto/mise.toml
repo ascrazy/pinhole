@@ -4,6 +4,8 @@ java = "temurin-21.0.13.1+2.0.LTS"
 android-sdk = "24.0"
 flyctl = "0.5.41"
 crane = "0.22.1"
+node = "26.15.1" # for cf
+"npm:cf" = "1.4.0"
 
 [settings]
 lockfile = false
