@@ -12,6 +12,7 @@ pub mod photo;
 pub mod picture;
 mod selecting;
 pub mod settings;
+pub mod stale;
 mod summary;
 
 use pinhole_core::data::Ticket;

@@ -18,6 +18,10 @@
     <!-- For the progress of new photos. The app offers it once, and works the same without it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- For the map of places to update, which asks when it is opened and works without it, too. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
     <!-- "Ask in ChatGPT" opens it. Android hides other apps from this one otherwise. -->
     <queries>
         <package android:name="com.openai.chatgpt" />

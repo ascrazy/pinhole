@@ -63,14 +63,43 @@ impl PlaceKind {
     }
 }
 
+/// How long ago somebody last changed a place on OpenStreetMap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Age {
+    Months,
+    Years,
+    /// Three years or more.
+    Long,
+}
+
+impl Age {
+    pub const ALL: [Self; 3] = [Self::Months, Self::Years, Self::Long];
+
+    /// Darker with the time, so that they can be told apart without seeing the hue.
+    #[must_use]
+    pub fn color(self) -> Color {
+        match self {
+            Self::Months => Color::srgb_u8(0xc9, 0x8a, 0x00),
+            Self::Years => Color::srgb_u8(0xd0, 0x45, 0x0c),
+            Self::Long => Color::srgb_u8(0x86, 0x10, 0x2a),
+        }
+    }
+}
+
+/// A pin that says how old a place is, instead of what it is. The icon still does.
+#[must_use]
+pub fn aged_pin(kind: PlaceKind, age: Age, side: f32, is_chosen: bool) -> El {
+    pin(kind, age.color(), side, is_chosen)
+}
+
 /// A round pin, `side` wide. Below the size of [`PIN`], it has no icon.
 #[must_use]
 pub fn place_pin(kind: PlaceKind, side: f32, is_chosen: bool) -> El {
-    let color = if is_chosen {
-        Color::BLACK
-    } else {
-        kind.color()
-    };
+    pin(kind, kind.color(), side, is_chosen)
+}
+
+fn pin(kind: PlaceKind, color: Color, side: f32, is_chosen: bool) -> El {
+    let color = if is_chosen { Color::BLACK } else { color };
     let pin = el()
         .size(side, side)
         .radius(side / 2.0)

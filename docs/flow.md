@@ -26,6 +26,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, and deleting everything. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
 | My changesets | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
 | Changeset | One of those: where it was, and what was there before and after. A button on the map opens it on the whole screen |
+| Places to update | From the settings, while OpenStreetMap is connected: a map of the places around the mapper that nobody has changed for a month |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
 The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. It has the button for more photos meanwhile. Photos added before are skipped.
@@ -77,6 +78,16 @@ All of this is public, and the phone reads it from OpenStreetMap each time. It n
 The button in the corner of the small map is the same as [while choosing a place](#screens). It opens the map on the whole screen, with the same marks and all of the changeset in view. There, it can be moved and zoomed, also as far out as the whole world, because a changeset can be that large.
 
 The pages only show edits. Reverting one may come later.
+
+## Places to update
+
+**For planning a walk, or during one:** a map on the whole screen with the shops, cafes and other businesses that nobody has changed on OpenStreetMap for 30 days. It is a first version. A pin is yellow after a month, orange after a year and dark red after three, and closer up it has an icon, the name and the age. A tap on it says what it is and when it was last changed. It is the same list of businesses as [around a photo](../app/core/src/data/kinds.rs), so benches and bins are not in it.
+
+- **It begins where the mapper is.** Android asks for that when the page opens, and nowhere else in the app. Without an answer, or with a no, everything works all the same: the map begins where the newest photo in Pinhole was taken, or else in the centre of Minsk. The position stays on the phone. The phone only listens for it while the page is on the screen.
+- **Nothing jumps:** the map goes to the mapper once. From then on, only the blue point moves, and the button in the corner leads back to it. If the mapper moves the map first, it stays there.
+- **Too many places:** farther out than a few streets, the map asks to zoom in. It shows at most 250 pins, the oldest ones, and says so.
+- **"Changed" is any edit**, also one that only corrected a tag from a desk. `check_date` is not looked at yet, and neither is how complete a place is.
+- **What is missing on OpenStreetMap has no pin.** Places that were changed in the last month have none either. The map below has most of them once it is close enough, so look there before adding one.
 
 ## The home screen
 

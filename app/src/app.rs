@@ -53,10 +53,11 @@ use crate::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, edits, home, locked, map, new_photos, photo, picture, settings},
+    screens::{OFFLINE, edits, home, locked, map, new_photos, photo, picture, settings, stale},
     server,
     session::Trouble,
     sign::{Pause, Sign},
+    stale::Survey,
     viewer::Focus,
     worker::{Command, Home, LeftOut, LocalPhoto, News, Worker},
 };
@@ -72,6 +73,8 @@ pub enum Page {
     Edit(i64),
     /// Its map on the whole screen.
     EditMap(i64),
+    /// A map of the places around the mapper that nobody has changed for a while.
+    Stale,
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -319,6 +322,7 @@ pub struct State {
     pub knows_walks: bool,
     pub details: HashMap<String, WalkDetail>,
     pub log: Log,
+    pub survey: Survey,
     pub local: Vec<LocalPhoto>,
     /// Photos picked a moment ago that the worker is still copying, by walk.
     pub picked: HashMap<String, usize>,
@@ -404,6 +408,7 @@ impl State {
             knows_walks: false,
             details: HashMap::new(),
             log: Log::default(),
+            survey: Survey::default(),
             local: Vec::new(),
             picked: HashMap::new(),
             offline: None,
@@ -1414,6 +1419,9 @@ impl State {
             // The large map may have pushed out what the small one needs.
             self.show_edit_map(*id, self.map_size.0);
         }
+        if *page == Page::Stale {
+            self.left_stale();
+        }
     }
 
     pub fn tickets(&self, walk_id: &str) -> &[Ticket] {
@@ -2059,6 +2067,7 @@ impl State {
     pub fn move_map(&mut self, view: View) {
         self.map = view;
         self.want_tiles();
+        self.want_stale();
     }
 
     /// One finger on the map: drags it, or taps something.
@@ -2322,6 +2331,8 @@ impl State {
             }
             News::RememberedEdits(edits) => self.remember_edits(edits),
             News::Edits(wish, answer) => self.got_edits(wish, answer),
+            News::Surveyed(block, found) => self.surveyed(block, found),
+            News::Located(fix) => self.located(fix),
             News::Offline(why) => self.offline = why,
             News::LeftOut(more) => self.left_out.add(more),
             News::Notice(text) => self.notice = Some(text),
@@ -2560,6 +2571,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Map",
                     edits::full_map(s, &ui, *id),
                 ),
+                Page::Stale => (
+                    "stale-page".to_owned(),
+                    "Places to update",
+                    stale::screen(s, &ui),
+                ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
                     "Photo",
@@ -2577,7 +2593,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             };
             // The map lies below the clock.
-            let top = if matches!(page, Page::Map { .. } | Page::EditMap(_)) {
+            let top = if matches!(page, Page::Map { .. } | Page::EditMap(_) | Page::Stale) {
                 0.0
             } else {
                 ui.top
@@ -2671,6 +2687,8 @@ mod tests {
         Answer, Wish,
         tests::{detail as edit_detail, page as edits_page},
     };
+    use crate::location::Fix;
+    use crate::stale::{Block, tests::shop};
 
     const EVENING: &str = "2026-12-24T19:58:03";
 
@@ -3745,10 +3763,10 @@ mod tests {
         tell(&mut rt, plan(None));
         settle(&mut rt);
         assert!(rt.find("plan-account").is_some() && rt.find("plan-stop").is_none());
-        tap(&mut rt, "plan-usage");
+        reach(&mut rt, "plan-usage");
         let asked = format!("{:?}", rt.take_url_requests());
         assert!(asked.contains("chatgpt.com/settings/usage"), "{asked}");
-        tap(&mut rt, "plan-disconnect");
+        reach(&mut rt, "plan-disconnect");
         settle(&mut rt);
         assert!(commands(&rt).is_empty());
         tap(&mut rt, "confirm");
@@ -7272,5 +7290,154 @@ mod tests {
         settle(&mut rt);
         assert_eq!(*rt.state.pages.top(), Page::Edit(9));
         assert!(rt.find("menu").is_none(), "it is closed again");
+    }
+
+    fn surveys(rt: &Runtime<State>) -> Vec<Option<Block>> {
+        let blocks = commands(rt)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Survey(block) => Some(block),
+                _ => None,
+            });
+        blocks.collect()
+    }
+
+    fn open_stale(rt: &mut Runtime<State>) {
+        for key in ["settings", "open-stale"] {
+            reach(rt, key);
+        }
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+    }
+
+    fn at(location: Location) -> News {
+        News::Located(Fix::At {
+            location,
+            accuracy_m: 10.0,
+        })
+    }
+
+    const HERE: Location = Location {
+        lat: 52.5,
+        lon: 3.5,
+    };
+
+    #[test]
+    fn places_to_update_need_an_account() {
+        let mut rt = runtime();
+        tell(&mut rt, guest());
+        tap(&mut rt, "settings");
+        settle(&mut rt);
+        assert!(rt.find("open-stale").is_none());
+        rt.update(|s, tx| s.open_stale(tx));
+        assert_eq!(*rt.state.pages.top(), Page::Settings);
+    }
+
+    #[test]
+    fn the_map_of_old_places_begins_where_the_mapper_is() {
+        let mut rt = runtime();
+        open_stale(&mut rt);
+        let asked = commands(&rt);
+        assert!(asked.iter().any(|c| matches!(c, Command::Locate(true))));
+        let is_survey = |c: &Command| matches!(c, Command::Survey(_));
+        assert!(!asked.iter().any(is_survey), "the map may still move");
+        tell(&mut rt, at(HERE));
+        settle(&mut rt);
+        assert_eq!(rt.state.map.centre, HERE);
+        assert!(rt.find("here").is_some());
+        let block = surveys(&rt)[0].unwrap();
+
+        let shops = vec![shop(1, HERE, 900), shop(2, HERE, 3)];
+        tell(&mut rt, News::Surveyed(block, Ok(shops)));
+        settle(&mut rt);
+        assert!(rt.find("stale-node/1").is_some());
+        assert!(rt.find("stale-node/2").is_none(), "changed 3 days ago");
+        // The mapper walks on, and the map stays.
+        let there = Location {
+            lat: HERE.lat + 0.0005,
+            ..HERE
+        };
+        tell(&mut rt, at(there));
+        assert_eq!(rt.state.map.centre, HERE);
+        assert!(surveys(&rt).is_empty(), "all of it is known");
+        tap(&mut rt, "locate");
+        assert_eq!(rt.state.map.centre, there);
+
+        tap(&mut rt, "stale-back");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Settings);
+        let ended = commands(&rt);
+        assert!(ended.iter().any(|c| matches!(c, Command::Locate(false))));
+    }
+
+    #[test]
+    fn without_a_position_the_map_begins_at_the_last_photo_or_in_minsk() {
+        let mut rt = runtime();
+        open_stale(&mut rt);
+        assert_eq!(rt.state.map.centre.lat, 53.9023);
+        tell(&mut rt, News::Located(Fix::Refused));
+        assert!(surveys(&rt)[0].is_some(), "it works all the same");
+        assert_eq!(rt.state.notice, None, "nobody asked");
+        tap(&mut rt, "locate");
+        tell(&mut rt, News::Located(Fix::Refused));
+        assert!(rt.state.notice.is_some());
+        tap(&mut rt, "stale-back");
+        settle(&mut rt);
+
+        let mut walk = detail("a", 2);
+        walk.tickets[0].location = Some(HERE);
+        walk.tickets[0].photos[0].captured_local = Some("2026-12-31T10:00:00".into());
+        let mut example = example(TicketState::Sent);
+        example.tickets[0].location = Some(Location { lat: 1.0, lon: 2.0 });
+        example.tickets[0].photos[0].captured_local = Some("2027-01-01T10:00:00".into());
+        tell(&mut rt, everything(vec![walk, example], Vec::new()));
+        tap(&mut rt, "open-stale");
+        settle(&mut rt);
+        assert_eq!(rt.state.map.centre, HERE);
+    }
+
+    #[test]
+    fn a_map_that_the_mapper_moves_stays_there() {
+        let mut rt = runtime();
+        open_stale(&mut rt);
+        rt.update(|s, _| s.pinch_stale(Some((195.0, 422.0)), 0.2));
+        rt.update(|s, _| s.pinch_stale(None, 0.0));
+        let moved = rt.state.map;
+        assert!(surveys(&rt)[0].is_some(), "nobody waits for Android");
+        tell(&mut rt, at(HERE));
+        assert_eq!(rt.state.map, moved);
+        // Farther out, nothing is asked for.
+        rt.update(|s, _| s.pinch_stale(Some((195.0, 422.0)), -0.8));
+        assert_eq!(surveys(&rt).last(), Some(&None));
+        assert_eq!(rt.state.stale_status(), crate::stale::Status::TooFar);
+    }
+
+    #[test]
+    fn an_old_place_says_when_it_was_changed() {
+        for scale in [1.0, 2.0] {
+            let mut rt = small_phone(scale);
+            reach(&mut rt, "photo-back");
+            open_stale(&mut rt);
+            tell(&mut rt, at(HERE));
+            settle(&mut rt);
+            let block = surveys(&rt)[0].unwrap();
+            let found = News::Surveyed(block, Ok(vec![shop(1, HERE, 900)]));
+            tell(&mut rt, found);
+            settle(&mut rt);
+            let (w, h) = rt.state.map_size;
+            let touch = |rt: &mut Runtime<State>, x, y| {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                settle(rt);
+            };
+            touch(&mut rt, w / 2.0, h / 2.0);
+            let (top, _) = ends(&rt, "stale-card");
+            let (_, above) = ends(&rt, "stale-back");
+            assert!(top >= above, "{top} is below {above}");
+            let said = rt.accessibility_json().to_string();
+            assert!(said.contains("Last changed 2 years ago, on "), "{said}");
+            // Beside the card, however wide it is.
+            touch(&mut rt, w - 5.0, h / 2.0);
+            assert!(rt.find("stale-card").is_none());
+        }
     }
 }

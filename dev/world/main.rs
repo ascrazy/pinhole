@@ -32,6 +32,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
+use chrono::{SecondsFormat, TimeDelta, Utc};
 use image::{Rgb, RgbImage, imageops::FilterType};
 use openai::OpenAi;
 use osm::OpenStreetMap;
@@ -53,6 +54,8 @@ const HOUSES: [([f64; 4], &[&str]); 6] = [
     ([138.0, -9.0, 162.0, 13.0], &[]),
     ([198.0, -9.0, 222.0, 13.0], &["20"]),
 ];
+/// How many days ago the places were last changed.
+const AGES: [i64; 5] = [1500, 150, 7, 800, 400];
 const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 #[derive(Clone, Deserialize)]
@@ -122,9 +125,12 @@ impl World {
         for (id, shop) in (1..).zip(&shops) {
             if let Some(tags) = &shop.map {
                 let lat = PLACE.0 + shop.north.unwrap_or(0.0) / METRES_PER_DEGREE;
+                // Some were changed a few days ago, and some years ago.
+                let days = TimeDelta::days(AGES[id % AGES.len()]);
+                let changed = (Utc::now() - days).to_rfc3339_opts(SecondsFormat::Secs, true);
                 osm.lock().put(
-                    json!({ "type": "node", "id": id, "version": 1, "lat": lat, "lon": PLACE.1,
-                            "tags": tags }),
+                    json!({ "type": "node", "id": id, "version": 1, "timestamp": changed, "lat": lat,
+                            "lon": PLACE.1, "tags": tags }),
                 );
             }
         }
