@@ -41,6 +41,8 @@ After an error, the server is left alone for 2 seconds, or a minute if it refuse
 | Should | Declare how much time and memory a query needs | 60 seconds and 64 MB. The defaults are 180 seconds and 512 MB |
 | Ours | Say who asks | The same user agent as for tiles |
 
+**[Places to update](flow.md#places-to-update)** asks for the businesses on the screen, without houses. It does so only when the map is still, never for more than about 24 squares of 360 metres, and not again for 15 minutes for what it knows. It waits for its turn behind the photos. Whoever moves the map a lot causes more requests than with photos, so this counts for the [public launch](#before-a-public-launch), too. In the centre of Minsk, two square kilometres were 1,930 objects and 1 MB before compression (2027-01-01).
+
 After an error, a phone waits for half a minute, and longer each time up to six hours, or for as long as the server asks. Phones on a mobile network can share one address, and then they share its limit.
 
 The businesses of a busy place in Berlin were 390 KB. With all buildings and addresses, for the [address of a pin](data-model.md#the-address-of-a-pin), one place is 1.3 MB in Warsaw and 2.6 MB in Amsterdam, and a street of 600 metres there 4.6 MB (2026-12-29). They come compressed, to about a fifth. For a photo that comes later, only what is new is loaded, and nothing for a door within about 30 metres.

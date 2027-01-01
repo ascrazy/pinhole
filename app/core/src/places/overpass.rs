@@ -1,11 +1,11 @@
-//! What to ask an Overpass server for all businesses and houses around a walk's photos, and what its
-//! answer means.
+//! What to ask an Overpass server for all businesses and houses around a walk's photos, or for the businesses on a
+//! part of the map, and what its answers mean.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Element, Point, distance};
 use crate::data::{
-    Location, ObjectId, ObjectType, Tags,
+    Bounds, Location, ObjectId, ObjectType, Tags,
     address::{AddressPoint, Building, Houses, Spot, house_address, spot},
     kinds,
 };
@@ -23,6 +23,13 @@ pub struct Area {
     pub places: Vec<Element>,
     /// None if this was read before the app asked for them.
     pub houses: Option<Houses>,
+}
+
+/// A business, and when somebody last changed it on OpenStreetMap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dated {
+    pub place: Element,
+    pub changed_at: String,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +54,8 @@ struct Raw {
     kind: ObjectType,
     id: i64,
     version: Option<i64>,
+    /// Of this version.
+    timestamp: Option<String>,
     lat: Option<f64>,
     lon: Option<f64>,
     center: Option<Centre>,
@@ -70,6 +79,24 @@ struct Centre {
 struct Member {
     #[serde(default)]
     geometry: Vec<Location>,
+}
+
+impl Raw {
+    /// None if it is a house, or has no position.
+    fn element(self) -> Option<Element> {
+        let centre = self.center.map(|centre| (centre.lat, centre.lon));
+        let (lat, lon) = self.lat.zip(self.lon).or(centre)?;
+        Some(Element {
+            object: ObjectId {
+                kind: self.kind,
+                id: self.id,
+            },
+            version: self.version?,
+            lat,
+            lon,
+            tags: self.tags,
+        })
+    }
 }
 
 /// The body of the request.
@@ -102,6 +129,24 @@ pub fn query(points: &[Point], radius: u32) -> String {
     format!(
         "[out:json][timeout:60][maxsize:67108864];({parts});out meta center;\
          ({houses});out tags geom;({complex});out geom;"
+    )
+}
+
+/// The same for every business on a part of the map, without the houses.
+pub fn query_within(area: Bounds) -> String {
+    let Bounds {
+        south,
+        west,
+        north,
+        east,
+    } = area;
+    let parts: String = kinds::KEYS
+        .iter()
+        .map(|key| format!("nwr[{key}];"))
+        .collect();
+    format!(
+        "[out:json][timeout:60][maxsize:67108864][bbox:{south:.5},{west:.5},{north:.5},{east:.5}];\
+         ({parts});out meta center;"
     )
 }
 
@@ -171,33 +216,40 @@ impl Area {
     }
 }
 
-/// What an answer to [`query`] says. If it is of no use, or incomplete, says why.
-pub fn read(body: &[u8], points: &[Point], radius: u32) -> Result<Area, String> {
+fn answer(body: &[u8]) -> Result<Answer, String> {
     let answer: Answer =
         serde_json::from_slice(body).map_err(|error| format!("unusable answer: {error}"))?;
-    if let Some(remark) = answer.remark {
-        return Err(remark);
+    match answer.remark {
+        Some(remark) => Err(remark),
+        None => Ok(answer),
     }
-    let element = |raw: Raw| {
-        let centre = raw.center.map(|centre| (centre.lat, centre.lon));
-        let (lat, lon) = raw.lat.zip(raw.lon).or(centre)?;
-        Some(Element {
-            object: ObjectId {
-                kind: raw.kind,
-                id: raw.id,
-            },
-            version: raw.version?,
-            lat,
-            lon,
-            tags: raw.tags,
-        })
+}
+
+/// What an answer to [`query_within`] says. Things on the street that are no business are left out.
+pub fn read_within(body: &[u8]) -> Result<Vec<Dated>, String> {
+    let dated = |mut raw: Raw| {
+        kinds::business(&raw.tags)?;
+        let changed_at = raw.timestamp.take()?;
+        let place = raw.element()?;
+        Some(Dated { place, changed_at })
     };
+    let elements = answer(body)?.elements;
+    Ok(elements.into_iter().filter_map(dated).collect())
+}
+
+/// What an answer to [`query`] says. If it is of no use, or incomplete, says why.
+pub fn read(body: &[u8], points: &[Point], radius: u32) -> Result<Area, String> {
+    let answer = answer(body)?;
     Ok(Area {
         points: points.to_vec(),
         radius,
         as_of: answer.osm3s.timestamp_osm_base,
         houses: Some(houses(&answer.elements)),
-        places: answer.elements.into_iter().filter_map(element).collect(),
+        places: answer
+            .elements
+            .into_iter()
+            .filter_map(Raw::element)
+            .collect(),
     })
 }
 
@@ -217,6 +269,31 @@ mod tests {
         );
         assert_eq!(query.matches("[building];").count(), 2);
         assert_eq!(query.matches("[shop]").count(), 2);
+    }
+
+    #[test]
+    fn businesses_on_a_part_of_the_map_say_when_they_were_changed() {
+        let query = query_within(Bounds {
+            south: 53.9,
+            west: 27.55,
+            north: 53.91,
+            east: 27.57,
+        });
+        assert!(
+            query.contains("[bbox:53.90000,27.55000,53.91000,27.57000];(nwr[shop];nwr[amenity];"),
+            "{query}"
+        );
+        assert!(query.ends_with("nwr[tourism];);out meta center;"));
+        let answer = br#"{"elements":[
+            {"type":"way","id":1,"version":3,"timestamp":"2024-11-15T04:59:15Z",
+             "center":{"lat":53.9,"lon":27.56},"tags":{"shop":"tea"}},
+            {"type":"node","id":2,"version":1,"timestamp":"2024-11-15T04:59:15Z",
+             "lat":53.9,"lon":27.56,"tags":{"amenity":"bench"}}]}"#;
+        let places = read_within(answer).expect("an answer");
+        assert_eq!(places.len(), 1, "a bench is no business");
+        assert_eq!(places[0].changed_at, "2024-11-15T04:59:15Z");
+        assert_eq!(places[0].place.lat, 53.9);
+        assert!(read_within(br#"{"elements":[],"remark":"runtime error"}"#).is_err());
     }
 
     #[test]

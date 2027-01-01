@@ -193,13 +193,19 @@ fn publishing(s: &State, t: &Theme) -> Vec<El> {
         .child(who(t, name))
         .children(others)
         .child(actions(t, [profile, disconnect]));
-    let words = text("My changesets")
-        .font(t.font(NAME))
-        .color(t.text)
-        .wrap();
-    let edits = link_row(t, "open-edits", "My changesets", None, words)
+    let words = |words: &str| {
+        text(words.to_owned())
+            .font(t.font(NAME))
+            .color(t.text)
+            .wrap()
+    };
+    let edits = "My changesets";
+    let edits = link_row(t, "open-edits", edits, None, words(edits))
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
-    vec![head, card, edits]
+    let stale = "Places to update";
+    let stale = link_row(t, "open-stale", stale, None, words(stale))
+        .on_press(|s: &mut State, tx: &mut Tx| s.open_stale(tx));
+    vec![head, card, edits, stale]
 }
 
 fn this_phone(t: &Theme) -> [El; 2] {

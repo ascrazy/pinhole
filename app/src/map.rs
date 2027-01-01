@@ -22,6 +22,26 @@ pub struct TileId {
     pub y: u32,
 }
 
+impl TileId {
+    /// The square that a point is in.
+    pub fn of(at: Location, z: u8) -> Self {
+        let most = f64::from((1u32 << z) - 1);
+        let (x, y) = project(at, z.into());
+        let index = |at: f64| (at / TILE).floor().clamp(0.0, most) as u32;
+        Self {
+            z,
+            x: index(x),
+            y: index(y),
+        }
+    }
+
+    /// Its north-west corner, which the squares next to it share.
+    pub fn corner(self) -> Location {
+        let at = |index: u32| f64::from(index) * TILE;
+        unproject((at(self.x), at(self.y)), self.z.into())
+    }
+}
+
 /// A square to fetch, and how it will be drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Piece {
@@ -119,6 +139,19 @@ impl View {
             size.0 / 2.0 + (x - cx) as f32,
             size.1 / 2.0 + (y - cy) as f32,
         )
+    }
+
+    /// The point of the map that is here on the screen.
+    pub fn location(&self, size: (f32, f32), at: (f32, f32)) -> Location {
+        self.dragged(size.0 / 2.0 - at.0, size.1 / 2.0 - at.1)
+            .centre
+    }
+
+    /// How many points on the screen a metre is.
+    pub fn per_metre(&self) -> f32 {
+        const AROUND_THE_WORLD: f64 = 40_075_017.0;
+        let here = AROUND_THE_WORLD * self.centre.lat.to_radians().cos();
+        (world(self.zoom) / here) as f32
     }
 
     /// The view after the map was dragged by this much.

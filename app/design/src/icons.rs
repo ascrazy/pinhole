@@ -85,6 +85,13 @@ pub static EXPAND: Icon = Icon {
     body: r#"<path d="M9.5 2.8H13.2V6.5M13.2 2.8L9.2 6.8M6.5 13.2H2.8V9.5M2.8 13.2L6.8 9.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+/// Shows where the mapper is.
+pub static LOCATE: Icon = Icon {
+    name: "locate",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 2V5.5M12 18.5V22M2 12H5.5M18.5 12H22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
 pub static PENCIL: Icon = Icon {
     name: "pencil",
     view: 16.0,

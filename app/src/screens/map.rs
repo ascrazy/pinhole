@@ -1,6 +1,8 @@
 //! The place picker and its full-screen map.
 
-use pinhole_core::data::{Location, ObjectType, Place, Tags, Ticket, address::PinAddress, kinds};
+use pinhole_core::data::{
+    Location, ObjectId, ObjectType, Place, Tags, Ticket, address::PinAddress, kinds,
+};
 use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
     PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
@@ -22,13 +24,13 @@ use crate::{
 };
 
 /// From here on, there is room for pins with icons. Farther out, places are dots.
-const ICONS: f64 = 17.2;
-const NAMES: f64 = 17.8;
+pub const ICONS: f64 = 17.2;
+pub const NAMES: f64 = 17.8;
 /// Width of a name on the map, and of a card, with normal text.
 const LABEL_WIDTH: f32 = 88.0;
 const CARD: f32 = 292.0;
 /// Between the edge of a card and its words.
-const INSIDE: f32 = 14.0;
+pub const INSIDE: f32 = 14.0;
 /// The map's own colour, until its pieces are there.
 pub fn paper() -> Color {
     Color::srgb_u8(0xf2, 0xef, 0xe9)
@@ -36,12 +38,12 @@ pub fn paper() -> Color {
 /// Between the edge of the screen and what floats on the map.
 pub const EDGE: f32 = 12.0;
 /// What marks the end of a card's words, from the point that it is about.
-const ABOVE_PIN: f32 = CHOSEN_PIN / 2.0 + 12.0;
+pub const ABOVE_PIN: f32 = CHOSEN_PIN / 2.0 + 12.0;
 /// Height of the pin that the mapper moves, and what is between it and its address.
 const MARK: f32 = 52.0;
 const ABOVE_MARK: f32 = 10.0;
 /// Below the buttons. The line with the map's authors is there, which nothing may cover.
-const ABOVE_CREDIT: f32 = 28.0;
+pub const ABOVE_CREDIT: f32 = 28.0;
 
 /// Height of the row with the way back and the question. With large text, the question can always need
 /// a second line, so that nothing moves with another question.
@@ -58,7 +60,7 @@ pub fn below_top(size: TextSize) -> f32 {
     14.0 + top_height(size)
 }
 
-fn card_width(size: TextSize, map: f32) -> f32 {
+pub fn card_width(size: TextSize, map: f32) -> f32 {
     let widest = (map - 2.0 * EDGE).max(0.0);
     size.wide(CARD, SMALL).min(widest)
 }
@@ -247,7 +249,7 @@ pub fn screen(s: &State, ui: &Ui, ticket_id: &str) -> El {
         .h_full()
         .child(map(s, ui, ticket_id, false))
         .child(behind_clock(ui))
-        .child(top(ui, hint))
+        .child(top(ui, "map-back", "Back to the photo", hint))
         .child(
             col()
                 .pin(
@@ -287,14 +289,14 @@ pub fn round_back(t: &Theme, key: &str, words: &str) -> El {
     .on_press(|s: &mut State, tx: &mut Tx| s.back(tx))
 }
 
-/// The way back, and what to do here.
-fn top(ui: &Ui, hint: String) -> El {
+/// The way back, and what to do here or what there is to see.
+pub fn top(ui: &Ui, key: &str, back: &str, hint: String) -> El {
     let t = &ui.theme;
     row()
         .pin(Some(EDGE), Some(ui.top + 6.0), Some(EDGE), None)
         .gap(8.0)
         .items_start()
-        .child(round_back(t, "map-back", "Back to the photo"))
+        .child(round_back(t, key, back))
         .child(
             raised(
                 t,
@@ -409,7 +411,8 @@ fn map(s: &State, ui: &Ui, ticket_id: &str, inline: bool) -> El {
     let mut map = map.child(measured).children(squares(s, &s.map, size));
     let ticket = s.any_ticket(ticket_id);
     if let Some(at) = ticket.and_then(|ticket| visible(s, ticket.location?, 60.0)) {
-        map = map.child(photo_point(&ui.theme, at));
+        let point = blue_point(&ui.theme, at, 24.0);
+        map = map.child(point.key("photo-point").label("Where the photo was taken"));
     }
     let has_mark = s.draft(ticket_id).placing.is_some();
     map = map.children(places(s, text_size, ticket, ticket_id, has_mark));
@@ -481,7 +484,7 @@ pub fn credit(size: TextSize) -> El {
 }
 
 /// Where a point is on the map's part of the screen, if it is there or close to it.
-fn visible(s: &State, at: Location, margin: f32) -> Option<(f32, f32)> {
+pub fn visible(s: &State, at: Location, margin: f32) -> Option<(f32, f32)> {
     let size = s.map_size;
     let (x, y) = s.map.position(size, at);
     let on = |at: f32, length: f32| (-margin..length + margin).contains(&at);
@@ -564,17 +567,13 @@ fn places(
             continue;
         }
         let half = if *is_chosen { CHOSEN_PIN / 2.0 } else { half };
-        let overlaps = |area: &[f32; 4]| {
-            let hits = |other: &[f32; 4]| {
-                area[0] < other[2] && other[0] < area[2] && area[1] < other[3] && other[1] < area[3]
-            };
-            taken.iter().any(hits)
-        };
-        let free = label_areas((*x, *y), half, label_size(size, &name));
-        if let Some(area) = free.into_iter().find(|area| !overlaps(area)) {
-            taken.push(area);
-            names.push(label(size, place, name, area));
-        }
+        names.extend(label_beside(
+            size,
+            place.object,
+            name,
+            ((*x, *y), half),
+            &mut taken,
+        ));
     }
     // The most important one is drawn last, above the others.
     names.extend(pins.into_iter().rev());
@@ -582,7 +581,7 @@ fn places(
 }
 
 /// A tag has no spaces, so a long one goes on below its key.
-fn on_pin(tag: String) -> String {
+pub fn on_pin(tag: String) -> String {
     if label_size(TextSize::NORMAL, &tag).0 < LABEL_WIDTH {
         tag
     } else {
@@ -617,9 +616,29 @@ fn label_areas((x, y): (f32, f32), half: f32, (w, h): (f32, f32)) -> [[f32; 4]; 
     ]
 }
 
-fn label(size: TextSize, place: &Place, name: String, [left, top, right, _]: [f32; 4]) -> El {
+/// The name of a place where it covers nothing that is `taken`, if there is such a spot.
+pub fn label_beside(
+    size: TextSize,
+    object: ObjectId,
+    name: String,
+    (at, half): ((f32, f32), f32),
+    taken: &mut Vec<[f32; 4]>,
+) -> Option<El> {
+    let overlaps = |area: &[f32; 4]| {
+        let hits = |other: &[f32; 4]| {
+            area[0] < other[2] && other[0] < area[2] && area[1] < other[3] && other[1] < area[3]
+        };
+        taken.iter().any(hits)
+    };
+    let free = label_areas(at, half, label_size(size, &name));
+    let area = free.into_iter().find(|area| !overlaps(area))?;
+    taken.push(area);
+    Some(label(size, object, name, area))
+}
+
+fn label(size: TextSize, object: ObjectId, name: String, [left, top, right, _]: [f32; 4]) -> El {
     col()
-        .key(format!("name-{}", place.object))
+        .key(format!("name-{object}"))
         .absolute(left, top)
         .w(right - left)
         .items_center()
@@ -654,14 +673,12 @@ fn pin(place: &Place, (x, y): (f32, f32), is_chosen: bool, has_icon: bool) -> El
         .absolute(x - side / 2.0, y - side / 2.0)
 }
 
-/// Where the photo says it was taken.
-fn photo_point(t: &Theme, (x, y): (f32, f32)) -> El {
+/// Where the photo says it was taken, or where the mapper is. It is somewhere within `reach`.
+pub fn blue_point(t: &Theme, (x, y): (f32, f32), reach: f32) -> El {
     let blue = t.photo_point;
-    el().key("photo-point")
-        .label("Where the photo was taken")
-        .absolute(x - 24.0, y - 24.0)
-        .size(48.0, 48.0)
-        .radius(24.0)
+    el().absolute(x - reach, y - reach)
+        .size(2.0 * reach, 2.0 * reach)
+        .radius(reach)
         .center()
         .fill(blue.alpha(0.18))
         .child(
@@ -850,7 +867,7 @@ fn card(
             .key("preview")
             .label(format!("{}: more on the full map", place_name(place)))
             .on_press(move |s: &mut State, tx: &mut Tx| s.expand_map(&expand, tx));
-        return popup(t, size, width, (x, y), place, preview);
+        return popup(t, size, width, (x, y), place.object, preview);
     }
     let about = About::new(place, address.as_ref());
     let mut lines = col().w_full().gap(3.0).child(
@@ -926,15 +943,16 @@ fn card(
         )
         // A tap on the card is not a tap on the map.
         .on_press(|_: &mut State| {});
-    popup(t, size, width, (x, y), place, content)
+    popup(t, size, width, (x, y), place.object, content)
 }
 
-fn popup(
+/// A card whose arrow points to what is at this point.
+pub fn popup(
     t: &Theme,
     size: (f32, f32),
     width: f32,
     (x, y): (f32, f32),
-    place: &Place,
+    object: ObjectId,
     content: El,
 ) -> Vec<El> {
     let left = (x - width / 2.0).clamp(EDGE, (size.0 - width - EDGE).max(EDGE));
@@ -946,7 +964,7 @@ fn popup(
         .fill(t.raised);
     vec![
         col()
-            .key(format!("card-{}", place.object))
+            .key(format!("card-{object}"))
             .pin(Some(left), None, None, Some(size.1 - y + ABOVE_PIN))
             .transition(
                 Transition::scale_anchor(0.92, Vec2::new(tip, 1.0))

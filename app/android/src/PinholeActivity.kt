@@ -24,26 +24,29 @@ class PinholeActivity : RuneActivity() {
         }
         Work.watch(this)
         Device.watch(this)
+        Position.watch(this)
     }
 
     override fun onStart() {
         super.onStart()
         Work.appears(this)
+        Position.appears(this)
     }
 
     override fun onStop() {
         super.onStop()
         Work.disappears(this)
+        Position.disappears()
     }
 
-    /** The only thing that this app asks Android for are notifications. */
+    /** This app asks Android for the mapper's position, and for notifications. */
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        Work.showAgain()
+        if (requestCode == Position.REQUEST) Position.answered(this) else Work.showAgain()
     }
 
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {

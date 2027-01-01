@@ -13,6 +13,7 @@ use std::{
 };
 
 use pinhole_core::{
+    data::Bounds,
     places::{Point, RADIUS, overpass},
     tiles::Notes,
 };
@@ -94,6 +95,8 @@ pub struct Atlas {
     file: PathBuf,
     known: Mutex<Known>,
     overpass: Agent,
+    /// Overpass belongs to volunteers, so it gets one request after the other, whoever asks.
+    turn: Mutex<()>,
 }
 
 struct Known {
@@ -141,6 +144,7 @@ impl Atlas {
                 tried_at: None,
             }),
             overpass: agent(Duration::from_secs(90)),
+            turn: Mutex::default(),
         }
     }
 
@@ -174,6 +178,18 @@ impl Atlas {
 
     /// Every business and house around these points.
     pub fn around(&self, points: &[Point]) -> Result<overpass::Area, Trouble> {
+        let body = self.search(overpass::query(points, RADIUS))?;
+        overpass::read(&body, points, RADIUS).map_err(|why| Trouble::Refused(200, None, why))
+    }
+
+    /// Every business on a part of the map, and when it was last changed.
+    pub fn within(&self, area: Bounds) -> Result<Vec<overpass::Dated>, Trouble> {
+        let body = self.search(overpass::query_within(area))?;
+        overpass::read_within(&body).map_err(|why| Trouble::Refused(200, None, why))
+    }
+
+    fn search(&self, query: String) -> Result<Vec<u8>, Trouble> {
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let url = self.servers().overpass_url;
         if !may_ask(&url) {
             self.forget_try();
@@ -181,9 +197,8 @@ impl Atlas {
                 "no server for places is known".into(),
             ));
         }
-        let query = overpass::query(points, RADIUS);
         let (_, body) = answered(self.overpass.post(url).send(query))?;
-        overpass::read(&body, points, RADIUS).map_err(|why| Trouble::Refused(200, None, why))
+        Ok(body)
     }
 }
 

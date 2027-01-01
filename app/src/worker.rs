@@ -20,6 +20,7 @@ use pinhole_core::data::{
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
+    places::overpass::Dated,
     record::{self, EXAMPLE, Reader, Record, Sending, SentBy},
     words::{self, explain},
 };
@@ -41,6 +42,7 @@ use crate::{
     edits::{Answer, Wish},
     example, library,
     local::{self, Local, now_ms},
+    location::{self, Fix},
     map::{Piece, TileId},
     osm::{Site, browse_alone, done},
     outbox::{Outbox, Waiting, new_id},
@@ -49,8 +51,10 @@ use crate::{
     photos::{Here, Photos},
     publisher::{self, Publisher},
     reading::Reading,
+    scout::{Scout, Why},
     server::{Error, Server},
     session::{self, Attempt, Trouble, read_dev_link, read_link},
+    stale::Block,
     thumbnails,
 };
 
@@ -86,6 +90,10 @@ pub enum Command {
     Tiles(Vec<Piece>),
     /// All that the pages about the mapper's edits want now, most urgent first.
     Edits(Vec<Wish>),
+    /// Look for old places on this part of the map, or not any more.
+    Survey(Option<Block>),
+    /// Say where the mapper is from now on, or not any more.
+    Locate(bool),
     /// Read a photo again after a failure, or one that the mapper began to check by hand.
     Read(String),
     /// Whether the app is on the screen.
@@ -195,6 +203,10 @@ pub enum News {
     /// The newest edits as they were the last time.
     RememberedEdits(Edits),
     Edits(Wish, Answer),
+    /// The businesses on this part of the map, or why they are not there yet.
+    Surveyed(Block, Result<Vec<Dated>, Why>),
+    /// Where the mapper is, or why nobody knows.
+    Located(Fix),
     /// Why a service cannot be reached, or None once all can.
     Offline(Option<String>),
     /// Something the mapper should know.
@@ -255,6 +267,7 @@ pub struct Worker {
     home: Home,
     nudge: Nudge,
     painter: Painter,
+    scout: Scout,
     /// Who is connected to OpenStreetMap, or was until that ended by itself.
     owner: Owner,
     /// With this, the phone uses Pinhole AI.
@@ -469,6 +482,7 @@ impl Worker {
             adding: Adding::start(&local, &photos, &nudge),
             reading: Reading::start(&home, who, &local, &photos, &nudge),
             allowance: Allowance::start(&home, who, &nudge),
+            scout: Scout::start(Arc::clone(&home.atlas), Arc::clone(&home.tell)),
             publisher: Publisher::start(&home, owner.osm_id, permit, &local, &photos, &nudge),
             held: HashSet::new(),
             outbox: Outbox::new(library.join("outbox")),
@@ -1113,6 +1127,9 @@ impl Worker {
                 self.reading.look_around(ticket_id);
             }
             Command::Tiles(tiles) => self.painter.want(tiles),
+            Command::Survey(block) => self.scout.want(block),
+            Command::Locate(true) => location::watch(&self.home.tell),
+            Command::Locate(false) => location::stop(),
             Command::Edits(wishes) => {
                 if wishes.contains(&Wish::Newest)
                     && let Some(edits) = self.remembered_edits()
