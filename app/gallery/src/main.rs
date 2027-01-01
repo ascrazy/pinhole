@@ -2,12 +2,13 @@
 
 use pinhole_design::{
     Age, Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
-    DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, MARGIN, NAME, PIN, PlaceKind, ROW_RADIUS,
-    SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, aged_pin, alert, back, button,
-    confirmation, contrast, disabled, drawer, empty, field, filled, half, half_of, hours,
-    icon_button, icons, link_row, loading, locked_send_button, map_button, map_tool, menu,
-    menu_button, menu_choice, menu_item, message, middle, option, page_title, place_pin,
-    plain_button, quiet_button, raised, send_button, small, soft, tick, title_menu,
+    DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, INNER_RADIUS, MARGIN, NAME, PIN, PlaceKind,
+    ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, aged_pin, alert, back,
+    breaking, button, confirmation, contrast, disabled, drawer, empty, field, filled, half,
+    half_of, hours, icon_button, icons, link_row, loading, locked_send_button, map_button,
+    map_tool, menu, menu_button, menu_choice, menu_item, message, middle, option, page_title,
+    paper, place_pin, plain_button, quiet_button, raised, send_button, shortened, small, soft,
+    tick, title_menu,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -370,6 +371,12 @@ fn sizes(t: &Theme, width: f32) -> El {
             corners(ROW_RADIUS),
         ),
         (
+            "INNER_RADIUS",
+            INNER_RADIUS,
+            "Fields, alerts and coloured parts inside a card",
+            corners(INNER_RADIUS),
+        ),
+        (
             "CARD_RADIUS",
             CARD_RADIUS,
             "Cards, and what floats",
@@ -563,11 +570,24 @@ fn parts(t: &Theme, width: f32) -> El {
     };
     let words = "Your choice is saved. This photo goes on once there is a connection.";
     let on_card = |words: El| card().padding(14.0).child(words);
+    // Both are long enough to show what large text changes.
+    let long = text("Corner Bakery and Coffee House at the Old Harbour")
+        .font(t.font(NAME))
+        .color(t.text);
+    let part = |words: &str, color| text(words.to_owned()).font(t.font(SMALL)).color(color);
+    let both = breaking(t, row())
+        .w_full()
+        .justify_between()
+        .gap(8.0)
+        .child(part("opening_hours:kitchen", t.text_secondary))
+        .child(part("Matches the sign", t.text));
     let cells = vec![
         example(t, "soft, on a card", on_card(soft(t, words))),
         example(t, "small, on a card", on_card(small(t, words))),
         example(t, "alert, on a card", alerts(card().padding(14.0))),
         example(t, "alert, on the page", alerts(col())),
+        example(t, "shortened", on_card(shortened(t, long.w_full()))),
+        example(t, "breaking", on_card(both)),
         example(t, "link_row, with a picture and without", links),
     ];
     section(t, "Parts").child(grid(width, 300.0, cells))
@@ -882,21 +902,21 @@ fn pins(t: &Theme, width: f32) -> El {
     });
     let ages = grid(width - 32.0, 120.0, ages.collect());
     section(t, "Pins: far away, near, chosen")
-        .child(paper().child(pins))
+        .child(on_paper().child(pins))
         .child(small(
             t,
             "On the map of places to update, by their last change",
         ))
-        .child(paper().child(ages))
+        .child(on_paper().child(ages))
 }
 
-/// The map's own colour. It is light in dark mode too.
-fn paper() -> El {
+/// A piece of the map.
+fn on_paper() -> El {
     col()
         .w_full()
         .padding(16.0)
         .radius(CARD_RADIUS)
-        .fill(Color::srgb_u8(0xf2, 0xef, 0xe9))
+        .fill(paper())
 }
 
 fn on_the_map(t: &Theme, width: f32) -> El {
@@ -923,14 +943,14 @@ fn on_the_map(t: &Theme, width: f32) -> El {
         example(
             t,
             "map_button",
-            paper().child(pressed(map_button(t, "map-main", "I was here"))),
+            on_paper().child(pressed(map_button(t, "map-main", "I was here"))),
         ),
         example(
             t,
             "map_button, next to a raised plain_button",
-            paper().child(next_to),
+            on_paper().child(next_to),
         ),
-        example(t, "map_tool, the second one is on", paper().child(tools)),
+        example(t, "map_tool, the second one is on", on_paper().child(tools)),
     ];
     section(t, "Buttons on the map").child(grid(width, 300.0, cells))
 }

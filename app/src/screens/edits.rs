@@ -8,7 +8,7 @@ use pinhole_design::{
     Alert, BODY, CARD_RADIUS, MARGIN, NAME, SMALL, TITLE, TOP_GAP, Theme, alert, breaking, button,
     empty,
     icons::{EXPAND, LOGO, PENCIL},
-    link_row, map_tool, menu_item, middle, page_title, shortened, small, soft,
+    link_row, map_tool, menu_item, middle, page_title, paper, shortened, small, soft,
 };
 use rune::{
     Color, Drag, El, GesturePhase, GrowthSpec, MagnifyEvent, ScrollSpec, Tx, col, el, icon, row,
@@ -18,7 +18,7 @@ use rune_kit::Spinner;
 
 use super::{
     back, dots,
-    map::{EDGE as EDGE_OF_MAP, behind_clock, below_top, credit, paper, round_back, squares},
+    map::{EDGE as EDGE_OF_MAP, behind_clock, below_top, credit, round_back, squares},
     menu, message_room, messages,
     summary::{self, EDGE, mark},
     waiting, waiting_page,

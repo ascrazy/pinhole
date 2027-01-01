@@ -2,14 +2,14 @@
 //! the photo and without anything to decide about single tags.
 
 use pinhole_core::data::{ObjectType, Ticket, address::own_address, kinds};
-use pinhole_design::{CARD_RADIUS, filled, soft};
+use pinhole_design::{CARD_RADIUS, INNER_RADIUS, filled, soft};
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::{
     back,
     check::{BELOW, PAGE_GAP, SIDE, place_row, question, share},
     messages,
-    summary::{self, CORNER, EDGE},
+    summary::{self, EDGE},
 };
 use crate::{
     app::{State, Ui},
@@ -56,7 +56,7 @@ fn block(s: &State, ui: &Ui, ticket: &Ticket) -> El {
     };
     let rows = details(ticket);
     let rows = summary::rows().children(rows.iter().map(|each| summary::detail(t, each)));
-    let button = |key, words, back, front| filled(t, key, words, back, front).radius(CORNER);
+    let button = |key, words, back, front| filled(t, key, words, back, front).radius(INNER_RADIUS);
     let keep =
         button("keep", "Keep it", t.bg, t.text).on_press(|s: &mut State, tx: &mut Tx| s.back(tx));
     let remove = button("remove-now", "Remove", t.danger, t.on_color)

@@ -2,8 +2,8 @@
 
 use pinhole_core::data::TicketState;
 use pinhole_design::{
-    BODY, CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, NAME, SMALL, Style, TITLE, TextSize, Theme,
-    breaking, button, drawer, floating, half, half_of,
+    BODY, CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, INNER_RADIUS, NAME, SMALL, Style, TITLE, TextSize,
+    Theme, breaking, button, drawer, floating, half, half_of,
     icons::{CLOCK, ERROR, PLUS},
     raised, shortened, soft,
 };
@@ -342,7 +342,7 @@ fn offer(t: &Theme) -> El {
     let yes = button("offer-yes", OFFERED, OFFERED, t.text)
         .grow(1.0)
         .min_w(0.0)
-        .radius(12.0)
+        .radius(INNER_RADIUS)
         .fill(t.control_track)
         .on_press(|s: &mut State, tx: &mut Tx| s.accept_offer(tx));
     let no = button(

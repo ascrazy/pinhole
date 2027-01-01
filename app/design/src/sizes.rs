@@ -10,6 +10,9 @@ pub const ICON_BUTTON: f32 = 56.0;
 pub const ROW_RADIUS: f32 = 14.0;
 /// Between the edges of a row that leads somewhere and what is in it.
 pub const ROW_SIDE: f32 = 14.0;
+/// Corners of what is inside a card or something that floats, such as a field, an alert, or a part with a
+/// colour or an outline of its own. A button has them too if it lines up with such parts.
+pub const INNER_RADIUS: f32 = 12.0;
 /// Corners of cards, and of panels and bars that float.
 pub const CARD_RADIUS: f32 = 16.0;
 /// Upper corners of a drawer.

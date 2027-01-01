@@ -9,7 +9,8 @@ use rune_kit::{Kit, Spinner};
 use crate::{
     icons::{ERROR, NEXT, PLUS, TICK, WARNING},
     sizes::{
-        BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, ICON_BUTTON, MARGIN, ROW_RADIUS, ROW_SIDE,
+        BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, ICON_BUTTON, INNER_RADIUS, MARGIN, ROW_RADIUS,
+        ROW_SIDE,
     },
     text_size::{Style, TextSize},
     theme::{BODY, HEADING, INPUT, NAME, SMALL, Theme},
@@ -281,7 +282,7 @@ pub fn field<S: 'static>(
         .px(12.0)
         .py(10.0)
         .items_center()
-        .radius(12.0)
+        .radius(INNER_RADIUS)
         .fill(t.bg)
         .border(1.5, t.text_secondary)
         .child(input)
@@ -333,7 +334,7 @@ pub fn alert(t: &Theme, kind: Alert, words: impl Into<String>) -> El {
         .py(10.0)
         .gap(8.0)
         .items_center()
-        .radius(12.0)
+        .radius(INNER_RADIUS)
         .fill(back)
         .child(sign)
         .child(if t.size.is_large() {

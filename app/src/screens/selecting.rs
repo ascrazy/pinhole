@@ -1,7 +1,8 @@
 //! The bar for selected photos. It takes the place of everything else that floats above the grid.
 
 use pinhole_design::{
-    CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, Confirmation, Effect, MARGIN, NAME, Theme, floating,
+    CARD_RADIUS, CHOSEN, COMPACT_HEIGHT, Confirmation, Effect, INNER_RADIUS, MARGIN, NAME, Theme,
+    floating,
     icons::{CLOSE, TICK},
     rising,
 };
@@ -66,7 +67,7 @@ pub(super) fn bar(s: &State, ui: &Ui) -> El {
             .h(button_height(t))
             .px(SIDE)
             .center()
-            .radius(12.0)
+            .radius(INNER_RADIUS)
             .press_scale(0.97)
             .child(text(words.to_owned()).font(t.font(CHOSEN)).color(front));
         if is_one_row { button } else { button.grow(1.0) }
