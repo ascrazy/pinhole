@@ -34,8 +34,9 @@ impl State {
 
     /// Whether what was published of all selected photos stays on the map without them.
     pub fn is_selection_on_map(&self) -> bool {
-        self.selected_tickets()
-            .all(|ticket| ticket.state == TicketState::Sent)
+        let is_own = |ticket: &Ticket| !ticket.is_example;
+        let is_sent = |ticket: &Ticket| ticket.state == TicketState::Sent;
+        self.selected_tickets().all(is_sent) && self.selected_tickets().any(is_own)
     }
 
     /// A long tap on a photo begins the selection with it.

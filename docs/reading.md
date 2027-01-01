@@ -33,6 +33,8 @@ A provider answers two questions: what is on this photo, and which of these plac
 
 The list of photos shows whose AI read each one, by the model in its reading.
 
+**The [example photo](flow.md#the-example) has no provider.** Its answers are a part of the app, and it goes past everything on this page: the choice of an AI, the budget, pauses and the connection.
+
 ## Without an AI
 
 Then nothing waits. A photo can be checked right after it was added, on the same page as any other: the map asks which place it is, every detail of the place can be changed, and below them are those that a sign often has and the map lacks. What the mapper writes is a change like all others, and the [same rules](data-model.md#rules) apply. With another name, the app also asks about old details.

@@ -200,6 +200,9 @@ pub struct Ticket {
     /// The page that shows the place on the map, once it was sent.
     #[serde(default)]
     pub map_url: Option<String>,
+    /// Whether it is the example that is a part of the app. Nothing of it is ever sent.
+    #[serde(default)]
+    pub is_example: bool,
 }
 
 /// How the app sorts a ticket for the mapper.

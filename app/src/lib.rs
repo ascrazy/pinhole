@@ -17,6 +17,7 @@ pub mod decisions;
 pub mod details;
 pub mod device;
 pub mod edits;
+pub mod example;
 pub mod facts;
 pub mod home;
 pub mod kinds;

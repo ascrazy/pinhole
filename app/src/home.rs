@@ -5,7 +5,10 @@
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
-use pinhole_core::data::{Outcome, Ticket};
+use pinhole_core::{
+    data::{Outcome, Ticket},
+    record::EXAMPLE,
+};
 
 use crate::{
     ai::Ai,
@@ -32,6 +35,7 @@ pub struct Shot {
     pub is_unsent: bool,
     /// Whose AI read it.
     pub read_by: Option<Ai>,
+    pub is_example: bool,
 }
 
 /// A line of the home screen.
@@ -75,6 +79,38 @@ impl State {
         all
     }
 
+    /// Whether the example is in the inbox, and can be seen there.
+    pub fn shows_example(&self) -> bool {
+        let is_open = |ticket: &Ticket| ticket.is_example && Tab::of(ticket) == Tab::Inbox;
+        self.local.iter().any(|photo| photo.walk_id == EXAMPLE) || self.all_tickets().any(is_open)
+    }
+
+    /// Whether the example is here, or about to be.
+    pub fn has_example(&self) -> bool {
+        self.picked.contains_key(EXAMPLE)
+            || self.local.iter().any(|photo| photo.walk_id == EXAMPLE)
+            || self.all_tickets().any(|ticket| ticket.is_example)
+    }
+
+    /// Whether there is any photo of the mapper.
+    pub fn has_own_photos(&self) -> bool {
+        self.picked.keys().any(|walk_id| walk_id != EXAMPLE)
+            || self.local.iter().any(|photo| photo.walk_id != EXAMPLE)
+            || self.all_tickets().any(|ticket| !ticket.is_example)
+    }
+
+    /// Whether nothing but the example can be on its way. It needs no connection, and is done in a moment.
+    pub fn is_only_example(&self) -> bool {
+        let is_own = |ticket: &Ticket| {
+            let stage = stage(Some(ticket), |ticket| self.can_read(ticket));
+            !ticket.is_example && (stage.is_pending() || stage == Stage::Paused)
+        };
+        self.has_example()
+            && self.picked.keys().all(|walk_id| walk_id == EXAMPLE)
+            && self.local.iter().all(|photo| photo.walk_id == EXAMPLE)
+            && !self.all_tickets().any(is_own)
+    }
+
     /// How many photos wait for the mapper.
     pub fn left_to_check(&self) -> usize {
         self.all_tickets().filter(|ticket| to_check(ticket)).count()
@@ -108,7 +144,12 @@ impl State {
                     ticket_id: Some(ticket.id.clone()),
                     stage,
                     is_unsent: ticket.outcome() == Outcome::NotSent,
-                    read_by: photo.read_by.as_deref().map(Ai::of_model),
+                    read_by: photo
+                        .read_by
+                        .as_deref()
+                        .filter(|_| !ticket.is_example)
+                        .map(Ai::of_model),
+                    is_example: ticket.is_example,
                 };
                 Some(Found {
                     captured: captured(ticket),
@@ -132,6 +173,7 @@ impl State {
                     stage: Stage::Queued,
                     is_unsent: false,
                     read_by: None,
+                    is_example: photo.walk_id == EXAMPLE,
                 },
             }));
             // As in `sort_newest_first`. The time and the hash of a photo stay the same from picking it to
@@ -152,7 +194,12 @@ impl State {
     pub fn words_of(&self, shot: &Shot) -> String {
         let ticket = shot.ticket_id.as_deref().and_then(|id| self.any_ticket(id));
         let Some(ticket) = ticket else {
-            return format!("Photo, {}", shot.stage.words());
+            let what = if shot.is_example {
+                "Example photo"
+            } else {
+                "Photo"
+            };
+            return format!("{what}, {}", shot.stage.words());
         };
         let about = match shot.stage {
             Stage::Paused => format!("{}, {}", shot.stage.words(), reason(ticket)),
@@ -161,6 +208,7 @@ impl State {
         };
         let by = match shot.read_by {
             Some(ai) if shot.stage == Stage::Done => format!(", read by {}", ai.name()),
+            _ if shot.is_example => ", example".into(),
             _ => String::new(),
         };
         let picture = if shot.is_missing && shot.stage != Stage::Elsewhere {

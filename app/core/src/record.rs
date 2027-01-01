@@ -22,6 +22,8 @@ use crate::{
 pub const CHANGED: &str = "changed";
 /// Why an edit from before phones published themselves is back: nobody can tell any more what became of it.
 const UNKNOWN: &str = "unknown";
+/// The walk of the example that is a part of the app. Its only photo is never published.
+pub const EXAMPLE: &str = "example";
 /// The longest value OpenStreetMap accepts.
 const LONGEST: usize = 255;
 /// How many places the mapper sees first.
@@ -373,6 +375,11 @@ impl Record {
         }
     }
 
+    /// Whether it is the example, which must never be on the map.
+    pub fn is_example(&self) -> bool {
+        self.walk_id == EXAMPLE
+    }
+
     /// Whether no AI has read the photo yet.
     pub fn is_unread(&self) -> bool {
         self.task
@@ -697,6 +704,30 @@ impl Record {
         Ok(())
     }
 
+    /// The place, once nothing is left to decide.
+    fn decided(&self) -> Result<&Placed> {
+        self.in_state(&[TicketState::NeedsReview])?;
+        let place = self.place.as_ref();
+        let place = place.ok_or(Error::Invalid("choose a place first"))?;
+        let mut changes = self.changes.iter().map(|decided| &decided.change);
+        if changes.any(|change| change.decision == Decision::Pending) {
+            return Err(Error::Undecided);
+        }
+        Ok(place)
+    }
+
+    /// The same for the example. There is nothing to send, so it is over at once.
+    pub fn finish_example(&mut self, now: i64) -> Result<()> {
+        if !self.is_example() {
+            return Err(Error::Invalid(
+                "only the example ends without being published",
+            ));
+        }
+        self.decided()?;
+        self.move_to(TicketState::Sent, now);
+        Ok(())
+    }
+
     /// The mapper has checked everything. What was accepted is frozen, and can be sent as `id` in the name of
     /// `author`. `others` are the tickets of the same walk.
     pub fn done<'a>(
@@ -706,13 +737,10 @@ impl Record {
         others: impl IntoIterator<Item = &'a Self>,
         now: i64,
     ) -> Result<()> {
-        self.in_state(&[TicketState::NeedsReview])?;
-        let place = self.place.as_ref();
-        let place = place.ok_or(Error::Invalid("choose a place first"))?;
-        let mut changes = self.changes.iter().map(|decided| &decided.change);
-        if changes.any(|change| change.decision == Decision::Pending) {
-            return Err(Error::Undecided);
+        if self.is_example() {
+            return Err(Error::Invalid("the example cannot be published"));
         }
+        let place = self.decided()?;
         let changes = self.changes.iter().map(|decided| &decided.change);
         let accepted = changes.filter(|change| change.decision == Decision::Accepted);
         let changes: Vec<_> = accepted
@@ -1229,6 +1257,7 @@ impl Record {
             }),
             changes: changes.collect(),
             map_url: self.map_url.clone(),
+            is_example: self.is_example(),
         }
     }
 

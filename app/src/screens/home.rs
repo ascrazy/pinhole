@@ -5,9 +5,10 @@ use std::{f32::consts::PI, rc::Rc};
 
 use pinhole_core::data::{Ticket, TicketState};
 use pinhole_design::{
-    BODY, HEADING, ICON_BUTTON, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty, icon_button,
+    BODY, HEADING, ICON_BUTTON, LABEL, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty,
+    icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
-    menu_choice, title_menu,
+    link_row, menu_choice, small, title_menu,
 };
 use rune::{
     Color, El, FillRule, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx,
@@ -79,6 +80,8 @@ const ABOVE_STEPS: f32 = 24.0;
 const STOP: f32 = 40.0;
 const STOP_GAP: f32 = 14.0;
 const BETWEEN_STEPS: f32 = 36.0;
+/// The side of the photo on the button for the example.
+const EXAMPLE: f32 = 56.0;
 /// A dot between two steps, and from one to the next.
 const DOT: f32 = 4.0;
 const DOT_STEP: f32 = 9.0;
@@ -382,6 +385,7 @@ fn square(s: &State, t: &Theme, kit: &Kit, shot: &Shot) -> El {
     };
     let read_by = shot.read_by.filter(|_| shot.stage == Stage::Done);
     let photo = photo.children(read_by.map(badge));
+    let photo = photo.children(shot.is_example.then(|| example_sign(t)));
     let photo = photo.children(shot.is_unsent.then(|| {
         el().pin(None, None, Some(LOOK.from_edge), Some(LOOK.from_edge))
             .size(14.0, 14.0)
@@ -441,6 +445,17 @@ fn badge(ai: Ai) -> El {
         .child(logo)
 }
 
+/// Says that a photo is the example, in the same corner.
+fn example_sign(t: &Theme) -> El {
+    el().pin(None, None, None, Some(LOOK.from_edge))
+        .ml(LOOK.from_edge)
+        .px(6.0)
+        .py(2.0)
+        .radius(5.0)
+        .fill(Color::WHITE)
+        .child(text("Example").font(t.font(LABEL)).color(Color::BLACK))
+}
+
 /// What an empty list says.
 fn nothing(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
@@ -467,7 +482,8 @@ fn nothing(s: &State, ui: &Ui) -> El {
 /// What became of all photos, once none is left to check.
 fn checked(s: &State) -> String {
     let has = |wanted| {
-        let is_wanted = |ticket: &&Ticket| ticket.state == wanted;
+        // Nothing of the example is on the map.
+        let is_wanted = |ticket: &&Ticket| ticket.state == wanted && !ticket.is_example;
         s.all_tickets().filter(is_wanted).count()
     };
     // "Publish" can still be taken back or fail, so only what has arrived is on the map.
@@ -484,11 +500,11 @@ fn checked(s: &State) -> String {
     }
 }
 
-/// Whether nobody has added a photo yet, which is not certain right after the start.
+/// Whether nobody has added a photo of their own yet, which is not certain right after the start. Whoever is done with
+/// the example comes back to the steps.
 fn is_first_visit(s: &State) -> bool {
-    let has_photos = s.all_tickets().next().is_some() || s.new_photos() > 0;
     let is_known = s.knows_walks || s.offline.is_some();
-    s.tab == Tab::Inbox && !has_photos && is_known
+    s.tab == Tab::Inbox && !s.has_own_photos() && !s.shows_example() && is_known
 }
 
 /// Width of the words of a step.
@@ -548,7 +564,8 @@ fn welcome(s: &State, ui: &Ui) -> El {
                     .wrap(),
             )
     });
-    let privacy = "Your photos stay on this phone. Only the AI that you choose sees them.";
+    // It stays until the photo is there, so that nothing moves in between.
+    let is_offered = !s.all_tickets().any(|ticket| ticket.is_example);
     col()
         .key("welcome")
         .w_full()
@@ -569,17 +586,28 @@ fn welcome(s: &State, ui: &Ui) -> El {
                         .pb(ABOVE_STEPS),
                 )
                 .children(steps)
-                .child(
-                    text(privacy)
-                        .key("welcome-privacy")
-                        .font(t.font(SMALL))
-                        .color(t.text_secondary)
-                        .w(width)
-                        .ml(STOP + STOP_GAP)
-                        .mt(BETWEEN_STEPS)
-                        .wrap(),
-                ),
+                .children(is_offered.then(|| example(s, t).mt(BETWEEN_STEPS))),
         )
+}
+
+/// Shows what the app does, with a photo that is a part of it.
+fn example(s: &State, t: &Theme) -> El {
+    let photo = el().size(EXAMPLE, EXAMPLE).radius(LOOK.radius);
+    let photo = match &s.example {
+        Some(image) => photo.pixels_fit(image.pixels(), SurfaceFit::Fill),
+        None => photo.fill(t.control_track),
+    };
+    let title = text("See it in action")
+        .font(t.font(NAME))
+        .color(t.text)
+        .w_full()
+        .wrap();
+    let words = col()
+        .gap(2.0)
+        .child(title)
+        .child(small(t, "With an example photo"));
+    let label = "See it in action, with an example photo";
+    link_row(t, "example", label, Some(photo), words).on_press(State::add_example)
 }
 
 /// The dots from one step to the next.

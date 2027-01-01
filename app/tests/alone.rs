@@ -78,6 +78,81 @@ fn belongs_to(phone: &Phone, osm_id: i64, is_signed_in: bool) {
     phone.publishes_for(osm_id, is_signed_in);
 }
 
+/// Everything about the example is a part of the app. So nobody hears of it, whatever is connected.
+#[test]
+fn the_example_needs_nobody_and_is_never_published() {
+    let backend = Backend::start(1.0);
+    for (name, is_connected) in [("alone", false), ("connected", true)] {
+        let open = |credentials: &Credentials| backend.open(name, credentials.clone());
+        let credentials = Credentials::memory();
+        let phone = if is_connected {
+            backend.phone_with(name, credentials.clone())
+        } else {
+            open(&credentials)
+        };
+        phone.hears("the start", |news| {
+            matches!(news, News::Accounts { .. }).then_some(())
+        });
+        backend.world.change(|world| world.paths.clear());
+        // A second tap changes nothing.
+        phone.send(Command::AddExample);
+        phone.send(Command::AddExample);
+        phone.until("it is read", |all| {
+            all.len() == 1 && all[0].reading == ReadingState::Reading
+        });
+        // Android can end the app in the middle.
+        phone.stop();
+        let phone = open(&credentials);
+        let ticket = phone.until_one(TicketState::NeedsReview);
+        assert!(ticket.is_example);
+        let values =
+            ["opening_hours", "phone", "internet_access", "dog"].map(|it| value(&ticket, it));
+        let hours = "Mo-Fr 07:30-18:00; Sa,Su 09:00-17:00";
+        let phone_number = "+442079460142";
+        assert_eq!(
+            values,
+            [Some(hours), Some(phone_number), Some("wlan"), Some("yes")]
+        );
+        assert_eq!(ticket.pending(), 2, "the rest is no question");
+        phone.send(Command::Places(ticket.id.clone()));
+        let around = phone.hears("the places", |news| match news {
+            News::Places(_, places) => Some(places.places.len()),
+            _ => None,
+        });
+        assert_eq!(around, 5);
+
+        let mut shown = ticket;
+        for key in ["opening_hours", "phone"] {
+            let text = value(&shown, key).unwrap().to_owned();
+            let revision = shown.revision;
+            phone.act(&shown, write(key, &text));
+            shown = phone
+                .until("an answer", |all| all[0].revision > revision)
+                .remove(0);
+        }
+        phone.act(&shown, Act::Done);
+        let done = phone.until_one(TicketState::Sent);
+        assert!(done.map_url.is_none());
+        phone.stop();
+        let phone = open(&credentials);
+        let done = phone.until_one(TicketState::Sent);
+        phone.act(&done, Act::Remove);
+        phone.until("nothing", <[Ticket]>::is_empty);
+        // It can be tried again.
+        phone.send(Command::AddExample);
+        phone.until_one(TicketState::NeedsReview);
+        phone.stop();
+
+        let paths = backend.world.get(|world| world.paths.clone());
+        let asks = |path: &&String| path.contains("/ai/");
+        assert_eq!(paths.iter().filter(asks).count(), 0, "{paths:?}");
+        assert!(is_connected || paths.is_empty(), "{paths:?}");
+        assert_eq!(backend.world.questions(), 0);
+        assert_eq!(backend.world.get(|world| world.maps), 0);
+        assert_eq!(backend.world.uploads(), 0);
+    }
+}
+
 /// Our server is not there at all, from the first start up to the published place.
 #[test]
 fn a_new_mapper_publishes_without_our_server() {
