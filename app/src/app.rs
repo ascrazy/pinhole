@@ -49,11 +49,14 @@ use crate::{
     permits::Permits,
     photos::Here,
     question::{self, Now},
+    removal::Removing,
     review::{
         self, Draft, Placing, Progress, Sent as SentPlace, Step, Tab, new_place, place_name,
         to_check,
     },
-    screens::{OFFLINE, edits, home, locked, map, new_photos, photo, picture, settings, stale},
+    screens::{
+        OFFLINE, edits, home, locked, map, new_photos, photo, picture, removal, settings, stale,
+    },
     server,
     session::Trouble,
     sign::{Pause, Sign},
@@ -75,6 +78,8 @@ pub enum Page {
     EditMap(i64),
     /// A map of the places around the mapper that nobody has changed for a while.
     Stale,
+    /// What goes away if one of those is taken off the map. Only the mapper can say that it is gone.
+    Removal,
     Photo {
         walk_id: String,
         ticket_id: String,
@@ -116,7 +121,7 @@ pub enum Ask {
     Deactivate,
     /// Deleting all photos and places.
     DeleteAll,
-    /// The first time on this phone, with the ticket.
+    /// The first time on this phone, with the ticket, also of a place that is removed.
     Publish(String),
     /// With the ticket.
     Remove(String),
@@ -149,7 +154,7 @@ pub const APP_NAME: &str = "Pinhole";
 
 /// How long the mapper can take "Publish" back, in seconds. Until then, only this phone knows of it. If
 /// the app is closed, it is sent after the next start.
-const TIME_TO_UNDO: f64 = 5.0;
+pub(crate) const TIME_TO_UNDO: f64 = 5.0;
 /// How long the bar stays afterwards. A tap that comes a little late must not hit what is below it.
 const TOO_LATE: f64 = 1.0;
 
@@ -157,11 +162,11 @@ const TOO_LATE: f64 = 1.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     /// Saved already, in case the app is closed.
-    done: Decided,
+    pub(crate) done: Decided,
     /// The ticket as it was.
     pub before: Ticket,
     /// Since when. Only [`State::poll`] knows the time.
-    since: Option<f64>,
+    pub(crate) since: Option<f64>,
     /// How many seconds are left to take it back, rounded up.
     pub left: u32,
 }
@@ -218,7 +223,7 @@ pub struct State {
     pub ai_trouble: Option<String>,
     pub ask: Option<Ask>,
     /// Whether someone on this phone has confirmed what publishing means.
-    knows_publishing: bool,
+    pub(crate) knows_publishing: bool,
     /// Whether Android stops the app soon after it leaves the screen.
     pub only_in_front: bool,
     /// Whether this phone may still offer to show the progress of photos in a notification.
@@ -268,14 +273,14 @@ pub struct State {
     /// The order in which the mapper checks the photos.
     order: Vec<String>,
     /// Decisions that are not carried out yet, oldest first. That takes a moment.
-    unsent: Vec<Decided>,
+    pub(crate) unsent: Vec<Decided>,
     /// How many decisions there were, also before the app was closed.
-    decided: u64,
+    pub(crate) decided: u64,
     /// What the mapper was done with in the last few seconds, oldest first.
     pub held: Vec<Held>,
     /// What the mapper takes back. It shows once it is certain that it will not be sent, which takes
     /// a few milliseconds.
-    undoing: Vec<Held>,
+    pub(crate) undoing: Vec<Held>,
     /// Tickets that the mapper removed.
     removed: HashSet<String>,
     /// Tickets as they were when the mapper finished them, while their page slides away.
@@ -285,7 +290,7 @@ pub struct State {
     /// The step that the mapper opened. Otherwise, the list of all is shown.
     step: Option<String>,
     /// The ticket and the step on the screen, and since when.
-    shown: ((String, Option<String>), Option<f64>),
+    pub(crate) shown: ((String, Option<String>), Option<f64>),
     /// The last button in the list that was tapped, and when.
     ticked: Option<(String, f64)>,
     /// The step that has to be accepted before publishing, after a tap on "Publish", and until when the
@@ -323,6 +328,10 @@ pub struct State {
     pub details: HashMap<String, WalkDetail>,
     pub log: Log,
     pub survey: Survey,
+    /// The place on the page about removing it, also while that page slides away.
+    pub removing: Option<Removing>,
+    /// Places on their way off the map, as tickets without a photo.
+    pub(crate) removals: Vec<Ticket>,
     pub local: Vec<LocalPhoto>,
     /// Photos picked a moment ago that the worker is still copying, by walk.
     pub picked: HashMap<String, usize>,
@@ -409,6 +418,8 @@ impl State {
             details: HashMap::new(),
             log: Log::default(),
             survey: Survey::default(),
+            removing: None,
+            removals: Vec::new(),
             local: Vec::new(),
             picked: HashMap::new(),
             offline: None,
@@ -540,7 +551,7 @@ impl State {
             ticket.state == TicketState::Ready
                 && ticket.problem.as_deref() == Some(words::NOT_CONNECTED)
         };
-        self.all_tickets().filter(is_it).count()
+        self.published_tickets().filter(is_it).count()
     }
 
     /// How many wait until somebody else signs in, who has published them.
@@ -549,7 +560,7 @@ impl State {
             let problem = ticket.problem.as_deref();
             ticket.state == TicketState::Ready && problem.is_some_and(words::is_other_account)
         };
-        self.all_tickets().filter(is_it).count()
+        self.published_tickets().filter(is_it).count()
     }
 
     /// How many places are on their way to the map in the mapper's name.
@@ -560,7 +571,12 @@ impl State {
     /// How many places the mapper is done with that are not on the map yet.
     pub fn not_sent(&self) -> usize {
         let is_ready = |ticket: &&Ticket| ticket.state == TicketState::Ready;
-        self.all_tickets().filter(is_ready).count()
+        self.published_tickets().filter(is_ready).count()
+    }
+
+    /// With those that have no photo.
+    fn published_tickets(&self) -> impl Iterator<Item = &Ticket> {
+        self.all_tickets().chain(&self.removals)
     }
 
     /// Asks before something happens. The second half of a double tap is no answer to the question that
@@ -593,7 +609,11 @@ impl State {
             Ask::Publish(ticket_id) => {
                 self.knows_publishing = true;
                 self.send(Command::KnowsPublishing);
-                self.finish(ticket_id, Act::Done, tx);
+                if self.can_remove_place(ticket_id) {
+                    self.finish_removal(tx);
+                } else {
+                    self.finish(ticket_id, Act::Done, tx);
+                }
             }
             Ask::Example(ticket_id) => self.finish_example(ticket_id, tx),
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
@@ -1034,7 +1054,10 @@ impl State {
         self.tidy_selection();
         // News can take away what the question is about.
         let is_over = match &self.ask {
-            Some(Ask::Publish(id) | Ask::SignIn(id) | Ask::Example(id)) => !self.can_publish(id),
+            Some(Ask::Publish(id) | Ask::SignIn(id)) => {
+                !self.can_publish(id) && !self.can_remove_place(id)
+            }
+            Some(Ask::Example(id)) => !self.can_publish(id),
             Some(Ask::Reader(id)) => !self.is_open(id),
             Some(Ask::Paused(id)) => !self.is_open(id) || self.pause().is_none(),
             Some(Ask::Remove(id)) => !self.can_remove(id),
@@ -1079,7 +1102,7 @@ impl State {
 
     /// False for a moment after a step or a question appeared, so that tapping twice cannot accept something
     /// that nobody has seen.
-    fn has_been_seen(&self, tx: &Tx) -> bool {
+    pub(crate) fn has_been_seen(&self, tx: &Tx) -> bool {
         let since = self.shown.1;
         since.is_some_and(|since| tx.clock() - since >= MOMENT)
     }
@@ -1355,6 +1378,9 @@ impl State {
             return;
         };
         let held = self.undoing.remove(n);
+        if let Act::RemovePlace(place) = held.done.act {
+            return self.removal_taken_back(place, held.before, tx);
+        }
         let (walk_id, ticket_id) = (held.done.walk_id, held.before.id.clone());
         if let Some(ticket) = self.any_ticket_mut(&ticket_id) {
             *ticket = held.before;
@@ -1421,6 +1447,9 @@ impl State {
         }
         if *page == Page::Stale {
             self.left_stale();
+        }
+        if *page == Page::Removal {
+            self.left_removal();
         }
     }
 
@@ -2266,6 +2295,8 @@ impl State {
                 }
             }
             News::Here(here) => self.here = here,
+            News::Removals(removals) => self.removals = removals,
+            News::NotRemoved(place, why) => self.not_removed(&place, why),
             News::Saved(ticket) => {
                 let ticket = *ticket;
                 let id = ticket.id.clone();
@@ -2487,7 +2518,7 @@ fn show(ticket: &mut Ticket, act: &Act) {
         Act::Skip | Act::Remove => ticket.state = TicketState::Skipped,
         // As if it had never been published.
         Act::TakeBack => ticket.state = TicketState::NeedsReview,
-        Act::Place(_) | Act::Reopen => return,
+        Act::Place(_) | Act::Reopen | Act::RemovePlace(_) => return,
     }
     ticket.problem = None;
 }
@@ -2576,6 +2607,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "stale-page".to_owned(),
                     "Places to update",
                     stale::screen(s, &ui),
+                ),
+                Page::Removal => (
+                    "removal-page".to_owned(),
+                    "Remove this place",
+                    removal::screen(s, &ui),
                 ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
@@ -7468,6 +7504,117 @@ mod tests {
             // Beside the card, however wide it is.
             touch(&mut rt, w - 5.0, h / 2.0);
             assert!(rt.find("stale-card").is_none());
+        }
+    }
+
+    /// Opens the page about removing a place, after its card.
+    fn open_removal(rt: &mut Runtime<State>) -> Block {
+        open_stale(rt);
+        tell(rt, at(HERE));
+        settle(rt);
+        let block = surveys(rt)[0].unwrap();
+        tell(rt, News::Surveyed(block, Ok(vec![shop(1, HERE, 900)])));
+        rt.update(|s, _| s.survey.chosen = Some("node/1".parse().unwrap()));
+        settle(rt);
+        reach(rt, "remove-place");
+        assert_eq!(*rt.state.pages.top(), Page::Removal);
+        block
+    }
+
+    #[test]
+    fn a_place_is_removed_from_its_card_and_can_be_taken_back() {
+        let mut rt = runtime();
+        open_removal(&mut rt);
+        let said = rt.accessibility_json().to_string();
+        for tag in ["name, Removed: Tea", "shop, Removed: tea"] {
+            assert!(said.contains(tag), "{said}");
+        }
+        tap(&mut rt, "keep");
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        let is_hold = |command: &Command| matches!(command, Command::Hold(_));
+        assert!(!commands(&rt).iter().any(is_hold));
+
+        reach(&mut rt, "remove-place");
+        tap(&mut rt, "remove-now");
+        pass(&mut rt, 1.0);
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        let object = "node/1".parse().unwrap();
+        assert!(rt.state.is_going(object) && rt.find("stale-card").is_none());
+        let held = commands(&rt).into_iter().find_map(|command| match command {
+            Command::Hold(decided) => Some(decided),
+            _ => None,
+        });
+        let held = held.unwrap();
+        assert!(matches!(&held.act, Act::RemovePlace(place) if place.object == object));
+        let undo = format!("stale-undo-{}", held.ticket_id);
+        tap(&mut rt, &undo);
+        tell(&mut rt, News::TakenBack(held.id));
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Removal);
+        assert!(!rt.state.is_going(object));
+
+        // This time, it is sent.
+        tap(&mut rt, "remove-now");
+        pass(&mut rt, 7.0);
+        let is_release = |command: &Command| matches!(command, Command::Release(_));
+        assert!(commands(&rt).iter().any(is_release));
+        assert!(rt.state.is_going(object) && rt.find("locate").is_some());
+        tell(&mut rt, News::Published(vec![object]));
+        assert!(rt.find("stale-node/1").is_none());
+    }
+
+    #[test]
+    fn removing_a_place_needs_an_account_and_is_explained_once() {
+        let mut rt = runtime();
+        rt.state.knows_publishing = false;
+        open_removal(&mut rt);
+        // OpenStreetMap ended the permission in the meantime.
+        tell(&mut rt, accounts(4, "anna", false, true));
+        tap(&mut rt, "remove-now");
+        settle(&mut rt);
+        assert!(matches!(rt.state.ask, Some(Ask::SignIn(_))));
+        tap(&mut rt, "confirm");
+        let is_sign_in = |command: &Command| matches!(command, Command::SignIn(_));
+        assert!(commands(&rt).iter().any(is_sign_in));
+        tell(&mut rt, signed("anna"));
+        settle(&mut rt);
+        assert_eq!(*rt.state.pages.top(), Page::Removal);
+        tap(&mut rt, "remove-now");
+        settle(&mut rt);
+        assert!(matches!(rt.state.ask, Some(Ask::Publish(_))));
+        assert!(rt.state.held.is_empty());
+        tap(&mut rt, "confirm");
+        assert_eq!(rt.state.held.len(), 1);
+        assert!(rt.state.knows_publishing);
+    }
+
+    #[test]
+    fn a_place_that_stays_on_the_map_says_why_and_is_looked_at_again() {
+        let mut rt = runtime();
+        let block = open_removal(&mut rt);
+        tap(&mut rt, "remove-now");
+        pass(&mut rt, 7.0);
+        assert!(surveys(&rt).is_empty());
+        let place = shop(1, HERE, 900).place;
+        tell(
+            &mut rt,
+            News::NotRemoved(place, "Someone else has changed it."),
+        );
+        let notice = rt.state.notice.clone().unwrap();
+        assert!(notice.starts_with("Tea is still on the map."), "{notice}");
+        let again = surveys(&rt)[0].unwrap();
+        assert!(again.bounds().south >= block.bounds().south);
+    }
+
+    #[test]
+    fn what_goes_with_a_place_fits_or_scrolls_at_every_text_size() {
+        for scale in [1.0, 2.0] {
+            let mut rt = small_phone(scale);
+            reach(&mut rt, "photo-back");
+            open_removal(&mut rt);
+            reach(&mut rt, "remove-now");
+            assert_eq!(*rt.state.pages.top(), Page::Stale);
         }
     }
 }

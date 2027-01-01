@@ -134,6 +134,17 @@ impl World {
                 );
             }
         }
+        // A building that is also a shop, which no photo shows.
+        let changed =
+            (Utc::now() - TimeDelta::days(900)).to_rfc3339_opts(SecondsFormat::Secs, true);
+        let (lat, lon) = (PLACE.0 - 60.0 / METRES_PER_DEGREE, PLACE.1);
+        osm.lock().put(
+            json!({ "type": "way", "id": 90, "version": 1, "timestamp": changed, "nodes": [1, 2, 3, 1],
+                    "center": { "lat": lat, "lon": lon },
+                    "tags": { "building": "retail", "building:levels": "2", "shop": "supermarket",
+                              "name": "Tide Market", "opening_hours": "Mo-Sa 08:00-21:00", "addr:street": "Sea Lane",
+                              "addr:housenumber": "1" } }),
+        );
         let with_photo = |shop: Shop| {
             let photo = fs::read(format!("{FOLDER}/photos/{}.jpg", shop.photo)).unwrap();
             (shop, tiny(&photo))

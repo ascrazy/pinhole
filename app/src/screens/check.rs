@@ -14,8 +14,8 @@ use pinhole_design::{
     PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
     filled, half, hours,
     icons::{PENCIL, PLUS},
-    link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, send_button,
-    shortened, small, tick,
+    link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, quiet_row_on,
+    send_button, shortened, small, tick,
 };
 use rune::{
     Color, El, ScrollSpec, Spring, SpringPair, TextEdit, Transition, Tx, col, el, icon, row, text,
@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// Between the edges of the screen and the card, and between those of the card and its words.
-const SIDE: f32 = 16.0;
+pub(super) const SIDE: f32 = 16.0;
 /// The room below the main button of a step, and below the block. It is the same for all steps.
 pub(crate) const BELOW: f32 = MARGIN;
 /// The same above the keyboard. That is no edge of the screen, and what is being written needs the
@@ -76,13 +76,25 @@ fn place(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
             (name_of(&place.tags), about.unwrap_or_default())
         }
     };
-    let tags = known.map(|place| &place.tags);
+    let can_change = to_check(ticket) && sent.is_none();
+    Some(place_row(s, t, ticket, name, about, can_change))
+}
+
+/// The same with these words.
+pub(super) fn place_row(
+    s: &State,
+    t: &Theme,
+    ticket: &Ticket,
+    name: String,
+    about: String,
+    can_change: bool,
+) -> El {
+    let tags = ticket.place.as_ref().map(|place| &place.tags);
     let pin = place_pin(
         tags.map_or(PlaceKind::Other, super::map::kind_of),
         PIN,
         false,
     );
-    let can_change = to_check(ticket) && sent.is_none();
     let words = col()
         .gap(1.0)
         .child(
@@ -105,7 +117,13 @@ fn place(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
         format!("Place: {name}, {about}")
     };
     let map = quiet_map(s, t, ticket);
-    let mut block = link_row_on(t, "place", label, Some(map), Some(pin), words)
+    // Without a photo, nobody could have taken it for another place.
+    let row_on = if ticket.photos.is_empty() {
+        quiet_row_on
+    } else {
+        link_row_on
+    };
+    let mut block = row_on(t, "place", label, Some(map), Some(pin), words)
         .min_h(place_height(t.size))
         .py(8.0)
         // The card around it has the corners.
@@ -114,7 +132,7 @@ fn place(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
         block = block.on_press(move |s: &mut State, tx: &mut Tx| s.open_step("place", tx));
     }
     let row = col().key("place-row").w_full();
-    Some(row.child(block).child(line(t)))
+    row.child(block).child(line(t))
 }
 
 /// The map behind the place, which is below the pin. The card looks fine without it, until it is there
@@ -825,7 +843,7 @@ fn also(s: &State, t: &Theme, ticket: &Ticket, n: usize, extra: &Extra) -> El {
 }
 
 /// Gives a button as much of its row as the others.
-fn share(button: El) -> El {
+pub(super) fn share(button: El) -> El {
     button.grow(1.0).flex_basis(0.0).min_w(0.0)
 }
 
@@ -871,7 +889,7 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
 /// Asks before removing the photo, and before publishing for the first time.
 pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let asked = match &s.ask {
-        Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s),
+        Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s, ticket),
         Some(Confirm::Example(id)) if *id == ticket.id => example(s),
         Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
             title: "Remove this photo?",
@@ -884,6 +902,15 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
             confirm: "Remove this photo",
             cancel: "Keep it",
             effect: Effect::Destroy,
+        },
+        Some(Confirm::SignIn(id)) if *id == ticket.id && ticket.photos.is_empty() => Confirmation {
+            title: "Sign in to remove this place",
+            words: "It is taken off OpenStreetMap under your name, so you need your account there. Then you are back \
+                    here."
+                .to_owned(),
+            confirm: "Sign in with OpenStreetMap",
+            cancel: "Not now",
+            effect: Effect::Plain,
         },
         Some(Confirm::SignIn(id)) if *id == ticket.id => Confirmation {
             title: "Sign in to publish",
@@ -922,11 +949,23 @@ fn example(s: &State) -> Confirmation<'static> {
 }
 
 /// Explains what publishing means.
-fn publishing(s: &State) -> Confirmation<'static> {
+fn publishing(s: &State, ticket: &Ticket) -> Confirmation<'static> {
     let name = match &s.me {
         Me::In(name) => format!(", {name}"),
         _ => String::new(),
     };
+    // Only what is removed has no photo.
+    if ticket.photos.is_empty() {
+        return Confirmation {
+            title: "Remove it from OpenStreetMap?",
+            words: format!(
+                "It goes away for everyone, as a changeset under your OpenStreetMap name{name}."
+            ),
+            confirm: "Remove",
+            cancel: "Not now",
+            effect: Effect::Destroy,
+        };
+    }
     let words = format!("Everyone will see it on the map, under your OpenStreetMap name{name}.");
     Confirmation {
         title: "Publish on OpenStreetMap?",
