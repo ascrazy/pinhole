@@ -18,7 +18,6 @@ const LOST = 60 * MINUTE;
 /** How long an answer is kept that no phone deletes. */
 const KEPT = 14 * DAY;
 
-/** The same tables as in server/migrations, so that their rows can move here. */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS devices (
   id            INTEGER PRIMARY KEY,

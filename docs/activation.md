@@ -11,23 +11,23 @@ Android has a number for each phone and app (`ANDROID_ID`), which stays the same
 1. The app asks for a challenge: `GET /device/challenge`. It is good for five minutes.
 2. [Device.kt](../app/android/src/Device.kt) lets the hardware make a key for the SHA-256 of the challenge and the number. The hardware signs what it knows about that key, with certificates that lead to one of Google's public keys.
 3. The app sends them with the number: `POST /device`. The key is of no more use, and deleted.
-4. The server [checks them](../server/src/attestation.rs), and gives the phone a token for its questions.
+4. The server [checks them](../worker/src/attestation.ts), and gives the phone a token for its questions.
 
 | What the server checks | So this does not work |
 | --- | --- |
 | The signatures lead to Google, and none of the keys is on [Google's list](https://android.googleapis.com/attestation/status) of revoked ones | Making a proof up, or with a key that is known to be stolen |
 | The key is in secure hardware | An emulator |
 | The phone is locked, and its Android is as its maker has signed it | An Android that lies about its number or about the app |
-| `me.ascrazy.pinhole` has asked, signed with our key (`app_signers`) | A changed copy of the app |
+| `me.ascrazy.pinhole` has asked, signed with our key (`APP_SIGNERS`) | A changed copy of the app |
 | The hash of the challenge and the number | Sending another number, or an old proof again |
 
-**What still works for someone who wants more free photos:** resetting the phone, because it then has a new number. A key that was stolen and that Google does not know of yet. A hole in Android. Therefore all phones together can only spend `ai_budget_per_day`.
+**What still works for someone who wants more free photos:** resetting the phone, because it then has a new number. A key that was stolen and that Google does not know of yet. A hole in Android. Therefore all phones together can only spend `AI_BUDGET_PER_DAY`.
 
 **Who cannot use it:** people with an unlocked phone or another Android, also GrapheneOS, whose key is not the maker's. The app says so and offers ChatGPT. Everything else works.
 
 Google Play has something that also survives a reset (*device recall* of the Play Integrity API). It is a beta for apps that sell something in Google Play, so it is not for us.
 
-A server for development has no `app_signers`, and believes everyone. With them, it is as strict as the real one.
+A server for development has no `APP_SIGNERS`, and believes everyone. With them, it is as strict as the real one.
 
 ## What the server keeps
 
@@ -37,7 +37,7 @@ A server for development has no `app_signers`, and believes everyone. With them,
 | The hash of the token | Until it is turned off |
 | Answers of the AI | Until the phone has saved what came of them, or for 14 days |
 
-There is no account to delete. **Turn off and clear data** in the settings deletes the last two. The beginning of the hash is the code in the settings, such as `1A2B-3C4D`, with which the owner of the server finds a phone: `pinhole phones`, `pinhole give` and `pinhole forget-phone`. See [README](../README.md#pinhole-ai).
+There is no account to delete. **Turn off and clear data** in the settings deletes the last two. The beginning of the hash is the code in the settings, such as `1A2B-3C4D`, with which the owner of the server finds a phone: `phones`, `give` and `forget-phone`. See [README](../README.md#pinhole-ai).
 
 ## From before
 

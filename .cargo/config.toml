@@ -1,4 +1,0 @@
-[env]
-# The checks of SQL at build time use .sqlx/, whatever database another project may have set in
-# DATABASE_URL. scripts/update-queries.sh uses a real one.
-SQLX_OFFLINE = "true"

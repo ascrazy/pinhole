@@ -14,7 +14,6 @@ usage() {
 scripts/dev up                              start a backend and everything that it needs, from scratch.
                                             BUDGET=0.0065 before it lets Pinhole AI read only about five
                                             photos on a phone, so that free photos run out.
-                                            SERVER=worker before it starts the one for Cloudflare instead
 scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (5), without an emulator.
                                             THEME=dark before it shows the dark theme, and PHONE=<name>
                                             keeps what the app saved for the next picture with that name.
@@ -90,15 +89,9 @@ answers() {
 
 # Starts the backend with the data that is there.
 serve() {
-    if [ -f "$state/worker" ]; then
-        start backend --working-directory="$root/worker" --setenv=PINHOLE_BUDGET="$(cat "$state/worker")" \
-            --setenv=PINHOLE_WORLD="http://127.0.0.1:$((port + 1))" -- "$(mise where node)/bin/node" \
-            node_modules/vite-plus/bin/vp dev --host 127.0.0.1 --port "$port" --strictPort
-        answers "http://127.0.0.1:$port/healthz"
-        return
-    fi
-    start backend --setenv=PINHOLE_AI_STAND_IN="http://127.0.0.1:$((port + 1))/ai" -- \
-        "$state/bin/pinhole" --config "$state/config.toml" serve
+    start backend --working-directory="$root/worker" --setenv=PINHOLE_BUDGET="$(cat "$state/worker")" \
+        --setenv=PINHOLE_WORLD="http://127.0.0.1:$((port + 1))" -- "$(mise where node)/bin/node" \
+        node_modules/vite-plus/bin/vp dev --host 127.0.0.1 --port "$port" --strictPort
     answers "http://127.0.0.1:$port/healthz"
 }
 
@@ -138,42 +131,27 @@ up() {
     down
     mkdir -p "$state"
     cd "$root"
-    mise exec -- cargo build --locked --package pinhole --package pinhole-world
+    mise exec -- cargo build --locked --package pinhole-world
     # Mostly the same each time, because the address is built into the app.
     port=$((20000 + 0x$id % 10000 * 2))
     while taken $port || taken $((port + 1)); do port=$((port + 2)); done
     echo $port >"$state/port"
     local world=http://127.0.0.1:$((port + 1))
-    cat >"$state/config.toml" <<END
-data_dir = "$state/data"
-bind = ["127.0.0.1:$port"]
-overpass_url = "$world/overpass"
-tiles_url = "$world/tiles/{z}/{x}/{y}.png"
-ai_budget_per_device = ${BUDGET:-1}
-ai_budget_per_day = 100
-END
-    if [ "${SERVER:-}" = worker ]; then
-        echo "${BUDGET:-1}" >"$state/worker"
-        (cd worker && mise exec -- npm ci --no-audit --no-fund --silent)
-        cat >worker/.dev.vars <<END
+    echo "${BUDGET:-1}" >"$state/worker"
+    (cd worker && mise exec -- npm ci --no-audit --no-fund --silent)
+    cat >worker/.dev.vars <<END
 CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_GATEWAY_ID=
 CLOUDFLARE_AI_GATEWAY_TOKEN=
 ADMIN_TOKEN=$id is only good on this computer
 END
-    fi
     # A copy, so that the next build does not disturb it.
-    install -D target/debug/pinhole "$state/bin/pinhole"
     install -D target/debug/pinhole-world "$state/bin/world"
     start world -- "$state/bin/world" $((port + 1))
     answers "$world"
     serve
-    if [ "${SERVER:-}" = worker ]; then
-        PINHOLE_ADMIN_TOKEN="$id is only good on this computer" mise exec -- \
-            node worker/admin.ts "http://127.0.0.1:$port" dev-token >"$state/session"
-    else
-        "$state/bin/pinhole" --config "$state/config.toml" dev-token | tail -1 >"$state/session"
-    fi
+    PINHOLE_ADMIN_TOKEN="$id is only good on this computer" mise exec -- \
+        node worker/admin.ts "http://127.0.0.1:$port" dev-token >"$state/session"
     echo "The backend runs at http://127.0.0.1:$port."
 }
 

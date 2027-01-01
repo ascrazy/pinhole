@@ -52,7 +52,7 @@ jobs:
         run: echo "HEAD $(git rev-parse HEAD) main $BASE" | mise exec -- bash scripts/scan-secrets.sh push
       - name: Rust
         run: scripts/install-rust.sh
-      - name: Dependencies of the backend
+      - name: Dependencies of the development tools
         run: mise exec -- cargo deny --locked check bans licenses sources
       - name: Dependencies of the phone app
         run: mise exec -- cargo deny --manifest-path app/Cargo.toml --locked --config deny.toml check bans licenses sources
@@ -64,14 +64,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
-      MISE_ENABLE_TOOLS: cargo:sqlx-cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Migrations
-        run: scripts/check-migrations.sh ${{ github.event_name == 'push' && github.event.before || 'origin/main' }}
       - name: Rust
         run: scripts/install-rust.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -79,7 +76,6 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.local/share/mise/installs/cargo-sqlx-cli
             target
           key: backend-${{ hashFiles('mise.toml', '**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: backend-
@@ -87,16 +83,10 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- --deny warnings
-      - name: Tools
-        run: |
-          scripts/install-mise.sh
-          mise install --yes
-      - name: Queries
-        run: mise exec -- scripts/update-queries.sh --check
       - name: Tests
         run: cargo test --workspace --locked
       - name: Keep only dependencies for the cache
-        run: cargo clean --package pinhole --package pinhole-world --package pinhole-ai --package pinhole-core --package pinhole-protocol
+        run: cargo clean --package pinhole-world --package pinhole-ai --package pinhole-core --package pinhole-protocol
 
   worker:
     name: Workers
@@ -175,43 +165,26 @@ jobs:
         run: cargo clippy "$FAST" --workspace --all-targets --locked -- --deny warnings
       - name: Clippy for Android
         run: ../scripts/check-android.sh "$FAST"
+      - name: Local Worker for phone tests
+        working-directory: worker
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+          MISE_ENABLE_TOOLS: node
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ../scripts/install-mise.sh
+          mise install --yes
+          echo "$(mise where node)/bin" >>"$GITHUB_PATH"
+          mise exec -- npm ci --no-audit --no-fund
       - name: Tests
         run: cargo test "$FAST" --workspace --locked
       - name: Keep only dependencies for the cache
         run: |
-          cargo clean --package pinhole-phone --package pinhole-design --package pinhole-gallery --package pinhole --package pinhole-ai --package pinhole-core --package pinhole-protocol
+          cargo clean --package pinhole-phone --package pinhole-design --package pinhole-gallery --package pinhole-ai --package pinhole-core --package pinhole-protocol
           cargo clean --target aarch64-linux-android --package pinhole-phone --package pinhole-design --package pinhole-ai --package pinhole-core --package pinhole-protocol
 
-  # What follows builds a release. It is a draft, because the app is not signed: the key is on another
+  # What follows builds the app and drafts a release. It is a draft, because the app is not signed: the key is on another
   # computer, which signs the app, publishes the release and deploys it. See deploy/auto.
-  server:
-    name: Build backend
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Rust
-        run: scripts/install-rust.sh
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: server-${{ hashFiles('mise.toml', '**/Cargo.toml', 'Cargo.lock') }}
-          restore-keys: server-
-      - name: Build
-        run: deploy/fly/build.sh dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: server
-          path: dist
-          retention-days: 1
-
   app:
     name: Build app
     if: github.event_name == 'push'
@@ -225,7 +198,7 @@ jobs:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_GITHUB_TOKEN: ${{ github.token }}
       # The Android SDK is here already.
-      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,flyctl,crane,cargo-deny,actionlint,shellcheck,cargo:sqlx-cli,android-sdk
+      MISE_DISABLE_TOOLS: node,npm:cf,lefthook,trufflehog,cargo-deny,actionlint,shellcheck,android-sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -275,7 +248,7 @@ jobs:
   release:
     name: Draft release
     if: github.event_name == 'push'
-    needs: [repository, backend, worker, phone, server, app]
+    needs: [repository, backend, worker, phone, app]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -296,11 +269,11 @@ jobs:
         env:
           BUILT: ${{ needs.app.outputs.commit }}
         run: |
-          version=$(jq -er .version dist/release.json)
+          version=0.2.$(git rev-list --count HEAD)
           # The download page finds the app with this, because its version can be lower than that of the release.
           app=$(basename dist/pinhole-*-unsigned.apk -unsigned.apk)
-          jq --arg app "${app#pinhole-}" '.app = $app' dist/release.json >release.json
-          rm dist/release.json
+          jq -n --arg version "$version" --arg commit "$(git rev-parse HEAD)" --arg app "${app#pinhole-}" \
+              '{version: $version, commit: $commit, app: $app}' >release.json
           case $(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null) in
               false) echo "This is published already."; exit ;;
               true) gh release delete "v$version" --yes ;; # left over from a run that failed
@@ -317,7 +290,7 @@ jobs:
           # GitHub only finds the release before by itself if its tag is on main.
           before=$(gh release view --json tagName --jq .tagName || true)
           gh release create "v$version" --draft --verify-tag --title "Pinhole $version" \
-              --generate-notes ${before:+--notes-start-tag "$before"} "$(ls -d dist/*.apk)" dist/pinhole \
+              --generate-notes ${before:+--notes-start-tag "$before"} "$(ls -d dist/*.apk)" \
               dist/worker.tar.gz dist/site.tar.gz
           # The last file says that the draft is complete.
           gh release upload "v$version" release.json

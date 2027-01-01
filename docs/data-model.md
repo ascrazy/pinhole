@@ -25,18 +25,16 @@ A **ticket** is one business on one photo. Every new photo starts its own.
 
 ## On the server
 
-Only what [Pinhole AI](activation.md) needs: `devices`, `ai_days`, `ai_reservations` and `ai_questions`. The next section says what is in them, and the [migrations](../server/migrations) have the whole schema.
-
-Until 2026-12-30, the server had everything that is now on phones, and more tables for that. They were deleted once nobody needed them any more, by [the migration that says so](../server/migrations/20261231102117_drop_what_phones_keep_themselves.sql). The names in it, such as *snapshot* and *approval*, are explained in older versions of this page.
+Only what [Pinhole AI](activation.md) needs: `devices`, `ai_days`, `ai_reservations` and `ai_questions`. The next section says what is in them, and [ledger.ts](../worker/src/ledger.ts) has the whole schema.
 
 ## Budgets for the AI
 
-Amounts are in millionths of a dollar. The prices are in [budget.rs](../server/src/budget.rs), with Cloudflare's fee of 5% on credits.
+Amounts are in millionths of a dollar. The prices are in [budget.ts](../worker/src/budget.ts), with Cloudflare's fee of 5% on credits.
 
 | Table | Contents |
 | --- | --- |
-| `devices` | Each phone that has activated Pinhole AI: what it has spent, and what it got on top of `ai_budget_per_device` |
-| `ai_days` | What all phones together have spent on each day, for `ai_budget_per_day` |
+| `devices` | Each phone that has activated Pinhole AI: what it has spent, and what it got on top of `AI_BUDGET_PER_DEVICE` |
+| `ai_days` | What all phones together have spent on each day, for `AI_BUDGET_PER_DAY` |
 | `ai_reservations` | One row for each request that runs right now, with its estimate |
 | `ai_questions` | Answers that were paid for, by the ID that the phone made, until it has a result |
 
@@ -45,9 +43,8 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../server/s
 | What happened | Charged |
 | --- | --- |
 | An answer, also an unusable one | Its tokens, or the estimate if it does not say how many |
-| Refused, an error of the service, or no connection | Nothing, because only tokens cost money |
-| No complete answer, or a timeout in between | The estimate, because the model may have done its work |
-| The service stopped in the middle | The estimate, at the stop or at the next start |
+| An explicit refusal from the gateway | Nothing, because only tokens cost money |
+| No connection, incomplete answer or timeout | The estimate, because the model may have done its work |
 | The end could not be written down | The estimate, after an hour |
 
 **Used up.** Photos wait on the phone, and can be checked by hand. Places are searched without the AI, and the mapper chooses from the closest ones.
@@ -56,7 +53,7 @@ Amounts are in millionths of a dollar. The prices are in [budget.rs](../server/s
 
 **The gateway has no money**, because of its spend cap or missing credits: it answers 429, 402 or 403. Phones then ask again every five minutes, as often as it takes, and no attempt is counted.
 
-A phone's row stays when Pinhole AI is turned off, so activating it again gives nothing new. Only `pinhole forget-phone`, which the owner of the service runs, deletes it.
+A phone's row stays when Pinhole AI is turned off, so activating it again gives nothing new. Only `forget-phone`, which the owner of the service runs, deletes it.
 
 **The day's limit** counts what was spent since midnight in UTC, with the estimates of what runs right now. Once it is reached, phones hear the same as from a gateway without money.
 

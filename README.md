@@ -11,15 +11,14 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `app/ai/` | What the AI is asked, and what its answers mean |
 | `app/design/` | How the app looks: colours, text styles, icons and components |
 | `app/gallery/` | Web page that shows all of `app/design/` |
-| `server/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
-| `protocol/` | All that the app and the backend have to agree on, and the only code that both contain |
+| `protocol/` | Rust types and limits for the API that the app uses |
 | `dev/world/` | [Stands in](dev/world/README.md) for everything around them, for trying things out and for tests |
 | `worker/` | [Pinhole AI for Cloudflare Workers](worker/README.md), which the published app asks: TypeScript |
 | `site/` | [Landing page and download page](site/README.md), with their own Worker in `site/worker/` |
-| `deploy/` | Scripts that install the backend, publish the app and deploy releases |
+| `deploy/` | Scripts that build the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
-`app/` and the rest are two Cargo workspaces, each with its own `Cargo.lock`. The app needs other settings, and Rune brings many dependencies. So an update for the backend is none for phones. Only tests use code from the other side: the app's run against the real backend, and the backend's check that it accepts what the app asks.
+The app has its own Cargo workspace and lockfile. The root workspace builds the protocol and the local stand-ins. Phone integration tests run the [AI Worker](worker/README.md) locally in Miniflare.
 
 Add the photos from a walk, and the app reads them with an AI model, finds each place in OpenStreetMap and suggests changes. You check them, and each place that is done goes to OpenStreetMap right away. [All of that happens on the phone](docs/local-first.md), which also [publishes itself](docs/publishing.md). An account at OpenStreetMap is only needed for that. Without an AI, you say what is on each sign yourself.
 
@@ -33,59 +32,28 @@ echo 'eval "$(mise activate bash)"' >> ~/.bashrc  # for zsh: mise activate zsh, 
 mise trust && mise install
 ```
 
-Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Without shell activation, prefix commands with `mise exec --`, also `mise install` if Rust is there already: it compiles the SQLx CLI, which takes about a minute.
+Open a new terminal, and `cargo`, `node` and `cf` work inside this folder. Without shell activation, prefix commands with `mise exec --`.
 
-To change a version, edit `mise.toml` (for the SQLx CLI, together with `sqlx` in `Cargo.lock`), run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
+To change a version, edit `mise.toml`, run `mise install && mise lock`, and commit `mise.toml`, `mise.lock` and `.mise/locks/`. For the Cloudflare CLI, keep the name `npm:cf`; plain `cf` is a different tool.
 
 ## Develop
 
 ```sh
-cargo run -- serve                      # http://127.0.0.1:8700/healthz
+npm ci --prefix worker                  # needed by the phone integration tests
 cargo test --workspace
 cd app && cargo run                   # the app in a desktop window; it cannot pick photos there
 cd app && cargo test                  # includes the app against a real backend
 cd app && mise exec -- ../scripts/check-android.sh   # Clippy for Android; needs the tools of the phone app
-scripts/update-queries.sh               # after changing SQL or a migration, see below
 scripts/check-scripts.sh                # shell scripts and workflows
 cargo deny check                        # dependencies; for the phone app, add before "check":
                                         # --manifest-path app/Cargo.toml --config deny.toml
 ```
 
-GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, the [migrations](#changing-the-database), the [SQL](#changing-sql), shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
+GitHub [checks](.github/workflows/check.yml) every pull request: formatting, Clippy (also for Android), tests, shell scripts, secrets, and the licences and sources of dependencies. It does not build the Android app. That happens on `main`, and if it fails, there is no release. **Every push to `main` goes to production**; see [Releases](#releases).
 
 Every day, and when dependencies change, GitHub also looks for [advisories](.github/workflows/advisories.yml) about them. A new one does not stop a release. Update the dependency, or add the advisory to `deny.toml` with a reason. `deny.toml` also says which licences are fine.
 
 Clippy does not accept an error that is ignored with `let _ =`. Handle it, or say why that is fine with `#[expect(clippy::let_underscore_must_use, reason = "...")]`.
-
-### Changing the database
-
-```sh
-scripts/new-migration.sh add_opening_date   # creates server/migrations/<time in UTC>_add_opening_date.sql
-scripts/check-migrations.sh                 # compares with origin/main; needs sqlite3
-```
-
-The service runs every migration that a database does not have yet, sorted by time, and makes a backup first. The first ones have numbers instead of times, and keep them, because production has recorded them.
-
-Branches are merged in any order, so a migration can reach production after a later one. The check accepts that if both orders give the same schema. Otherwise, rename the new migration to the current time.
-
-### Changing SQL
-
-The SQL in `server/src/store/` is checked while compiling: `sqlx::query!`, `query_as!` and `query_scalar!` compare names, the number of values and the types of results with the schema. What they need to know about each query is in `server/.sqlx/`, so building needs no database. After changing a query or adding a migration, update it and commit it as well:
-
-```sh
-scripts/update-queries.sh           # makes an empty database from server/migrations/, and updates server/.sqlx/
-scripts/update-queries.sh --check   # only looks whether it is up to date, as GitHub does
-```
-
-Until then, a changed query does not compile, with an error about `SQLX_OFFLINE`. The script shows what is really wrong with it, if anything. Correct it and run the script again.
-
-**After merging `main`**, run the script again, also if nothing conflicts: a query from one branch may not fit a migration from the other, and an ordinary build does not notice. If files in `server/.sqlx/` conflict, don't edit them. Solve the other conflicts, run the script, which writes all of them anew, and `git add server/.sqlx`.
-
-SQLite does not tell everything, so some columns need a hint in their name:
-
-- `AS "is_active: bool"` or `AS "width: u32"` names the Rust type. SQLite only knows numbers, text and bytes.
-- `AS "device_id!"` says that it is never NULL, for example because of the `WHERE`, or with `GROUP BY`, where SQLx often cannot tell.
-- `AS "bytes?"` says that it can be NULL. Use it after a `LEFT JOIN` and for `min()` and `max()`. If SQLx wrongly takes such a column for never NULL, a field with `Option` still compiles, and reading a NULL fails.
 
 ### The design gallery
 
@@ -118,37 +86,15 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 `scripts/dev osm answer_lost` publishes the next place and then ends the connection before the answer, `upload_lost` ends it before the upload, and `well` brings it back. `blocked`, `withdrawn`, `overtaken` and `down` are about the account, other mappers and the server. Pictures can also show someone without Pinhole AI (`ACCOUNT=osm`), or with Pinhole AI and without a permission to publish (`ACCOUNT=before`).
 
-`SERVER=worker scripts/dev up` starts [the server for Cloudflare Workers](worker/README.md) instead.
-
 `scripts/dev offline` takes the connection away, also from the emulator, and `scripts/dev online` brings it back. Each picture starts with an empty phone, unless it has a name: `PHONE=anna scripts/dev shot home.png` keeps what the app saved for the next picture with that name. So to see what is left after a restart without a connection, take one picture before `offline` and one after it.
 
 The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.
 
 `phone` refuses to start an emulator when there is too little memory, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with more Android packages, `emulator`, `system-images/android-36/aosp_atd/x86_64` and, for `full`, `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
-### Without activating
-
-For development, `pinhole dev-token` prints a token for a made-up phone, on which Pinhole AI is active. Start the backend once before. It refuses on a public server, and on one that has `app_signers`.
-
-```sh
-PINHOLE_SESSION=$(cargo run -q -- dev-token) # for the app in a desktop window, or as the bearer token for curl
-adb shell am start -a android.intent.action.VIEW -d "me.ascrazy.pinhole://openstreetmap?session=<token>" # for a phone or emulator
-```
-
-The second one only works in an app that was built for an address with `http://`, so never in the published one.
-
 ## Run it for real
 
-The backend only accepts devices listed in `allowed_clients`, by their Tailscale addresses. 
-
-1. Copy [pinhole.example.toml](server/pinhole.example.toml) to `~/.config/pinhole/config.toml`. Set `data_dir` to `~/.local/share/pinhole/data` and `app_dir` to `~/.local/share/pinhole/app`, both as full paths.
-2. Put `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_AI_GATEWAY_TOKEN` in `~/.config/pinhole/secrets.env`, one `NAME=value` per line, readable only by you (`chmod 600`). Without them, only mappers with a ChatGPT plan can have their photos read.
-3. Make it reachable. Create a [Tailscale service](https://tailscale.com/kb/1552/tailscale-services) named `pinhole` with the endpoint `tcp:443`, run the command below on this computer, and approve this host on the service's page. Then add the service's full name to `allowed_hosts`, and the phone's IPv4 **and** IPv6 Tailscale addresses to `allowed_clients`.
-4. Run `deploy/install.sh`. It builds the backend, installs it as a systemd user service and starts it. Run it again after every update. `loginctl enable-linger` keeps it running while you are logged out.
-
-```sh
-sudo tailscale serve --service=svc:pinhole --https=443 http://127.0.0.1:8700
-```
+For your own installation, use the [AI Worker](worker/README.md#deploying) and the [site Worker](site/README.md#its-address). Set your own names and domains in their Cloudflare configurations, and point the site at your GitHub releases. The AI service is public and verifies the signing certificate of your app. There is no longer a separate service to install at home.
 
 ### The phone app
 
@@ -168,9 +114,7 @@ keytool -genkeypair -keystore ~/.config/pinhole/android.keystore -storepass andr
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Pinhole
 ```
 
-`cd app && PINHOLE_SERVER=https://pinhole.example.ts.net mise exec -- ../deploy/publish-app.sh` builds the app for the service at that address and offers it at `<service address>/app/`. Open that page on the phone to download it, or to add it to [Obtainium](https://obtainium.imranr.dev), which then installs new versions. The version number counts commits, so commit first. It is only for commits on `main`: an app from a branch is called something like `0.1.412-dev.1a2b3c4d`, after the version of `main` that the branch started from, and the next release with a newer app installs over it. That uses `origin/main`, so `git fetch` first. The build prints harmless warnings about Kotlin metadata.
-
-Only this script, the one for Fly.io and [releases](#releases) build an app for a real server. Every other build uses `http://127.0.0.1:8700`, or another port of this computer in `PINHOLE_SERVER`, and does not compile with any other address. That way, nothing is published by accident while trying things out. For an emulator, `adb reverse tcp:8700 tcp:8700` leads that address to this computer.
+[Releases](#releases) build the app with the addresses in `PINHOLE_SERVER` and `PINHOLE_AI`. Ordinary development builds accept only local addresses.
 
 ### Signing in with OpenStreetMap
 
@@ -178,70 +122,35 @@ People sign in on the phone, which publishes in their name without this service.
 
 ### Pinhole AI
 
-Everyone with our app can activate it, without an account or an invitation, and has a few photos for free on each phone. [How a phone is recognised, and what is kept about it](docs/activation.md). For that, set `app_signers` to the certificate of the key that signs your app:
+Everyone with our app can activate it, without an account or an invitation, and has a few photos for free on each phone. [How a phone is recognised, and what is kept about it](docs/activation.md). For that, set `APP_SIGNERS` to the certificate of the key that signs your app:
 
 ```sh
 apksigner verify --print-certs pinhole.apk   # "certificate SHA-256 digest"
 ```
 
-Unless the service is public, everyone also needs a device in `allowed_clients`.
-
-Reading photos and finding their places costs money. Each phone can spend `ai_budget_per_device`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Give a phone more while the service runs, by the code in its settings, and it goes on with the photos: within 15 seconds if the app is open, and otherwise once it is opened:
+Reading photos and finding their places costs money. Each phone can spend `AI_BUDGET_PER_DEVICE`, by default $0.0125, which is enough for about ten photos. It does not renew. Once it is used up, new photos wait, and the app says so. Give a phone more while the service runs, by the code in its settings, and it goes on with the photos: within 15 seconds if the app is open, and otherwise once it is opened:
 
 ```sh
-pinhole phones                    # all codes, and about how many photos each budget is still enough for
-pinhole give 1A2B-3C4D 0.50       # dollars, on top of what is left: about 400 photos
-pinhole forget-phone 1A2B-3C4D    # it can start again like a new phone, for example to try the first steps
+# Set PINHOLE_ADMIN_TOKEN in the environment first.
+node worker/admin.ts https://pinhole-ai.example.org phones
+node worker/admin.ts https://pinhole-ai.example.org give 1A2B-3C4D 0.50
+node worker/admin.ts https://pinhole-ai.example.org forget-phone 1A2B-3C4D
 ```
 
 Every request that costs something counts, whatever happens to the photo afterwards. [How it is counted](docs/data-model.md#budgets-for-the-ai).
 
-**All phones together** can spend `ai_budget_per_day`, by default $1. Afterwards, all photos wait for the next day (UTC) without failing. Set a spend cap on the gateway in Cloudflare's dashboard as well. While that is reached, or while there are no credits, they wait in the same way. Each app asks again every five minutes while it is open.
+**All phones together** can spend `AI_BUDGET_PER_DAY`, by default $1. Afterwards, all photos wait for the next day (UTC) without failing. Set a spend cap on the gateway in Cloudflare's dashboard as well. While that is reached, or while there are no credits, they wait in the same way. Each app asks again every five minutes while it is open.
 
 Mappers can also sign in with ChatGPT in the app. [Their own plan](docs/reading.md#a-chatgpt-plan) then reads their photos, and costs you nothing.
 
-### On Fly.io
-
-Instead of the computer at home. The service then has a public address, so only [the tokens of phones](docs/activation.md) protect it, and the device list does not matter. `app_signers` is in [the settings](deploy/fly/pinhole.toml). Everyone may ask `/healthz` whether it works, but only known devices hear about its disk and its backups. The service stops by itself after five minutes without a request, and Fly starts it again for the next one.
-
-To move there with the data, stop the service at home first, so that no two services charge the budgets. Then copy a [backup](#backup) to `/data/pinhole` on the app's disk, as `pinhole.db`. At home, `moved = true` keeps offering the phone app.
-
-Once per app:
-
-```sh
-flyctl auth login
-flyctl apps create <app> --org personal
-```
-
-Then create a deploy token on the app's page on Fly.io, under *Tokens*. It is only good for that app. Keep it in a file of its own, readable only by you, as `FLY_API_TOKEN`. Don't put it in `mise.local.toml`: every command in this folder would then have it.
-
-With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). [Releases](#releases) don't do that, so run it again for a new version. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
-
-To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
-
-The same image has the phone app, built from the same commit. Everyone can download it at `https://<app>.fly.dev/app/`, because there is nothing secret in it. If only the backend changes, the phone app keeps its version. When a change of the backend needs a newer app, raise `GENERATION` in `api/src/lib.rs`, and older ones ask for the update.
-
-Run its commands while the service is awake, for example right after opening the app: `flyctl ssh console --app <app> -C "/pinhole --config /pinhole.toml phones"`.
-
-Copies of the database from before an update of its schema are deleted once they are 14 days old, when the service starts.
-
-#### An address of your own
-
-1. `flyctl certs add pinhole.example.org --app <app>` shows which DNS records it needs. Add them, also `_acme-challenge` and `_fly-ownership`, with which the certificate can be renewed behind a proxy. `flyctl certs check` says when it is ready.
-2. Set `PINHOLE_URL` to the address, without a slash at the end, whenever you run `deploy/fly/deploy.sh`.
-
-The address from Fly.io keeps working, also for older versions of the app.
-
-If Cloudflare proxies the address, its encryption mode has to be *Full (strict)*. With *Flexible*, every request is redirected to itself forever. A configuration rule sets it for one address only. The same rule should turn off the *Browser Integrity Check*, because the phone app is no browser.
-
 ### Releases
 
-1. A push to `main` starts the checks. Next to them, GitHub builds the backend, both Workers and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
+1. A push to `main` starts the checks. Next to them, GitHub builds both Workers and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
 2. A computer that has the keys looks for a new draft every minute. It signs the app, deploys [Pinhole AI](worker/README.md), and only then publishes the release. The [download page](site/README.md) looks for the newest release whenever somebody opens it, so publishing is what offers the new app. So the app never asks an older Worker. Last, it uploads the pages, in case they changed.
 
 The tag leads to a commit of its own, which `deploy/release-commit.sh` makes. It comes right after the commit on `main` and only writes the app's version into `app/AndroidManifest.xml`. On `main`, that file always has a placeholder, so **a pull request never changes the version**. The release's number counts all commits on `main`. The app has the number of the last change to the app, so an app that did not change keeps its version. A release that was skipped can leave a tag behind.
 
-So a release holds exactly the programs that were deployed, with the settings of the Workers in their files. The backend for Fly.io is attached too, but not deployed any more. `release.json` says which version the app has. GitHub has neither the signing key nor a token for Cloudflare, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
+So a release holds exactly the programs that were deployed, with the settings of the Workers in their files. `release.json` says which version the app has. GitHub has neither the signing key nor a token for Cloudflare, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If something fails, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
@@ -269,23 +178,16 @@ To take a change back, revert it with a pull request. An older release is never 
 
 ### Backup
 
-```sh
-backend=~/.local/share/pinhole/pinhole
-$backend --config ~/.config/pinhole/config.toml backup ~/backups --keep 2   # safe while it runs
-$backend --config ~/.config/pinhole/config.toml check                       # or: check <backup file>
-```
-
-To restore, stop the service, move `pinhole.db` (or `osm-companion.db`, if it is from before the app was renamed) and its `-wal` and `-shm` files out of the data folder, copy the backup in as `pinhole.db`, run `check`, and start again.
+With `PINHOLE_ADMIN_TOKEN` set, run `node worker/admin.ts https://pinhole-ai.example.org backup phones.json`. Keep the file private. The `restore` command accepts it only while the Worker has no phones.
 
 ## Secrets
 
-Put them in `mise.local.toml`, which git ignores. mise loads them inside this folder.
+Keep these in the private [Worker settings file](worker/README.md#deploying), one per line.
 
-```toml
-[env]
-CLOUDFLARE_ACCOUNT_ID = "..."
-CLOUDFLARE_GATEWAY_ID = "pinhole"
-CLOUDFLARE_AI_GATEWAY_TOKEN = { value = "...", redact = true }
+```sh
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_GATEWAY_ID=pinhole
+CLOUDFLARE_AI_GATEWAY_TOKEN=...
 ```
 
 The token needs only the *Individual AI Gateway Run* permission. Don't name it `CLOUDFLARE_API_TOKEN`: the Cloudflare CLI would use it instead of its own login.

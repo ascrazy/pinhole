@@ -50,7 +50,7 @@ internal object Device {
         val folder = File(context.filesDir, "device")
         val challenge = File(folder, "question").readText()
         val id = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        // The server does the same, in server/src/attestation.rs. So nobody can put in another number later.
+        // The server does the same, in worker/src/attestation.ts. So nobody can put in another number later.
         val bound = MessageDigest.getInstance("SHA-256").digest("$challenge\n$id".toByteArray())
         val keys = KeyStore.getInstance(STORE).apply { load(null) }
         val wanted = KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_SIGN)

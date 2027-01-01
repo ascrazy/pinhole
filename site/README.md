@@ -18,8 +18,6 @@ The fonts are the Latin parts of Bricolage Grotesque and Inter from Google Fonts
 
 In `site/worker/`, after `npm ci`: `npm test`, `npm run check`, and `npm run dev` to see the pages. `PINHOLE_SITE_TRIAL=pinhole-site-trial npx cf deploy --profile pinhole-workers` puts them at a temporary address at `workers.dev`. Delete that Worker afterwards.
 
-The backend in `server/` has the same pages for people who run Pinhole themselves, if it also offers the phone app. They are built into it, so a new picture or font needs a line in `server/src/api/site.rs`.
-
 ### Its address
 
 Two routes lead there, which are added once in Cloudflare's dashboard, for the domain under *Workers Routes*. A deploy leaves them as they are, so the token for releases needs no permission for the domain.
@@ -31,4 +29,4 @@ Two routes lead there, which are added once in Cloudflare's dashboard, for the d
 
 *SSL/TLS → Edge Certificates → Always Use HTTPS* has to be on for the domain. The Worker does not lead http to https, because it does not run for the landing page.
 
-Routes need a proxied DNS record for the name. It is still that of the server on Fly.io, which answers again if the routes are deleted.
+Routes need a proxied DNS record for the name. With both routes in place, use a proxied AAAA record pointing to `100::`. The more specific API route lets older apps share the same phone budgets as current ones.

@@ -33,12 +33,7 @@ use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use openai::OpenAi;
 use osm::OpenStreetMap;
-use pinhole::{
-    api::{self, Context},
-    config::Config,
-    gateway::Gateway,
-    store::{self, Store},
-};
+pub(crate) mod cloud;
 use pinhole_core::data::{Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
@@ -221,6 +216,7 @@ pub(crate) fn sign_in_as_before(credentials: &Credentials) {
 pub(crate) const OLD_SESSIONS: [&str; 2] = ["me.ascrazy.pinhole", "me.ascrazy.pinhole.errand"];
 
 pub(crate) struct Backend {
+    pub(crate) cloud: cloud::Cloud,
     pub(crate) runtime: tokio::runtime::Runtime,
     pub(crate) address: SocketAddr,
     pub(crate) folder: TempDir,
@@ -261,21 +257,14 @@ impl Backend {
             .nest("/osm", osm::routes(&osm))
             .fallback(move |request| other.clone().outside(request))
             .layer(axum::extract::DefaultBodyLimit::disable());
-        let config = Config {
-            overpass_url: format!("http://{out}/map"),
-            tiles_url: format!("http://{out}/tiles/{{z}}/{{x}}/{{y}}"),
-            ai_budget_per_device: dollars,
-            ai_budget_per_day: 1000.0,
-            ..Config::default()
-        };
-        let data = folder.path().join("server");
-        let store = Arc::new(runtime.block_on(Store::open(&data)).unwrap());
-        let gateway = Gateway::new(&format!("http://{out}"), "gw", "secret").unwrap();
-        let context = Context::with_gateway(store, &config, Some(gateway)).unwrap();
+        let cloud = cloud::Cloud::start(out, dollars);
+        let url = cloud.url.clone();
         let between = world.clone();
-        let router = api::router(Arc::new(context)).layer(from_fn(move |request, next| {
-            between.clone().between(request, next)
-        }));
+        let router = axum::Router::new()
+            .fallback(move |request| cloud::forward(url.clone(), request))
+            .layer(from_fn(move |request, next| {
+                between.clone().between(request, next)
+            }));
         runtime.spawn(async move {
             let listener = tokio::net::TcpListener::from_std(outside).unwrap();
             axum::serve(listener, services).await.unwrap();
@@ -285,12 +274,14 @@ impl Backend {
             let service = router.into_make_service_with_connect_info::<SocketAddr>();
             axum::serve(listener, service).await.unwrap();
         });
-        runtime.block_on(async {
-            let mut db = store::connect(&data).await.unwrap();
-            let token = pinhole::activation::dev_token(&mut db).await;
-            std::fs::write(data.join("session"), token.unwrap()).unwrap();
-        });
+        let token = cloud.admin("admin/dev-token", Some(serde_json::json!({})));
+        std::fs::write(
+            folder.path().join("session"),
+            token["token"].as_str().unwrap(),
+        )
+        .unwrap();
         Self {
+            cloud,
             runtime,
             address,
             folder,
@@ -318,30 +309,23 @@ impl Backend {
 
     /// What was spent, once nothing is on its way.
     pub(crate) fn spent(&self) -> i64 {
-        self.runtime.block_on(async {
-            let data = self.folder.path().join("server");
-            let mut db = store::connect(&data).await.unwrap();
-            let sql = "SELECT coalesce(sum(spent), 0) FROM devices
-                       WHERE NOT EXISTS (SELECT 1 FROM ai_reservations)";
-            sqlx::query_scalar(sql).fetch_one(&mut db).await.unwrap()
-        })
+        self.cloud.admin("admin/books", None)["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["spent"].as_i64().unwrap())
+            .sum()
     }
 
-    pub(crate) fn change(&self, sql: impl Into<String>) {
-        let sql = sqlx::AssertSqlSafe(sql.into());
-        self.runtime.block_on(async {
-            let data = self.folder.path().join("server");
-            let mut db = store::connect(&data).await.unwrap();
-            sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
-        });
+    pub(crate) fn give(&self) {
+        self.cloud.give();
     }
-
-    pub(crate) fn number(&self, sql: &'static str) -> i64 {
-        self.runtime.block_on(async {
-            let data = self.folder.path().join("server");
-            let mut db = store::connect(&data).await.unwrap();
-            sqlx::query_scalar(sql).fetch_one(&mut db).await.unwrap()
-        })
+    pub(crate) fn forget(&self, code: String) {
+        self.cloud
+            .admin("admin/forget-phone", Some(serde_json::json!({"code":code})));
+    }
+    pub(crate) fn pending(&self) -> i64 {
+        self.cloud.admin("pending", None).as_i64().unwrap()
     }
 
     pub(crate) fn phone(&self, name: &str) -> Phone {
@@ -350,7 +334,7 @@ impl Backend {
 
     /// With this, a phone uses Pinhole AI.
     pub(crate) fn active(&self) -> Activated {
-        let token = self.folder.path().join("server/session");
+        let token = self.folder.path().join("session");
         Activated {
             token: std::fs::read_to_string(token).unwrap(),
         }
