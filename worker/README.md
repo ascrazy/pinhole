@@ -1,6 +1,6 @@
 # Pinhole AI on Cloudflare Workers
 
-Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy it. The app asks it since the release after 0.2.164. Older ones still ask the server on Fly.io, at `pinhole.ascrazy.me`.
+Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy it. The app asks it since the release after 0.2.164. Older ones ask at `pinhole.ascrazy.me/api/`, and [a route](../site/README.md#its-address) leads that here as well.
 
 |                                      |                                                                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -12,7 +12,7 @@ Does the same for phones as [the server on Fly.io](../server), with the same add
 
 What differs from the server on Fly.io:
 
-- **No pages.** `/` leads to the landing page at `pinhole.ascrazy.me`. The landing page and the download of the app stay with the server on Fly.io, until they move to Cloudflare Pages.
+- **No pages.** `/` leads to the landing page at `pinhole.ascrazy.me`, which [another Worker](../site/README.md#the-worker) serves.
 - **A question with a field twice** is accepted. Only the one that was checked goes on to the AI.
 - **If the AI cannot be reached at all**, the phone is charged for the question. A Worker does not hear whether it arrived.
 - **Backups:** Cloudflare can take the database back to any moment of the last 30 days. `admin.ts backup` saves the phones and what they have spent in a file.
@@ -50,4 +50,4 @@ Beyond the daily allowance (100,000 requests, and as many to Durable Objects), C
 
 A phone that the Worker does not know sees Pinhole AI turned off, and can activate it again with a new budget. To spare it that, copy the phones **before** it gets an app that asks here: make a copy with `pinhole backup`, and take it over with `admin.ts restore <pinhole.db>`. That only works while the Worker knows no phones.
 
-Both servers then count on their own. So until all phones have the new app, all of them together can spend `AI_BUDGET_PER_DAY` twice.
+Both servers count on their own. As long as phones can still ask the one on Fly.io, all of them together can spend `AI_BUDGET_PER_DAY` twice.

@@ -16,6 +16,8 @@ use super::{Shared, error::Problem};
 const NAME: &str = "pinhole-";
 /// `{{android}}` stands for what [`page`] knows about the newest version.
 const PAGE: &str = include_str!("../../../site/app.html");
+/// What replaces it, if there is a version. deploy/build-site.sh uses it too.
+const ANDROID: &str = include_str!("../../../site/android.html");
 const LOGO: &str = include_str!("../../../favicon.svg");
 
 /// `/app/` is the page, and the files are next to it.
@@ -48,21 +50,18 @@ async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<
         .unwrap_or_default();
     let content = match newest {
         // Only one link to a file, so that an updater cannot choose an old version.
-        Some((file, version)) => format!(
-            "<p>Version {version}, for Android 10 or newer</p>\n  \
-             <a class=\"button main\" href=\"/app/files/{file}\">Download APK</a>\n  \
-             <a class=\"button\" href=\"obtainium://add/https://{host}/app/\">Add to Obtainium</a>\n  \
-             <p class=\"hint\"><a href=\"https://obtainium.imranr.dev\">Obtainium</a> is an app that \
-             installs new versions for you.</p>"
-        ),
+        Some(version) => ANDROID
+            .trim_end()
+            .replace("{{version}}", &version)
+            .replace("{{host}}", host),
         None => "<p>No version has been published yet.</p>".into(),
     };
     Ok(Html(PAGE.replace("{{android}}", &content)))
 }
 
-/// The file with the highest version, and that version. An app from a branch has the number of the
+/// The highest version that there is a file of. An app from a branch has the number of the
 /// release that it started from, so it counts as newer than that one, and the last one built wins.
-fn newest(folder: PathBuf) -> Option<(String, String)> {
+fn newest(folder: PathBuf) -> Option<String> {
     let versions = std::fs::read_dir(folder).ok()?.filter_map(|entry| {
         let entry = entry.ok()?;
         let file = entry.file_name().into_string().ok()?;
@@ -81,9 +80,9 @@ fn newest(folder: PathBuf) -> Option<(String, String)> {
             .collect::<Result<Vec<u32>, _>>()
             .ok()?;
         let built = entry.metadata().ok()?.modified().ok()?;
-        Some(((numbers, branch.is_some(), built), file, version))
+        Some(((numbers, branch.is_some(), built), version))
     });
-    versions.max().map(|(_, file, version)| (file, version))
+    versions.max().map(|(_, version)| version)
 }
 
 #[cfg(test)]
@@ -98,7 +97,7 @@ mod tests {
     #[test]
     fn offers_the_newest_app_also_from_a_branch() {
         let dir = tempfile::tempdir().expect("a folder");
-        let offered = || newest(dir.path().to_owned()).map(|(_, version)| version);
+        let offered = || newest(dir.path().to_owned());
         // The time only matters between apps from branches.
         for (version, built, expected) in [
             ("0.1.10", 5, "0.1.10"),

@@ -52,8 +52,8 @@ Other agents work in other worktrees at the same time, on the same computer.
 
 **Everything that is merged to `main` goes to production by itself**, a few minutes later, if the checks pass. Production has real data and publishes to OpenStreetMap in the names of real people. So:
 
-- Only merge what the user wants to be live. If a change needs something first, such as a setting or a secret on Fly.io, say so in the pull request and before merging.
-- Don't run `deploy/fly/deploy.sh` for production by hand, unless the user asks for it. For tests, use a temporary app on Fly.io and delete it afterwards.
+- Only merge what the user wants to be live. If a change needs something first, such as a setting or a secret at Cloudflare, say so in the pull request and before merging.
+- Production is two Cloudflare Workers: `pinhole-ai` (`worker/`) and `pinhole-site` (`site/worker/`). Don't deploy them by hand, unless the user asks for it. For tests, use a temporary Worker at `workers.dev` and delete it afterwards.
 - Never change the version in `app/AndroidManifest.xml`. It is a placeholder, and each release writes the real one into the commit of its tag.
 - To take a change back, revert it with a pull request.
-- The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh`, `deploy/upload-worker.sh` and `deploy/fly/upload.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.
+- The computer that deploys runs copies of `deploy/auto`, `deploy/sign-app.sh` and `deploy/upload-worker.sh`. A change to them only counts there after the user, or you with their consent, runs `deploy/auto/install.sh` from `main`.

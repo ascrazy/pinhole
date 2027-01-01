@@ -99,7 +99,7 @@ jobs:
         run: cargo clean --package pinhole --package pinhole-world --package pinhole-ai --package pinhole-core --package pinhole-protocol
 
   worker:
-    name: Worker
+    name: Workers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -119,9 +119,16 @@ jobs:
           ../scripts/install-mise.sh
           mise install --yes
           mise exec -- npm ci --no-audit --no-fund
+          cd ../site/worker && mise exec -- npm ci --no-audit --no-fund
       - name: Format, types and lints
         run: mise exec -- npm run check
       - name: Tests
+        run: mise exec -- npm test
+      - name: Format, types and lints of the pages
+        working-directory: site/worker
+        run: mise exec -- npm run check
+      - name: Tests of the pages
+        working-directory: site/worker
         run: mise exec -- npm test
       - name: Build
         run: mise exec -- ../deploy/build-worker.sh ../dist
@@ -290,7 +297,10 @@ jobs:
           BUILT: ${{ needs.app.outputs.commit }}
         run: |
           version=$(jq -er .version dist/release.json)
-          mv dist/release.json .
+          # The download page finds the app with this, because its version can be lower than that of the release.
+          app=$(basename dist/pinhole-*-unsigned.apk -unsigned.apk)
+          jq --arg app "${app#pinhole-}" '.app = $app' dist/release.json >release.json
+          rm dist/release.json
           case $(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null) in
               false) echo "This is published already."; exit ;;
               true) gh release delete "v$version" --yes ;; # left over from a run that failed
@@ -308,6 +318,6 @@ jobs:
           before=$(gh release view --json tagName --jq .tagName || true)
           gh release create "v$version" --draft --verify-tag --title "Pinhole $version" \
               --generate-notes ${before:+--notes-start-tag "$before"} "$(ls -d dist/*.apk)" dist/pinhole \
-              dist/worker.tar.gz
+              dist/worker.tar.gz dist/site.tar.gz
           # The last file says that the draft is complete.
           gh release upload "v$version" release.json
