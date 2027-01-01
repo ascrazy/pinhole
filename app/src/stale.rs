@@ -298,7 +298,7 @@ impl Survey {
 
 impl State {
     pub fn open_stale(&mut self, tx: &mut Tx) {
-        if *self.pages.top() != Page::Settings || !self.is_signed_in {
+        if !matches!(self.pages.top(), Page::Home | Page::Settings) || !self.is_signed_in {
             return;
         }
         self.notice = None;

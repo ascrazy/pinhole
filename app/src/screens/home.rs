@@ -8,7 +8,7 @@ use pinhole_design::{
     BODY, HEADING, ICON_BUTTON, LABEL, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty,
     icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
-    link_row, menu_choice, small, title_menu,
+    link_row, menu_choice, quiet_button, small, title_menu,
 };
 use rune::{
     Color, El, FillRule, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx,
@@ -467,16 +467,22 @@ fn nothing(s: &State, ui: &Ui) -> El {
     if is_first_visit(s) {
         return welcome(s, ui);
     }
-    let (title, words) = match s.tab {
-        Tab::Inbox if s.new_photos() > 0 => (None, "Your photos appear here in a moment.".into()),
-        Tab::Inbox => (Some("All checked"), checked(s)),
-        Tab::Done => (
-            None,
-            "What you finish goes to OpenStreetMap, and then appears here.".into(),
+    let message = match s.tab {
+        Tab::Inbox if s.new_photos() > 0 => empty(t, None, "Your photos appear here in a moment."),
+        Tab::Inbox => empty(t, Some("All checked"), checked(s)).children(
+            (s.is_signed_in && s.has_own_photos()).then(|| {
+                quiet_button(t, "inbox-stale", "Places to update", t.action_text)
+                    .on_press(State::open_stale)
+            }),
         ),
-        Tab::Skipped => (None, "Nothing skipped.".into()),
+        Tab::Done => empty(
+            t,
+            None,
+            "What you finish goes to OpenStreetMap, and then appears here.",
+        ),
+        Tab::Skipped => empty(t, None, "Nothing skipped."),
     };
-    empty(t, title, words).key("nothing")
+    message.key("nothing")
 }
 
 /// What became of all photos, once none is left to check.
