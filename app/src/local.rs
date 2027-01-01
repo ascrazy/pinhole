@@ -344,6 +344,16 @@ impl Local {
         self.lock().records.get(id).cloned()
     }
 
+    pub fn ticket_for_photo(&self, hash: &str) -> Option<(String, TicketState)> {
+        self.lock().records.values().find_map(|record| {
+            record
+                .photos
+                .iter()
+                .any(|photo| photo.sha256 == hash)
+                .then(|| (record.id.clone(), record.state))
+        })
+    }
+
     /// Adds a new photo. If there is a ticket with the same picture, it returns that instead.
     pub fn add(&self, walk: &Walk, record: Record) -> Result<Option<Record>> {
         let mut inner = self.lock();

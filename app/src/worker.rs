@@ -1194,10 +1194,20 @@ impl Worker {
     fn pick(&mut self, walk_id: String, photos: &[FileHandle]) {
         let (mut failed, mut left_out) = (0, LeftOut::default());
         let mut is_full = false;
+        // The ticket keeps the original hash even after we replace the file with a smaller JPEG.
+        let mut queued: HashSet<_> = self.waiting.iter().map(|p| p.sha256.clone()).collect();
         for photo in photos {
             let saved = photo.read_bytes().and_then(|bytes| {
                 match Taken::of_photo(&bytes) {
-                    Taken::At(_) => self.outbox.add(&walk_id, &bytes)?,
+                    Taken::At(_) => {
+                        let hash = pinhole_ai::photo::hash(&bytes);
+                        if queued.contains(&hash) || self.reuse_photo(&hash) {
+                            self.duplicates += 1;
+                        } else {
+                            self.outbox.add_hashed(&walk_id, &bytes, &hash)?;
+                            queued.insert(hash);
+                        }
+                    }
                     taken => left_out.add(LeftOut::one(taken == Taken::Blank)),
                 }
                 Ok(())
@@ -1223,6 +1233,23 @@ impl Worker {
         }
         self.look_in_outbox(Some(walk_id));
         self.show();
+        self.report_duplicates();
+    }
+
+    fn reuse_photo(&mut self, hash: &str) -> bool {
+        let Some((id, state)) = self.local.ticket_for_photo(hash) else {
+            return false;
+        };
+        if state == TicketState::Skipped {
+            match self.local.change(&id, |record| record.reopen(now_ms())) {
+                Ok(_) => self.reading.look(),
+                Err(local::Trouble::Gone) => return false,
+                Err(local::Trouble::Failed(error)) => self.notice(error.to_string()),
+                Err(local::Trouble::Refused(_)) => {}
+            }
+        }
+        // A previous import may have stopped between saving the ticket and moving the file.
+        self.photos.is_sharp(hash)
     }
 
     /// Puts the example in line like a picked photo. One is enough.
@@ -1630,6 +1657,10 @@ impl Worker {
         self.waiting.retain(|known| known != photo);
         self.look_what_is_here();
         self.show();
+        self.report_duplicates();
+    }
+
+    fn report_duplicates(&mut self) {
         if self.waiting.is_empty() && self.duplicates > 0 {
             let photos = crate::labels::count(self.duplicates, "photo");
             self.notice(format!("Skipped {photos} added before"));

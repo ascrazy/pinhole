@@ -42,11 +42,15 @@ impl Outbox {
 
     /// Stores a photo. It counts as waiting only once it is complete.
     pub fn add(&self, walk_id: &str, photo: &[u8]) -> io::Result<()> {
+        self.add_hashed(walk_id, photo, &hash(photo))
+    }
+
+    pub(crate) fn add_hashed(&self, walk_id: &str, photo: &[u8], sha256: &str) -> io::Result<()> {
         let folder = self.folder.join(walk_id);
         fs::create_dir_all(&folder)?;
         let time = Clock::of_photo(photo).local;
         let time = time.unwrap_or_else(|| NO_TIME.into());
-        let path = folder.join(format!("{time}_{}.photo", hash(photo)));
+        let path = folder.join(format!("{time}_{sha256}.photo"));
         let partial = path.with_extension("partial");
         let write = || {
             fs::write(&partial, photo)?;
