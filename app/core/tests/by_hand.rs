@@ -458,3 +458,40 @@ fn the_example_ends_without_anything_to_send() {
     own.answer_place(&at(1), Some(&area()), 2).unwrap();
     assert!(own.finish_example(3).is_err(), "it has to be published");
 }
+
+#[test]
+fn a_pin_edit_only_changes_the_chosen_tags_and_keeps_them_if_the_place_disappears() {
+    let place = area().places.remove(0);
+    let mut record = Record::map_edit("pin".into(), place.clone(), 1);
+    assert!(matches!(
+        record.done("e".into(), 1, [], 2),
+        Err(Error::Undecided)
+    ));
+    record.decide(&write("name", "Coffee"), 3).unwrap();
+    let kind = AnswerPlace {
+        kind: Some("shop=coffee".into()),
+        ..at(1)
+    };
+    record.answer_place(&kind, None, 4).unwrap();
+    let ticket = record.view(Reader::None, false);
+    assert_eq!(ticket.pending(), 0);
+    assert_eq!(ticket.changes.len(), 2);
+    assert!(
+        ticket
+            .changes
+            .iter()
+            .all(|c| matches!(c.key.as_str(), "name" | "shop"))
+    );
+    record.done("e".into(), 1, [], 5).unwrap();
+    assert_eq!(record.check_again(None, CHANGED, 6), Some(place.object));
+    let gone = record.view(Reader::None, false);
+    assert_eq!(gone.changes, ticket.changes);
+    assert_eq!(
+        gone.problem.as_deref(),
+        Some(pinhole_core::words::PLACE_GONE)
+    );
+    assert!(matches!(
+        record.done("f".into(), 1, [], 7),
+        Err(Error::Undecided)
+    ));
+}

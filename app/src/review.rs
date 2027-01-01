@@ -107,27 +107,45 @@ pub fn to_write(ticket: &Ticket) -> Vec<&'static str> {
     OFTEN.into_iter().filter(|key| !is_there(key)).collect()
 }
 
+/// Publish only a real change to a place that still exists.
+pub fn can_send_map_edit(ticket: &Ticket) -> bool {
+    ticket.problem.as_deref() != Some(pinhole_core::words::PLACE_GONE)
+        && ticket
+            .changes
+            .iter()
+            .any(|change| change.decision == Decision::Accepted)
+}
+
 /// Whether the mapper can write another value for something that the map says. The type has a list of its own.
 pub fn can_write(ticket: &Ticket, key: &str) -> bool {
     let is_kind = kinds::KEYS.contains(&key);
-    is_by_hand(ticket) && !is_kind && !key.starts_with("check_date") && key != "Old place"
+    to_check(ticket) && !is_kind && key != "Old place"
 }
 
 /// The step for a detail that nothing was suggested for, by its ID, or for another type.
 pub fn by_hand(ticket: &Ticket, id: &str) -> Option<Step> {
-    let place = ticket.place.as_ref().filter(|_| is_by_hand(ticket))?;
+    let place = ticket.place.as_ref().filter(|_| to_check(ticket))?;
     let is_changed = |of: &dyn Fn(&Change) -> bool| ticket.changes.iter().any(of);
     if id == "type" {
+        if place.answer == PlaceAnswer::New {
+            return None;
+        }
         let kind = place.kind.as_deref();
         let is_known = is_changed(&|change| change.says_kind(kind));
         return (!is_known).then(|| Step::new("type", "Type", Ask::Kind, Progress::Open));
     }
     let key = id.strip_prefix(WRITE)?;
     let old = place.tags.get(key).cloned();
+    let current = ticket
+        .changes
+        .iter()
+        .find(|c| c.key == key && c.decision == Decision::Accepted);
     let change = Change {
         key: key.into(),
         action: Action::Set,
-        value: old.clone(),
+        value: current
+            .and_then(|c| c.value.clone())
+            .or_else(|| old.clone()),
         old,
         suggested: None,
         decision: Decision::Pending,
@@ -138,7 +156,14 @@ pub fn by_hand(ticket: &Ticket, id: &str) -> Option<Step> {
         old_hours: None,
         new_hours: None,
     };
-    let mut step = Step::new(id, key, Ask::Fact, Progress::Open);
+    // Keep the relevant part of the sign in view even when its value matches the map.
+    let rows = facts::rows(&ticket.facts);
+    let shown: Vec<_> = rows
+        .about
+        .iter()
+        .filter(|row| keys_of(&row.kind).contains(&key))
+        .collect();
+    let mut step = Step::new(id, key, Ask::Fact, Progress::Open).on_photo(&shown);
     step.changes = vec![change];
     Some(step)
 }

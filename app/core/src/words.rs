@@ -51,10 +51,14 @@ pub fn why_not_removed(code: &str) -> &'static str {
     }
 }
 
+/// A map draft can no longer be sent.
+pub const PLACE_GONE: &str = "This place is no longer on OpenStreetMap. Your edits are still here.";
+
 /// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
 /// `problem_is_error` of a ticket.
 pub fn why_not_sent(code: &str) -> (&'static str, bool) {
     match code {
+        "gone" => (PLACE_GONE, true),
         "changed" => ("The map changed, so check it again.", false),
         "in_use" => (
             "That pin is part of a building, so it can't be replaced.",

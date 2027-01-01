@@ -156,11 +156,13 @@ fn content(
 ) -> El {
     let t = &ui.theme;
     let left = s.left_to_check() + finished;
+    let from_map = ticket.is_some_and(|ticket| ticket.photos.is_empty());
     let top = row().w_full().items_center().justify_between().child(
         match ticket.filter(|ticket| s.is_inside(ticket)) {
             // Out of a tag or the map, and not out of the photo.
             Some(ticket) => pinhole_design::back(t, "step-back", &title(ticket))
                 .on_press(|s: &mut State, tx: &mut Tx| s.go_on(tx)),
+            None if from_map => back(t, "photo", "Map"),
             None if s.is_from_edit() => back(t, "photo", "Changeset"),
             None => back(t, "photo", s.tab.title()),
         },
@@ -172,7 +174,7 @@ fn content(
         .pr(if menu.is_some() { 8.0 } else { 16.0 });
     if let Some(status) = sending {
         right = right.child(status);
-    } else if left > 0 && !s.is_from_edit() {
+    } else if !from_map && left > 0 && !s.is_from_edit() {
         right = right.child(
             text(format!("{left} to check"))
                 .key("photo-remaining")
@@ -227,6 +229,17 @@ fn content(
     // Why it is back. It stays there for all steps, so that nothing moves.
     let shown = problem(&ui.theme, ticket).filter(|_| words.is_some());
     let shown = shown.map(|words| words.key("problem"));
+    if from_map {
+        return match now {
+            None => page
+                .child(check::block(s, ui, ticket, shown))
+                .children(check::below_block(s, ui, ticket)),
+            Some(step) => page.child(check::card(s, ui, ticket, step)).children(
+                (ui.keyboard == 0.0 || !s.editing.is_empty())
+                    .then(|| check::footer(s, ui, ticket, step)),
+            ),
+        };
+    }
     let Some(step) = now else {
         let shares = Shares::new(ui, words);
         return page
@@ -315,7 +328,7 @@ fn pin(step: &Step, now: Option<&Step>) -> Option<Pin> {
         } else {
             number.to_string()
         },
-        chosen: now.is_some_and(|now| now.id == step.id),
+        chosen: now.is_some_and(|now| now.number == Some(number)),
     })
 }
 
