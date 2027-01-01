@@ -14,7 +14,7 @@ The fonts are the Latin parts of Bricolage Grotesque and Inter from Google Fonts
 
 [worker/](worker) serves all of this at `pinhole.ascrazy.me`, as a Cloudflare Worker of its own, apart from [Pinhole AI](../worker/README.md). It knows nothing about a release beforehand. When somebody opens the download page, it [asks GitHub](worker/src/newest.ts) for the newest published release, at most about once a minute, and the button leads to the app there. If GitHub does not answer, it offers what it found last. So a new app needs no new pages, and a release only has to be published at the right time.
 
-[Releases](../README.md#releases) bring changes to the pages along. Pictures and fonts cost none of the 100,000 requests a day that the free plan allows for all Workers together. Opening one of the two pages costs one.
+[Releases](../README.md#releases) bring changes to the pages along. The landing page, pictures and fonts cost none of the 100,000 requests a day that the free plan allows for all Workers together. Opening the download page costs one, and so does downloading the app.
 
 In `site/worker/`, after `npm ci`: `npm test`, `npm run check`, and `npm run dev` to see the pages. `PINHOLE_SITE_TRIAL=pinhole-site-trial npx cf deploy --profile pinhole-workers` puts them at a temporary address at `workers.dev`. Delete that Worker afterwards.
 
@@ -28,5 +28,7 @@ Two routes lead there, which are added once in Cloudflare's dashboard, for the d
 | --- | --- | --- |
 | `pinhole.ascrazy.me/*` | `pinhole-site` | The pages |
 | `pinhole.ascrazy.me/api/*` | `pinhole-ai` | Older versions of the app, which ask for Pinhole AI at this address |
+
+*SSL/TLS → Edge Certificates → Always Use HTTPS* has to be on for the domain. The Worker does not lead http to https, because it does not run for the landing page.
 
 Routes need a proxied DNS record for the name. It is still that of the server on Fly.io, which answers again if the routes are deleted.

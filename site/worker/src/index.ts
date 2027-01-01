@@ -8,10 +8,6 @@ import { newest } from "./newest.ts";
 export default {
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
-		if (url.protocol === "http:" && !["127.0.0.1", "localhost"].includes(url.hostname)) {
-			url.protocol = "https:";
-			return Response.redirect(url.href, 301);
-		}
 		if (!["GET", "HEAD"].includes(request.method)) {
 			return new Response("There are only pages here.\n", {
 				status: 405,
@@ -19,9 +15,6 @@ export default {
 			});
 		}
 		const { pathname } = url;
-		if (pathname === "/") {
-			return env.ASSETS.fetch(request);
-		}
 		if (pathname === "/healthz") {
 			return Response.json({ status: "ok", version: env.VERSION });
 		}

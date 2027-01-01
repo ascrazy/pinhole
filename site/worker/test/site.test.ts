@@ -81,7 +81,8 @@ it.each([
 });
 
 it("has every file that the pages need", async () => {
-	const pages = (await (await get("/")).text()) + (await (await get("/app/")).text());
+	const pages =
+		(await (await env.ASSETS.fetch(`${HERE}/`)).text()) + (await (await get("/app/")).text());
 	const found = pages.matchAll(
 		/(?:(?:href|src)="|url\()(\/(?:site|app)\/[^")]+\.(?:svg|webp|woff2))/g,
 	);
@@ -93,10 +94,6 @@ it("has every file that the pages need", async () => {
 });
 
 it("leads to the right address", async () => {
-	const plain = await exports.default.fetch(
-		new Request("http://pinhole.example/app/?a=b", { redirect: "manual" }),
-	);
-	expect([plain.status, plain.headers.get("location")]).toEqual([301, `${HERE}/app/?a=b`]);
 	const slash = await get("/app");
 	expect([slash.status, slash.headers.get("location")]).toEqual([308, `${HERE}/app/`]);
 	expect((await get("/nothing")).status).toBe(404);

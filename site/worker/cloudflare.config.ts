@@ -18,8 +18,8 @@ export default defineConfig({
 		entrypoint,
 		workersDev: trial !== undefined,
 		previewUrls: false,
-		// Everything else that is a file costs no request. The landing page does, so that http can lead to https.
-		assets: { runWorkerFirst: ["/"] },
+		// Files, such as the landing page, never run the Worker, so they don't count as requests of the free plan, which
+		// Pinhole AI shares. That is also why Cloudflare leads http to https, and not the code.
 		observability: {
 			enabled: true,
 			// Only what the Worker writes itself. The logs of requests would have addresses of people.
