@@ -449,6 +449,21 @@ pub fn link_row_on(
     picture: Option<El>,
     words: El,
 ) -> El {
+    quiet_row_on(t, key, label, behind, picture, words)
+        .press_scale(0.99)
+        .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
+}
+
+/// The same without the arrow, for what leads nowhere.
+#[must_use]
+pub fn quiet_row_on(
+    t: &Theme,
+    key: &str,
+    label: impl Into<String>,
+    behind: Option<El>,
+    picture: Option<El>,
+    words: El,
+) -> El {
     row()
         .key(key.to_owned())
         .label(label.into())
@@ -461,11 +476,9 @@ pub fn link_row_on(
         .items_center()
         .radius(ROW_RADIUS)
         .fill(t.card)
-        .press_scale(0.99)
         .children(behind)
         .children(picture)
         .child(words.grow(1.0).min_w(0.0))
-        .child(icon(&NEXT, 16.0).color(t.text_secondary).opacity(0.6))
 }
 
 /// A line of a menu.

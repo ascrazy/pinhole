@@ -1,6 +1,6 @@
 //! A finished edit, as the mapper approved it. It never changes afterwards.
 
-use crate::data::{Location, ObjectId, Replaced};
+use crate::data::{Location, ObjectId, ObjectType, Replaced};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,18 @@ pub struct Payload {
     /// Where a new place goes.
     pub location: Option<Location>,
     pub changes: Vec<ApprovedChange>,
+    /// The place is not there any more. A point is deleted, for which `changes` has everything that it said. An
+    /// outline only loses what is in `changes`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removes: bool,
+}
+
+impl Payload {
+    /// The point that this deletes, without putting anything in its place.
+    pub fn deletes(&self) -> Option<ObjectId> {
+        self.object
+            .filter(|object| self.removes && object.kind == ObjectType::Node)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

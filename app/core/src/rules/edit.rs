@@ -110,7 +110,7 @@ pub fn changes(input: Input) -> Vec<NewChange> {
 
 /// Details that belong to a business and not to its rooms. A key such as `payment:cash` belongs to
 /// its first part. Unknown keys stay, and so do address, floor and wheelchair access.
-fn is_detail(key: &str) -> bool {
+pub(super) fn is_detail(key: &str) -> bool {
     const DETAILS: [&str; 45] = [
         "alt_name",
         "beauty",

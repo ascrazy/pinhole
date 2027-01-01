@@ -1,24 +1,31 @@
 //! A map of the places around the mapper that nobody has changed for a while. The older one is, the darker its pin.
 
-use pinhole_core::data::{address::own_address, kinds};
+use pinhole_core::{
+    data::{address::own_address, kinds},
+    osm::page,
+    words::is_other_account,
+};
 use pinhole_design::{
-    Age, CARD_RADIUS, CHOSEN_PIN, DOT, LABEL, NAME, PIN, SMALL, TOOL, TextSize, Theme, aged_pin,
-    icons::LOCATE, map_tool, message_height, raised, small,
+    Age, BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, SMALL, TOOL,
+    TextSize, Theme, aged_pin, alert, alert_height, half_of, icons::LOCATE, map_tool,
+    message_height, raised, small,
 };
 use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, Tx, col, el, row, text};
 
 use super::{
-    MESSAGE_GAP,
+    MESSAGE_GAP, countdown,
     map::{
-        ABOVE_CREDIT, ABOVE_PIN, EDGE, ICONS, INSIDE, NAMES, behind_clock, below_top, blue_point,
-        card_width, credit, kind_of, label_beside, on_pin, paper, popup, squares, top, visible,
+        ABOVE_CREDIT, ABOVE_PIN, CARD, EDGE, ICONS, INSIDE, NAMES, behind_clock, below_top,
+        blue_point, card_width, credit, kind_of, label_beside, on_pin, paper, popup, squares, top,
+        visible,
     },
     messages,
 };
 use crate::{
     app::{State, Ui},
     labels::{clock, count},
-    review::name_of,
+    osm::Site,
+    review::{name_of, problem_kind},
     scout::Why,
     stale::{Shown, Stale, Status},
 };
@@ -39,14 +46,24 @@ fn words(status: Status, shown: &Shown<'_>) -> String {
     }
 }
 
+/// Above what can be done with a place.
+const ABOVE_BUTTON: f32 = 9.0;
+
 /// What a place needs around it, so that its card fits above it: left, top, right, bottom.
-pub fn room(size: TextSize, messages: &[&str]) -> [f32; 4] {
+/// `problem` is why it could not be removed yet.
+pub fn room(size: TextSize, messages: &[&str], problem: Option<&str>) -> [f32; 4] {
     /// The clock, which is about as high on most phones.
     const CLOCK: f32 = 40.0;
     let floating = messages
         .iter()
         .map(|words| message_height(size, words, 300.0) + MESSAGE_GAP);
-    let card = 2.0 * INSIDE + 2.0 * size.line(NAME) + 4.0 * size.line(SMALL) + 12.0;
+    let below = problem.map_or(0.0, |words| {
+        // The colours don't matter.
+        let t = Theme::new(false, size);
+        alert_height(&t, words, CARD - 2.0 * INSIDE) + ABOVE_BUTTON
+    }) + ABOVE_BUTTON
+        + size.high(COMPACT_HEIGHT, BODY);
+    let card = 2.0 * INSIDE + 2.0 * size.line(NAME) + 4.0 * size.line(SMALL) + 12.0 + below;
     let above = CLOCK + below_top(size) + floating.sum::<f32>() + card + ABOVE_PIN;
     [48.0, above, 48.0, ABOVE_CREDIT + TOOL + CHOSEN_PIN]
 }
@@ -76,6 +93,9 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .child(credit(size));
     let locate = map_tool(t, "locate", "Show where I am", &LOCATE, false)
         .on_press(|s: &mut State| s.show_here());
+    // Nothing is beside it, as on the home screen.
+    let undo = countdown(s, ui, "stale").filter(|_| s.is_last_a_removal());
+    let bottom = undo.map_or_else(|| vec![legend(t), locate], |undo| vec![undo]);
     el().w_full()
         .h_full()
         .child(map)
@@ -96,8 +116,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .pin(Some(EDGE), None, Some(EDGE), Some(ABOVE_CREDIT))
                 .justify_between()
                 .items_end()
-                .child(legend(t))
-                .child(locate),
+                .children(bottom),
         )
 }
 
@@ -144,9 +163,15 @@ fn places(s: &State, size: TextSize, shown: &Shown<'_>) -> Vec<El> {
         }
     }
     let pins = shown.places.iter().rev();
-    all.extend(
-        pins.map(|(place, at)| pin(place, *at, side, s.survey.chosen == Some(place.object))),
-    );
+    all.extend(pins.map(|(place, at)| {
+        let pin = pin(place, *at, side, s.survey.chosen == Some(place.object));
+        // It is still on the map, but not for long.
+        if s.is_going(place.object) {
+            pin.opacity(0.35)
+        } else {
+            pin
+        }
+    }));
     all
 }
 
@@ -203,9 +228,47 @@ fn card(s: &State, t: &Theme) -> Vec<El> {
             .w_full()
             .wrap(),
     )
+    .children(actions(s, t, place))
     // A tap on the card is not a tap on the map.
     .on_press(|_: &mut State| {});
     popup(t, s.map_size, width, at, place.object, content)
+}
+
+/// What can be done with a place, or what becomes of it. There is room for editing it beside this one day.
+fn actions(s: &State, t: &Theme, place: &Stale) -> Vec<El> {
+    let row = || row().w_full().pt(ABOVE_BUTTON);
+    let object = place.object;
+    if let Some(ticket) = s.removal_of(object) {
+        let words = match &ticket.problem {
+            Some(words) => alert(t, problem_kind(ticket), words.clone()),
+            None => small(t, "On its way off the map…"),
+        };
+        let is_other = ticket.problem.as_deref().is_some_and(is_other_account);
+        let back = is_other.then(|| {
+            let id = ticket.id.clone();
+            half_of(t, "keep-place", "Take it back", t.text)
+                .fill(t.bg)
+                .on_press(move |s: &mut State| s.keep_place(&id))
+        });
+        let mut all = vec![row().child(words)];
+        all.extend(back.map(|back| row().child(back)));
+        return all;
+    }
+    if s.is_going(object) {
+        return vec![row().child(small(t, "On its way off the map…"))];
+    }
+    let button = if place.can_be_removed() {
+        half_of(t, "remove-place", "Remove this place", t.danger_text)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_removal(object, tx))
+    } else {
+        // Without the business, an outline of nothing would be left.
+        half_of(t, "remove-elsewhere", "Remove on openstreetmap.org", t.text).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.browse(&page(&Site::of_this_app().url, object), tx);
+            },
+        )
+    };
+    vec![row().child(button.fill(t.bg))]
 }
 
 /// What the colours mean.

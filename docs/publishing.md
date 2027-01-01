@@ -42,6 +42,10 @@ These are public edits in people's names. The app can be ended at any moment, th
 | Someone else changes the place in the meantime | OpenStreetMap checks the version, and refuses. The phone reads it again, up to three times. If the same details differ, the mapper decides again |
 | The clock is wrong | Nothing here depends on it |
 
+### Removing a place
+
+A place that is [taken off the map](flow.md#removing-a-place) goes through the same steps, as a ticket without a photo. The ticket is only there while the edit is on its way. Once OpenStreetMap has it, or refuses it, the ticket is deleted. Repeating a removal does no harm: what is gone already needs no upload.
+
 ## Who sends it
 
 An edit belongs to whoever tapped "Publish", and says so (`author` in [`Sending`](../app/core/src/record.rs)). All photos on a phone are in one library, so another mapper can sign in while it waits. Then it stays where it is, and only goes out once its author is back. An edit without an author is never sent.

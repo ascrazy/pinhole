@@ -27,6 +27,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | My changesets | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
 | Changeset | One of those: where it was, and what was there before and after. A button on the map opens it on the whole screen |
 | Places to update | From the settings, while OpenStreetMap is connected: a map of the places around the mapper that nobody has changed for a month |
+| Remove this place | From a pin on that map: everything that goes away if the place is taken off OpenStreetMap |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
 The phone reads the photos, so that goes on only while the app is running, also in the background. Without a connection, photos can be added all the same. They are read later, and the panel with the new photos says so. It has the button for more photos meanwhile. Photos added before are skipped.
@@ -89,6 +90,17 @@ The pages only show edits. Reverting one may come later.
 - **"Changed" is any edit**, also one that only corrected a tag from a desk. `check_date` is not looked at yet, and neither is how complete a place is.
 - **What is missing on OpenStreetMap has no pin.** Places that were changed in the last month have none either. The map below has most of them once it is close enough, so look there before adding one.
 - **What the mapper publishes loses its pin at once.** What others change is seen after 15 minutes at most, when the map is moved or opened again: until then, the phone does not ask Overpass twice about the same streets.
+
+### Removing a place
+
+The card of a pin has a button for places that are gone. It leads to a page like the one for [checking a photo](#checking-a-photo), without the photo: the place, and all its tags, with those in red that go away. There is nothing to accept one by one, only "Keep it" and "Remove".
+
+- **A single point is deleted** with everything that the map says about it, also its address. **A building stays,** and loses only what is about the business: the type, name, hours, contact details and the like. Its address, and what could be about the building itself, such as `start_date` or `wikidata`, stay. ([The rule](../app/core/src/rules/removal.rs))
+- **An outline that is nothing but the business** cannot be removed here, because an outline of nothing would be left. The button leads to its page on openstreetmap.org instead.
+- **It is published like a photo:** it leads to signing in if that is needed, the first time it is explained, and it can be taken back for five seconds, which leads back to the page. Until OpenStreetMap has it, the pin is pale, and its card says why it takes longer.
+- **If someone else has changed the place** since the phone read it, it stays, and the app says so. Everything about it would go, so nothing of it may be new to the mapper. If someone else has removed it already, there is nothing to do.
+
+Later, the same page is to let mappers edit any tag of a place, and the page of a photo those tags that the sign says nothing about. That is not designed yet.
 
 ## The home screen
 

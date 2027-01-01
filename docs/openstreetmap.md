@@ -57,7 +57,7 @@ Since 2026-12-30, the phone sends them itself, and anyone with an OpenStreetMap 
 | --- | --- | --- |
 | Must | A user agent with name and version, at most 2 downloads at once, only for editing | One place after the other. An object is read right before it is changed |
 | Must | Nothing personal | Tags and a comment about the place. No photo and no position of the mapper |
-| Should | `created_by`, and a comment | `Pinhole <version>`, `source=survey`, and what changed, "as on its sign" |
+| Should | `created_by`, and a comment | `Pinhole <version>`, `source=survey`, and what changed, "as on its sign". For a place that is removed without a photo, `source=local knowledge` and "which is not there any more" |
 | Should | The mapper writes the comment, not the app | **Not met**: the app writes it. See the open questions |
 | Must | Show why someone may not edit, and lead to the website (403) | A blocked account gets a button to openstreetmap.org. The wiki asks for that |
 | Must | Wait if there were too many changes (429). New accounts have 1,000 an hour | As long as OpenStreetMap says, also if the mapper taps |
