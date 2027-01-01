@@ -1,7 +1,7 @@
 //! Places around the mapper that nobody has changed on OpenStreetMap for a while, so that a walk can lead past them.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -172,6 +172,8 @@ struct Square {
 #[derive(Default)]
 pub struct Survey {
     squares: HashMap<(u32, u32), Square>,
+    /// What the mapper has changed since the app was started. Overpass hears of it a little later.
+    published: HashSet<ObjectId>,
     /// What the worker looks for now.
     asked: Option<Block>,
     pub trouble: Option<Why>,
@@ -232,7 +234,8 @@ impl Survey {
             };
             self.squares.insert(square, empty);
         }
-        for place in found.into_iter().filter_map(|place| Stale::new(place, now)) {
+        let old = found.into_iter().filter_map(|place| Stale::new(place, now));
+        for place in old.filter(|place| !self.published.contains(&place.object)) {
             let TileId { x, y, .. } = TileId::of(place.location, SQUARE);
             // The middle of a large area can be in a square that nobody asked for.
             if let Some(square) = self.squares.get_mut(&(x, y))
@@ -244,6 +247,17 @@ impl Survey {
                 square.places.push(place);
             }
         }
+    }
+
+    /// The mapper has just changed these, so they are not old any more.
+    pub fn published(&mut self, objects: &[ObjectId]) {
+        self.published.extend(objects);
+        for square in self.squares.values_mut() {
+            square
+                .places
+                .retain(|place| !objects.contains(&place.object));
+        }
+        self.chosen.take_if(|chosen| objects.contains(chosen));
     }
 
     fn places(&self) -> impl Iterator<Item = &Stale> {
