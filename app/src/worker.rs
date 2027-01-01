@@ -433,6 +433,9 @@ fn open(home: &Home) -> Option<Arc<Local>> {
     loop {
         match Local::open(&folder) {
             Ok(local) => {
+                crate::diagnostics::record(crate::diagnostics::Event::Database {
+                    damaged: local.was_damaged,
+                });
                 if local.was_damaged {
                     (home.tell)(News::Notice(DAMAGED.into()));
                 }
@@ -440,6 +443,7 @@ fn open(home: &Home) -> Option<Arc<Local>> {
             }
             Err(local::Error::TooNew) => return None,
             Err(error) => {
+                crate::diagnostics::record(crate::diagnostics::Event::DatabaseError);
                 if std::mem::take(&mut is_first) {
                     (home.tell)(News::Notice(error.to_string()));
                 }
@@ -717,6 +721,7 @@ impl Worker {
     }
 
     fn sign_in(&mut self, ticket_id: Option<String>) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInStarted);
         match Attempt::start(&self.home.files, ticket_id) {
             Ok(attempt) => {
                 self.home.permits.settle();
@@ -774,6 +779,7 @@ impl Worker {
     }
 
     fn not_signed_in(&self, trouble: Trouble) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInFinished { ok: false });
         (self.home.tell)(News::NotSignedIn(trouble));
     }
 
@@ -820,6 +826,7 @@ impl Worker {
 
     /// Someone lets this phone publish in their name.
     fn connect(&mut self, mapper: Mapper, token: &str, ticket_id: Option<String>) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInFinished { ok: true });
         if !self.owner.is_guest() && self.owner.osm_id != mapper.id {
             // Only one can publish. What the other one has published waits for them.
             self.home.permits.give_back(self.owner.osm_id);
@@ -1192,6 +1199,9 @@ impl Worker {
     }
 
     fn pick(&mut self, walk_id: String, photos: &[FileHandle]) {
+        crate::diagnostics::record(crate::diagnostics::Event::Import {
+            count: photos.len(),
+        });
         let (mut failed, mut left_out) = (0, LeftOut::default());
         let mut is_full = false;
         // The ticket keeps the original hash even after we replace the file with a smaller JPEG.
@@ -1624,6 +1634,7 @@ impl Worker {
     }
 
     fn added(&mut self, photo: &Waiting, result: Result<bool, adding::Trouble>) {
+        crate::diagnostics::record(crate::diagnostics::Event::Imported { ok: result.is_ok() });
         match result {
             Ok(was_known) => {
                 self.home.transfer.worked();

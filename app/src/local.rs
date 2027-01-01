@@ -171,6 +171,7 @@ fn open(path: &Path) -> Result<Connection> {
         tx.execute_batch(step)?;
         tx.pragma_update(None, "user_version", n)?;
         tx.commit()?;
+        crate::diagnostics::record(crate::diagnostics::Event::Migrated { version: n });
     }
     Ok(db)
 }

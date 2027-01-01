@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::diagnostics::{Attempt, Event, Outcome, Stage};
 use pinhole_ai::{
     find::sign,
     photo::{self, ImageError, ModelImage},
@@ -750,11 +751,28 @@ impl Desk {
             Some(pinhole) if used == Some(Ai::Pinhole) => Some(pinhole),
             _ => None,
         };
+        let attempt = Attempt::begin(match work {
+            Work::Read => Stage::Read,
+            Work::Find => Stage::Find,
+        });
         let done = match (work, provider) {
             (Work::Read, None) => Err(Trouble::Waits),
             (Work::Read, Some(provider)) => self.read(&record, &asking, provider),
             (Work::Find, provider) => self.find(&record, &asking, provider),
         };
+        attempt.end(match &done {
+            Ok(()) => Outcome::Ok,
+            Err(Trouble::Offline(_)) => Outcome::Offline,
+            Err(Trouble::Busy) => Outcome::Busy,
+            Err(Trouble::Over) => Outcome::Cancelled,
+            Err(Trouble::UsedUp) => Outcome::NoBudget,
+            Err(Trouble::Waits) => Outcome::Waiting,
+            Err(Trouble::Unsaved(_)) => Outcome::Storage,
+            Err(Trouble::Unpaid(_)) => Outcome::Unpaid,
+            Err(Trouble::Later(_)) => Outcome::Retry,
+            Err(Trouble::Once(_)) => Outcome::InvalidAnswer,
+            Err(Trouble::Never(_)) => Outcome::Rejected,
+        });
         let mut rest = None;
         let mut write = |why: Why, next: Option<Duration>, counts: bool, is_useless: bool| {
             let again_at =
@@ -868,6 +886,10 @@ impl Desk {
             if trouble != Trouble::Busy {
                 self.transfer.failed();
             }
+            crate::diagnostics::record(Event::Retry {
+                busy: trouble == Trouble::Busy,
+                delay_ms: pause.as_millis() as u64,
+            });
             if !self.wait(pause) {
                 return Err(trouble);
             }
