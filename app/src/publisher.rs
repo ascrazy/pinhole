@@ -258,9 +258,17 @@ impl Desk {
                 return Ok(None);
             }
             let record = ready.remove(0);
+            use crate::diagnostics::{Attempt, Outcome as Status, Stage};
+            let attempt = Attempt::begin(Stage::Publish);
             let Err(error) = self.send(&record) else {
+                attempt.end(Status::Ok);
                 continue;
             };
+            attempt.end(if error.is_final() {
+                Status::Rejected
+            } else {
+                Status::Failed
+            });
             if !self.may_send(&record) {
                 // The next one can be another case.
                 self.waits(&record, &error)?;

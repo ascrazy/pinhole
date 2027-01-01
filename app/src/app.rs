@@ -70,6 +70,7 @@ pub enum Page {
     Home,
     /// What the phone is connected to, and what it does with everything on it.
     Settings,
+    Diagnostics,
     /// Everything that the mapper has changed on OpenStreetMap.
     Edits,
     /// One of those edits, by its number.
@@ -238,6 +239,8 @@ pub struct State {
     pub is_too_old: bool,
     /// A version of the app that is newer than this one, if there is one.
     pub newer: Option<String>,
+    pub(crate) preview: crate::screens::diagnostics::Preview,
+    pub(crate) diagnostic_handle: Option<AppHandle<State>>,
     pub pages: NavigationStackState<Page>,
     commands: Sender<Command>,
     /// Taken by the worker when the app starts.
@@ -351,6 +354,7 @@ impl State {
     pub fn new(handle: AppHandle<State>) -> Self {
         let (commands, receiver) = channel();
         Self {
+            diagnostic_handle: Some(handle.clone()),
             start: Some((receiver, handle)),
             ..Self::empty(commands)
         }
@@ -371,6 +375,8 @@ impl State {
             knows_publishing: false,
             is_too_old: false,
             newer: None,
+            preview: Default::default(),
+            diagnostic_handle: None,
             pages: NavigationStackState::new(Page::Home),
             commands,
             start: None,
@@ -464,6 +470,8 @@ impl State {
             images: old.images,
             example: old.example,
             start: old.start,
+            diagnostic_handle: old.diagnostic_handle,
+            preview: old.preview,
             is_too_old: old.is_too_old,
             newer: old.newer,
             knows_publishing: old.knows_publishing,
@@ -1461,6 +1469,9 @@ impl State {
     }
 
     fn left(&mut self, page: &Page) {
+        if *page == Page::Diagnostics {
+            self.preview.close();
+        }
         if matches!(page, Page::Photo { .. }) {
             self.forget_inputs();
         }
@@ -2623,6 +2634,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Settings",
                     settings::screen(s, &ui),
                 ),
+                Page::Diagnostics => (
+                    "diagnostics-page".into(),
+                    "Diagnostics",
+                    crate::screens::diagnostics::screen(s, &ui),
+                ),
                 Page::Edits => (
                     "edits-page".to_owned(),
                     "My changesets",
@@ -2701,6 +2717,8 @@ pub fn start() {
         s.images = Some(images);
         if let Some((commands, handle)) = s.start.take() {
             let (files, cache) = folders();
+            #[cfg(not(target_os = "android"))]
+            crate::diagnostics::start(&files);
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
@@ -2734,6 +2752,7 @@ pub fn start() {
             } else {
                 s.release();
             }
+            crate::diagnostics::record(crate::diagnostics::Event::Visibility { visible });
             s.send(Command::Visible(visible));
         })
         .run();

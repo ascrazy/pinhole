@@ -116,7 +116,11 @@ pub struct Pinhole<'a> {
 impl Pinhole<'_> {
     /// The answer belongs to the ID. So asking again after a lost connection costs nothing.
     fn answer(&self, asking: &Asking, kind: Work, question: &Value) -> Result<Value, Trouble> {
-        let ask = || self.server.ask(&asking.id, kind, asking.waiting, question);
+        let ask = || {
+            crate::diagnostics::Attempt::request(crate::diagnostics::Stage::PinholeAi, || {
+                self.server.ask(&asking.id, kind, asking.waiting, question)
+            })
+        };
         // A photo is large, so it is only sent again if that is necessary.
         let mut answer = if asking.is_again {
             match self.server.answer(&asking.id) {
@@ -218,7 +222,10 @@ impl OwnPlan<'_> {
         if let Some(saved) = self.answers.get(&asking.id, about) {
             return Ok(saved);
         }
-        let answer = self.chatgpt.ask(question)?;
+        let answer =
+            crate::diagnostics::Attempt::request(crate::diagnostics::Stage::ChatGpt, || {
+                self.chatgpt.ask(question)
+            })?;
         // The photo may have been deleted while it was read, with everything about it.
         if !self.local.is_closed() {
             self.answers.save(&asking.id, about, &answer);
