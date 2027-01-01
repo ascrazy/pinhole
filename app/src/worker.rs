@@ -20,8 +20,8 @@ use pinhole_core::data::{
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
-    places::overpass::Dated,
-    record::{self, EXAMPLE, Reader, Record, Sending, SentBy},
+    places::{Element, overpass::Dated},
+    record::{self, EXAMPLE, Reader, Record, Sending, SentBy, WITHOUT_PHOTO},
     words::{self, explain},
 };
 use pinhole_protocol::{Activated, Device};
@@ -187,6 +187,10 @@ pub enum News {
     Thumbnail(String, Vec<u8>),
     /// By the photo's hash, too, with the file that has it.
     Large(String, PathBuf, Vec<u8>),
+    /// The places that are to be taken off the map and are still on it. They have no photo.
+    Removals(Vec<Ticket>),
+    /// This place stays on the map, for this reason.
+    NotRemoved(Element, &'static str),
     /// Which photos this phone has.
     Here(Here),
     /// What the mapper decided before the app was closed and is not carried out yet.
@@ -320,6 +324,8 @@ pub struct Worker {
     refused: HashSet<String>,
     /// The tickets around which the mapper has looked.
     around: HashSet<String>,
+    /// As the app knows them. None if it does not.
+    removals: Option<Vec<Ticket>>,
     /// As the app knows it.
     here: Here,
     /// Whether the app does not know everything yet.
@@ -525,6 +531,7 @@ impl Worker {
             act_at: None,
             refused: HashSet::new(),
             around: HashSet::new(),
+            removals: None,
             here: Here::default(),
             is_new: true,
             offline: false,
@@ -1323,11 +1330,16 @@ impl Worker {
         }
         let mut tickets = HashMap::<String, Vec<Ticket>>::new();
         let reader = self.reader();
+        self.show_removals();
         for record in self.local.records() {
+            if record.removes {
+                continue;
+            }
             let ticket = self.view_with(&record, reader);
             tickets.entry(record.walk_id).or_default().push(ticket);
         }
-        let walks = self.local.walks().into_iter().map(|walk| {
+        let walks = self.local.walks().into_iter();
+        let walks = walks.filter(|walk| walk.id != WITHOUT_PHOTO).map(|walk| {
             let own = tickets.remove(&walk.id).unwrap_or_default();
             walk_with(&walk, own)
         });
@@ -1357,6 +1369,19 @@ impl Worker {
         (self.home.tell)(news);
     }
 
+    /// Tells which places are on their way off the map, if that has changed.
+    fn show_removals(&mut self) {
+        let mut removals = self
+            .local
+            .each(|record| record.removes.then(|| record.clone()));
+        removals.sort_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)));
+        let removals: Vec<_> = removals.iter().map(|record| self.view(record)).collect();
+        if self.removals.as_ref() != Some(&removals) {
+            self.removals = Some(removals.clone());
+            (self.home.tell)(News::Removals(removals));
+        }
+    }
+
     /// Carries out what the mapper decided.
     fn carry_out(&mut self) {
         while let Some(decided) = self.acts.front().cloned() {
@@ -1374,7 +1399,8 @@ impl Worker {
     /// Tells Android how many places are on their way, so that they go out even if the mapper leaves the app now.
     fn count_what_is_sent(&self) {
         let publishes = |act: &&Decided| {
-            act.act == Act::Done && act.osm_id == self.owner.osm_id && act.walk_id != EXAMPLE
+            let is_edit = matches!(act.act, Act::Done | Act::RemovePlace(_));
+            is_edit && act.osm_id == self.owner.osm_id && act.walk_id != EXAMPLE
         };
         let decided = self.held.len() + self.acts.iter().filter(publishes).count();
         let is_ours = |record: &Record| {
@@ -1409,6 +1435,9 @@ impl Worker {
         if decided.act == Act::Remove {
             return self.remove(decided);
         }
+        if let Act::RemovePlace(place) = &decided.act {
+            return self.remove_place(decided, place);
+        }
         let (is_signed_in, me) = (self.is_signed_in, self.owner.osm_id);
         let step = |record: &mut Record, others: &[&Record]| {
             // The one before has changed the ticket, which the mapper could not see yet.
@@ -1434,12 +1463,20 @@ impl Worker {
                 }
                 Act::Skip => record.skip(now),
                 Act::Reopen => record.reopen(now),
-                Act::Remove => Ok(()),
+                Act::Remove | Act::RemovePlace(_) => Ok(()),
             })
         };
         match self.local.change_among(id, step) {
             Ok((record, _)) => {
+                // Without "Publish", nothing is left of it.
+                let is_over = record.removes && record.on_its_way().is_none();
+                if is_over {
+                    self.local.remove(id)?;
+                }
                 self.forget(decided);
+                if record.removes {
+                    self.show_removals();
+                }
                 if decided.act == Act::Done && !record.is_example() {
                     self.publisher.look();
                 }
@@ -1462,6 +1499,44 @@ impl Worker {
         #[expect(clippy::let_underscore_must_use, reason = "see above")]
         let _ = self.decisions.remove(decided);
         self.acts.pop_front();
+    }
+
+    /// Takes a place off the map that is not there any more. If this is repeated because the app was closed in between,
+    /// the place is gone already, and nothing happens.
+    fn remove_place(&mut self, decided: &Decided, place: &Element) -> local::Result<()> {
+        let (id, now) = (&decided.ticket_id, now_ms());
+        let new = || {
+            if decided.osm_id == GUEST {
+                // Only the app of a mapper lets them publish.
+                return Err(record::Error::Undecided);
+            }
+            let mut record = Record::removal(id.clone(), place.clone(), now)?;
+            record.done(new_id(), decided.osm_id, [], now)?;
+            Ok(record)
+        };
+        let known = self.local.record(id);
+        let is_new = known.is_none();
+        let record = match known.map_or_else(new, Ok) {
+            Ok(record) => record,
+            Err(error) => {
+                self.notice(format!("Not saved: {error}"));
+                self.refuse(id);
+                return Ok(());
+            }
+        };
+        let ticket = Box::new(self.view(&record));
+        if is_new {
+            let walk = local::Walk {
+                id: WITHOUT_PHOTO.into(),
+                created_at: 0,
+            };
+            self.local.add(&walk, record)?;
+        }
+        self.forget(decided);
+        self.show_removals();
+        (self.home.tell)(News::Saved(ticket));
+        self.publisher.look();
+        Ok(())
     }
 
     /// Deletes a photo with everything about it.

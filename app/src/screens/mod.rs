@@ -10,6 +10,7 @@ pub mod map;
 pub mod new_photos;
 pub mod photo;
 pub mod picture;
+pub mod removal;
 mod selecting;
 pub mod settings;
 pub mod stale;
@@ -26,6 +27,7 @@ use rune_kit::Spinner;
 
 use crate::{
     app::{Ask, Menu, State, Ui},
+    decisions::Act,
     review::{problem_kind, title},
 };
 
@@ -199,12 +201,18 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
     let held = s.held.last()?;
     let name = title(&held.before);
     let is_over = held.left == 0;
+    let is_removal = matches!(held.done.act, Act::RemovePlace(_));
+    let (doing, done) = if is_removal {
+        ("Removing", "removed")
+    } else {
+        ("Sending", "sent")
+    };
     let bar = row()
         .key(format!("{page}-undo-{}", held.before.id))
         .label(if is_over {
-            format!("Sending {name}")
+            format!("{doing} {name}")
         } else {
-            format!("Undo: {name} is sent in {} seconds", held.left)
+            format!("Undo: {name} is {done} in {} seconds", held.left)
         })
         .items_center()
         .press_scale(0.98)
@@ -219,10 +227,10 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
                         .color(t.text_secondary)
                         .build(&ui.kit),
                 )
-                .child(text("Sending").font(t.font(SMALL)).color(t.text_secondary))
+                .child(text(doing).font(t.font(SMALL)).color(t.text_secondary))
         } else {
             // The way back needs some of the row too.
-            let mut words = format!("Sending in {}s", held.left);
+            let mut words = format!("{doing} in {}s", held.left);
             if t.size.width_of(&words, SMALL) > 0.35 * ui.width {
                 words = format!("{}s", held.left);
             }
@@ -263,7 +271,7 @@ fn countdown(s: &State, ui: &Ui, page: &str) -> Option<El> {
         .child(seconds)
         .child(shortened(
             t,
-            text(format!("Sending {name}"))
+            text(format!("{doing} {name}"))
                 .font(t.font(BODY))
                 .color(t.bg)
                 .grow(1.0)

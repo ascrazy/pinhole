@@ -40,6 +40,17 @@ pub fn is_other_account(problem: &str) -> bool {
     problem.starts_with(PUBLISHED_AS)
 }
 
+/// Why a place that the mapper wanted to remove is still there.
+pub fn why_not_removed(code: &str) -> &'static str {
+    match code {
+        "changed" => "Someone else has changed it, so look at it again.",
+        "in_use" => {
+            "Its pin is part of something larger, so it can only be removed on openstreetmap.org."
+        }
+        _ => "OpenStreetMap did not accept it.",
+    }
+}
+
 /// Why a place is not sent yet, or why it has to be checked again, and whether that is an error. See
 /// `problem_is_error` of a ticket.
 pub fn why_not_sent(code: &str) -> (&'static str, bool) {

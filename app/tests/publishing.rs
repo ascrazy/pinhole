@@ -17,11 +17,12 @@ use common::{
 };
 use pinhole_core::data::{ObjectId, Ticket, TicketState};
 use pinhole_core::{
-    record::{Record, SentBy},
+    places::Element,
+    record::{Record, SentBy, WITHOUT_PHOTO},
     words::{BLOCKED, NOT_CONNECTED, is_other_account},
 };
 use pinhole_phone::{
-    decisions::Act,
+    decisions::{Act, Decided},
     library,
     local::{Local, Walk},
     outbox::new_id,
@@ -928,4 +929,177 @@ fn a_sign_in_without_a_code_that_works_says_so() {
         _ => None,
     });
     assert_eq!(trouble, Trouble::Expired);
+}
+
+/// A place on the map as the mapper sees it there.
+fn place(objects: &[Value], name: &str) -> Element {
+    let object = objects
+        .iter()
+        .find(|object| format!("{}/{}", object["type"].as_str().unwrap(), object["id"]) == name);
+    let object = object.unwrap();
+    Element {
+        object: name.parse().unwrap(),
+        version: object["version"].as_i64().unwrap(),
+        lat: object["lat"].as_f64().unwrap_or(52.0),
+        lon: object["lon"].as_f64().unwrap_or(4.0),
+        tags: serde_json::from_value(object["tags"].clone()).unwrap(),
+    }
+}
+
+/// The mapper takes a place off the map.
+fn remove(phone: &Phone, place: Element, osm_id: i64) {
+    phone.send(Command::Act(Decided {
+        id: new_id(),
+        osm_id,
+        order: 1,
+        walk_id: WITHOUT_PHOTO.into(),
+        ticket_id: new_id(),
+        revision: 1,
+        after: None,
+        act: Act::RemovePlace(place),
+    }));
+}
+
+#[test]
+fn a_place_is_removed_once_wherever_it_is_cut_off() {
+    let backend = Backend::start(1.0);
+    let objects = before().objects;
+    let mut runs = 0;
+    for (name, kept) in [
+        ("node/4", None),
+        (
+            "way/2",
+            Some([("building", "yes"), ("note", "a \"b\" & <c>")]),
+        ),
+    ] {
+        for how in [Cut::Before, Cut::After, Cut::Held] {
+            for restarts in [false, true] {
+                for at in 0.. {
+                    let step = format!("{name}, {how:?} request {at}, restarts: {restarts}");
+                    backend.osm.reset(&objects);
+                    backend.osm.cut_at(at, how);
+                    let credentials = Credentials::memory();
+                    let folder = format!("phone-{runs}");
+                    runs += 1;
+                    let mut phone = phone_with(&backend, &folder, &credentials, &[]);
+                    is_signed_in(&phone, 1, true);
+                    remove(&phone, place(&objects, name), 1);
+                    until("cut off or over", || {
+                        let osm = backend.osm.lock();
+                        let is_over = osm.changesets.first().is_some_and(|one| !one.is_open);
+                        drop(osm);
+                        backend.osm.is_cut_off() || is_over
+                    });
+                    let was_cut_off = backend.osm.is_cut_off();
+                    if was_cut_off && restarts {
+                        phone.stop();
+                        backend.osm.mend();
+                        phone = backend.open(&folder, credentials.clone());
+                    }
+                    backend.osm.mend();
+                    phone.send(Command::Visible(true));
+                    // The phone may still have to find out that it has arrived.
+                    until("removed and written down", || {
+                        let there = backend.osm.lock().objects.get(name).cloned();
+                        let is_gone = there.is_none_or(|there| there["tags"].get("shop").is_none());
+                        let files = library::folder(&backend.files(&folder));
+                        is_gone && Local::open(&files).unwrap().records().is_empty()
+                    });
+                    phone.stop();
+                    let osm = backend.osm.lock();
+                    assert_eq!(osm.uploads(), 1, "{step}");
+                    let there = osm.objects.get(name).map(|there| there["tags"].clone());
+                    let kept = kept.map(|kept| serde_json::json!(BTreeMap::from(kept)));
+                    assert_eq!(there, kept, "{step}");
+                    assert_eq!(
+                        osm.objects.len(),
+                        objects.len() - usize::from(kept.is_none())
+                    );
+                    drop(osm);
+                    let local = Local::open(&library::folder(&backend.files(&folder))).unwrap();
+                    assert!(local.records().is_empty() && local.walks().is_empty());
+                    if !was_cut_off {
+                        assert!(at >= 4, "{step}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_place_is_only_removed_as_the_mapper_saw_it() {
+    let backend = Backend::start(1.0);
+    let objects = before().objects;
+    for (why, words) in [
+        ("changed", Some("Someone else has changed it")),
+        ("used", Some("part of something larger")),
+        ("gone", None),
+    ] {
+        backend.osm.reset(&objects);
+        {
+            let mut osm = backend.osm.lock();
+            match why {
+                "gone" => drop(osm.objects.remove("node/4")),
+                "used" => osm.objects.get_mut("node/4").unwrap()["used"] = true.into(),
+                _ => osm.change("node/4", |object| object["tags"]["name"] = "New".into()),
+            }
+        }
+        let name = format!("phone-{why}");
+        let phone = phone_with(&backend, &name, &Credentials::memory(), &[]);
+        is_signed_in(&phone, 1, true);
+        let place = place(&objects, "node/4");
+        remove(&phone, place.clone(), 1);
+        let heard = phone.hears("how it went", |news| match news {
+            News::NotRemoved(there, why) => Some((there.object, Some(why))),
+            // Somebody else was faster, so it has no pin any more either.
+            News::Published(objects) => Some((objects[0], None)),
+            _ => None,
+        });
+        assert_eq!(heard.0, place.object, "{why}");
+        assert_eq!(heard.1.is_some(), words.is_some(), "{why}");
+        assert!(heard.1.is_none_or(|heard| heard.contains(words.unwrap())));
+        phone.hears("that nothing is on its way", |news| match news {
+            News::Removals(removals) => removals.is_empty().then_some(()),
+            _ => None,
+        });
+        phone.stop();
+        assert_eq!(backend.osm.lock().uploads(), 0, "{why}");
+    }
+}
+
+#[test]
+fn a_removal_says_what_it_is_and_can_be_taken_back_by_who_is_there_now() {
+    let backend = Backend::start(1.0);
+    let objects = before().objects;
+    backend.osm.reset(&objects);
+    let phone = phone_with(&backend, "phone", &Credentials::memory(), &[]);
+    is_signed_in(&phone, 1, true);
+    remove(&phone, place(&objects, "node/4"), 7);
+    let ticket = phone.hears("the removal", |news| match news {
+        News::Removals(mut removals) => removals.pop(),
+        _ => None,
+    });
+    assert!(is_other_account(ticket.problem.as_deref().unwrap()));
+    assert!(ticket.photos.is_empty());
+    phone.act(&ticket, Act::TakeBack);
+    phone.hears("that it is taken back", |news| match news {
+        News::Removals(removals) => removals.is_empty().then_some(()),
+        _ => None,
+    });
+    assert_eq!(backend.osm.lock().uploads(), 0);
+    remove(&phone, place(&objects, "node/4"), 1);
+    phone.hears("that it is gone", |news| match news {
+        News::Published(objects) => (objects == ["node/4".parse().unwrap()]).then_some(()),
+        _ => None,
+    });
+    phone.stop();
+    let osm = backend.osm.lock();
+    let document = &osm.changesets[0].document;
+    assert!(
+        document.contains("which is not there any more"),
+        "{document}"
+    );
+    assert!(document.contains("local knowledge"), "{document}");
 }

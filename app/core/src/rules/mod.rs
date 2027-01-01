@@ -2,4 +2,5 @@
 
 pub mod edit;
 pub mod hours;
+pub mod removal;
 pub mod text;

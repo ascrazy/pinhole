@@ -169,7 +169,7 @@ fn apply(tags: &mut Tags, changes: &[ApprovedChange]) -> Result<bool, ()> {
         if current == change.new.as_ref() {
             continue;
         }
-        if change.key.starts_with("check_date") {
+        if change.key.starts_with("check_date") && change.new.is_some() {
             // Dates in this form can be compared as text. A later check is even better.
             if current > change.new.as_ref() {
                 continue;
@@ -188,6 +188,14 @@ fn apply(tags: &mut Tags, changes: &[ApprovedChange]) -> Result<bool, ()> {
 
 /// What other mappers read about a change. `tags` are those of the object afterwards.
 fn comment(payload: &Payload, tags: &Tags) -> String {
+    if payload.removes {
+        let gone = old_tags(payload);
+        let name = gone.get("name").cloned();
+        let name = name.or_else(|| kinds::place_label(&gone));
+        let name = name.unwrap_or_else(|| "a place".into());
+        let words = format!("Remove {name}, which is not there any more");
+        return words.chars().take(LONGEST).collect();
+    }
     let name = tags
         .get("name")
         .cloned()
@@ -229,6 +237,14 @@ fn comment(payload: &Payload, tags: &Tags) -> String {
         }
     };
     words.chars().take(LONGEST).collect()
+}
+
+/// What the map said about everything that changes, as the mapper saw it.
+fn old_tags(payload: &Payload) -> Tags {
+    let changes = payload.changes.iter();
+    changes
+        .filter_map(|change| Some((change.key.clone(), change.old.clone()?)))
+        .collect()
 }
 
 /// Whether an app that calls itself this is this one, in any version.
@@ -292,8 +308,20 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
             }
             Some(name) => {
                 let Some(mut object) = self.osm.read(name).await? else {
+                    if payload.removes {
+                        // Someone else was faster.
+                        self.journal.arrived(None, None).await?;
+                        return Ok(Some(Outcome::Sent));
+                    }
                     return Ok(Some(self.back(None, CHANGED).await?));
                 };
+                if payload.deletes().is_some() {
+                    // Everything about it goes, so nothing of it may be new to the mapper.
+                    if object.tags != old_tags(payload) {
+                        return Ok(Some(self.back(Some(&object), CHANGED).await?));
+                    }
+                    return self.upload(None, Some(object)).await;
+                }
                 let mut tags = object.tags.clone();
                 match apply(&mut tags, &payload.changes) {
                     Ok(true) => object.tags = tags,
@@ -305,7 +333,7 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
                 object
             }
         };
-        self.upload(object, old).await
+        self.upload(Some(object), old).await
     }
 
     /// Finds out what became of an upload. Returns whether it has arrived. If not, it cannot arrive any more.
@@ -327,6 +355,8 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
             Some(name) => object.name() == name,
             None => is_new_place(object, self.payload),
         });
+        // What was deleted is in there as well.
+        let found = found.filter(|_| self.payload.deletes().is_none());
         self.journal.arrived(Some(&before.upload), found).await?;
         Ok(true)
     }
@@ -418,19 +448,27 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
         Ok(Outcome::CheckAgain)
     }
 
-    /// Uploads an object, and deletes the one that it replaces. None if one of them is newer than
+    /// Uploads an object, and deletes the one that it replaces, or only deletes one. None if one of them is newer than
     /// what was read. Then nothing was changed.
     async fn upload(
         &self,
-        object: Object,
+        object: Option<Object>,
         old: Option<Object>,
     ) -> Result<Option<Outcome>, SendError> {
-        let comment = comment(self.payload, &object.tags);
+        let none = Tags::new();
+        let tags = object.as_ref().map_or(&none, |object| &object.tags);
+        let comment = comment(self.payload, tags);
         let upload = self.journal.begin(&comment).await?;
+        // Whoever removes a place has no photo of it, and may remember that from a walk.
+        let source = if self.payload.removes {
+            "local knowledge"
+        } else {
+            "survey"
+        };
         let tags = BTreeMap::from([
             ("comment", comment),
             ("created_by", self.made_with.to_owned()),
-            ("source", "survey".to_owned()),
+            ("source", source.to_owned()),
         ]);
         let changeset = match self.osm.create_changeset(&tags).await {
             Ok(changeset) => changeset,
@@ -442,18 +480,18 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
         };
         self.journal.goes_into(&upload, changeset).await?;
 
-        let objects = [object];
-        let document = change_document(&objects, old.as_slice(), changeset);
+        let document = change_document(object.as_slice(), old.as_slice(), changeset);
         match self.osm.upload(changeset, document).await {
             Ok(uploaded) => {
-                let [object] = objects;
-                let done = uploaded
-                    .into_iter()
-                    .find(|done| done.old_id == object.id && done.object.kind == object.kind);
-                let done = done.map(|done| Object {
-                    id: done.object.id,
-                    version: done.version,
-                    ..object
+                let done = object.and_then(|object| {
+                    let mut uploaded = uploaded.into_iter();
+                    let done = uploaded
+                        .find(|done| done.old_id == object.id && done.object.kind == object.kind)?;
+                    Some(Object {
+                        id: done.object.id,
+                        version: done.version,
+                        ..object
+                    })
                 });
                 self.journal.arrived(Some(&upload), done.as_ref()).await?;
                 self.close(changeset).await;
@@ -535,6 +573,7 @@ mod tests {
                 replaces: None,
                 location: None,
                 changes,
+                removes: false,
             };
             comment(&payload, &Tags::from([("name".into(), "Tea".into())]))
         };
@@ -558,6 +597,29 @@ mod tests {
         ] {
             assert_eq!(words(is_new, changes), expected);
         }
+    }
+
+    #[test]
+    fn a_comment_about_a_removal_names_what_is_gone() {
+        let words = |changes| {
+            let payload = Payload {
+                format: 1,
+                object: Some("way/1".parse().unwrap()),
+                version: None,
+                replaces: None,
+                location: None,
+                changes,
+                removes: true,
+            };
+            comment(&payload, &Tags::new())
+        };
+        let name = change("name", Some("Tea"), None);
+        let kind = change("shop", Some("tea"), None);
+        assert_eq!(
+            words(vec![name, kind.clone()]),
+            "Remove Tea, which is not there any more"
+        );
+        assert_eq!(words(vec![kind]), "Remove tea, which is not there any more");
     }
 
     #[test]
@@ -603,6 +665,8 @@ mod tests {
         // Dates of checks never cause a conflict.
         let date = |new| change("check_date", None, Some(new));
         assert_eq!(on(&[date("2026-12-19")]), Ok((false, current())));
+        let gone = change("check_date", Some("2026-12-20"), None);
+        assert!(matches!(on(&[gone]), Ok((true, tags)) if !tags.contains_key("check_date")));
         assert!(
             matches!(on(&[date("2026-12-24")]), Ok((true, tags)) if tags["check_date"] == "2026-12-24")
         );

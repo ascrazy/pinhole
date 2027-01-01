@@ -36,6 +36,7 @@ pub mod provider;
 pub mod publisher;
 pub mod question;
 pub mod reading;
+pub mod removal;
 pub mod review;
 pub mod scout;
 pub mod screens;

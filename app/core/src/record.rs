@@ -14,6 +14,7 @@ use crate::{
     rules::{
         edit::{self, ByHand},
         hours::{self, Comparison},
+        removal,
     },
     words::{explain, why_not_sent},
 };
@@ -24,6 +25,8 @@ pub const CHANGED: &str = "changed";
 const UNKNOWN: &str = "unknown";
 /// The walk of the example that is a part of the app. Its only photo is never published.
 pub const EXAMPLE: &str = "example";
+/// The walk of everything that began on the map and not with a photo.
+pub const WITHOUT_PHOTO: &str = "map";
 /// The longest value OpenStreetMap accepts.
 const LONGEST: usize = 255;
 /// How many places the mapper sees first.
@@ -242,6 +245,10 @@ pub struct Record {
     pub map_url: Option<String>,
     #[serde(default)]
     pub handled: Vec<Handled>,
+    /// The place is not there any more, so it is taken off the map. Such a ticket has no photo, and is only here
+    /// while it is on its way: nothing of it would be lost that the mapper has entered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removes: bool,
     pub updated_at: i64,
 }
 
@@ -343,8 +350,64 @@ impl Record {
             send_problem: None,
             map_url: None,
             handled: Vec::new(),
+            removes: false,
             updated_at: now,
         }
+    }
+
+    /// Takes a place off the map that is not there any more, as soon as the mapper is [`Self::done`]. Everything that
+    /// goes away with it is accepted. An error if it cannot go without leaving something useless behind.
+    pub fn removal(id: String, place: Element, now: i64) -> Result<Self> {
+        let keys = removal::removed(place.object, &place.tags);
+        let keys = keys.ok_or(Error::Invalid(
+            "the place is an area of its own, which only a full editor can remove",
+        ))?;
+        let change = |key: String| Decided {
+            change: Change {
+                old: place.tags.get(&key).cloned(),
+                key,
+                action: Action::Remove,
+                suggested: None,
+                value: None,
+                decision: Decision::Accepted,
+                source: edit::Source::User.as_str().into(),
+                fact_id: None,
+                optional: false,
+                issues: Vec::new(),
+                old_hours: None,
+                new_hours: None,
+            },
+            by_user: true,
+        };
+        Ok(Self {
+            id,
+            walk_id: WITHOUT_PHOTO.into(),
+            state: TicketState::NeedsReview,
+            revision: 1,
+            photos: Vec::new(),
+            location: Some((place.lat, place.lon)),
+            facts: Vec::new(),
+            task: None,
+            search: None,
+            place: Some(Placed {
+                answer: PlaceAnswer::Same,
+                by_app: false,
+                object: Some(place.object),
+                replaces: None,
+                location: None,
+                kind: None,
+            }),
+            changes: keys.into_iter().map(change).collect(),
+            object: Some(place),
+            by_hand: ByHand::default(),
+            rules: edit::VERSION,
+            sending: None,
+            send_problem: None,
+            map_url: None,
+            handled: Vec::new(),
+            removes: true,
+            updated_at: now,
+        })
     }
 
     fn move_to(&mut self, state: TicketState, now: i64) {
@@ -768,6 +831,7 @@ impl Record {
             replaces: self.replaced(),
             location: place.location.map(location),
             changes,
+            removes: self.removes,
         };
         self.sending = Some(Sending {
             id,
