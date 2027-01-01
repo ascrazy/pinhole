@@ -67,6 +67,11 @@ async function answer(request: Request, url: URL): Promise<Response> {
 			throw new Problem(405, "method_not_allowed", "this endpoint does not support that method");
 		}
 	};
+	if (pathname === "/") {
+		only("GET");
+		// For people who open the address in a browser.
+		return Response.redirect("https://pinhole.ascrazy.me/", 302);
+	}
 	if (pathname === "/healthz") {
 		only("GET");
 		await ledger().ping();

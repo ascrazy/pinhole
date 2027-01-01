@@ -12,7 +12,7 @@ Does the same for phones as [the server on Fly.io](../server), with the same add
 
 What differs from the server on Fly.io:
 
-- **No pages.** The landing page and the download of the app stay with the server on Fly.io, until they move to Cloudflare Pages.
+- **No pages.** `/` leads to the landing page at `pinhole.ascrazy.me`. The landing page and the download of the app stay with the server on Fly.io, until they move to Cloudflare Pages.
 - **A question with a field twice** is accepted. Only the one that was checked goes on to the AI.
 - **If the AI cannot be reached at all**, the phone is charged for the question. A Worker does not hear whether it arrived.
 - **Backups:** Cloudflare can take the database back to any moment of the last 30 days. `admin.ts backup` saves the phones and what they have spent in a file.

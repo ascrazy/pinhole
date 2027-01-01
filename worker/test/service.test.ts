@@ -392,8 +392,16 @@ it("leads to the encrypted address", async () => {
 	]);
 });
 
+it("leads people to the landing page", async () => {
+	const answer = await exports.default.fetch("https://pinhole.example/", { redirect: "manual" });
+	expect([answer.status, answer.headers.get("location")]).toEqual([
+		302,
+		"https://pinhole.ascrazy.me/",
+	]);
+});
+
 it("has no pages", async () => {
-	for (const path of ["/", "/app", "/app/", "/app/files/pinhole-0.2.155.apk"]) {
+	for (const path of ["/app", "/app/", "/app/files/pinhole-0.2.155.apk"]) {
 		expect((await exports.default.fetch(`https://pinhole.example${path}`)).status, path).toBe(404);
 	}
 });
