@@ -3,15 +3,23 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use common::{Backend, Phone, openai::Mood, until};
 use pinhole::store::{self, budgets};
 use pinhole_ai::chatgpt::{FINDS, READS};
-use pinhole_core::data::{ReadingState, Ticket, TicketState, Turn};
+use pinhole_core::{
+    data::{ReadingState, Ticket, TicketState, Turn},
+    record::Record,
+};
 use pinhole_phone::{
     ai::{Ai, Choice},
     chatgpt::{Plan as Connected, Stop, View, sign_in::Problem},
+    library,
+    local::Local,
     owner::GUEST,
     worker::{Command, News},
 };
@@ -76,12 +84,23 @@ fn an_app_that_was_stopped_goes_on_and_pays_once() {
 fn a_lost_connection_costs_nothing() {
     let backend = Backend::start(1.0);
     let world = &backend.world;
-    world.change(|world| world.slowness = Duration::from_millis(500));
+    world.change(|world| world.is_thinking = true);
     let phone = backend.phone("phone");
     phone.add(0..2);
     until("asked", || world.questions() == 2);
-    world.change(|world| world.is_offline = true);
-    std::thread::sleep(Duration::from_secs(2));
+    let before = world.get(|world| world.paths.len());
+    world.change(|world| {
+        world.is_offline = true;
+        world.is_thinking = false;
+    });
+    // Both answers get lost, and it tries again in vain.
+    until("asked again", || {
+        world.get(|world| {
+            let asked = world.paths[before..].iter();
+            let asked: HashSet<_> = asked.filter(|path| path.contains("/ai/")).collect();
+            asked.len() == 2
+        })
+    });
     assert!(phone.transfer.now().left > 0, "it is not over");
     world.change(|world| world.is_offline = false);
     phone.until_ready(2);
@@ -117,10 +136,7 @@ fn the_app_says_what_is_left_after_each_photo() {
     let backend = Backend::start(0.0025);
     let phone = backend.phone("phone");
     let left = |wanted: u32| {
-        phone.hears("what is left", |news| match news {
-            News::Device(device) => (device.photos_left == wanted).then_some(()),
-            _ => None,
-        });
+        phone.until_device("what is left", |device| device.photos_left == wanted);
     };
     left(2);
     phone.add(0..1);
@@ -265,15 +281,60 @@ fn a_connected_plan_does_everything_and_costs_nobody_else_anything() {
 
 #[test]
 fn an_answer_of_the_plan_is_saved_before_anything_else_happens() {
-    // The answers arrive after a second. Android ends the app soon after that, wherever it is by then.
-    for after in [1000, 1005, 1010, 1020, 1040, 1080] {
+    let backend = Backend::start(0.0);
+    let credentials = Credentials::memory();
+    backend.connect(&credentials);
+    backend.openai.lock().is_thinking = true;
+    let phone = backend.phone_with("phone", credentials.clone());
+    phone.add(0..2);
+    until("asked", || backend.openai.asked(READS) == 2);
+    // Nothing can be written down about a photo any more, so the app gets no further than to the answers.
+    let library = library::folder(&backend.files("phone"));
+    let db = rusqlite::Connection::open(library.join("pinhole.db")).unwrap();
+    let full =
+        "CREATE TRIGGER full BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT, 'full'); END";
+    db.execute_batch(full).unwrap();
+    backend.openai.lock().is_thinking = false;
+    until("saved", || answers(&backend).len() == 2);
+    // Android ends the app there.
+    phone.stop();
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    let phone = backend.phone_with("phone", credentials);
+    phone.until_ready(2);
+    assert_eq!(backend.openai.asked(READS), 2);
+}
+
+/// The IDs of the questions whose answers from the plan are still needed.
+fn answers(backend: &Backend) -> Vec<String> {
+    let folder = library::folder(&backend.files("phone")).join("answers");
+    let files = std::fs::read_dir(folder).into_iter().flatten();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names
+        .filter_map(|name| Some(name.strip_suffix(".json")?.to_owned()))
+        .collect()
+}
+
+#[test]
+fn an_answer_of_the_plan_counts_wherever_the_app_ends_after_it() {
+    for after in [0, 5, 10, 20, 40, 80] {
         let backend = Backend::start(0.0);
         let credentials = Credentials::memory();
         backend.connect(&credentials);
-        backend.openai.lock().slowness = Duration::from_millis(1000);
         let phone = backend.phone_with("phone", credentials.clone());
         phone.add(0..2);
         until("asked", || backend.openai.asked(READS) == 2);
+        // Once both have arrived, the app may be anywhere. Whatever is slower only ends it at another step.
+        let library = library::folder(&backend.files("phone"));
+        until("arrived", || {
+            let answers = answers(&backend);
+            let all = Local::open(&library).unwrap().records();
+            let has_arrived = |record: &Record| {
+                let question = record.task.as_ref().map(|task| &task.question);
+                record.photos[0].read_by.is_some()
+                    || question.is_some_and(|it| answers.contains(it))
+            };
+            all.iter().all(has_arrived)
+        });
         std::thread::sleep(Duration::from_millis(after));
         phone.stop();
         let phone = backend.phone_with("phone", credentials);
@@ -514,12 +575,13 @@ fn the_first_ai_does_everything_and_the_mapper_can_change_which_one_that_is() {
 fn an_answer_that_was_paid_before_is_used_first() {
     let backend = Backend::start(1.0);
     let world = &backend.world;
-    world.change(|world| world.slowness = Duration::from_millis(500));
+    world.change(|world| world.is_thinking = true);
     let credentials = Credentials::memory();
     let phone = backend.phone_with("phone", credentials.clone());
     phone.add(0..1);
     until("asked", || world.questions() == 1);
     phone.stop();
+    world.change(|world| world.is_thinking = false);
     backend.connect(&credentials);
     let phone = backend.phone_with("phone", credentials);
     phone.until_ready(1);

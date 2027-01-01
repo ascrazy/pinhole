@@ -115,29 +115,38 @@ mod tests {
         Block::on(&View { centre, zoom: 17.0 }, (400.0, 800.0))
     }
 
-    /// Runs until all wishes are heard, and returns what was asked and what was told.
+    /// Runs until something is told, if the last wish needs that, and returns what was asked and what was told.
     fn run(
         answer: Result<Vec<Dated>, Trouble>,
         wishes: Vec<Option<Block>>,
     ) -> (usize, Vec<(Block, bool)>) {
         let (wants, inbox) = channel();
+        let is_wanted = wishes.last().is_some_and(Option::is_some);
+        let (still, start) = (Duration::from_millis(20), Instant::now());
+        // All are there before it starts, so none of them stays the last one for long.
+        for wish in wishes {
+            wants.send(wish).unwrap();
+        }
+        let (tells, hears) = channel();
         let asked = Arc::new(Mutex::new(0));
         let told = Arc::new(Mutex::new(Vec::new()));
         let (count, list) = (Arc::clone(&asked), Arc::clone(&told));
         let tell: Tell = Arc::new(move |news| {
             if let News::Surveyed(block, found) = news {
                 list.lock().unwrap().push((block, found.is_ok()));
+                tells.send(()).unwrap();
             }
         });
         let ask = move |_| {
+            assert!(start.elapsed() >= still, "the map may still move");
             *count.lock().unwrap() += 1;
             answer.clone()
         };
-        let still = Duration::from_millis(20);
         let scout = thread::spawn(move || look(ask, &inbox, &tell, still));
-        for wish in wishes {
-            wants.send(wish).unwrap();
+        if is_wanted {
+            hears.recv_timeout(Duration::from_secs(60)).unwrap();
         }
+        // Time for what must not happen.
         thread::sleep(Duration::from_millis(200));
         drop(wants);
         scout.join().unwrap();

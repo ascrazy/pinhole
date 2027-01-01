@@ -4,11 +4,7 @@
 
 mod common;
 
-use std::{
-    collections::BTreeMap,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, thread, time::Duration};
 
 use common::{
     Backend, Phone,
@@ -656,16 +652,28 @@ fn openstreetmap_is_left_alone_for_as_long_as_it_wants() {
         let words = all[0].problem.as_deref().unwrap_or_default();
         words.contains("wants a break")
     });
-    let refused = Instant::now();
     backend.osm.lock().upload_status = None;
     // Whatever the mapper does.
-    while refused.elapsed() < Duration::from_secs(2) {
+    until("sent", || {
         phone.send(Command::Visible(true));
-        thread::sleep(Duration::from_millis(100));
-    }
-    assert_eq!(backend.osm.lock().uploads(), 0);
+        backend.osm.lock().uploads() == 1
+    });
     phone.until_one(TicketState::Sent);
-    assert!(refused.elapsed() > Duration::from_millis(2500));
+    let osm = backend.osm.lock();
+    let all = || osm.requests.iter().zip(&osm.times);
+    let uploads: Vec<_> = all()
+        .filter(|(name, _)| name.ends_with("/upload"))
+        .collect();
+    assert!(uploads.len() > 1, "it was not refused: {:?}", osm.requests);
+    for (name, refused) in &uploads[..uploads.len() - 1] {
+        // Nothing but the end of that changeset.
+        let close = name.replace("POST", "PUT").replace("/upload", "/close");
+        let (next, time) = all()
+            .find(|(name, time)| time > refused && **name != close)
+            .unwrap();
+        let rest = time.duration_since(**refused);
+        assert!(rest >= Duration::from_secs(3), "{next} after {rest:?}");
+    }
 }
 
 #[test]
@@ -707,11 +715,9 @@ fn an_edit_waits_for_its_author_and_nobody_else_sends_it() {
     phone.send(Command::Visible(true));
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(backend.osm.lock().uploads(), 0);
-    assert_eq!(
-        phone.transfer.now().packed(),
-        0,
-        "Android need not wait for it"
-    );
+    until("Android need not wait for it", || {
+        phone.transfer.now().packed() == 0
+    });
     // The first one comes back, without the second one signing out.
     backend.osm.lock().who = (1, "Developer".into());
     phone.sign_in(&backend.osm);
