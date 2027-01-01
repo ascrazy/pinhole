@@ -36,7 +36,11 @@ use pinhole_ai::{cloudflare, photo};
 use pinhole_protocol::Device;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::{net::TcpListener, task::JoinSet, time::sleep};
+use tokio::{
+    net::TcpListener,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 use tower::ServiceExt;
 
 const SIGN: &[u8] = include_bytes!("../../app/tests/data/sign-rotated-gps.jpg");
@@ -46,10 +50,13 @@ const ANNA: &str = "Bearer hers";
 /// (5000 × 0.07 + 1200 × 0.35) × 1.05 for a photo, and 9000 × 0.042 × 1.05 for its place.
 const PHOTO: i64 = 809;
 const FOUND: i64 = 397;
+/// Only ends a test that would never end by itself. None has to be faster than this.
+const HANGS: Duration = Duration::from_secs(60);
 
 struct Ai {
     photo: (u16, Value),
-    slowness: Duration,
+    /// No photo gets its answer before this is false again.
+    is_thinking: bool,
     asked: Vec<&'static str>,
     /// The last question about a photo.
     question: String,
@@ -88,7 +95,7 @@ impl Service {
     async fn with_limit(photos: i64, today: i64) -> Self {
         let ai = Arc::new(Mutex::new(Ai {
             photo: (200, chat(&sign().to_string())),
-            slowness: Duration::ZERO,
+            is_thinking: false,
             asked: Vec::new(),
             question: String::new(),
         }));
@@ -100,13 +107,14 @@ impl Service {
                     // Neither the question nor the answer belongs in the gateway's log.
                     assert_eq!(headers["cf-aig-collect-log-payload"], "false");
                     assert_eq!(headers["authorization"], "Bearer secret");
-                    let slowness = {
+                    {
                         let mut ai = about_photos.lock().unwrap();
                         ai.asked.push("photo");
                         ai.question = question;
-                        ai.slowness
-                    };
-                    sleep(slowness).await;
+                    }
+                    while about_photos.lock().unwrap().is_thinking {
+                        sleep(Duration::from_millis(5)).await;
+                    }
                     let (status, answer) = about_photos.lock().unwrap().photo.clone();
                     (StatusCode::from_u16(status).unwrap(), Json(answer)).into_response()
                 }),
@@ -208,6 +216,21 @@ impl Service {
         self.ai.lock().unwrap().asked.len()
     }
 
+    /// Whether the AI keeps everyone waiting for its answer about a photo.
+    fn thinks(&self, is_thinking: bool) {
+        self.ai.lock().unwrap().is_thinking = is_thinking;
+    }
+
+    /// Returns once the AI was asked this often.
+    async fn until_asked(&self, count: usize) {
+        let asked = async {
+            while self.asked() < count {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(HANGS, asked).await.expect("the AI was not asked");
+    }
+
     async fn sql(&self, sql: &'static str) {
         let mut tx = self.store.write().await.unwrap();
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
@@ -218,10 +241,13 @@ impl Service {
 #[tokio::test]
 async fn an_answer_that_nobody_waited_for_is_kept_and_paid_once() {
     let service = Service::new(10).await;
-    service.ai.lock().unwrap().slowness = Duration::from_millis(300);
+    service.thinks(true);
     // The phone loses its connection while the model thinks.
-    let cut_off = tokio::time::timeout(Duration::from_millis(100), service.ask(MINE));
-    assert!(cut_off.await.is_err());
+    tokio::select! {
+        early = service.ask(MINE) => panic!("the AI has not answered yet: {early:?}"),
+        () = service.until_asked(1) => {}
+    }
+    service.thinks(false);
     // Opened again, it asks before it prepares the photo.
     let path = format!("/ai/{MINE}");
     let (status, answer) = service.call("GET", &path, &Value::Null).await;
@@ -313,10 +339,12 @@ async fn refusals_of_the_gateway_reach_the_phone_and_cost_nothing() {
 #[tokio::test]
 async fn photos_wait_while_the_budget_is_used_up() {
     let service = Service::new(1).await;
-    service.ai.lock().unwrap().slowness = Duration::from_millis(100);
+    service.thinks(true);
     let (paid, busy) = tokio::join!(service.ask(MINE), async {
-        sleep(Duration::from_millis(30)).await;
-        service.ask(OTHER).await
+        service.until_asked(1).await;
+        let busy = service.ask(OTHER).await;
+        service.thinks(false);
+        busy
     });
     assert_eq!((paid.0, busy.0), (200, 409));
     let (status, problem) = service.ask(OTHER).await;
