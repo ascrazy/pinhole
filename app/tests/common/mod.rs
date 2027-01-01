@@ -2,6 +2,7 @@
 //! OpenStreetMap.
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub(crate) mod cloud;
 #[path = "../../../dev/world/openai.rs"]
 pub(crate) mod openai;
 #[path = "../../../dev/world/osm.rs"]
@@ -16,6 +17,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread::JoinHandle,
@@ -33,7 +35,6 @@ use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use openai::OpenAi;
 use osm::OpenStreetMap;
-pub(crate) mod cloud;
 use pinhole_core::data::{Ticket, TicketState};
 use pinhole_phone::{
     ai::{Ai, Choice},
@@ -47,7 +48,7 @@ use pinhole_phone::{
     session,
     worker::{Command, Home, News, Worker},
 };
-use pinhole_protocol::Activated;
+use pinhole_protocol::{Activated, Device};
 use rune::{FileHandle, credentials::Credentials};
 use tempfile::TempDir;
 
@@ -87,6 +88,8 @@ pub(crate) struct World(pub(crate) Arc<Mutex<Inner>>, pub(crate) Arc<OpenStreetM
 pub(crate) struct Inner {
     pub(crate) ai: u16,
     pub(crate) slowness: Duration,
+    /// No photo gets its answer before this is false again.
+    pub(crate) is_thinking: bool,
     /// Photos that the AI was asked about.
     pub(crate) questions: usize,
     /// Nothing reaches the backend.
@@ -133,6 +136,7 @@ impl World {
         let inner = Mutex::new(Inner {
             ai: 200,
             slowness: Duration::ZERO,
+            is_thinking: false,
             questions: 0,
             is_offline: false,
             loses_answers: false,
@@ -179,6 +183,9 @@ impl World {
             (inner.slowness, inner.ai)
         };
         tokio::time::sleep(slowness).await;
+        while self.get(|world| world.is_thinking) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         (StatusCode::from_u16(status).unwrap(), sign()).into_response()
     }
 
@@ -215,10 +222,18 @@ pub(crate) fn sign_in_as_before(credentials: &Credentials) {
 
 pub(crate) const OLD_SESSIONS: [&str; 2] = ["me.ascrazy.pinhole", "me.ascrazy.pinhole.errand"];
 
+fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    (listener, address)
+}
+
 pub(crate) struct Backend {
     pub(crate) cloud: cloud::Cloud,
     pub(crate) runtime: tokio::runtime::Runtime,
-    pub(crate) address: SocketAddr,
+    /// Our server, as phones reach it.
+    pub(crate) server: axum::Router,
     pub(crate) folder: TempDir,
     pub(crate) world: World,
     pub(crate) openai: Arc<OpenAi>,
@@ -237,13 +252,7 @@ impl Backend {
             .enable_all()
             .build()
             .unwrap();
-        let bind = || {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let address = listener.local_addr().unwrap();
-            (listener, address)
-        };
-        let ((outside, out), (inside, address)) = (bind(), bind());
+        let (outside, out) = bind();
         let osm = OpenStreetMap::new(&format!("http://{out}/osm"), (42, "Anna"));
         osm.lock().put(serde_json::json!({
             "type": "node", "id": 5, "version": 1, "lat": 52.5, "lon": 52.5,
@@ -260,7 +269,7 @@ impl Backend {
         let cloud = cloud::Cloud::start(out, dollars);
         let url = cloud.url.clone();
         let between = world.clone();
-        let router = axum::Router::new()
+        let server = axum::Router::new()
             .fallback(move |request| cloud::forward(url.clone(), request))
             .layer(from_fn(move |request, next| {
                 between.clone().between(request, next)
@@ -268,11 +277,6 @@ impl Backend {
         runtime.spawn(async move {
             let listener = tokio::net::TcpListener::from_std(outside).unwrap();
             axum::serve(listener, services).await.unwrap();
-        });
-        runtime.spawn(async move {
-            let listener = tokio::net::TcpListener::from_std(inside).unwrap();
-            let service = router.into_make_service_with_connect_info::<SocketAddr>();
-            axum::serve(listener, service).await.unwrap();
         });
         let token = cloud.admin("admin/dev-token", Some(serde_json::json!({})));
         std::fs::write(
@@ -283,7 +287,7 @@ impl Backend {
         Self {
             cloud,
             runtime,
-            address,
+            server,
             folder,
             world,
             openai,
@@ -385,6 +389,28 @@ impl Backend {
         self.folder.path().join(phone).join("files")
     }
 
+    /// An address of our server for one start of the app. Nothing gets through any more once `is_over`.
+    fn line(&self, is_over: &Arc<AtomicBool>) -> SocketAddr {
+        let (listener, address) = bind();
+        let is_over = Arc::clone(is_over);
+        let server = self.server.clone();
+        let server = server.layer(from_fn(move |request: Request, next: Next| {
+            let is_over = is_over.load(Ordering::SeqCst);
+            async move {
+                if is_over {
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+                next.run(request).await
+            }
+        }));
+        self.runtime.spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let service = server.into_make_service_with_connect_info::<SocketAddr>();
+            axum::serve(listener, service).await.unwrap();
+        });
+        address
+    }
+
     /// Opens the app on a phone where whoever has a session in here is signed in.
     pub(crate) fn open(&self, name: &str, credentials: Credentials) -> Phone {
         let (commands, receiver) = channel();
@@ -393,7 +419,8 @@ impl Backend {
         let transfer = Arc::<Transfer>::default();
         let chatgpt = ChatGpt::new(Some(&self.openai_address), credentials.clone());
         let chatgpt = Arc::new(chatgpt);
-        let address = format!("http://{}", self.address);
+        let is_over = Arc::<AtomicBool>::default();
+        let address = format!("http://{}", self.line(&is_over));
         let site = Site {
             url: self.osm.site.clone(),
             client_id: "client".into(),
@@ -417,9 +444,11 @@ impl Backend {
             commands,
             news,
             worker,
+            is_over,
             transfer,
             chatgpt,
             shown: RefCell::default(),
+            device: RefCell::default(),
             decided: Cell::new(0),
             osm_id: Cell::new(1),
         }
@@ -462,10 +491,13 @@ pub(crate) struct Phone {
     pub(crate) commands: Sender<Command>,
     pub(crate) news: Receiver<News>,
     worker: JoinHandle<()>,
+    is_over: Arc<AtomicBool>,
     pub(crate) transfer: Arc<Transfer>,
     pub(crate) chatgpt: Arc<ChatGpt>,
     /// What the app shows.
     shown: RefCell<BTreeMap<String, Ticket>>,
+    /// What it knows about its budget for Pinhole AI, while that is on.
+    device: RefCell<Option<Device>>,
     decided: Cell<u64>,
     /// Who publishes.
     pub(crate) osm_id: Cell<i64>,
@@ -507,7 +539,15 @@ impl Phone {
             News::Removed(id) => {
                 shown.remove(id);
             }
-            News::Accounts { owner, .. } => self.osm_id.set(owner.osm_id),
+            News::Accounts {
+                owner, has_pinhole, ..
+            } => {
+                self.osm_id.set(owner.osm_id);
+                if !has_pinhole {
+                    self.device.take();
+                }
+            }
+            News::Device(device) => drop(self.device.replace(Some(device.clone()))),
             _ => {}
         }
         Some(news)
@@ -533,6 +573,19 @@ impl Phone {
                 return tickets;
             }
             assert!(self.next(end).is_some(), "no {what}: {tickets:#?}");
+        }
+    }
+
+    /// Waits until the app knows this about its budget. That can be before or after the photo that it was spent on is
+    /// ready.
+    pub(crate) fn until_device(&self, what: &str, fits: impl Fn(&Device) -> bool) -> Device {
+        let end = Instant::now() + Duration::from_secs(40);
+        loop {
+            let device = self.device.borrow().clone();
+            if let Some(device) = device.filter(&fits) {
+                return device;
+            }
+            assert!(self.next(end).is_some(), "never {what}");
         }
     }
 
@@ -614,10 +667,12 @@ impl Phone {
         self.send(Command::Return(link));
     }
 
-    /// As when Android ends the app: what is only in memory is gone.
+    /// As when Android ends the app: what is only in memory is gone. In here, its other threads can live on for a
+    /// while, but they must not ask our server for anything that the next start of the app has dealt with already.
     pub(crate) fn stop(self) {
         drop(self.commands);
         self.worker.join().unwrap();
+        self.is_over.store(true, Ordering::SeqCst);
     }
 }
 

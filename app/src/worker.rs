@@ -95,6 +95,8 @@ pub enum Command {
     Edits(Vec<Wish>),
     /// Look for old places on this part of the map, or not any more.
     Survey(Option<Block>),
+    /// Open a draft for this place, keeping any edits already made.
+    EditPlace(Element),
     /// Say where the mapper is from now on, or not any more.
     Locate(bool),
     /// Read a photo again after a failure, or one that the mapper began to check by hand.
@@ -254,6 +256,8 @@ pub enum News {
     NotSignedIn(Trouble),
     /// The ticket from which the mapper signed in.
     GoOn(String),
+    /// The requested draft is ready. The mapper may have left its pin in the meantime.
+    Editing(String),
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -433,6 +437,9 @@ fn open(home: &Home) -> Option<Arc<Local>> {
     loop {
         match Local::open(&folder) {
             Ok(local) => {
+                crate::diagnostics::record(crate::diagnostics::Event::Database {
+                    damaged: local.was_damaged,
+                });
                 if local.was_damaged {
                     (home.tell)(News::Notice(DAMAGED.into()));
                 }
@@ -440,6 +447,7 @@ fn open(home: &Home) -> Option<Arc<Local>> {
             }
             Err(local::Error::TooNew) => return None,
             Err(error) => {
+                crate::diagnostics::record(crate::diagnostics::Event::DatabaseError);
                 if std::mem::take(&mut is_first) {
                     (home.tell)(News::Notice(error.to_string()));
                 }
@@ -717,6 +725,7 @@ impl Worker {
     }
 
     fn sign_in(&mut self, ticket_id: Option<String>) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInStarted);
         match Attempt::start(&self.home.files, ticket_id) {
             Ok(attempt) => {
                 self.home.permits.settle();
@@ -774,6 +783,7 @@ impl Worker {
     }
 
     fn not_signed_in(&self, trouble: Trouble) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInFinished { ok: false });
         (self.home.tell)(News::NotSignedIn(trouble));
     }
 
@@ -820,6 +830,7 @@ impl Worker {
 
     /// Someone lets this phone publish in their name.
     fn connect(&mut self, mapper: Mapper, token: &str, ticket_id: Option<String>) {
+        crate::diagnostics::record(crate::diagnostics::Event::SignInFinished { ok: true });
         if !self.owner.is_guest() && self.owner.osm_id != mapper.id {
             // Only one can publish. What the other one has published waits for them.
             self.home.permits.give_back(self.owner.osm_id);
@@ -1149,6 +1160,7 @@ impl Worker {
             }
             Command::Tiles(tiles) => self.painter.want(tiles),
             Command::Survey(block) => self.scout.want(block),
+            Command::EditPlace(place) => self.edit_place(place),
             Command::Locate(true) => location::watch(&self.home.tell),
             Command::Locate(false) => location::stop(),
             Command::Edits(wishes) => {
@@ -1192,6 +1204,9 @@ impl Worker {
     }
 
     fn pick(&mut self, walk_id: String, photos: &[FileHandle]) {
+        crate::diagnostics::record(crate::diagnostics::Event::Import {
+            count: photos.len(),
+        });
         let (mut failed, mut left_out) = (0, LeftOut::default());
         let mut is_full = false;
         // The ticket keeps the original hash even after we replace the file with a smaller JPEG.
@@ -1366,9 +1381,9 @@ impl Worker {
             tickets.entry(record.walk_id).or_default().push(ticket);
         }
         let walks = self.local.walks().into_iter();
-        let walks = walks.filter(|walk| walk.id != WITHOUT_PHOTO).map(|walk| {
+        let walks = walks.filter_map(|walk| {
             let own = tickets.remove(&walk.id).unwrap_or_default();
-            walk_with(&walk, own)
+            (walk.id != WITHOUT_PHOTO || !own.is_empty()).then(|| walk_with(&walk, own))
         });
         let local = self.waiting.iter().map(|photo| LocalPhoto {
             walk_id: photo.walk_id.clone(),
@@ -1528,6 +1543,39 @@ impl Worker {
         self.acts.pop_front();
     }
 
+    /// Save the starting version before opening the editor. All later decisions use the
+    /// same journal as photo edits, even if the app is closed before the first save.
+    fn edit_place(&mut self, place: Element) {
+        let known = self.local.each(|record| {
+            let object = record.object.as_ref()?;
+            (record.walk_id == WITHOUT_PHOTO && object.object == place.object).then(|| {
+                (
+                    record.id.clone(),
+                    record.removes || record.state == TicketState::Ready,
+                )
+            })
+        });
+        let id = match known.into_iter().next() {
+            Some((_, true)) => return,
+            Some((id, false)) => id,
+            None => {
+                let id = new_id();
+                let record = Record::map_edit(id.clone(), place, now_ms());
+                let walk = local::Walk {
+                    id: WITHOUT_PHOTO.into(),
+                    created_at: 0,
+                };
+                if let Err(error) = self.local.add(&walk, record) {
+                    self.notice(format!("Cannot start editing: {error}"));
+                    return;
+                }
+                id
+            }
+        };
+        self.show();
+        (self.home.tell)(News::Editing(id));
+    }
+
     /// Takes a place off the map that is not there any more. If this is repeated because the app was closed in between,
     /// the place is gone already, and nothing happens.
     fn remove_place(&mut self, decided: &Decided, place: &Element) -> local::Result<()> {
@@ -1624,6 +1672,7 @@ impl Worker {
     }
 
     fn added(&mut self, photo: &Waiting, result: Result<bool, adding::Trouble>) {
+        crate::diagnostics::record(crate::diagnostics::Event::Imported { ok: result.is_ok() });
         match result {
             Ok(was_known) => {
                 self.home.transfer.worked();

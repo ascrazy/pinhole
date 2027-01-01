@@ -34,6 +34,8 @@ const text = (value) => ({ type: "text", value });
 const mf = new Miniflare({
 	host: "127.0.0.1",
 	port: 0,
+	// Would ask Cloudflare where this computer is.
+	cf: false,
 	log: new Log(LogLevel.ERROR),
 	workers: [
 		{

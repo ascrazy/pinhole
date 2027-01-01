@@ -1,6 +1,7 @@
 package me.ascrazy.pinhole
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -11,17 +12,33 @@ import android.os.Bundle
 import android.view.SurfaceView
 import dev.rune.RuneActivity
 
+private var checkedExit = false
+
 /**
  * Rune's activity, whose photo picker also asks to keep each photo's location, whose links open over
  * the app, and which shares with ChatGPT.
  */
 class PinholeActivity : RuneActivity() {
+    private external fun startDiagnostics(root: String, sdk: Int)
+    private external fun previousExit(reason: Int, at: Long)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keeps the last picture while something covers the app. Otherwise it is black for a moment
         // when that slides away.
         if (Build.VERSION.SDK_INT >= 34) {
             runeView.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
+        }
+        startDiagnostics(noBackupFilesDir.absolutePath, Build.VERSION.SDK_INT)
+        if (Build.VERSION.SDK_INT >= 30 && !checkedExit) {
+            checkedExit = true
+            val manager = getSystemService(ActivityManager::class.java)
+            kotlin.concurrent.thread(name = "previous-exit") {
+                val exit = runCatching {
+                    manager.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
+                }.getOrNull()
+                if (exit != null) previousExit(exit.reason, exit.timestamp)
+            }
         }
         Work.watch(this)
         Device.watch(this)

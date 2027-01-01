@@ -7,8 +7,9 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use pinhole_core::{
-    data::{Bounds, Location, ObjectId, Tags},
+    data::{Bounds, Location, ObjectId, Tags, Ticket, TicketState},
     places::{Element, overpass::Dated},
+    record::WITHOUT_PHOTO,
     rules::removal::removed,
 };
 use pinhole_design::{Age, TextSize};
@@ -297,6 +298,25 @@ impl Survey {
 }
 
 impl State {
+    pub fn map_edit(&self, object: ObjectId) -> Option<&Ticket> {
+        self.tickets(WITHOUT_PHOTO)
+            .iter()
+            .find(|ticket| ticket.place.as_ref().and_then(|place| place.object) == Some(object))
+    }
+
+    pub fn edit_place(&mut self, object: ObjectId, tx: &mut Tx) {
+        if *self.pages.top() != Page::Stale || self.is_going(object) {
+            return;
+        }
+        if let Some(ticket) = self.map_edit(object) {
+            if ticket.state == TicketState::NeedsReview {
+                self.show_photo(WITHOUT_PHOTO.into(), ticket.id.clone(), tx);
+            }
+        } else if let Some(place) = self.survey.chosen().filter(|p| p.object == object) {
+            self.send(Command::EditPlace(place.element()));
+        }
+    }
+
     pub fn open_stale(&mut self, tx: &mut Tx) {
         if !matches!(self.pages.top(), Page::Home | Page::Settings) || !self.is_signed_in {
             return;

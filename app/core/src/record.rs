@@ -281,11 +281,11 @@ pub fn check(key: &str, value: &str) -> Result<()> {
 }
 
 /// Whether the mapper can write a value for a detail that nothing was suggested for. What kind of business
-/// it is, they choose from a list, and dates of checks are set by the app.
+/// it is, they choose from a list.
 fn can_be_written(key: &str) -> bool {
     !key.is_empty()
-        && key.len() <= LONGEST
-        && !key.starts_with("check_date")
+        && key.chars().count() <= LONGEST
+        && !key.chars().any(char::is_control)
         && !kinds::KEYS.contains(&key)
 }
 
@@ -379,7 +379,17 @@ impl Record {
             },
             by_user: true,
         };
+        let changes = keys.into_iter().map(change).collect();
         Ok(Self {
+            changes,
+            removes: true,
+            ..Self::map_edit(id, place, now)
+        })
+    }
+
+    /// The mapper chose this existing place on the map. No sign has been read or checked.
+    pub fn map_edit(id: String, place: Element, now: i64) -> Self {
+        Self {
             id,
             walk_id: WITHOUT_PHOTO.into(),
             state: TicketState::NeedsReview,
@@ -397,7 +407,7 @@ impl Record {
                 location: None,
                 kind: None,
             }),
-            changes: keys.into_iter().map(change).collect(),
+            changes: Vec::new(),
             object: Some(place),
             by_hand: ByHand::default(),
             rules: edit::VERSION,
@@ -405,9 +415,9 @@ impl Record {
             send_problem: None,
             map_url: None,
             handled: Vec::new(),
-            removes: true,
+            removes: false,
             updated_at: now,
-        })
+        }
     }
 
     fn move_to(&mut self, state: TicketState, now: i64) {
@@ -615,6 +625,7 @@ impl Record {
             .filter_map(|photo| photo.captured_local.as_deref());
         let day = first.min().and_then(|time| time.get(..10)?.parse().ok());
         let changes = edit::changes(edit::Input {
+            from_map: self.walk_id == WITHOUT_PHOTO,
             answer: placed.answer,
             tags: self.mapped().map_or(&none, |object| &object.tags),
             facts: &self.facts,
@@ -690,7 +701,12 @@ impl Record {
         let value = wanted.value.as_deref().map(str::trim);
         let value = value.filter(|value| !value.is_empty());
         let known = self.changes.iter().position(|one| one.change.key == key);
-        let is_written = known.is_none_or(|n| self.changes[n].change.source == "user");
+        let is_written = known.is_none_or(|n| {
+            matches!(
+                self.changes[n].change.source.as_str(),
+                "user" | "check_date"
+            )
+        });
         if is_written {
             return self.write(key, value, wanted.decision, now);
         }
@@ -754,7 +770,10 @@ impl Record {
         let mapped = self.mapped().and_then(|object| object.tags.get(key));
         let value = value.filter(|_| decision == Decision::Accepted);
         match value {
-            Some(value) if mapped.is_none_or(|mapped| mapped != value) => {
+            // Even confirming the original date overrides the date of the photo.
+            Some(value)
+                if mapped.is_none_or(|mapped| mapped != value) || key.starts_with("check_date") =>
+            {
                 check(key, value)?;
                 self.by_hand.values.insert(key.into(), value.into());
             }
@@ -811,8 +830,14 @@ impl Record {
                 key: change.key.clone(),
                 old: change.old.clone(),
                 new: change.value.clone(),
+                manual_date: change.source == "user" && change.key.starts_with("check_date"),
             })
             .collect();
+        if self.walk_id == WITHOUT_PHOTO
+            && (changes.is_empty() || self.send_problem.as_deref() == Some("gone"))
+        {
+            return Err(Error::Undecided);
+        }
         let says_what = |change: &ApprovedChange| kinds::KEYS.contains(&change.key.as_str());
         if place.answer == PlaceAnswer::New {
             if !changes.iter().any(says_what) {
@@ -832,6 +857,7 @@ impl Record {
             location: place.location.map(location),
             changes,
             removes: self.removes,
+            from_map: self.walk_id == WITHOUT_PHOTO,
         };
         self.sending = Some(Sending {
             id,
@@ -1218,6 +1244,12 @@ impl Record {
             .as_ref()
             .and_then(|place| place.object.or(place.replaces));
         let gone = was.filter(|_| object.is_none() && why == CHANGED);
+        if self.walk_id == WITHOUT_PHOTO && object.is_none() {
+            // Never offer to move a draft to another place. Keep the original and the mapper's work.
+            self.move_to(TicketState::NeedsReview, now);
+            self.send_problem = Some(if gone.is_some() { "gone" } else { why }.to_owned());
+            return gone;
+        }
         match (object, before) {
             (Some(object), Some(placed)) if placed.object.is_some() => {
                 self.set_place(placed, Some(object.clone()), now);

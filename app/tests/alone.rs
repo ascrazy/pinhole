@@ -286,10 +286,8 @@ fn pinhole_ai_needs_no_account_and_starts_only_once() {
     phone.until_one(TicketState::NeedsChoice);
     assert_eq!(backend.world.questions(), 0, "nobody has agreed to that");
     let left = |phone: &Phone| {
-        phone.hears("what is left", |news| match news {
-            News::Device(device) => Some((device.photos_left, device.code)),
-            _ => None,
-        })
+        let device = phone.until_device("what is left", |_| true);
+        (device.photos_left, device.code)
     };
     let trouble = |phone: &Phone| {
         phone.hears("the trouble", |news| match news {
@@ -885,15 +883,9 @@ fn photos_without_a_location_are_left_out() {
 fn an_app_that_is_too_old_keeps_everything_for_the_next_one() {
     use axum::{Router, http::StatusCode};
     let backend = Backend::start(1.0);
-    let runtime = &backend.runtime;
-    let listener = runtime
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
-    let address = listener.local_addr().unwrap();
-    let routes = Router::new().fallback(async || StatusCode::UPGRADE_REQUIRED);
-    runtime.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let server = Router::new().fallback(async || StatusCode::UPGRADE_REQUIRED);
     let credentials = Credentials::memory();
-    let old = Backend { address, ..backend };
+    let old = Backend { server, ..backend };
     let phone = old.phone_with("phone", credentials.clone());
     phone.hears("the update", |news| (news == News::TooOld).then_some(()));
     let decided = Decided {

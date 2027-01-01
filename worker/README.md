@@ -7,7 +7,7 @@ It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy i
 | [index.ts](src/index.ts)             | The addresses that phones know                                                                                                 |
 | [ledger.ts](src/ledger.ts)           | A Durable Object, of which there is one. It remembers phones, what they have spent, and answers that they have not fetched yet |
 | [asker.ts](src/asker.ts)             | A Durable Object for each question. It asks the AI, and goes on if the phone is gone. It stores nothing                        |
-| [question.ts](src/question.ts)       | Which questions we pay for                                                                         |
+| [question.ts](src/question.ts)       | Which questions we pay for                                                                                                     |
 | [attestation.ts](src/attestation.ts) | [Which phones may use it](../docs/activation.md)                                                                               |
 
 How it works

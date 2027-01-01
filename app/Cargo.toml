@@ -46,6 +46,7 @@ uuid = { version = "1.30", features = ["v4", "v7"] }
 rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
 # Only asks whether notifications may be shown.
 rune-notify = { workspace = true }
 

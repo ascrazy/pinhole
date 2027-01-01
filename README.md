@@ -1,6 +1,6 @@
 # <img src="favicon.svg" width="32" alt=""> Pinhole
 
-Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md).
+Photograph shop doors on a walk, then turn the photos into checked OpenStreetMap edits. [How it works](docs/flow.md), [data model](docs/data-model.md), [product brief](docs/product.md), [local diagnostics](docs/diagnostics.md).
 
 Its first name was OSM Companion. A database from then is still called `osm-companion.db`, and stays in use under that name.
 

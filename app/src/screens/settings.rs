@@ -209,7 +209,7 @@ fn publishing(s: &State, t: &Theme) -> Vec<El> {
     vec![head, card, edits, stale]
 }
 
-fn this_phone(t: &Theme) -> [El; 2] {
+fn this_phone(t: &Theme) -> [El; 3] {
     let words = "Delete all photos and places";
     let delete = row()
         .key("delete-all")
@@ -234,6 +234,14 @@ fn this_phone(t: &Theme) -> [El; 2] {
     let about = "Your photos and places are only here.";
     [
         section(t, "This phone", Some(about)).key("this-phone"),
+        link_row(
+            t,
+            "open-diagnostics",
+            "Diagnostics",
+            None,
+            title(t, "Diagnostics"),
+        )
+        .on_press(|s: &mut State, tx: &mut Tx| s.diagnostics(tx)),
         delete,
     ]
 }
