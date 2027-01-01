@@ -244,7 +244,7 @@ So a release holds exactly the programs that were deployed. The settings in `dep
 
 If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
-On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev` or [an address of your own](#an-address-of-your-own). The computer needs:
+On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev` or [an address of your own](#an-address-of-your-own). If Pinhole AI is somewhere else, such as on [Cloudflare Workers](worker/README.md), set `PINHOLE_AI` to its address as well. The app then only gets its updates from `PINHOLE_SERVER`. The computer needs:
 
 - [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
 - The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).

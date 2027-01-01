@@ -22,18 +22,26 @@ pub const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
 /// Whether this app is for a real server.
 pub const IS_REAL: bool = VERSION.is_some();
 
-/// Set when the app is built, for example `http://100.64.0.1:8700`.
+/// Where newer versions of the app are, and how others on the internet can find out what it is. Set when the app is
+/// built, for example `http://100.64.0.1:8700`.
 pub const ADDRESS: &str = match option_env!("PINHOLE_SERVER") {
     Some(address) => address,
     None => "http://127.0.0.1:8700",
+};
+
+/// Where Pinhole AI is, which every request in this file goes to. The same address, unless the app is built with
+/// another one.
+pub const AI: &str = match option_env!("PINHOLE_AI") {
+    Some(address) => address,
+    None => ADDRESS,
 };
 
 /// What an app for a real server publishes is on OpenStreetMap, so one for trying things out must not
 /// be able to reach any. Only deploy/build-app.sh sets a version. An emulator reaches this computer
 /// with `adb reverse`.
 const _: () = assert!(
-    VERSION.is_some() || is_this_computer(ADDRESS),
-    "only deploy/build-app.sh builds apps for a real server: unset PINHOLE_SERVER, or set it to http://127.0.0.1:<port>"
+    VERSION.is_some() || is_this_computer(ADDRESS) && is_this_computer(AI),
+    "only deploy/build-app.sh builds apps for a real server: unset PINHOLE_SERVER and PINHOLE_AI, or set them to http://127.0.0.1:<port>"
 );
 
 /// Whether it is `http://127.0.0.1:` and a port, and nothing else.

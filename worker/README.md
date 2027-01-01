@@ -1,6 +1,6 @@
 # Pinhole AI on Cloudflare Workers
 
-Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy it. **The app still asks the server on Fly.io**, at `pinhole.ascrazy.me`.
+Does the same for phones as [the server on Fly.io](../server), with the same addresses and answers, so an app cannot tell them apart. It is at `pinhole-ai.ascrazy.me`, and [releases](../README.md#releases) deploy it. The app asks it since the release after 0.2.164. Older ones still ask the server on Fly.io, at `pinhole.ascrazy.me`.
 
 |                                      |                                                                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -46,6 +46,8 @@ Measured on 2026-12-31, on the free plan, with photos of 0.3 to 5.3 MB: the Work
 
 Beyond the daily allowance (100,000 requests, and as many to Durable Objects), Cloudflare answers with errors until midnight UTC. It does not charge for more. What the AI costs is limited by `AI_BUDGET_PER_DAY`.
 
-## If it becomes the real service
+## Phones that used the server on Fly.io
 
-Phones keep their tokens and budgets only if their rows move: stop the old server from answering (`moved = true`), make a copy with `pinhole backup`, and take it over with `admin.ts restore <pinhole.db>` before any phone has asked the new one.
+A phone that the Worker does not know sees Pinhole AI turned off, and can activate it again with a new budget. To spare it that, copy the phones **before** it gets an app that asks here: make a copy with `pinhole backup`, and take it over with `admin.ts restore <pinhole.db>`. That only works while the Worker knows no phones.
+
+Both servers then count on their own. So until all phones have the new app, all of them together can spend `AI_BUDGET_PER_DAY` twice.

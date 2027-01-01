@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Builds the phone app for the server in PINHOLE_SERVER, and prints where the APK is. Android
-# does not install it before sign-app.sh has signed it. Needs the tools of app/mise.toml.
+# Builds the phone app for the server in PINHOLE_SERVER, and prints where the APK is. Pinhole AI can be
+# at another address, in PINHOLE_AI. Android does not install the app before sign-app.sh has signed it.
+# Needs the tools of app/mise.toml.
 #
 # A version that is there already is not built again. If the address of the real server changes, change
 # something here as well: otherwise the app keeps its version, and phones do not get the update. Set
 # the new address on GitHub before that is merged, because the release is built with it.
-# Last time: from fly.dev to a domain of our own, in the release after 0.1.99.
+# Last time: Pinhole AI from Fly.io to Cloudflare Workers, in the release after 0.2.164.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PINHOLE_SERVER:?is missing}"
+# GitHub gives us an empty one if it is not set.
+export PINHOLE_AI=${PINHOLE_AI:-$PINHOLE_SERVER}
 # The gallery is not in the app.
 if [ -n "$(git status --porcelain -- app ':!app/gallery' protocol deploy/build-app.sh)" ]; then
     echo "Commit first: the version number counts commits." >&2
@@ -24,7 +27,7 @@ if [ "$code" = 1 ]; then
     code=${version%%-*}
     version=0.2.$version
 fi
-folder=$PWD/app/target/publish/$(printf %s "$PINHOLE_SERVER" | sha256sum | cut -c 1-12)
+folder=$PWD/app/target/publish/$(printf %s "$PINHOLE_SERVER $PINHOLE_AI" | sha256sum | cut -c 1-12)
 apk=$folder/pinhole-$version-unsigned.apk
 if [ -f "$apk" ]; then
     echo "$apk"
