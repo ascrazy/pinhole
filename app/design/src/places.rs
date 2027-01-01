@@ -12,6 +12,8 @@ use crate::{
 
 /// Size of a pin with an icon, of the chosen one, and of a dot, for a map that shows more.
 pub const PIN: f32 = 30.0;
+/// The smallest pin with an icon, for a map with many of them.
+pub const SMALL_PIN: f32 = 24.0;
 pub const CHOSEN_PIN: f32 = 42.0;
 pub const DOT: f32 = 14.0;
 /// Size of a button on the map with only an icon.
@@ -69,6 +71,11 @@ impl PlaceKind {
     }
 }
 
+/// Around the pins of old places.
+fn halo_color() -> Color {
+    Color::srgb_u8(0xff, 0x8a, 0x00)
+}
+
 /// How long ago somebody last changed a place on OpenStreetMap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Age {
@@ -81,31 +88,41 @@ pub enum Age {
 impl Age {
     pub const ALL: [Self; 3] = [Self::Months, Self::Years, Self::Long];
 
-    /// Darker with the time, so that they can be told apart without seeing the hue.
+    /// How far the halo reaches beyond a pin that is `side` wide. Its width says the age, so that nobody has to tell
+    /// colours apart.
     #[must_use]
-    pub fn color(self) -> Color {
+    pub fn halo(self, side: f32) -> f32 {
+        let is_dot = side < SMALL_PIN;
         match self {
-            Self::Months => Color::srgb_u8(0xc9, 0x8a, 0x00),
-            Self::Years => Color::srgb_u8(0xd0, 0x45, 0x0c),
-            Self::Long => Color::srgb_u8(0x86, 0x10, 0x2a),
+            Self::Months => 0.0,
+            Self::Years if is_dot => 2.0,
+            Self::Years => 3.0,
+            Self::Long if is_dot => 5.0,
+            Self::Long => 7.0,
         }
     }
 }
 
-/// A pin that says how old a place is, instead of what it is. The icon still does.
+/// A pin with a halo that is wider the older the place is. Its colour and icon say what it is, as everywhere.
 #[must_use]
 pub fn aged_pin(kind: PlaceKind, age: Age, side: f32, is_chosen: bool) -> El {
-    pin(kind, age.color(), side, is_chosen)
+    let pin = place_pin(kind, side, is_chosen);
+    match age {
+        Age::Months => pin,
+        // The wide one covers more of the map, so it lets more of it through.
+        Age::Years => pin.outline(age.halo(side), 0.0, halo_color().alpha(0.6)),
+        Age::Long => pin.outline(age.halo(side), 0.0, halo_color().alpha(0.5)),
+    }
 }
 
-/// A round pin, `side` wide. Below the size of [`PIN`], it has no icon.
+/// A round pin, `side` wide. Below the size of [`SMALL_PIN`], it has no icon.
 #[must_use]
 pub fn place_pin(kind: PlaceKind, side: f32, is_chosen: bool) -> El {
-    pin(kind, kind.color(), side, is_chosen)
-}
-
-fn pin(kind: PlaceKind, color: Color, side: f32, is_chosen: bool) -> El {
-    let color = if is_chosen { Color::BLACK } else { color };
+    let color = if is_chosen {
+        Color::BLACK
+    } else {
+        kind.color()
+    };
     let pin = el()
         .size(side, side)
         .radius(side / 2.0)
@@ -113,7 +130,7 @@ fn pin(kind: PlaceKind, color: Color, side: f32, is_chosen: bool) -> El {
         .fill(color)
         .border(if side < PIN { 2.0 } else { 2.5 }, Color::WHITE)
         .shadow(1.0, 4.0, Color::BLACK.alpha(0.35));
-    if side < PIN {
+    if side < SMALL_PIN {
         return pin;
     }
     pin.child(icon(kind.icon(), side * 0.54).color(Color::WHITE))

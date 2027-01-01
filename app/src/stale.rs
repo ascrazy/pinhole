@@ -17,7 +17,7 @@ use rune::{Drag, Phase, Tx};
 use rune_kit::NavigationStack;
 
 use crate::{
-    app::{Page, State},
+    app::{Menu, Page, State},
     labels::count,
     location::Fix,
     map::{TileId, View},
@@ -26,8 +26,8 @@ use crate::{
     worker::Command,
 };
 
-/// A place that was changed in the last days is not shown.
-pub const FRESH_DAYS: i64 = 30;
+/// A place that was changed in the last three months is not shown.
+pub const FRESH_DAYS: i64 = 90;
 /// What is known about the map is known for whole squares of this zoom. One is about 360 metres wide in Minsk.
 const SQUARE: u8 = 16;
 /// Farther out, there would be too many places to ask for.
@@ -213,8 +213,10 @@ pub struct Survey {
 pub struct Shown<'a> {
     /// The oldest ones first, with where they are on the screen.
     pub places: Vec<(&'a Stale, (f32, f32))>,
-    /// How many there are, also if they are too many for the map.
+    /// How many of them are old enough for the mapper, also if they are too many for the map.
     pub all: usize,
+    /// How many there are of any age.
+    pub any_age: usize,
 }
 
 /// What the page says at its top.
@@ -491,6 +493,8 @@ impl State {
             .map(|place| (place, self.map.position(size, place.location)))
             .filter(|(_, at)| is_on(*at))
             .collect();
+        let any_age = places.len();
+        places.retain(|(place, _)| place.age() >= self.oldness);
         let chosen = self.survey.chosen;
         places.sort_by_key(|(place, _)| {
             (
@@ -501,7 +505,26 @@ impl State {
         });
         let all = places.len();
         places.truncate(MOST);
-        Shown { places, all }
+        Shown {
+            places,
+            all,
+            any_age,
+        }
+    }
+
+    /// Opens the drawer that says how old a place has to be.
+    pub fn open_ages(&mut self) {
+        // Its card would be behind the drawer.
+        self.survey.chosen = None;
+        self.menu = Some(Menu::Ages);
+    }
+
+    /// Only places that are at least this old stay on the map, also the next time.
+    pub fn show_from(&mut self, age: Age) {
+        if self.oldness != age {
+            self.oldness = age;
+            self.send(Command::ShowFrom(age));
+        }
     }
 
     pub fn stale_status(&self) -> Status {
@@ -583,7 +606,7 @@ pub mod tests {
     fn what_was_changed_a_short_time_ago_is_left_out() {
         let mut survey = Survey::default();
         let block = Block::on(&view(START), SIZE);
-        let days = [29, 30, 364, 365, 1094, 1095];
+        let days = [89, 90, 364, 365, 1094, 1095];
         let shops = (1..).zip(days).map(|(id, days)| shop(id, MINSK, days));
         // Another one is far away from where somebody asked.
         let far = Location {
@@ -602,7 +625,7 @@ pub mod tests {
             .map(|place| (place.ago(), place.short_age(), place.age()))
             .collect();
         let expected = [
-            ("1 month ago", "1 mo", Age::Months),
+            ("3 months ago", "3 mo", Age::Months),
             ("11 months ago", "11 mo", Age::Months),
             ("1 year ago", "1 y", Age::Years),
             ("2 years ago", "2 y", Age::Years),

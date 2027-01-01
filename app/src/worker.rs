@@ -24,6 +24,7 @@ use pinhole_core::{
     record::{self, EXAMPLE, Reader, Record, Sending, SentBy, WITHOUT_PHOTO},
     words::{self, explain},
 };
+use pinhole_design::Age;
 use pinhole_protocol::{Activated, Device};
 use rune::{FileHandle, credentials::Credentials};
 
@@ -85,6 +86,8 @@ pub enum Command {
     /// The mapper answered the offer to show the progress in a notification, or left it alone, so this
     /// phone does not make it again.
     EndOffer,
+    /// How old a place has to be for the map of places to update. The phone remembers it.
+    ShowFrom(Age),
     /// The mapper answered the offer of a newer version of the app, so it is not made again for a while.
     EndUpdate,
     /// List all places around a ticket's photo.
@@ -232,6 +235,8 @@ pub enum News {
     Failing(Option<String>),
     /// Someone on this phone has confirmed what publishing means.
     KnowsPublishing,
+    /// How old a place has to be for the map of places to update, as it was the last time.
+    ShowFrom(Age),
     /// This phone has not offered yet to show the progress in a notification.
     MayOffer,
     /// There is a newer version of the app. Whether to offer it now, and not only in the settings.
@@ -354,6 +359,31 @@ fn was_offered(files: &Path) -> PathBuf {
     files.join("was-offered-progress")
 }
 
+/// How old a place has to be for the map of places to update.
+fn oldness(files: &Path) -> PathBuf {
+    files.join("oldness")
+}
+
+/// What is in that file.
+const OLDNESS: [(Age, &[u8]); 3] = [
+    (Age::Months, b"months"),
+    (Age::Years, b"years"),
+    (Age::Long, b"long"),
+];
+
+/// None if the mapper has never chosen, or the file is broken.
+fn saved_oldness(files: &Path) -> Option<Age> {
+    let saved = fs::read(oldness(files)).ok()?;
+    let mut all = OLDNESS.into_iter();
+    Some(all.find(|(_, word)| *word == saved)?.0)
+}
+
+fn save_oldness(files: &Path, age: Age) {
+    if let Some((_, word)) = OLDNESS.iter().find(|(known, _)| *known == age) {
+        cache::write(&oldness(files), word);
+    }
+}
+
 /// Saves decisions at once, and passes all commands on in the same order. Nothing here waits for anything else.
 ///
 /// Small photos that this phone has are shown at once, because they come while the mapper scrolls.
@@ -405,6 +435,7 @@ fn keep(
             // Without the file, the app only asks once more.
             Command::KnowsPublishing => cache::write(&knows_publishing(files), &[]),
             Command::EndOffer => cache::write(&was_offered(files), &[]),
+            Command::ShowFrom(age) => save_oldness(files, *age),
             // Also if the worker does nothing any more, because the app is too old.
             Command::EndUpdate => updates.answered(),
             Command::Visible(is_visible) => updates.visible(*is_visible),
@@ -559,6 +590,9 @@ impl Worker {
         let transfer = Arc::clone(&home.transfer);
         if knows_publishing(&files).exists() {
             tell(News::KnowsPublishing);
+        }
+        if let Some(age) = saved_oldness(&files) {
+            tell(News::ShowFrom(age));
         }
         if !was_offered(&files).exists() {
             tell(News::MayOffer);
@@ -1148,7 +1182,10 @@ impl Worker {
                 self.acts.retain(|known| known.id != decided.id);
                 self.held.insert(decided.id);
             }
-            Command::KnowsPublishing | Command::EndOffer | Command::EndUpdate => {}
+            Command::KnowsPublishing
+            | Command::EndOffer
+            | Command::ShowFrom(_)
+            | Command::EndUpdate => {}
             Command::TakeBack(decided) => {
                 self.held.remove(&decided.id);
                 self.acts.retain(|known| known.id != decided.id);
@@ -1786,5 +1823,23 @@ fn walk_with(walk: &local::Walk, mut tickets: Vec<Ticket>) -> WalkDetail {
             covers: covers.collect(),
         },
         tickets,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chosen_age_is_there_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(saved_oldness(folder.path()), None);
+        for age in Age::ALL {
+            save_oldness(folder.path(), age);
+            assert_eq!(saved_oldness(folder.path()), Some(age));
+        }
+        cache::write(&oldness(folder.path()), b"?");
+        assert_eq!(saved_oldness(folder.path()), None);
     }
 }

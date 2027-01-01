@@ -1,4 +1,5 @@
-//! A map of the places around the mapper that nobody has changed for a while. The older one is, the darker its pin.
+//! A map of the places around the mapper that nobody has changed for a while. The older one is, the wider
+//! the halo around its pin.
 
 use pinhole_core::{
     data::{Ticket, TicketState, address::own_address, kinds},
@@ -7,18 +8,19 @@ use pinhole_core::{
     words::is_other_account,
 };
 use pinhole_design::{
-    Age, BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, ROW_RADIUS,
-    SMALL, TOOL, TextSize, Theme, aged_pin, alert, alert_height, drawer, half_of,
-    icons::{LOCATE, PENCIL},
-    map_tool, menu_item, message_height, paper, raised, small,
+    Age, BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, MARGIN, NAME,
+    PlaceKind, ROW_RADIUS, SMALL, SMALL_PIN, Stop, TITLE, TOOL, TextSize, Theme, aged_pin, alert,
+    alert_height, clear_drawer, drawer, half_of,
+    icons::{DOWN, LOCATE, PENCIL},
+    map_tool, menu_item, message_height, paper, raised, small, stops,
 };
-use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
     MESSAGE_GAP, countdown,
     map::{
-        ABOVE_CREDIT, ABOVE_PIN, CARD, EDGE, ICONS, INSIDE, NAMES, behind_clock, below_top,
-        blue_point, card_width, credit, kind_of, label_beside, on_pin, popup, squares, top,
+        ABOVE_CREDIT, ABOVE_PIN, CARD, EDGE, INSIDE, NAMES, behind_clock, below_top, blue_point,
+        card_width, credit, hint_of, kind_of, label_beside, on_pin, popup, squares, top_with,
         visible,
     },
     messages,
@@ -32,19 +34,44 @@ use crate::{
     stale::{Shown, Stale, Status},
 };
 
+/// From here on, pins have icons. They are smaller than on the other maps and begin farther out, so that they have them
+/// when the page opens.
+const ICONS: f64 = 16.2;
+
+/// "3 months", "1 year".
+fn least(age: Age) -> &'static str {
+    match age {
+        Age::Months => "3 months",
+        Age::Years => "1 year",
+        Age::Long => "3 years",
+    }
+}
+
+fn or_more(age: Age) -> &'static str {
+    match age {
+        Age::Months => "3 months +",
+        Age::Years => "1 year +",
+        Age::Long => "3 years +",
+    }
+}
+
 /// What the map says at its top.
-fn words(status: Status, shown: &Shown<'_>) -> String {
+fn words(status: Status, shown: &Shown<'_>, from: Age) -> String {
     match status {
         Status::Locating => "Finding where you are…".into(),
         Status::TooFar => "Zoom in to see places".into(),
         Status::Looking => "Looking for places…".into(),
         Status::Trouble(Why::NoConnection) => "No connection. Trying again…".into(),
         Status::Trouble(Why::Busy) => "The map is busy. Trying again soon…".into(),
-        Status::Found if shown.all == 0 => "Nothing older than a month here".into(),
+        Status::Found if shown.all == 0 => format!("Nothing older than {} here", least(from)),
         Status::Found if shown.all > shown.places.len() => {
             format!("The {} oldest of {} places", shown.places.len(), shown.all)
         }
-        Status::Found => format!("{} unchanged for a month", count(shown.all, "place")),
+        Status::Found => format!(
+            "{} unchanged for {}",
+            count(shown.all, "place"),
+            least(from)
+        ),
     }
 }
 
@@ -111,7 +138,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .collect();
     let bottom = undo.map_or_else(
         || {
-            let mut buttons = vec![legend(t)];
+            let mut buttons = vec![legend(t, s.oldness)];
             if !drafts.is_empty() {
                 let words = count(drafts.len(), "draft");
                 let button = el()
@@ -134,11 +161,15 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .h_full()
         .child(map)
         .child(behind_clock(ui))
-        .child(top(
+        .child(top_with(
             ui,
             "stale-back",
             "Back to the settings",
-            words(s.stale_status(), &shown),
+            hint_of(t, words(s.stale_status(), &shown, s.oldness))
+                .key("open-ages")
+                .press_scale(0.97)
+                .child(icon(&DOWN, 16.0).color(t.text))
+                .on_press(|s: &mut State| s.open_ages()),
         ))
         .child(
             col()
@@ -153,6 +184,60 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .children(bottom),
         )
         .children(draft_list(s, ui, &drafts))
+        .children(ages(s, ui, &shown))
+}
+
+/// How old a place has to be to get a pin. The map stays bright behind it, because it changes at once.
+fn ages(s: &State, ui: &Ui, shown: &Shown<'_>) -> Vec<El> {
+    if s.menu != Some(Menu::Ages) {
+        return Vec::new();
+    }
+    let t = &ui.theme;
+    let status = s.stale_status();
+    let found = if status == Status::Found {
+        format!("{} of {} here", shown.all, count(shown.any_age, "place"))
+    } else {
+        words(status, shown, s.oldness)
+    };
+    let title = format!("Unchanged for {} or more", least(s.oldness));
+    let head = col()
+        .w_full()
+        .gap(3.0)
+        .child(
+            text(title)
+                .font(t.font(TITLE))
+                .color(t.text)
+                .w_full()
+                .wrap(),
+        )
+        .child(small(t, found));
+    let all = Age::ALL.map(|age| Stop {
+        sign: aged_pin(PlaceKind::Food, age, SMALL_PIN, false),
+        name: or_more(age),
+    });
+    let at = Age::ALL.iter().position(|age| *age == s.oldness);
+    let bar = stops(
+        t,
+        "ages-bar",
+        "How long nobody has changed a place",
+        s.map_size.0 - 2.0 * MARGIN,
+        at.unwrap_or_default(),
+        all.into(),
+        |s: &mut State, n, _| {
+            if let Some(age) = Age::ALL.get(n) {
+                s.show_from(*age);
+            }
+        },
+    );
+    clear_drawer(
+        t,
+        "ages-drawer",
+        ui.bottom,
+        "Age of the places",
+        |s: &mut State, _| s.menu = None,
+        vec![head, bar],
+    )
+    .into()
 }
 
 /// A draft stays within reach even if another mapper's update has taken its pin off this map.
@@ -199,12 +284,16 @@ fn here(s: &State, t: &Theme) -> Option<El> {
 
 /// Pins for all places, and names for as many as there is room for. The oldest ones come first.
 fn places(s: &State, size: TextSize, shown: &Shown<'_>) -> Vec<El> {
-    let side = if s.map.zoom >= ICONS { PIN } else { DOT };
-    let half = side / 2.0;
+    let side = if s.map.zoom >= ICONS { SMALL_PIN } else { DOT };
+    // With the halo.
+    let half = |place: &Stale| side / 2.0 + place.age().halo(side);
     let mut taken: Vec<_> = shown
         .places
         .iter()
-        .map(|(_, (x, y))| [x - half, y - half, x + half, y + half])
+        .map(|(place, (x, y))| {
+            let half = half(place);
+            [x - half, y - half, x + half, y + half]
+        })
         .collect();
     let mut all = Vec::new();
     if s.map.zoom >= NAMES {
@@ -224,7 +313,7 @@ fn places(s: &State, size: TextSize, shown: &Shown<'_>) -> Vec<El> {
                 size,
                 place.object,
                 name,
-                (*at, half),
+                (*at, half(place)),
                 &mut taken,
             ));
         }
@@ -369,24 +458,19 @@ fn actions(s: &State, t: &Theme, place: &Stale) -> Vec<El> {
     vec![row().gap(8.0).child(start).children(remove)]
 }
 
-/// What the colours mean.
-fn legend(t: &Theme) -> El {
+/// What the halos mean. Ages that are not on the map are pale.
+fn legend(t: &Theme, from: Age) -> El {
     let line = |age: Age| {
-        let words = match age {
-            Age::Months => "1 month +",
-            Age::Years => "1 year +",
-            Age::Long => "3 years +",
-        };
         row()
             .gap(6.0)
+            .opacity(if age < from { 0.35 } else { 1.0 })
             .items_center()
             .child(
-                el().size(12.0, 12.0)
-                    .radius(6.0)
-                    .fill(age.color())
-                    .border(1.5, Color::WHITE),
+                el().size(DOT + 2.0 * Age::Long.halo(DOT), DOT + 6.0)
+                    .center()
+                    .child(aged_pin(PlaceKind::Office, age, DOT, false)),
             )
-            .child(text(words).font(t.size.on_map(LABEL)).color(t.text))
+            .child(text(or_more(age)).font(t.size.on_map(LABEL)).color(t.text))
     };
     raised(t, col().px(10.0).py(8.0).gap(4.0).radius(12.0))
         .key("ages")

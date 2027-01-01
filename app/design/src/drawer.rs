@@ -57,8 +57,22 @@ pub fn drawer<S: 'static>(
     close: impl Fn(&mut S, &mut Tx) + 'static,
     content: Vec<El>,
 ) -> Vec<El> {
-    vec![
-        beside(key, below, close).fill(Color::BLACK.alpha(0.45)),
+    let [away, drawer] = clear_drawer(t, key, below, name, close, content);
+    vec![away.fill(Color::BLACK.alpha(0.45)), drawer]
+}
+
+/// The same, but what is behind it stays bright, because the drawer changes it.
+#[must_use]
+pub fn clear_drawer<S: 'static>(
+    t: &Theme,
+    key: &str,
+    below: f32,
+    name: &str,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
+    content: Vec<El>,
+) -> [El; 2] {
+    [
+        beside(key, below, close),
         col()
             .key(key.to_owned())
             .label(name.to_owned())
@@ -71,6 +85,7 @@ pub fn drawer<S: 'static>(
             .gap(12.0)
             .corners([DRAWER_RADIUS, DRAWER_RADIUS, 0.0, 0.0])
             .fill(t.raised)
+            .shadow(0.0, 24.0, Color::BLACK.alpha(0.2))
             // A tap between its parts would otherwise go to what is behind it, and close it.
             .on_hover(|_: &mut S| {})
             .transition(rising())
