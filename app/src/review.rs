@@ -997,6 +997,7 @@ pub mod tests {
             place: None,
             changes: vec![],
             map_url: None,
+            is_example: false,
         }
     }
 

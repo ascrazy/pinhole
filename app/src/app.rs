@@ -15,7 +15,10 @@ use pinhole_core::data::{
     Ticket, TicketState, Walk, WalkDetail,
     address::{Addresses, PinAddress, own_address},
 };
-use pinhole_core::{record::check, words};
+use pinhole_core::{
+    record::{EXAMPLE, check},
+    words,
+};
 use pinhole_design::{MARGIN, TextSize, Theme};
 use pinhole_protocol::Device;
 use rune::{
@@ -37,6 +40,7 @@ use crate::{
     details::{Fate, Line, lines},
     device,
     edits::Log,
+    example,
     map::{FARTHEST, Piece, Tile, TileId, View, WORLD},
     notifications,
     osm::Site,
@@ -120,6 +124,8 @@ pub enum Ask {
     /// Connecting a ChatGPT plan. True for another account than before.
     ConnectPlan(bool),
     DisconnectPlan,
+    /// Says that the example, which is this ticket, is not published, and what publishing is.
+    Example(String),
     /// Publishing this ticket needs an account.
     SignIn(String),
     /// Turning Pinhole AI on, which sends photos to our server.
@@ -225,6 +231,8 @@ pub struct State {
     /// Taken by the worker when the app starts.
     start: Option<(Receiver<Command>, AppHandle<State>)>,
     images: Option<ImageCache>,
+    /// The small copy of the example, for its button.
+    pub example: Option<Image>,
     /// By the photo's hash. Only the last ones that were near the screen.
     pub thumbnails: HashMap<String, Image>,
     /// The hashes of those, and of others that are on their way. The last one was seen last.
@@ -349,6 +357,7 @@ impl State {
             commands,
             start: None,
             images: None,
+            example: None,
             thumbnails: HashMap::new(),
             recent: Vec::new(),
             asked: HashSet::new(),
@@ -432,6 +441,7 @@ impl State {
             ai_trouble: old.ai_trouble,
             pages: old.pages,
             images: old.images,
+            example: old.example,
             start: old.start,
             is_too_old: old.is_too_old,
             knows_publishing: old.knows_publishing,
@@ -580,6 +590,7 @@ impl State {
                 self.send(Command::KnowsPublishing);
                 self.finish(ticket_id, Act::Done, tx);
             }
+            Ask::Example(ticket_id) => self.finish_example(ticket_id, tx),
             Ask::Remove(ticket_id) => self.finish(ticket_id, Act::Remove, tx),
             Ask::RemoveSelected => self.put_selected_away(&Act::Remove),
             // Whoever has read it needs no line about it any more.
@@ -719,7 +730,8 @@ impl State {
     /// Whether the panel may offer to show the progress in a notification. Before Android 14 there is
     /// none, because nothing goes on in the background.
     pub fn may_offer(&self) -> bool {
-        self.may_offer && self.can_ask && !self.only_in_front && !self.batch.is_done
+        let can_be_shown = self.can_ask && !self.only_in_front && !self.is_only_example();
+        self.may_offer && can_be_shown && !self.batch.is_done
     }
 
     /// The offer is over, whatever the mapper said.
@@ -749,6 +761,18 @@ impl State {
         self.tab = Tab::Inbox;
         self.picked.insert(walk_id.clone(), photos.len());
         self.send(Command::Add { walk_id, photos });
+        self.track();
+    }
+
+    /// Shows what the app does with a photo, without an AI or an account.
+    pub fn add_example(&mut self) {
+        if self.has_example() {
+            return;
+        }
+        self.notice = None;
+        self.tab = Tab::Inbox;
+        self.picked.insert(EXAMPLE.into(), 1);
+        self.send(Command::AddExample);
         self.track();
     }
 
@@ -1005,7 +1029,7 @@ impl State {
         self.tidy_selection();
         // News can take away what the question is about.
         let is_over = match &self.ask {
-            Some(Ask::Publish(id) | Ask::SignIn(id)) => !self.can_publish(id),
+            Some(Ask::Publish(id) | Ask::SignIn(id) | Ask::Example(id)) => !self.can_publish(id),
             Some(Ask::Reader(id)) => !self.is_open(id),
             Some(Ask::Paused(id)) => !self.is_open(id) || self.pause().is_none(),
             Some(Ask::Remove(id)) => !self.can_remove(id),
@@ -1587,6 +1611,13 @@ impl State {
         if !self.can_publish(ticket_id) {
             return;
         }
+        if self.any_ticket(ticket_id).is_some_and(|it| it.is_example) {
+            if self.has_been_seen(tx) {
+                self.menu = None;
+                self.ask(Ask::Example(ticket_id.to_owned()));
+            }
+            return;
+        }
         if !self.is_signed_in {
             if self.has_been_seen(tx) {
                 self.menu = None;
@@ -1601,6 +1632,16 @@ impl State {
             self.menu = None;
             self.ask(Ask::Publish(ticket_id.to_owned()));
         }
+    }
+
+    /// The mapper knows now what happens with their own photos, so this goes back to the list.
+    fn finish_example(&mut self, ticket_id: &str, tx: &mut Tx) {
+        let Some(before) = self.any_ticket(ticket_id).cloned() else {
+            return;
+        };
+        self.leaving.insert(ticket_id.to_owned(), before);
+        self.put_away(ticket_id, &Act::Done);
+        self.back(tx);
     }
 
     /// Finishes a photo and opens the next one. If it was finished before, this goes back.
@@ -1639,7 +1680,7 @@ impl State {
         }
     }
 
-    /// Skips or removes a photo.
+    /// Skips or removes a photo, or finishes the example.
     pub(crate) fn put_away(&mut self, ticket_id: &str, act: &Act) {
         self.act(ticket_id, act.clone());
         if let Some(ticket) = self.any_ticket_mut(ticket_id) {
@@ -2429,6 +2470,7 @@ fn show(ticket: &mut Ticket, act: &Act) {
             show_decision(ticket, decide);
             return;
         }
+        Act::Done if ticket.is_example => ticket.state = TicketState::Sent,
         Act::Done => ticket.state = TicketState::Ready,
         Act::Skip | Act::Remove => ticket.state = TicketState::Skipped,
         // As if it had never been published.
@@ -2566,7 +2608,9 @@ fn folders() -> (PathBuf, PathBuf) {
 pub fn start() {
     let mut spec = AppSpec::new(APP_NAME, (390.0, 844.0), || unreachable!(), view);
     spec.setup = Some(|s: &mut State, waker| {
-        s.images = Some(ImageCache::new(waker));
+        let images = ImageCache::new(waker);
+        s.example = Some(images.load(example::SMALL.to_vec()));
+        s.images = Some(images);
         if let Some((commands, handle)) = s.start.take() {
             let (files, cache) = folders();
             let tell = Arc::new(move |news| {
@@ -2729,6 +2773,7 @@ mod tests {
             place: None,
             changes: vec![],
             map_url: None,
+            is_example: false,
         };
         WalkDetail {
             walk: walk(id, photos),
@@ -2806,7 +2851,7 @@ mod tests {
             settle(&mut rt);
             rt.update(|_, tx| tx.scroll_to_y("welcome", 1.0e6));
             settle(&mut rt);
-            let (words, add) = (ends(&rt, "welcome-privacy"), ends(&rt, "add"));
+            let (words, add) = (ends(&rt, "example"), ends(&rt, "add"));
             assert!(words.1 <= add.0, "{words:?} {add:?} at {scale}");
             // Everyone has to be able to read whose map is behind them.
             let [x, _, width, _] = place_of(&rt, "map-credit");
@@ -6365,6 +6410,128 @@ mod tests {
         tell(&mut rt, guest());
         tell(&mut rt, signed("tom"));
         assert!(rt.state.knows_publishing);
+    }
+
+    /// The example, ready to be published, as the worker would show it.
+    fn example(state: TicketState) -> WalkDetail {
+        let mut detail = checkable();
+        detail.walk.id = EXAMPLE.into();
+        detail.tickets.drain(..2);
+        let ticket = &mut detail.tickets[0];
+        ticket.is_example = true;
+        ticket.state = state;
+        detail
+    }
+
+    #[test]
+    fn the_example_is_added_once_and_says_that_it_is_one() {
+        let mut rt = runtime();
+        tell(&mut rt, guest());
+        (rt.state.may_offer, rt.state.can_ask) = (true, true);
+        tell(&mut rt, everything(vec![], vec![]));
+        settle(&mut rt);
+        commands(&rt);
+        tap(&mut rt, "example");
+        rt.update(|s, _| s.add_example());
+        let adds = |command: &&Command| matches!(command, Command::AddExample);
+        assert_eq!(commands(&rt).iter().filter(adds).count(), 1);
+        tell(&mut rt, News::Offline(Some("no connection".into())));
+
+        let photo = LocalPhoto {
+            walk_id: EXAMPLE.into(),
+            ..local("a", 2)
+        };
+        let added = News::Everything {
+            walks: vec![],
+            local: vec![photo],
+            added_to: Some(EXAMPLE.into()),
+        };
+        tell(&mut rt, added);
+        settle(&mut rt);
+        assert!(rt.find("welcome").is_none() && rt.find("offer").is_none());
+        let said = rt.accessibility_json().to_string();
+        assert!(said.contains("Example photo, in line"), "{said}");
+        assert!(!said.contains("No connection, 1"), "it needs none: {said}");
+
+        let mut reading = example(TicketState::Working);
+        reading.tickets[0].reading = ReadingState::Waiting;
+        reading.tickets[0].turn = Turn::InLine;
+        tell(&mut rt, server(reading));
+        let sign = |rt: &Runtime<State>| rt.state.sign(rt.state.any_ticket("t2").unwrap());
+        assert_eq!(sign(&rt), Some(Sign::InLine));
+        tell(&mut rt, server(example(TicketState::NeedsReview)));
+        settle(&mut rt);
+        assert_eq!(sign(&rt), Some(Sign::Example));
+        assert!(offers_ended(&rt) == 0 && rt.state.may_offer);
+    }
+
+    #[test]
+    fn publishing_the_example_explains_it_and_leads_back_to_the_steps() {
+        for is_signed_in in [false, true] {
+            let mut rt = runtime();
+            if !is_signed_in {
+                tell(&mut rt, guest());
+            }
+            tell(&mut rt, server(example(TicketState::NeedsReview)));
+            settle(&mut rt);
+            open_last(&mut rt);
+            tap(&mut rt, "photo-menu");
+            settle(&mut rt);
+            assert!(rt.find("ask-chatgpt").is_none() && rt.find("skip").is_some());
+            rt.state.menu = None;
+            settle(&mut rt);
+            commands(&rt);
+
+            tap(&mut rt, "done");
+            settle(&mut rt);
+            assert_eq!(rt.state.ask, Some(Ask::Example("t2".into())));
+            let said = rt.accessibility_json().to_string();
+            assert_eq!(said.contains("sign in with OpenStreetMap"), !is_signed_in);
+            tap(&mut rt, "cancel");
+            settle(&mut rt);
+            assert!(rt.find("done").is_some() && sent(&rt).is_empty());
+            tap(&mut rt, "done");
+            settle(&mut rt);
+            tap(&mut rt, "confirm");
+            settle(&mut rt);
+            // There is nothing to take back.
+            assert!(rt.state.held.is_empty());
+            assert_eq!(sent(&rt), [Act::Done]);
+            assert_eq!(*rt.state.pages.top(), Page::Home);
+            assert_eq!(state(&rt, "t2"), TicketState::Sent);
+            assert!(rt.find("welcome").is_some() && rt.find("example").is_none());
+
+            switch(&mut rt, 1);
+            reach(&mut rt, "ticket-t2");
+            let said = rt.accessibility_json().to_string();
+            assert!(said.contains("Example, not published"), "{said}");
+            tap(&mut rt, "photo-menu");
+            settle(&mut rt);
+            tap(&mut rt, "remove");
+            settle(&mut rt);
+            let said = rt.accessibility_json().to_string();
+            assert!(!said.contains("stays on OpenStreetMap"), "{said}");
+            tap(&mut rt, "confirm");
+            settle(&mut rt);
+            switch(&mut rt, 0);
+            assert!(rt.find("example").is_some(), "it can be tried again");
+        }
+    }
+
+    #[test]
+    fn the_example_does_not_count_as_a_place_on_the_map() {
+        let mut rt = runtime();
+        let mut own = detail("b", 1);
+        own.tickets[0].state = TicketState::Sent;
+        let walks = vec![example(TicketState::Sent), own];
+        tell(&mut rt, everything(walks, vec![]));
+        settle(&mut rt);
+        let said = rt.accessibility_json().to_string();
+        assert!(said.contains("1 place is on the map."), "{said}");
+        rt.state.selected = ["t2".to_owned()].into();
+        assert!(!rt.state.is_selection_on_map());
+        rt.state.selected = ["t0".to_owned(), "t2".to_owned()].into();
+        assert!(rt.state.is_selection_on_map());
     }
 
     /// The smallest phone there is, with the largest text, on the first photo.

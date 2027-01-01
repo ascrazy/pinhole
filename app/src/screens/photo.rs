@@ -423,7 +423,7 @@ fn read_sign(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
     }
     let sign = s.sign(ticket)?;
     // The hint about the small copy needs the room.
-    if matches!(sign, Sign::ReadBy(_)) && is_blurred(s, ticket) {
+    if matches!(sign, Sign::ReadBy(_) | Sign::Example) && is_blurred(s, ticket) {
         return None;
     }
     let t = &ui.theme;
@@ -440,7 +440,7 @@ fn read_sign(s: &State, ui: &Ui, ticket: &Ticket) -> Option<El> {
         (Color::BLACK.alpha(0.7), Color::WHITE)
     };
     let mark = match &sign {
-        Sign::Offer | Sign::Failed | Sign::Paused(_) => None,
+        Sign::Offer | Sign::Failed | Sign::Paused(_) | Sign::Example => None,
         Sign::Activating | Sign::Reading | Sign::FindingPlace => {
             let spinner = Spinner::new().size(NOTE_MARK).color(front);
             Some(spinner.build(&ui.kit))

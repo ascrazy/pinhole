@@ -37,6 +37,8 @@ pub enum Sign {
     Reading,
     FindingPlace,
     ReadBy(Ai),
+    /// It is a part of the app, and so is what it says.
+    Example,
 }
 
 impl Sign {
@@ -64,6 +66,7 @@ impl Sign {
             Self::Next => "Next in line",
             Self::Reading => "Reading…",
             Self::FindingPlace => "Finding its place…",
+            Self::Example => "Example photo",
             Self::ReadBy(ai) => return format!("Read by {}", ai.name()),
         };
         words.into()
@@ -99,13 +102,16 @@ impl State {
             _ if is_working && ticket.stuck => None,
             (ReadingState::Reading, _) => Some(Sign::Reading),
             (ReadingState::Done, _) if is_working => Some(Sign::FindingPlace),
+            (ReadingState::Done, _) if ticket.is_example => Some(Sign::Example),
             (ReadingState::Done, _) => {
                 let model = ticket.photos.first()?.read_by.as_deref()?;
                 Some(Sign::ReadBy(Ai::of_model(model)))
             }
             // The news about why can come a moment later.
             (_, Turn::Paused) => Some(self.pause().map_or(Sign::InLine, Sign::Paused)),
-            (_, Turn::Next | Turn::InLine) if self.offline.is_some() => Some(Sign::NoConnection),
+            (_, Turn::Next | Turn::InLine) if self.offline.is_some() && !ticket.is_example => {
+                Some(Sign::NoConnection)
+            }
             (_, Turn::Next) => Some(Sign::Next),
             (_, Turn::InLine) => Some(Sign::InLine),
             (reading, Turn::None) => {

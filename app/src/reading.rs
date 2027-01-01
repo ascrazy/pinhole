@@ -36,6 +36,7 @@ use crate::{
     background::Transfer,
     chatgpt::ChatGpt,
     connection::{Connection, Service},
+    example,
     local::{self, Local, now_ms},
     outbox::new_id,
     photos::{Photos, one_at_a_time},
@@ -348,6 +349,8 @@ impl Desk {
                 continue;
             }
             rest = rest.filter(|until| *until > now);
+            // Nothing of what follows matters to it: no AI, no connection, and no pause.
+            self.go_on_with_example(&mut doing, results);
             let plan = self.chatgpt.plan();
             let choice = Choice::load(&self.files);
             let used = choice.used(self.server.is_some(), plan.is_some());
@@ -484,6 +487,62 @@ impl Desk {
         }
     }
 
+    /// Reads the example, and then finds its place.
+    fn go_on_with_example(&self, doing: &mut HashMap<Key, Option<Work>>, results: &Sender<Order>) {
+        let now = now_ms();
+        let due = self.local.each(|record| {
+            let work = record.due(now).filter(|_| record.is_example())?.work;
+            Some((record.id.clone(), work))
+        });
+        for (id, work) in due {
+            let key = Key::Ticket(id.clone());
+            if doing.contains_key(&key) {
+                continue;
+            }
+            doing.insert(key.clone(), Some(work));
+            let (desk, results) = (self.clone(), results.clone());
+            thread::spawn(move || {
+                desk.work_on_example(&id, work);
+                #[expect(clippy::let_underscore_must_use, reason = "nobody needs it any more")]
+                let _ = results.send(Order::Ended(key, Ended::Done));
+            });
+        }
+    }
+
+    /// Takes as long as it needs to be seen. All answers are a part of the app, so nobody is asked.
+    fn work_on_example(&self, id: &str, work: Work) {
+        let known = &*example::KNOWN;
+        let mut pause = example::time_for(work);
+        while self.wait(pause) {
+            let done = self.local.change(id, |record| {
+                match work {
+                    Work::Read => {
+                        record.read(example::MODEL, known.facts.clone(), new_id, now_ms());
+                    }
+                    Work::Find => record.found(Some(&known.found), false, &known.area, now_ms()),
+                }
+                Ok(())
+            });
+            // This phone may be able to save it later.
+            if !matches!(done, Err(local::Trouble::Failed(_))) {
+                return;
+            }
+            pause = DOWN;
+        }
+    }
+
+    /// False if nobody needs anything any more.
+    fn wait(&self, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            if self.is_over() {
+                return false;
+            }
+            thread::sleep(STEP);
+        }
+        !self.is_over()
+    }
+
     fn show(&self, doing: &HashMap<Key, Option<Work>>) {
         let tickets = doing.keys().filter_map(|key| match key {
             Key::Ticket(id) => Some(id.clone()),
@@ -502,7 +561,7 @@ impl Desk {
     fn searches(&self) -> usize {
         let needs = |record: &Record| {
             let task = record.task.as_ref().filter(|_| record.is_waiting())?;
-            (task.work == Work::Find).then_some(())
+            (task.work == Work::Find && !record.is_example()).then_some(())
         };
         self.local.each(needs).len()
     }
@@ -512,7 +571,7 @@ impl Desk {
     fn due(&self) -> Vec<Due> {
         let now = now_ms();
         let mut all = self.local.each(|record| {
-            let work = record.due(now)?.work;
+            let work = record.due(now).filter(|_| !record.is_example())?.work;
             if work == Work::Read && !self.can_read(record) {
                 return None;
             }
@@ -535,7 +594,9 @@ impl Desk {
     /// How many photos the app still has to do something with, if it can.
     fn left(&self, reads: bool, finds: bool) -> usize {
         let counts = |record: &Record| {
-            let task = record.task.as_ref().filter(|_| record.is_waiting())?;
+            // The example goes on whenever the app is open.
+            let is_ours = record.is_waiting() && !record.is_example();
+            let task = record.task.as_ref().filter(|_| is_ours)?;
             let can_be_done = match task.work {
                 Work::Read => reads && self.can_read(record),
                 Work::Find => finds,
@@ -592,6 +653,14 @@ impl Desk {
             i64::try_from(age.as_millis()).unwrap_or(i64::MAX)
         });
         let since = now.saturating_sub(age);
+        if record.is_example() {
+            let area = example::KNOWN.area.clone();
+            let added = self.local.add_area(&record.walk_id, area.clone(), now, now);
+            added.map_err(local::Trouble::from)?;
+            lock(&self.shared.mapped).push(record.walk_id.clone());
+            (self.nudge)();
+            return Ok(area);
+        }
         let known = self
             .local
             .area(&record.walk_id)
@@ -799,12 +868,8 @@ impl Desk {
             if trouble != Trouble::Busy {
                 self.transfer.failed();
             }
-            let until = Instant::now() + pause;
-            while Instant::now() < until {
-                if self.is_over() {
-                    return Err(trouble);
-                }
-                thread::sleep(STEP);
+            if !self.wait(pause) {
+                return Err(trouble);
             }
             pause = (pause * 2).min(LONGEST_PAUSE);
         }

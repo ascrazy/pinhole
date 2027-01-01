@@ -379,7 +379,7 @@ fn words(s: &State, view: &View) -> String {
     } else if rests(s, view) {
         waiting(view.queued())
     } else {
-        view.title(s.offline.is_some())
+        view.title(s.offline.is_some() && !s.is_only_example())
     }
 }
 

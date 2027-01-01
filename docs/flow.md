@@ -94,6 +94,16 @@ Nothing is ever beside the round button at the bottom. The panel with new photos
 
 **Selecting photos.** A long tap on a photo selects it, and from then on a tap selects or unselects others instead of opening them. A bar at the bottom says how many are selected, and what can be done with all of them: "Skip" in the inbox, and "Delete" in every list, which asks once. Everything else that floats there disappears meanwhile, the round button as well, and comes back afterwards. Only "Undo" after "Publish" stays above the bar for its few seconds, because later is too late. The selection ends with the cross, the way back, another list, or the last photo that is unselected. Photos that are being read or are on their way to the map cannot be selected.
 
+## The example
+
+Whoever has no photos yet can try the app with one that is a part of it, below the first steps. It needs no AI, no account and no connection, and uses up nothing. Only the map's own pictures still come from the tile server.
+
+- **The photo** is a [drawing](../app/example/make.py) of a café in Greenwich that does not exist. [door.json](../app/example/door.json) has what an AI would read on it, and the places around it, which are made up as well. It counts as taken at the moment it is added, so it is never an old photo.
+- **Everything up to "Publish" is real:** the same rules compare the sign with the map, and every answer, edit and choice of a place works as with any other photo. Reading takes a few seconds, so that one sees what happens.
+- **"Publish" only explains** what happens with one's own photos. "OK" puts the example into "Done", without a countdown, and leads back to the first steps.
+- **It can never be published.** Its walk has a fixed ID, by which [the app knows it](../app/core/src/record.rs), and the step that makes a finished edit refuses it.
+- **It is always marked,** and does not count as a place on the map. There is one at a time. Once it is deleted, and as long as there are no other photos, it is offered again.
+
 ## New photos
 
 New photos take their place in the inbox right after they were picked, and keep it until they have a result. They are dark until it is their turn, with a clock if the mapper asked for them, and have a spinner while they are read. As soon as one has a result, it can be checked, while the others are still on their way. A small panel at the bottom says how far all of them have come, with one progress bar: grey for what is read, green for what is ready. It stays until all photos have a result, and then says for a few seconds how many are ready. A tap hides that at once. Without an AI, they are ready at once.

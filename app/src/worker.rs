@@ -20,7 +20,7 @@ use pinhole_core::data::{
 };
 use pinhole_core::{
     osm::login::{Mapper, Tokens},
-    record::{self, Reader, Record, Sending, SentBy},
+    record::{self, EXAMPLE, Reader, Record, Sending, SentBy},
     words::{self, explain},
 };
 use pinhole_protocol::{Activated, Device};
@@ -39,7 +39,7 @@ use crate::{
     decisions::{Act, Decided, Decisions},
     device,
     edits::{Answer, Wish},
-    library,
+    example, library,
     local::{self, Local, now_ms},
     map::{Piece, TileId},
     osm::{Site, browse_alone, done},
@@ -60,6 +60,8 @@ pub enum Command {
         walk_id: String,
         photos: Vec<FileHandle>,
     },
+    /// The example that is a part of the app.
+    AddExample,
     /// Get small photos, by their hashes.
     Thumbnails(Vec<String>),
     /// Get a large copy of a photo, by its hash.
@@ -1073,6 +1075,7 @@ impl Worker {
             Command::DisconnectPlan => self.disconnect_plan(),
             Command::TryPlanAgain => self.home.chatgpt.try_again(),
             Command::Add { walk_id, photos } => self.pick(walk_id, &photos),
+            Command::AddExample => self.add_example(),
             // They are not there at once.
             Command::Thumbnails(photos) => {
                 for sha256 in photos {
@@ -1184,6 +1187,20 @@ impl Worker {
         self.show();
     }
 
+    /// Puts the example in line like a picked photo. One is enough.
+    fn add_example(&mut self) {
+        let is_ours = |record: &Record| record.is_example().then_some(());
+        let is_there = self.waiting.iter().any(|photo| photo.walk_id == EXAMPLE);
+        if !is_there
+            && self.local.each(is_ours).is_empty()
+            && let Err(error) = self.outbox.add(EXAMPLE, &example::photo())
+        {
+            self.notice(format!("This phone cannot save the example: {error}"));
+        }
+        self.look_in_outbox(Some(EXAMPLE.into()));
+        self.show();
+    }
+
     fn notice(&self, text: String) {
         (self.home.tell)(News::Notice(text));
     }
@@ -1233,6 +1250,12 @@ impl Worker {
     }
 
     fn view_with(&self, record: &Record, reader: Reader) -> Ticket {
+        // It needs no AI.
+        let reader = if record.is_example() {
+            Reader::Ready
+        } else {
+            reader
+        };
         let mut ticket = record.view(reader, self.reading.is_doing(&record.id));
         let mut photos = record.photos.iter();
         if ticket.turn != Turn::None && !photos.all(|photo| self.photos.is_sharp(&photo.sha256)) {
@@ -1319,7 +1342,9 @@ impl Worker {
 
     /// Tells Android how many places are on their way, so that they go out even if the mapper leaves the app now.
     fn count_what_is_sent(&self) {
-        let publishes = |act: &&Decided| act.act == Act::Done && act.osm_id == self.owner.osm_id;
+        let publishes = |act: &&Decided| {
+            act.act == Act::Done && act.osm_id == self.owner.osm_id && act.walk_id != EXAMPLE
+        };
         let decided = self.held.len() + self.acts.iter().filter(publishes).count();
         let is_ours = |record: &Record| {
             let sending = record.on_its_way()?;
@@ -1364,6 +1389,7 @@ impl Worker {
             record.handle(&decided.id, seen, |record| match &decided.act {
                 Act::Place(answer) => record.answer_place(answer, area.as_ref(), now),
                 Act::Decide(decide) => record.decide(decide, now),
+                Act::Done if record.is_example() => record.finish_example(now),
                 // Only the app of a mapper lets them publish.
                 Act::Done if decided.osm_id == GUEST => Err(record::Error::Undecided),
                 Act::Done => record.done(new_id(), decided.osm_id, others.iter().copied(), now),
@@ -1383,7 +1409,7 @@ impl Worker {
         match self.local.change_among(id, step) {
             Ok((record, _)) => {
                 self.forget(decided);
-                if decided.act == Act::Done {
+                if decided.act == Act::Done && !record.is_example() {
                     self.publisher.look();
                 }
                 let ticket = Box::new(self.view(&record));

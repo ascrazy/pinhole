@@ -7,7 +7,7 @@ use pinhole_core::data::{
 };
 use pinhole_core::{
     places::{Element, overpass::Area},
-    record::{CHANGED, Error, Reader, Record, Work},
+    record::{CHANGED, EXAMPLE, Error, Reader, Record, Work},
 };
 
 const HERE: (f64, f64) = (52.0, 21.0);
@@ -437,4 +437,24 @@ fn only_what_is_on_its_way_comes_back() {
         "against the map as it is now"
     );
     assert!(ticket.problem.unwrap().contains("map changed"));
+}
+
+#[test]
+fn the_example_ends_without_anything_to_send() {
+    let mut example = Record {
+        walk_id: EXAMPLE.into(),
+        ..record()
+    };
+    assert!(example.finish_example(2).is_err(), "it has no place yet");
+    example.answer_place(&at(1), Some(&area()), 2).unwrap();
+    let before = example.clone();
+    assert!(example.done("e".into(), 1, [], 3).is_err());
+    assert_eq!(example, before, "nobody can publish it");
+    example.finish_example(3).unwrap();
+    assert_eq!(example.state, TicketState::Sent);
+    assert!(example.sending.is_none() && example.on_its_way().is_none());
+
+    let mut own = record();
+    own.answer_place(&at(1), Some(&area()), 2).unwrap();
+    assert!(own.finish_example(3).is_err(), "it has to be published");
 }

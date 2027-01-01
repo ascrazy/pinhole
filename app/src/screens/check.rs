@@ -682,6 +682,7 @@ fn recorded(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let heading = match ticket.state {
         TicketState::Ready if ticket.problem.is_some() => "Not sent yet",
         TicketState::Ready => "Sending to OpenStreetMap…",
+        TicketState::Sent if ticket.is_example => "Example, not published",
         TicketState::Sent => "Sent to OpenStreetMap",
         _ => "Skipped",
     };
@@ -851,8 +852,8 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let t = &ui.theme;
     let (id, skipped, removed) = (ticket.id.clone(), ticket.id.clone(), ticket.id.clone());
     let mut items = Vec::new();
-    // What is on the map needs no advice any more.
-    if ticket.state != TicketState::Sent {
+    // What is on the map needs no advice any more, and nobody can find the example there.
+    if ticket.state != TicketState::Sent && !ticket.is_example {
         let ask = menu_item(t, "ask-chatgpt", "Ask in ChatGPT", t.text);
         items.push(ask.on_press(move |s: &mut State, tx: &mut Tx| s.ask_chatgpt(&id, tx)));
     }
@@ -871,9 +872,10 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
 pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let asked = match &s.ask {
         Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s),
+        Some(Confirm::Example(id)) if *id == ticket.id => example(s),
         Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
             title: "Remove this photo?",
-            words: if ticket.state == TicketState::Sent {
+            words: if ticket.state == TicketState::Sent && !ticket.is_example {
                 "It is deleted from Pinhole. What you published stays on OpenStreetMap. This cannot be undone."
             } else {
                 "It is deleted from Pinhole, with everything you decided about it. This cannot be undone."
@@ -898,6 +900,25 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     };
     let ask = s.ask.as_ref();
     ask.map_or_else(Vec::new, |ask| super::ask(ui, ask, asked))
+}
+
+/// Explains what would be published, at the end of the example.
+fn example(s: &State) -> Confirmation<'static> {
+    let how = if s.is_signed_in {
+        "With your own photos,"
+    } else {
+        "With your own photos, you sign in with OpenStreetMap here. Then"
+    };
+    Confirmation {
+        title: "This one stays off the map",
+        words: format!(
+            "The café is made up, so there is nothing to publish. {how} what you accepted goes on the map for \
+             everyone, as a changeset under your name."
+        ),
+        confirm: "OK",
+        cancel: "Keep looking",
+        effect: Effect::Plain,
+    }
 }
 
 /// Explains what publishing means.
