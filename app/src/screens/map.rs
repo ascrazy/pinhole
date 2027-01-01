@@ -287,28 +287,37 @@ pub fn round_back(t: &Theme, key: &str, words: &str) -> El {
 
 /// The way back, and what to do here or what there is to see.
 pub fn top(ui: &Ui, key: &str, back: &str, hint: String) -> El {
+    top_with(ui, key, back, hint_of(&ui.theme, hint))
+}
+
+/// What there is to do or to see, beside the way back.
+pub fn hint_of(t: &Theme, words: String) -> El {
+    raised(
+        t,
+        row()
+            .min_h(46.0)
+            .px(18.0)
+            .py(5.0)
+            .gap(8.0)
+            .shrink()
+            .items_center()
+            .radius(23.0),
+    )
+    .child(shortened(
+        t,
+        text(words).font(t.font(BODY)).color(t.text).shrink(),
+    ))
+}
+
+/// The way back, with this beside it.
+pub fn top_with(ui: &Ui, key: &str, back: &str, hint: El) -> El {
     let t = &ui.theme;
     row()
         .pin(Some(EDGE), Some(ui.top + 6.0), Some(EDGE), None)
         .gap(8.0)
         .items_start()
         .child(round_back(t, key, back))
-        .child(
-            raised(
-                t,
-                row()
-                    .min_h(46.0)
-                    .px(18.0)
-                    .py(5.0)
-                    .shrink()
-                    .items_center()
-                    .radius(23.0),
-            )
-            .child(shortened(
-                t,
-                text(hint).font(t.font(BODY)).color(t.text).shrink(),
-            )),
-        )
+        .child(hint)
 }
 
 pub fn picker(s: &State, ui: &Ui, id: &str) -> El {

@@ -19,7 +19,7 @@ use pinhole_core::{
     record::{EXAMPLE, WITHOUT_PHOTO, check},
     words,
 };
-use pinhole_design::{MARGIN, TextSize, Theme};
+use pinhole_design::{Age, MARGIN, TextSize, Theme};
 use pinhole_protocol::Device;
 use rune::{
     App, AppHandle, AppSpec, CopyError, Cx, Drag, El, FileHandle, Haptic, HapticOutcome, Image,
@@ -99,6 +99,8 @@ pub enum Page {
 pub enum Menu {
     Lists,
     Drafts,
+    /// How old the places on the map have to be.
+    Ages,
     Photo,
     Edit,
 }
@@ -232,6 +234,8 @@ pub struct State {
     pub only_in_front: bool,
     /// Whether this phone may still offer to show the progress of photos in a notification.
     may_offer: bool,
+    /// How old a place has to be to get a pin on the map of places to update.
+    pub oldness: Age,
     /// Whether Android would ask the mapper about notifications.
     can_ask: bool,
     /// Whether the offer was on the panel for the photos that are on their way.
@@ -437,6 +441,7 @@ impl State {
             offline: None,
             only_in_front: false,
             may_offer: false,
+            oldness: Age::Months,
             can_ask: false,
             has_offered: false,
             offline_details: false,
@@ -478,6 +483,7 @@ impl State {
             knows_publishing: old.knows_publishing,
             only_in_front: old.only_in_front,
             may_offer: old.may_offer,
+            oldness: old.oldness,
             can_ask: old.can_ask,
             offline: old.offline,
             edits: old.edits,
@@ -2444,6 +2450,7 @@ impl State {
             News::Plan(plan) => self.plan = plan,
             News::Ai(choice) => self.ai = choice,
             News::KnowsPublishing => self.knows_publishing = true,
+            News::ShowFrom(age) => self.oldness = age,
             News::MayOffer => {
                 self.may_offer = true;
                 self.can_ask = notifications::can_ask();
@@ -7593,6 +7600,65 @@ mod tests {
         assert_eq!(*rt.state.pages.top(), Page::Settings);
         let ended = commands(&rt);
         assert!(ended.iter().any(|c| matches!(c, Command::Locate(false))));
+    }
+
+    #[test]
+    fn the_mapper_says_how_old_places_have_to_be() {
+        let mut rt = runtime();
+        open_stale(&mut rt);
+        tell(&mut rt, at(HERE));
+        settle(&mut rt);
+        let block = surveys(&rt)[0].unwrap();
+        let beside = |n: f64| Location {
+            lat: HERE.lat + 0.0005 * n,
+            ..HERE
+        };
+        let shops = [(1, 100), (2, 400), (3, 1200)];
+        let shops = shops.map(|(id, days)| shop(id, beside(id as f64), days));
+        tell(&mut rt, News::Surveyed(block, Ok(shops.into())));
+        rt.update(|s, _| s.survey.chosen = Some("node/1".parse().unwrap()));
+        settle(&mut rt);
+        let pins = |rt: &Runtime<State>| {
+            [1, 2, 3].map(|id| rt.find(&format!("stale-node/{id}")).is_some())
+        };
+        let chosen = |rt: &Runtime<State>| {
+            let all = commands(rt).into_iter();
+            all.filter_map(|command| match command {
+                Command::ShowFrom(age) => Some(age),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(pins(&rt), [true; 3]);
+
+        tap(&mut rt, "open-ages");
+        settle(&mut rt);
+        assert!(rt.find("stale-card").is_none(), "it would be in the way");
+        // A finger takes the handle from the first stop to the second.
+        let [left, top, width, height] = rt.presented("ages-bar").unwrap().0;
+        let y = top + height / 2.0;
+        rt.pointer_down(left + width / 6.0, y);
+        rt.pointer_move(left + width / 2.0, y);
+        rt.pointer_up(left + width / 2.0, y);
+        settle(&mut rt);
+        assert_eq!(pins(&rt), [false, true, true]);
+        assert_eq!(chosen(&rt), [Age::Years]);
+        let said = rt.accessibility_json().to_string();
+        assert!(said.contains("2 of 3 places here"), "{said}");
+
+        tap(&mut rt, "ages-bar-2");
+        settle(&mut rt);
+        assert_eq!(pins(&rt), [false, false, true]);
+        assert_eq!(chosen(&rt), [Age::Long]);
+
+        // The way back only closes the drawer, which is in front of it.
+        tap(&mut rt, "stale-back");
+        settle(&mut rt);
+        assert!(rt.find("ages-drawer").is_none());
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        assert_eq!(pins(&rt), [false, false, true], "it stays like that");
+        let said = rt.accessibility_json().to_string();
+        assert!(said.contains("1 place unchanged for 3 years"), "{said}");
     }
 
     #[test]

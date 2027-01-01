@@ -26,7 +26,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, deleting everything, and the version of the app. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
 | My changesets | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
 | Changeset | One of those: where it was, and what was there before and after. A button on the map opens it on the whole screen |
-| Places to update | From the settings, while OpenStreetMap is connected: a map of the places around the mapper that nobody has changed for a month |
+| Places to update | From the settings, while OpenStreetMap is connected: a map of the places around the mapper that nobody has changed for three months |
 | Remove this place | From a pin on that map: everything that goes away if the place is taken off OpenStreetMap |
 | Map | Fills the screen. To pick a place that the app did not suggest, or to put a new one there |
 
@@ -82,13 +82,14 @@ The pages only show edits. Reverting one may come later.
 
 ## Places to update
 
-**For planning a walk, or during one:** a map on the whole screen with the shops, cafes and other businesses that nobody has changed on OpenStreetMap for 30 days. It is a first version. A pin is yellow after a month, orange after a year and dark red after three, and closer up it has an icon, the name and the age. A tap on it says what it is and when it was last changed. It is the same list of businesses as [around a photo](../app/core/src/data/kinds.rs), so benches and bins are not in it.
+**For planning a walk, or during one:** a map on the whole screen with the shops, cafes and other businesses that nobody has changed on OpenStreetMap for three months. A pin has the colour and the icon of its type, as on every other map. What is older has an orange halo around it: a narrow one after a year, and a wide one after three. Closer up, pins also have the name and the age. A tap on it says what it is and when it was last changed. It is the same list of businesses as [around a photo](../app/core/src/data/kinds.rs), so benches and bins are not in it.
 
 - **It begins where the mapper is.** Android asks for that when the page opens, and nowhere else in the app. Without an answer, or with a no, everything works all the same: the map begins where the newest photo in Pinhole was taken, or else in the centre of Minsk. The position stays on the phone. The phone only listens for it while the page is on the screen.
 - **Nothing jumps:** the map goes to the mapper once. From then on, only the blue point moves, and the button in the corner leads back to it. If the mapper moves the map first, it stays there.
+- **Only the oldest ones:** a tap on the words at the top opens a drawer with a bar, on which the mapper chooses whether places need to be unchanged for three months, one year or three years. The map changes at once behind it, and the phone remembers the choice. There is nothing to choose for each age alone.
 - **Too many places:** farther out than a few streets, the map asks to zoom in. It shows at most 250 pins, the oldest ones, and says so.
 - **"Changed" is any edit**, also one that only corrected a tag from a desk. `check_date` is not looked at yet, and neither is how complete a place is.
-- **What is missing on OpenStreetMap has no pin.** Places that were changed in the last month have none either. The map below has most of them once it is close enough, so look there before adding one.
+- **What is missing on OpenStreetMap has no pin.** Places that were changed in the last three months have none either, and neither have those that the bar leaves out. The map below has most of them once it is close enough, so look there before adding one.
 - **What the mapper publishes loses its pin at once.** What others change is seen after 15 minutes at most, when the map is moved or opened again: until then, the phone does not ask Overpass twice about the same streets.
 
 ### Removing a place

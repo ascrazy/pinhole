@@ -3,12 +3,12 @@
 use pinhole_design::{
     Age, Alert, BODY, BUTTON_HEIGHT, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, Confirmation, DOT,
     DRAWER_RADIUS, Effect, HEADING, Hours, HoursLook, INNER_RADIUS, MARGIN, NAME, PIN, PlaceKind,
-    ROW_RADIUS, SMALL, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick, aged_pin, alert, back,
-    breaking, button, confirmation, contrast, disabled, drawer, empty, field, filled, half,
-    half_of, hours, icon_button, icons, link_row, loading, locked_send_button, map_button,
-    map_tool, menu, menu_button, menu_choice, menu_item, message, middle, option, page_title,
-    paper, place_pin, plain_button, quiet_button, raised, send_button, shortened, small, soft,
-    tick, title_menu,
+    ROW_RADIUS, SMALL, SMALL_PIN, Stop, TEXT_STYLES, TITLE, TOP_GAP, TextSize, Theme, Tick,
+    aged_pin, alert, back, breaking, button, confirmation, contrast, disabled, drawer, empty,
+    field, filled, half, half_of, hours, icon_button, icons, link_row, loading, locked_send_button,
+    map_button, map_tool, menu, menu_button, menu_choice, menu_item, message, middle, option,
+    page_title, paper, place_pin, plain_button, quiet_button, raised, send_button, shortened,
+    small, soft, stops, tick, title_menu,
 };
 use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -888,7 +888,7 @@ fn pins(t: &Theme, width: f32) -> El {
     });
     let pins = grid(width - 32.0, 120.0, cells.collect());
     let ages = Age::ALL.into_iter().map(|age| {
-        let pins = [(DOT, false), (PIN, false), (CHOSEN_PIN, true)];
+        let pins = [(DOT, false), (SMALL_PIN, false), (CHOSEN_PIN, true)];
         let pins = pins.map(|(side, is_chosen)| aged_pin(PlaceKind::Shop, age, side, is_chosen));
         col()
             .gap(8.0)
@@ -901,6 +901,11 @@ fn pins(t: &Theme, width: f32) -> El {
             )
     });
     let ages = grid(width - 32.0, 120.0, ages.collect());
+    let names = ["3 months +", "1 year +", "3 years +"];
+    let bar = [0, 1, 2].map(|n| Stop {
+        sign: aged_pin(PlaceKind::Food, Age::ALL[n], SMALL_PIN, false),
+        name: names[n],
+    });
     section(t, "Pins: far away, near, chosen")
         .child(on_paper().child(pins))
         .child(small(
@@ -908,6 +913,16 @@ fn pins(t: &Theme, width: f32) -> El {
             "On the map of places to update, by their last change",
         ))
         .child(on_paper().child(ages))
+        .child(small(t, "A bar with a few stops, here for the age"))
+        .child(stops(
+            t,
+            "stops",
+            "Age",
+            width.min(400.0) - 32.0,
+            1,
+            bar.into(),
+            |_: &mut State, _, _| {},
+        ))
 }
 
 /// A piece of the map.
