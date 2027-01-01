@@ -17,9 +17,9 @@ mod summary;
 
 use pinhole_core::data::Ticket;
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, MARGIN, NAME, SMALL, TextSize, Theme, alert, confirmation,
-    empty, floating, loading, menu_button, message, message_height, middle, rising, shortened,
-    soft,
+    BODY, CARD_RADIUS, Confirmation, Effect, MARGIN, NAME, SMALL, TextSize, Theme, alert,
+    confirmation, empty, floating, loading, menu_button, message, message_height, middle, rising,
+    shortened, soft,
 };
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::Spinner;
@@ -74,11 +74,25 @@ fn anywhere(s: &State, ui: &Ui) -> Vec<El> {
         Ask::Activate => ai::activate_question(),
         Ask::NotAccepted => ai::not_accepted(),
         Ask::ConnectPlan(_) => ai::connect_question(),
+        Ask::Update => update_question(s),
         Ask::RemoveSelected => return selecting::question(s, ui),
         Ask::LeftOut => return new_photos::why_left_out(s, ui),
         _ => return Vec::new(),
     };
     ask(ui, question, asked)
+}
+
+fn update_question(s: &State) -> Confirmation<'static> {
+    let version = s.newer.as_deref().unwrap_or_default();
+    Confirmation {
+        title: "There is a new Pinhole",
+        words: format!(
+            "Version {version} is ready to install. Your photos and places stay as they are."
+        ),
+        confirm: "Update",
+        cancel: "Later",
+        effect: Effect::Plain,
+    }
 }
 
 /// Asks before something happens. What the answers do is up to the state.

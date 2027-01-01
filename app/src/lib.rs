@@ -46,6 +46,7 @@ pub mod sign;
 pub mod stale;
 pub mod thumbnails;
 pub mod tile_queue;
+pub mod update;
 pub mod viewer;
 pub mod worker;
 

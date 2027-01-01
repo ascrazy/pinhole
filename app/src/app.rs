@@ -135,6 +135,8 @@ pub enum Ask {
     Activate,
     /// Only says that it does not work on this phone.
     NotAccepted,
+    /// Getting a newer version of the app.
+    Update,
     /// Which AI should read the photo of this ticket.
     Reader(String),
     /// Says why the photo of this ticket is not read for now, and what helps.
@@ -229,6 +231,8 @@ pub struct State {
     has_offered: bool,
     /// Whether the server needs a newer app. Then this is shown instead of the pages.
     pub is_too_old: bool,
+    /// A version of the app that is newer than this one, if there is one.
+    pub newer: Option<String>,
     pub pages: NavigationStackState<Page>,
     commands: Sender<Command>,
     /// Taken by the worker when the app starts.
@@ -357,6 +361,7 @@ impl State {
             ask: None,
             knows_publishing: false,
             is_too_old: false,
+            newer: None,
             pages: NavigationStackState::new(Page::Home),
             commands,
             start: None,
@@ -449,6 +454,7 @@ impl State {
             example: old.example,
             start: old.start,
             is_too_old: old.is_too_old,
+            newer: old.newer,
             knows_publishing: old.knows_publishing,
             only_in_front: old.only_in_front,
             may_offer: old.may_offer,
@@ -572,8 +578,22 @@ impl State {
 
     /// The answer is no.
     pub fn decline(&mut self, tx: &mut Tx) {
-        if self.has_been_seen(tx) {
-            self.ask = None;
+        if self.has_been_seen(tx) && self.ask.take() == Some(Ask::Update) {
+            self.send(Command::EndUpdate);
+        }
+    }
+
+    /// To where this app came from, which has the newer one. `PinholeActivity` opens Obtainium instead of the page if
+    /// that has installed this app.
+    pub fn get_update(&mut self, tx: &mut Tx) {
+        self.browse(&server::download_page(), tx);
+    }
+
+    /// Offers a newer version, unless the mapper is doing something.
+    fn offer_update(&mut self) {
+        let is_idle = self.ask.is_none() && self.menu.is_none() && !self.is_selecting();
+        if is_idle && *self.pages.top() == Page::Home {
+            self.ask(Ask::Update);
         }
     }
 
@@ -608,6 +628,10 @@ impl State {
                 self.send(Command::Activate);
             }
             Ask::NotAccepted => self.ask(Ask::ConnectPlan(false)),
+            Ask::Update => {
+                self.send(Command::EndUpdate);
+                self.get_update(tx);
+            }
             Ask::Reader(ticket_id) => self.read_with(Ai::ChatGpt, ticket_id),
             Ask::Paused(ticket_id) => self.leave_pause(Some(ticket_id)),
         }
@@ -1040,6 +1064,8 @@ impl State {
             Some(Ask::Remove(id)) => !self.can_remove(id),
             Some(Ask::RemoveSelected) => !self.is_selecting(),
             Some(Ask::LeftOut) => self.left_out.photos == 0,
+            // Someone who comes back from signing in goes on with a photo.
+            Some(Ask::Update) => *self.pages.top() != Page::Home,
             Some(
                 Ask::SignOut
                 | Ask::Deactivate
@@ -2344,6 +2370,15 @@ impl State {
                 self.may_offer = true;
                 self.can_ask = notifications::can_ask();
             }
+            News::Newer {
+                version,
+                is_offered,
+            } => {
+                self.newer = Some(version);
+                if is_offered {
+                    self.offer_update();
+                }
+            }
             News::TooOld => self.is_too_old = true,
             News::Accounts {
                 owner,
@@ -3295,6 +3330,68 @@ mod tests {
         tap(&mut rt, "get-update");
         let asked = format!("{:?}", rt.take_url_requests());
         assert!(asked.contains("/app/"), "{asked}");
+    }
+
+    fn newer(is_offered: bool) -> News {
+        News::Newer {
+            version: "0.2.999".into(),
+            is_offered,
+        }
+    }
+
+    fn updates_answered(rt: &Runtime<State>) -> usize {
+        let is_end = |command: &&Command| matches!(command, Command::EndUpdate);
+        commands(rt).iter().filter(is_end).count()
+    }
+
+    #[test]
+    fn a_newer_app_is_offered_in_the_inbox() {
+        for (answer, pages) in [("confirm", 1), ("cancel", 0)] {
+            let mut rt = runtime();
+            tell(&mut rt, newer(true));
+            settle(&mut rt);
+            tap(&mut rt, answer);
+            settle(&mut rt);
+            assert!(rt.state.ask.is_none() && rt.find("confirm").is_none());
+            assert_eq!(updates_answered(&rt), 1, "{answer}");
+            let asked = format!("{:?}", rt.take_url_requests());
+            assert_eq!(asked.matches("/app/").count(), pages, "{asked}");
+        }
+    }
+
+    #[test]
+    fn a_newer_app_disturbs_nobody_and_is_in_the_settings() {
+        let mut rt = runtime();
+        tell(&mut rt, server(read(detail("a", 2))));
+        settle(&mut rt);
+        tap(&mut rt, "ticket-t1");
+        settle(&mut rt);
+        tell(&mut rt, newer(true));
+        assert!(rt.state.ask.is_none());
+        tap(&mut rt, "photo-back");
+        settle(&mut rt);
+        assert!(rt.state.ask.is_none());
+
+        tap(&mut rt, "settings");
+        settle(&mut rt);
+        rt.update(|_, tx| tx.scroll_to_y("settings-content", 1.0e6));
+        settle(&mut rt);
+        tap(&mut rt, "update");
+        let asked = format!("{:?}", rt.take_url_requests());
+        assert!(asked.contains("/app/"), "{asked}");
+        // Nobody has answered an offer.
+        assert_eq!(updates_answered(&rt), 0);
+    }
+
+    #[test]
+    fn whoever_comes_back_from_signing_in_goes_on_without_an_offer() {
+        let mut rt = runtime();
+        tell(&mut rt, newer(true));
+        tell(&mut rt, server(read(detail("a", 2))));
+        tell(&mut rt, News::GoOn("t1".into()));
+        settle(&mut rt);
+        assert!(rt.state.ask.is_none() && rt.state.is_open("t1"));
+        assert_eq!(updates_answered(&rt), 0);
     }
 
     /// Where something is on the screen: left, top, width and height.

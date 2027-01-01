@@ -47,6 +47,14 @@ it("offers the newest app, with one link that leads to its release", async () =>
 	]);
 });
 
+it("tells the app which version is the newest", async () => {
+	const latest = await get("/app/latest.json");
+	expect(await latest.json()).toEqual({ version: "0.2.168" });
+	await caches.default.delete("https://newest.invalid/");
+	github = () => new Response("no", { status: 502 });
+	expect((await get("/app/latest.json")).status).toBe(503);
+});
+
 it("finds a new release by itself after a minute, and keeps the last one while GitHub is down", async () => {
 	const now = Date.now();
 	vi.useFakeTimers({ now, toFake: ["Date"] });

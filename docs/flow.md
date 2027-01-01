@@ -23,7 +23,7 @@ Reading comes before choosing the place, because the name, type and hours on the
 | --- | --- |
 | Inbox (home) | All photos that need the mapper, by day. The title leads to two other lists, Done and Skipped. The round button adds photos. Before the first photo, it says how the app works, in three steps |
 | Photo | Checks one photo on one page, with a button for each change. "Publish" sends it and opens the next photo |
-| Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, and deleting everything. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
+| Settings | Behind the gear on the home screen: the account that publishes, the AIs that read the photos, deleting everything, and the version of the app. A tap on the ID of the ChatGPT account, which is shortened in its middle, copies all of it. The page looks the same whether someone is signed in or not |
 | My changesets | From the settings, while OpenStreetMap is connected: everything the mapper has changed on OpenStreetMap, with any app |
 | Changeset | One of those: where it was, and what was there before and after. A button on the map opens it on the whole screen |
 | Places to update | From the settings, while OpenStreetMap is connected: a map of the places around the mapper that nobody has changed for a month |
@@ -156,6 +156,12 @@ Everything up to "Publish" works, because it is all on the phone: adding photos,
 - **What is around a photo.** It is fetched once for the photos that were added together, and then stays. Photos that were added without a connection have no pins until there is one, but a new place can be put on the map.
 - **The pictures of the map.** Those that were on the screen lately are still there. OpenStreetMap does not allow apps to fetch them ahead.
 - **Publishing.** Such places are in "Done" with an orange dot.
+
+## A newer version
+
+There can be several new versions a day, so the app does not offer each of them. A drawer over the inbox offers one only once the installed version has been on the phone for a week. "Later" keeps it quiet for another week, and so does "Update". It comes when the app is opened, or when the mapper comes back after half an hour, and never over a photo or while they are doing something. The app looks for new versions in the background, at most every six hours, and what it finds is for the next time, so that nothing appears in front of a finger. Without a connection, nothing is said. The settings always show the version, with "Update" if there is a newer one.
+
+"Update" leads to where the app came from: to Pinhole's page in Obtainium if that has installed it, and otherwise to the download page. The app does not install anything itself. ([Code](../app/src/update.rs))
 
 ## Publishing
 
