@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use chrono::NaiveDate;
 use pinhole_core::{
     data::{Outcome, Ticket},
-    record::EXAMPLE,
+    record::{EXAMPLE, WITHOUT_PHOTO},
 };
 
 use crate::{
@@ -67,9 +67,12 @@ struct Found<'a> {
 }
 
 impl State {
-    /// The tickets of all walks, in no order.
+    /// All photo tickets, in no order. Map drafts stay on the map.
     pub fn all_tickets(&self) -> impl Iterator<Item = &Ticket> {
-        self.details.values().flat_map(|detail| &detail.tickets)
+        self.details
+            .values()
+            .filter(|detail| detail.walk.id != WITHOUT_PHOTO)
+            .flat_map(|detail| &detail.tickets)
     }
 
     /// The tickets of all walks, in the order of the lists.

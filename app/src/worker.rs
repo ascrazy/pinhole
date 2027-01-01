@@ -95,6 +95,8 @@ pub enum Command {
     Edits(Vec<Wish>),
     /// Look for old places on this part of the map, or not any more.
     Survey(Option<Block>),
+    /// Open a draft for this place, keeping any edits already made.
+    EditPlace(Element),
     /// Say where the mapper is from now on, or not any more.
     Locate(bool),
     /// Read a photo again after a failure, or one that the mapper began to check by hand.
@@ -254,6 +256,8 @@ pub enum News {
     NotSignedIn(Trouble),
     /// The ticket from which the mapper signed in.
     GoOn(String),
+    /// The requested draft is ready. The mapper may have left its pin in the meantime.
+    Editing(String),
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -1149,6 +1153,7 @@ impl Worker {
             }
             Command::Tiles(tiles) => self.painter.want(tiles),
             Command::Survey(block) => self.scout.want(block),
+            Command::EditPlace(place) => self.edit_place(place),
             Command::Locate(true) => location::watch(&self.home.tell),
             Command::Locate(false) => location::stop(),
             Command::Edits(wishes) => {
@@ -1366,9 +1371,9 @@ impl Worker {
             tickets.entry(record.walk_id).or_default().push(ticket);
         }
         let walks = self.local.walks().into_iter();
-        let walks = walks.filter(|walk| walk.id != WITHOUT_PHOTO).map(|walk| {
+        let walks = walks.filter_map(|walk| {
             let own = tickets.remove(&walk.id).unwrap_or_default();
-            walk_with(&walk, own)
+            (walk.id != WITHOUT_PHOTO || !own.is_empty()).then(|| walk_with(&walk, own))
         });
         let local = self.waiting.iter().map(|photo| LocalPhoto {
             walk_id: photo.walk_id.clone(),
@@ -1526,6 +1531,39 @@ impl Worker {
         #[expect(clippy::let_underscore_must_use, reason = "see above")]
         let _ = self.decisions.remove(decided);
         self.acts.pop_front();
+    }
+
+    /// Save the starting version before opening the editor. All later decisions use the
+    /// same journal as photo edits, even if the app is closed before the first save.
+    fn edit_place(&mut self, place: Element) {
+        let known = self.local.each(|record| {
+            let object = record.object.as_ref()?;
+            (record.walk_id == WITHOUT_PHOTO && object.object == place.object).then(|| {
+                (
+                    record.id.clone(),
+                    record.removes || record.state == TicketState::Ready,
+                )
+            })
+        });
+        let id = match known.into_iter().next() {
+            Some((_, true)) => return,
+            Some((id, false)) => id,
+            None => {
+                let id = new_id();
+                let record = Record::map_edit(id.clone(), place, now_ms());
+                let walk = local::Walk {
+                    id: WITHOUT_PHOTO.into(),
+                    created_at: 0,
+                };
+                if let Err(error) = self.local.add(&walk, record) {
+                    self.notice(format!("Cannot start editing: {error}"));
+                    return;
+                }
+                id
+            }
+        };
+        self.show();
+        (self.home.tell)(News::Editing(id));
     }
 
     /// Takes a place off the map that is not there any more. If this is repeated because the app was closed in between,

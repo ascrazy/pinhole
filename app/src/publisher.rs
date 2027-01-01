@@ -393,7 +393,7 @@ fn is_there(
     let removed = payload.filter(|payload| payload.removes && there.is_none());
     let removed = removed.and_then(|payload| payload.object);
     local.change_areas(replaced.map(|old| old.object).or(removed), there)?;
-    if record.removes {
+    if record.walk_id == pinhole_core::record::WITHOUT_PHOTO {
         // There is no photo that it would belong to.
         return local.remove(&record.id);
     }

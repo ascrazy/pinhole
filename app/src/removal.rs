@@ -53,17 +53,15 @@ impl State {
         self.removals.iter().find(is_it)
     }
 
-    /// Whether the mapper has removed this place, and the map still has it.
+    /// Whether a removal or edit for this pin is on its way to the map.
     pub fn is_going(&self, object: ObjectId) -> bool {
         let held = self.held.iter().chain(&self.undoing).map(|held| &held.done);
         let mut decided = held.chain(&self.unsent);
-        decided.any(|decided| removed(decided) == Some(object)) || self.removal_of(object).is_some()
-    }
-
-    /// Whether the last thing that the mapper can still take back is a removal.
-    pub fn is_last_a_removal(&self) -> bool {
-        let last = self.held.last();
-        last.is_some_and(|held| removed(&held.done).is_some())
+        decided.any(|decided| removed(decided) == Some(object))
+            || self.removal_of(object).is_some()
+            || self
+                .map_edit(object)
+                .is_some_and(|ticket| ticket.state == pinhole_core::data::TicketState::Ready)
     }
 
     /// Shows what goes away, from the card of a place.
@@ -72,7 +70,10 @@ impl State {
         let Some(place) = place.map(crate::stale::Stale::element) else {
             return;
         };
-        if *self.pages.top() == Page::Stale && !self.is_going(object) {
+        if *self.pages.top() == Page::Stale
+            && !self.is_going(object)
+            && self.map_edit(object).is_none()
+        {
             self.show_removal(Removing::new(place), tx);
         }
     }

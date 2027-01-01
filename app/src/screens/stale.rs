@@ -1,16 +1,18 @@
 //! A map of the places around the mapper that nobody has changed for a while. The older one is, the darker its pin.
 
 use pinhole_core::{
-    data::{address::own_address, kinds},
+    data::{Ticket, TicketState, address::own_address, kinds},
     osm::page,
+    record::WITHOUT_PHOTO,
     words::is_other_account,
 };
 use pinhole_design::{
-    Age, BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, SMALL, TOOL,
-    TextSize, Theme, aged_pin, alert, alert_height, half_of, icons::LOCATE, map_tool,
-    message_height, paper, raised, small,
+    Age, BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, ROW_RADIUS,
+    SMALL, TOOL, TextSize, Theme, aged_pin, alert, alert_height, drawer, half_of,
+    icons::{LOCATE, PENCIL},
+    map_tool, menu_item, message_height, paper, raised, small,
 };
-use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, Tx, col, el, row, text};
+use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::{
     MESSAGE_GAP, countdown,
@@ -22,7 +24,7 @@ use super::{
     messages,
 };
 use crate::{
-    app::{State, Ui},
+    app::{Menu, State, Ui},
     labels::{clock, count},
     osm::Site,
     review::{name_of, problem_kind},
@@ -94,8 +96,40 @@ pub fn screen(s: &State, ui: &Ui) -> El {
     let locate = map_tool(t, "locate", "Show where I am", &LOCATE, false)
         .on_press(|s: &mut State| s.show_here());
     // Nothing is beside it, as on the home screen.
-    let undo = countdown(s, ui, "stale").filter(|_| s.is_last_a_removal());
-    let bottom = undo.map_or_else(|| vec![legend(t), locate], |undo| vec![undo]);
+    let undo = countdown(s, ui, "stale").filter(|_| {
+        s.held
+            .last()
+            .is_some_and(|h| h.done.walk_id == WITHOUT_PHOTO)
+    });
+    let drafts: Vec<_> = s
+        .tickets(WITHOUT_PHOTO)
+        .iter()
+        .filter(|ticket| {
+            ticket.state == TicketState::NeedsReview
+                && (!ticket.changes.is_empty() || ticket.problem.is_some())
+        })
+        .collect();
+    let bottom = undo.map_or_else(
+        || {
+            let mut buttons = vec![legend(t)];
+            if !drafts.is_empty() {
+                let words = count(drafts.len(), "draft");
+                let button = el()
+                    .key("drafts")
+                    .label(words.clone())
+                    .min_h(46.0)
+                    .px(14.0)
+                    .center()
+                    .radius(23.0)
+                    .child(text(words).font(t.font(BODY)).color(t.text))
+                    .on_press(|s: &mut State| s.menu = Some(Menu::Drafts));
+                buttons.push(raised(t, button));
+            }
+            buttons.push(locate);
+            buttons
+        },
+        |undo| vec![undo],
+    );
     el().w_full()
         .h_full()
         .child(map)
@@ -118,6 +152,39 @@ pub fn screen(s: &State, ui: &Ui) -> El {
                 .items_end()
                 .children(bottom),
         )
+        .children(draft_list(s, ui, &drafts))
+}
+
+/// A draft stays within reach even if another mapper's update has taken its pin off this map.
+fn draft_list(s: &State, ui: &Ui, drafts: &[&Ticket]) -> Vec<El> {
+    if s.menu != Some(Menu::Drafts) {
+        return Vec::new();
+    }
+    let t = &ui.theme;
+    let items = drafts.iter().map(|ticket| {
+        let id = ticket.id.clone();
+        let name = crate::review::title(ticket);
+        let about = ticket.place.as_ref().and_then(|p| own_address(&p.tags));
+        let words = about.map_or_else(|| name.clone(), |address| format!("{name} · {address}"));
+        menu_item(t, &format!("draft-{id}"), &words, t.text).on_press(
+            move |s: &mut State, tx: &mut Tx| s.show_photo(WITHOUT_PHOTO.into(), id.clone(), tx),
+        )
+    });
+    let head = text("Drafts").font(t.font(NAME)).color(t.text);
+    let list = col()
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .children(items);
+    drawer(
+        t,
+        "draft-list",
+        ui.bottom,
+        "Drafts",
+        |s: &mut State, _| s.menu = None,
+        vec![head, list],
+    )
 }
 
 /// Where the mapper is, as exactly as the phone knows it.
@@ -165,7 +232,7 @@ fn places(s: &State, size: TextSize, shown: &Shown<'_>) -> Vec<El> {
     let pins = shown.places.iter().rev();
     all.extend(pins.map(|(place, at)| {
         let pin = pin(place, *at, side, s.survey.chosen == Some(place.object));
-        // It is still on the map, but not for long.
+        // Publishing makes the pin unavailable until the map refreshes.
         if s.is_going(place.object) {
             pin.opacity(0.35)
         } else {
@@ -234,12 +301,15 @@ fn card(s: &State, t: &Theme) -> Vec<El> {
     popup(t, s.map_size, width, at, place.object, content)
 }
 
-/// What can be done with a place, or what becomes of it. There is room for editing it beside this one day.
+/// What can be done with a place, or what becomes of it.
 fn actions(s: &State, t: &Theme, place: &Stale) -> Vec<El> {
     let row = || row().w_full().pt(ABOVE_BUTTON);
     let object = place.object;
-    if let Some(ticket) = s.removal_of(object) {
+    let edit = s.map_edit(object);
+    let sending = edit.filter(|ticket| ticket.state == TicketState::Ready);
+    if let Some(ticket) = sending.or_else(|| s.removal_of(object)) {
         let words = match &ticket.problem {
+            None if sending.is_some() => small(t, "Sending changes…"),
             Some(words) => alert(t, problem_kind(ticket), words.clone()),
             None => small(t, "On its way off the map…"),
         };
@@ -248,7 +318,13 @@ fn actions(s: &State, t: &Theme, place: &Stale) -> Vec<El> {
             let id = ticket.id.clone();
             half_of(t, "keep-place", "Take it back", t.text)
                 .fill(t.bg)
-                .on_press(move |s: &mut State| s.keep_place(&id))
+                .on_press(move |s: &mut State| {
+                    if s.any_ticket(&id).is_some() {
+                        s.take_back(&id)
+                    } else {
+                        s.keep_place(&id)
+                    }
+                })
         });
         let mut all = vec![row().child(words)];
         all.extend(back.map(|back| row().child(back)));
@@ -268,7 +344,29 @@ fn actions(s: &State, t: &Theme, place: &Stale) -> Vec<El> {
             },
         )
     };
-    vec![row().child(button.fill(t.bg))]
+    let label = if edit.is_some() {
+        "Continue editing"
+    } else {
+        "Edit"
+    };
+    let start = rune::row()
+        .key("edit-place")
+        .label(label)
+        .grow(if edit.is_some() { 1.0 } else { 0.7 })
+        .flex_basis(0.0)
+        .min_h(t.size.high(COMPACT_HEIGHT, BODY))
+        .px(8.0)
+        .py(6.0)
+        .gap(6.0)
+        .center()
+        .radius(ROW_RADIUS)
+        .fill(t.text)
+        .press_scale(0.98)
+        .child(icon(&PENCIL, 16.0).color(t.bg))
+        .child(text(label).font(t.font(CHOSEN)).color(t.bg).shrink().wrap())
+        .on_press(move |s: &mut State, tx: &mut Tx| s.edit_place(object, tx));
+    let remove = edit.is_none().then(|| button.fill(t.bg));
+    vec![row().gap(8.0).child(start).children(remove)]
 }
 
 /// What the colours mean.

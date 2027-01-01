@@ -76,6 +76,17 @@ fn place(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
             (name_of(&place.tags), about.unwrap_or_default())
         }
     };
+    if ticket.photos.is_empty()
+        && let Some(place) = known
+    {
+        let tags = &place.tags;
+        let about = [
+            kinds::place_tag(tags),
+            pinhole_core::data::address::own_address(tags),
+        ];
+        let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        return Some(place_row(s, t, ticket, name, about, false));
+    }
     let can_change = to_check(ticket) && sent.is_none();
     Some(place_row(s, t, ticket, name, about, can_change))
 }
@@ -545,29 +556,40 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
     let is_sent = s.draft(&ticket.id).sent.is_some();
     let all = lines(ticket);
     let rows = all.iter().map(|each| {
-        let Some(step) = &each.step else {
-            return maybe_written(t, ticket, each);
+        let Some(step) = each.step.as_ref().filter(|step| step.ask != Ask::Nothing) else {
+            return maybe_written(t, ticket, each, is_sent);
         };
-        let button = each.is_question().then(|| {
-            let (id, step_id) = (ticket.id.clone(), step.id.clone());
-            let what = &each.details[0].key;
-            let (is, words) = if step.is_accepted() {
-                (Tick::Accepted, format!("Take back: {what}"))
-            } else {
-                (Tick::Open, format!("Accept: {what}"))
-            };
-            let button = tick(t, &format!("tick-{}", step.id), &words, is);
-            if is_sent {
-                return disabled(button);
-            }
-            button.on_press(move |s: &mut State, tx: &mut Tx| s.tick(&id, &step_id, tx))
-        });
+        // A value the mapper entered directly needs no second approval.
+        let written = matches!(step.changes.as_slice(), [change] if change.source == "user");
+        let button = (each.is_question()
+            && !written
+            && (!ticket.photos.is_empty() || step.progress == Progress::Open))
+            .then(|| {
+                let (id, step_id) = (ticket.id.clone(), step.id.clone());
+                let what = &each.details[0].key;
+                let (is, words) = if step.is_accepted() {
+                    (Tick::Accepted, format!("Take back: {what}"))
+                } else {
+                    (Tick::Open, format!("Accept: {what}"))
+                };
+                let button = tick(t, &format!("tick-{}", step.id), &words, is);
+                if is_sent {
+                    return disabled(button);
+                }
+                button.on_press(move |s: &mut State, tx: &mut Tx| s.tick(&id, &step_id, tx))
+            });
         let is_missing = s.missing() == Some(step.id.as_str());
-        let line = summary::line(t, each, button)
+        let line = summary::line(t, each, button, ticket.photos.is_empty())
             .key(each.key())
             .children(is_missing.then(|| outline(t)));
         if is_sent {
             return line;
+        }
+        if written {
+            let (id, key) = (ticket.id.clone(), each.details[0].key.clone());
+            return line
+                .press_scale(0.99)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_writing(&id, &key, tx));
         }
         let step = step.id.clone();
         line.press_scale(0.99)
@@ -581,18 +603,20 @@ fn checking(s: &State, t: &Theme, ticket: &Ticket) -> El {
         .children(rest(s, t, ticket))
 }
 
-/// What only the map says. If no AI has read the photo, the mapper can say something else.
-fn maybe_written(t: &Theme, ticket: &Ticket, each: &Line) -> El {
+/// A pencil on the whole row. It needs no answer and has no separate button.
+fn maybe_written(t: &Theme, ticket: &Ticket, each: &Line, is_sent: bool) -> El {
     let (id, key) = (ticket.id.clone(), each.details[0].key.clone());
     let is_kind = kinds::KEYS.contains(&key.as_str()) && by_hand(ticket, "type").is_some();
-    if !is_kind && !can_write(ticket, &key) {
-        return summary::line(t, each, None).key(each.key());
+    let from_map = ticket.photos.is_empty();
+    if (!is_kind && !can_write(ticket, &key)) || is_sent {
+        return summary::line(t, each, None, from_map).key(each.key());
     }
-    let pencil = el()
-        .size(36.0, 32.0)
-        .center()
-        .child(icon(&PENCIL, 13.0).color(t.text_secondary));
-    let line = summary::line(t, each, Some(pencil))
+    let pencil = (each.details[0].fate == Fate::Stays).then(|| {
+        el().size(36.0, 32.0)
+            .center()
+            .child(icon(&PENCIL, 15.0).color(t.text_secondary))
+    });
+    let line = summary::line(t, each, pencil, from_map)
         .key(each.key())
         .press_scale(0.99);
     line.on_press(move |s: &mut State, tx: &mut Tx| {
@@ -610,7 +634,15 @@ fn missing_details(t: &Theme, ticket: &Ticket) -> Option<El> {
     if keys.is_empty() {
         return None;
     }
-    let heading = small(t, "Is there more on the sign?").pt(8.0);
+    let heading = small(
+        t,
+        if ticket.photos.is_empty() {
+            "Add a tag"
+        } else {
+            "Is there more on the sign?"
+        },
+    )
+    .pt(8.0);
     let rows = keys.into_iter().map(|key| {
         let id = ticket.id.clone();
         let words = text(key).font(t.font(BODY)).color(t.text);
@@ -870,6 +902,11 @@ pub(crate) fn more(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let t = &ui.theme;
     let (id, skipped, removed) = (ticket.id.clone(), ticket.id.clone(), ticket.id.clone());
     let mut items = Vec::new();
+    if ticket.photos.is_empty() {
+        let discard = menu_item(t, "discard", "Discard edits", t.danger_text);
+        items.push(discard.on_press(move |s: &mut State, tx: &mut Tx| s.remove(&removed, tx)));
+        return menu(ui, items);
+    }
     // What is on the map needs no advice any more, and nobody can find the example there.
     if ticket.state != TicketState::Sent && !ticket.is_example {
         let ask = menu_item(t, "ask-chatgpt", "Ask in ChatGPT", t.text);
@@ -891,6 +928,13 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
     let asked = match &s.ask {
         Some(Confirm::Publish(id)) if *id == ticket.id => publishing(s, ticket),
         Some(Confirm::Example(id)) if *id == ticket.id => example(s),
+        Some(Confirm::Remove(id)) if *id == ticket.id && ticket.photos.is_empty() => Confirmation {
+            title: "Discard edits?",
+            words: "Your changes to this place will be lost. The place stays on OpenStreetMap.".into(),
+            confirm: "Discard edits",
+            cancel: "Keep editing",
+            effect: Effect::Destroy,
+        },
         Some(Confirm::Remove(id)) if *id == ticket.id => Confirmation {
             title: "Remove this photo?",
             words: if ticket.state == TicketState::Sent && !ticket.is_example {
@@ -903,7 +947,7 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
             cancel: "Keep it",
             effect: Effect::Destroy,
         },
-        Some(Confirm::SignIn(id)) if *id == ticket.id && ticket.photos.is_empty() => Confirmation {
+        Some(Confirm::SignIn(id)) if *id == ticket.id && s.can_remove_place(id) => Confirmation {
             title: "Sign in to remove this place",
             words: "It is taken off OpenStreetMap under your name, so you need your account there. Then you are back \
                     here."
@@ -914,9 +958,10 @@ pub(crate) fn question(s: &State, ui: &Ui, ticket: &Ticket) -> Vec<El> {
         },
         Some(Confirm::SignIn(id)) if *id == ticket.id => Confirmation {
             title: "Sign in to publish",
-            words: "What you publish is on OpenStreetMap under your name, so you need your account there. Then you \
-                    are back at this photo."
-                .to_owned(),
+            words: format!(
+                "What you publish is on OpenStreetMap under your name, so you need your account there. Then you are back {}.",
+                if ticket.photos.is_empty() { "here" } else { "at this photo" }
+            ),
             confirm: "Sign in with OpenStreetMap",
             cancel: "Not now",
             effect: Effect::Plain,
@@ -954,8 +999,7 @@ fn publishing(s: &State, ticket: &Ticket) -> Confirmation<'static> {
         Me::In(name) => format!(", {name}"),
         _ => String::new(),
     };
-    // Only what is removed has no photo.
-    if ticket.photos.is_empty() {
+    if s.can_remove_place(&ticket.id) {
         return Confirmation {
             title: "Remove it from OpenStreetMap?",
             words: format!(
@@ -989,8 +1033,11 @@ fn last(s: &State, t: &Theme, ticket: &Ticket) -> Option<El> {
     } else {
         let draft = s.draft(&id);
         let open = open_steps(ticket, &draft);
-        if draft.sent.is_some() {
+        if draft.sent.is_some() || ticket.photos.is_empty() && s.is_saving(&id) {
             disabled(button(t, "saving", "Saving…"))
+        } else if ticket.photos.is_empty() && !crate::review::can_send_map_edit(ticket) && open == 0
+        {
+            disabled(send_button(t, "done", "Publish"))
         } else if open > 0 {
             let why = format!("{open} left to accept");
             locked_send_button(t, "locked", "Publish", &why)
