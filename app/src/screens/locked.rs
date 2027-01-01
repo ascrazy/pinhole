@@ -4,10 +4,7 @@ use pinhole_design::{BODY, HEADING, button, centered, icons::LOGO};
 use rune::{Align, El, Tx, col, icon, text};
 
 use super::messages;
-use crate::{
-    app::{State, Ui},
-    server::download_page,
-};
+use crate::app::{State, Ui};
 
 pub fn screen(s: &State, ui: &Ui) -> El {
     let t = &ui.theme;
@@ -40,7 +37,7 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         )
         .child(
             button(t, "get-update", "Get the update")
-                .on_press(|s: &mut State, tx: &mut Tx| s.browse(&download_page(), tx)),
+                .on_press(|s: &mut State, tx: &mut Tx| s.get_update(tx)),
         )
         .child(
             col()

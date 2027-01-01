@@ -5,6 +5,7 @@ import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.SurfaceView
@@ -70,6 +71,8 @@ class PinholeActivity : RuneActivity() {
         if (intent.action != Intent.ACTION_VIEW || intent.scheme !in listOf("https", "http")) {
             return super.startActivity(intent, options)
         }
+        // No other page that this app opens has this path. See download_page in src/server.rs.
+        if (intent.data?.path == "/app/" && askObtainium(intent.data)) return
         SignIn.leaves(this)
         // The names are those of androidx.browser's CustomTabsIntent. The session has to be there,
         // even without one.
@@ -97,6 +100,41 @@ class PinholeActivity : RuneActivity() {
             false
         }
     }
+
+    /**
+     * Opens this app in Obtainium, where the mapper can update it, instead of the [page] with the download.
+     * False if something else has installed it, such as a browser.
+     */
+    private fun askObtainium(page: Uri?): Boolean {
+        val installer = installer() ?: return false
+        // There is one from F-Droid, too, with more behind this name.
+        if (!installer.startsWith("dev.imranr.obtainium")) return false
+        val ways = listOf(
+            // From Obtainium 1.7.5 on.
+            Intent(Intent.ACTION_SHOW_APP_INFO).putExtra(Intent.EXTRA_PACKAGE_NAME, packageName),
+            // Opens the app if it was added with this address, and otherwise offers to add it.
+            Intent(Intent.ACTION_VIEW, Uri.parse("obtainium://add/$page")),
+        )
+        for (way in ways) {
+            try {
+                // As an app of its own, like ChatGPT above.
+                super.startActivity(way.setPackage(installer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), null)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                continue
+            }
+        }
+        return false
+    }
+
+    /** The app that has installed this version of ours. Android lets us see that one. */
+    private fun installer(): String? =
+        if (Build.VERSION.SDK_INT >= 30) {
+            packageManager.getInstallSourceInfo(packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
+        }
 
     private companion object {
         const val TABS = "android.support.customtabs.extra"

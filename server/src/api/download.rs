@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use axum::{
-    Router,
+    Json, Router,
     extract::State,
-    http::{HeaderMap, header},
-    response::{Html, IntoResponse, Redirect},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
+use serde_json::json;
 use tower_http::services::ServeDir;
 
 use super::{Shared, error::Problem};
@@ -26,6 +27,7 @@ pub(crate) fn routes(folder: &Path) -> Router<Shared> {
     Router::new()
         .route("/app", get(|| async { Redirect::permanent("/app/") }))
         .route("/app/", get(page))
+        .route("/app/latest.json", get(latest))
         .route("/app/logo.svg", get(logo))
         .nest_service("/app/files", ServeDir::new(folder))
 }
@@ -34,11 +36,23 @@ pub(crate) async fn logo() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO)
 }
 
-async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<String>, Problem> {
+async fn offered(context: &Shared) -> Result<Option<String>, Problem> {
     let folder = context.app_dir.clone().unwrap_or_default();
-    let newest = tokio::task::spawn_blocking(move || newest(folder))
+    tokio::task::spawn_blocking(move || newest(folder))
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// The app asks for it, to offer an update.
+async fn latest(State(context): State<Shared>) -> Result<Response, Problem> {
+    Ok(match offered(&context).await? {
+        Some(version) => Json(json!({ "version": version })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+async fn page(State(context): State<Shared>, headers: HeaderMap) -> Result<Html<String>, Problem> {
+    let newest = offered(&context).await?;
     let host = headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
