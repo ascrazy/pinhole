@@ -51,13 +51,12 @@ jni = "0.22.5"
 rune-notify = { workspace = true }
 
 [dev-dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 # Signs what the stand-ins say.
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
-pinhole = { path = "../server" }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
 roxmltree = "0.21"
 tempfile = "3.27.0"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 [lints]

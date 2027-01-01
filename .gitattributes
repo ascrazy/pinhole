@@ -1,2 +1,0 @@
-# Written by scripts/update-queries.sh, so GitHub folds it in pull requests.
-server/.sqlx/** linguist-generated

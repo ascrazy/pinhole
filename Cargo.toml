@@ -1,8 +1,5 @@
-# The server, and what is for development. The app is a workspace of its own in app/: it has other settings,
-# and Rune brings a large dependency tree. Both contain protocol/, and nothing else is in both.
 [workspace]
-members = ["dev/world", "protocol", "server"]
-default-members = ["server"]
+members = ["dev/world", "protocol"]
 exclude = ["app", "experiments"]
 resolver = "3"
 

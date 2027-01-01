@@ -1,6 +1,6 @@
 /**
  * Google's public keys, from android.googleapis.com/attestation/root on 2026-12-31. Without the one for ML-DSA, which only
- * signs keys that we do not ask for. The same as in server/src/attestation/roots.pem.
+ * signs keys that we do not ask for.
  */
 export const ROOTS = `-----BEGIN CERTIFICATE-----
 MIIFHDCCAwSgAwIBAgIJAPHBcqaZ6vUdMA0GCSqGSIb3DQEBCwUAMBsxGTAXBgNV

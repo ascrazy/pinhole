@@ -9,7 +9,6 @@ use std::{
 };
 
 use common::{Backend, Phone, openai::Mood, until};
-use pinhole::store::{self, budgets};
 use pinhole_ai::chatgpt::{FINDS, READS};
 use pinhole_core::{
     data::{ReadingState, Ticket, TicketState, Turn},
@@ -45,9 +44,7 @@ fn photos_are_read_and_their_places_found() {
         photos.len() == 10 && !photos.iter().any(|name| name.starts_with("original-"))
     });
     // The server forgets what it was asked.
-    until("forgotten", || {
-        backend.number("SELECT count(*) FROM ai_questions") == 0
-    });
+    until("forgotten", || backend.pending() == 0);
     // What is around a walk was read once for all of them, and by the phone.
     assert_eq!(backend.world.get(|world| world.maps), 1);
 }
@@ -163,12 +160,7 @@ fn a_used_up_budget_waits_for_more() {
     assert_eq!(backend.world.questions(), 1);
     // Android need not keep the app running for that.
     until("rest", || phone.transfer.now().packed() == 0);
-    backend.runtime.block_on(async {
-        let mut db = store::connect(&backend.folder.path().join("server"))
-            .await
-            .unwrap();
-        budgets::give(&mut db, 1, 1_000_000).await.unwrap();
-    });
+    backend.give();
     // The app is opened, or asks again by itself after a while.
     phone.send(Command::Visible(true));
     phone.until("the others", |tickets| {

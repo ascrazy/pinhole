@@ -1,12 +1,11 @@
 import { expect, it } from "vite-plus/test";
 
 // Real ones, from github.com/android/keyattestation (Apache 2.0).
-import SERVERS_ROOTS from "../../server/src/attestation/roots.pem?raw";
-import EMULATOR from "../../server/tests/data/attestation/emulator.json?raw";
-import FACTORY from "../../server/tests/data/attestation/factory.pem?raw";
-import NEW_ROOT from "../../server/tests/data/attestation/new_root.pem?raw";
-import REMOTE from "../../server/tests/data/attestation/remote.pem?raw";
-import UNLOCKED from "../../server/tests/data/attestation/unlocked.pem?raw";
+import EMULATOR from "./data/attestation/emulator.json?raw";
+import FACTORY from "./data/attestation/factory.pem?raw";
+import NEW_ROOT from "./data/attestation/new_root.pem?raw";
+import REMOTE from "./data/attestation/remote.pem?raw";
+import UNLOCKED from "./data/attestation/unlocked.pem?raw";
 import { CHALLENGE, issue, isValid } from "../src/activation.ts";
 import { APP, bound, describe, Flaw, isFrom, verify } from "../src/attestation.ts";
 import { hexadecimal } from "../src/bytes.ts";
@@ -55,9 +54,8 @@ const good = fromPem(FACTORY);
 const goodWith = (chain: Chain, revoked: Array<string> = []): Promise<string> =>
 	check(chain, STORE, STORE_SIGNER, FACTORY_SAYS, OCTOBER, revoked);
 
-it("trusts the same keys as the server on Fly.io", () => {
+it("has multiple Google attestation roots", () => {
 	expect(fromPem(ROOTS).length).toBeGreaterThan(1);
-	expect(ROOTS).toBe(SERVERS_ROOTS);
 });
 
 it("recognises real phones", async () => {

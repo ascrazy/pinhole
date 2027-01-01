@@ -12,7 +12,7 @@ How a photo becomes facts and a place. The phone does it: it keeps what is left 
 | Decides when to try again, and when to give up | Keeps an answer until the phone has its result |
 | Goes on in the background | |
 
-What both have to agree on is in [`protocol/`](../protocol/src/lib.rs), and nothing else is in both. The server [checks the form](../server/src/form.rs) of each question, and its tests do so with the questions that the app builds.
+What both have to agree on is in [`protocol/`](../protocol/src/lib.rs), and nothing else is in both. The server [checks the form](../worker/src/question.ts) of each question, and its tests do so with the questions that the app builds.
 
 ## Providers
 
@@ -150,7 +150,7 @@ Each question has an ID, which is in the phone's database before anybody is aske
 
 **Slow answers.** Cloudflare's proxy gives up on a request after 100 seconds, and a model may take longer. So after 40 seconds, the server answers 202, and the phone asks for the same answer with `GET`. The work goes on in between, and also if nobody asks again.
 
-**What the server checks:** only the two models that the settings name, in [their form](../server/src/form.rs) without anything extra. A question about a photo has the instructions, one JPEG of at most 3000 pixels with one text, and the schema of the answer. That is at most 8 MB with 32 KB of words, and at most 8000 tokens for the answer. A question about places has only text, of at most 256 KB. Everything else is refused at every level, such as a second photo or a link. The server then writes the question anew from what it understood, so the gateway gets only what was checked. A new field has to be in that form on the server before a phone sends it.
+**What the server checks:** only the two models that the settings name, in [their form](../worker/src/question.ts) without anything extra. A question about a photo has the instructions, one JPEG of at most 3000 pixels with one text, and the schema of the answer. That is at most 8 MB with 32 KB of words, and at most 8000 tokens for the answer. A question about places has only text, of at most 256 KB. Everything else is refused at every level, such as a second photo or a link. The server then writes the question anew from what it understood, so the gateway gets only what was checked. A new field has to be in that form on the server before a phone sends it.
 
 Someone could still ask something else with their own budget. That is accepted, because every phone has little of it, all together have a limit, and no single question costs much more than a cent.
 

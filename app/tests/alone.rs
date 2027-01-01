@@ -325,7 +325,7 @@ fn pinhole_ai_needs_no_account_and_starts_only_once() {
     // Turning it off and on again gives no new photos.
     phone.send(Command::Deactivate);
     phone.has_pinhole(false);
-    assert_eq!(backend.number("SELECT count(*) FROM ai_questions"), 0);
+    assert_eq!(backend.pending(), 0);
     phone.send(Command::Activate);
     phone.has_pinhole(true);
     assert_eq!(left(&phone), (before, code.clone()));
@@ -337,7 +337,7 @@ fn pinhole_ai_needs_no_account_and_starts_only_once() {
     assert!(others > before && others_code != code);
 
     // If the server does not know the phone any more, only Pinhole AI ends.
-    backend.change("UPDATE devices SET token_sha256 = NULL");
+    backend.forget(code);
     phone.send(Command::Visible(true));
     phone.has_pinhole(false);
     phone.until_one(TicketState::Sent);

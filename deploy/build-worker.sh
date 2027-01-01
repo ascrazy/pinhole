@@ -5,7 +5,7 @@
 set -euo pipefail
 to=$(realpath -m "${1:?"usage: deploy/build-worker.sh <folder>"}")
 cd "$(dirname "$0")/.."
-# Counts commits, so it needs the whole history. The backend of the same release has this version too.
+# Counts commits, so it needs the whole history.
 PINHOLE_VERSION=0.2.$(git rev-list --count HEAD)
 export PINHOLE_VERSION
 # These would build it for trying out.
