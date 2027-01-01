@@ -20,6 +20,8 @@ pub type Tags = BTreeMap<String, String>;
 
 pub struct Input<'a> {
     pub answer: PlaceAnswer,
+    /// A map edit has no sign to compare with the current details.
+    pub from_map: bool,
     /// The place's current tags. Empty for a new place.
     pub tags: &'a Tags,
     pub facts: &'a [Fact],
@@ -103,7 +105,9 @@ pub fn changes(input: Input) -> Vec<NewChange> {
     builder.email();
     builder.extras();
     builder.by_hand();
-    builder.question_old_details();
+    if !builder.input.from_map {
+        builder.question_old_details();
+    }
     builder.check_dates(hours_seen);
     builder.changes
 }
@@ -539,6 +543,9 @@ impl Builder<'_> {
 
     /// The day of the photo, unless someone checked later.
     fn check_date(&mut self, key: &str) {
+        if self.input.by_hand.values.contains_key(key) {
+            return;
+        }
         let Some(day) = self.input.day.map(|day| day.format("%Y-%m-%d").to_string()) else {
             return;
         };
@@ -610,6 +617,7 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 12, 24);
         changes(Input {
             answer,
+            from_map: false,
             tags,
             facts,
             kind,

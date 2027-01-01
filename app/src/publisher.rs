@@ -258,9 +258,17 @@ impl Desk {
                 return Ok(None);
             }
             let record = ready.remove(0);
+            use crate::diagnostics::{Attempt, Outcome as Status, Stage};
+            let attempt = Attempt::begin(Stage::Publish);
             let Err(error) = self.send(&record) else {
+                attempt.end(Status::Ok);
                 continue;
             };
+            attempt.end(if error.is_final() {
+                Status::Rejected
+            } else {
+                Status::Failed
+            });
             if !self.may_send(&record) {
                 // The next one can be another case.
                 self.waits(&record, &error)?;
@@ -393,7 +401,7 @@ fn is_there(
     let removed = payload.filter(|payload| payload.removes && there.is_none());
     let removed = removed.and_then(|payload| payload.object);
     local.change_areas(replaced.map(|old| old.object).or(removed), there)?;
-    if record.removes {
+    if record.walk_id == pinhole_core::record::WITHOUT_PHOTO {
         // There is no photo that it would belong to.
         return local.remove(&record.id);
     }

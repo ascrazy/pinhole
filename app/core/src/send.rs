@@ -169,7 +169,7 @@ fn apply(tags: &mut Tags, changes: &[ApprovedChange]) -> Result<bool, ()> {
         if current == change.new.as_ref() {
             continue;
         }
-        if change.key.starts_with("check_date") && change.new.is_some() {
+        if !change.manual_date && change.key.starts_with("check_date") && change.new.is_some() {
             // Dates in this form can be compared as text. A later check is even better.
             if current > change.new.as_ref() {
                 continue;
@@ -223,17 +223,23 @@ fn comment(payload: &Payload, tags: &Tags) -> String {
             .cloned()
             .or_else(|| kinds::place_label(tags))
     });
+    let suffix = if payload.from_map {
+        ""
+    } else {
+        ", as on its sign"
+    };
     let words = match details.split_last() {
+        None if payload.from_map => format!("Update {name}"),
         _ if old_name.is_some() => {
             let old = old_name.flatten().unwrap_or_else(|| "a place".into());
             format!("Replace {old} with {name}, as on its sign")
         }
         _ if payload.object.is_none() => format!("Add {name}, as on its sign"),
         None => format!("Confirm that {name} is still there"),
-        Some((last, [])) => format!("Update the {last} of {name}, as on its sign"),
+        Some((last, [])) => format!("Update the {last} of {name}{suffix}"),
         Some((last, others)) => {
             let others = others.join(", ");
-            format!("Update the {others} and {last} of {name}, as on its sign")
+            format!("Update the {others} and {last} of {name}{suffix}")
         }
     };
     words.chars().take(LONGEST).collect()
@@ -459,17 +465,15 @@ impl<W: Web, J: Journal> Sender<'_, W, J> {
         let tags = object.as_ref().map_or(&none, |object| &object.tags);
         let comment = comment(self.payload, tags);
         let upload = self.journal.begin(&comment).await?;
-        // Whoever removes a place has no photo of it, and may remember that from a walk.
-        let source = if self.payload.removes {
-            "local knowledge"
-        } else {
-            "survey"
-        };
-        let tags = BTreeMap::from([
+        let mut tags = BTreeMap::from([
             ("comment", comment),
             ("created_by", self.made_with.to_owned()),
-            ("source", source.to_owned()),
         ]);
+        if self.payload.removes {
+            tags.insert("source", "local knowledge".to_owned());
+        } else if !self.payload.from_map {
+            tags.insert("source", "survey".to_owned());
+        }
         let changeset = match self.osm.create_changeset(&tags).await {
             Ok(changeset) => changeset,
             // At worst, an empty changeset stays behind, which closes itself.
@@ -560,6 +564,7 @@ mod tests {
             key: key.into(),
             old: old.map(str::to_owned),
             new: new.map(str::to_owned),
+            manual_date: false,
         }
     }
 
@@ -574,6 +579,7 @@ mod tests {
                 location: None,
                 changes,
                 removes: false,
+                from_map: false,
             };
             comment(&payload, &Tags::from([("name".into(), "Tea".into())]))
         };
@@ -610,6 +616,7 @@ mod tests {
                 location: None,
                 changes,
                 removes: true,
+                from_map: true,
             };
             comment(&payload, &Tags::new())
         };
@@ -662,9 +669,16 @@ mod tests {
             on(&[change("phone", None, Some("1"))]),
             Ok((false, current()))
         );
-        // Dates of checks never cause a conflict.
+        // An automatic check keeps a newer date. A correction must match what the mapper saw.
         let date = |new| change("check_date", None, Some(new));
         assert_eq!(on(&[date("2026-12-19")]), Ok((false, current())));
+        let mut correction = date("2026-12-19");
+        correction.manual_date = true;
+        assert_eq!(on(&[correction.clone()]), Err(()));
+        correction.old = Some("2026-12-20".into());
+        assert!(
+            matches!(on(&[correction]), Ok((true, tags)) if tags["check_date"] == "2026-12-19")
+        );
         let gone = change("check_date", Some("2026-12-20"), None);
         assert!(matches!(on(&[gone]), Ok((true, tags)) if !tags.contains_key("check_date")));
         assert!(

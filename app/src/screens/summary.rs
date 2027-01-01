@@ -76,7 +76,7 @@ pub(super) fn detail(t: &Theme, detail: &Detail) -> El {
         .radius(INNER_RADIUS)
         .fill(back)
         .child(mark)
-        .child(words(t, detail, Some(status)).grow(1.0).min_w(0.0))
+        .child(words(t, detail, Some(status), false).grow(1.0).min_w(0.0))
 }
 
 /// What happens to a line as a whole. Another type can have another key, which removes one tag and adds
@@ -93,7 +93,7 @@ fn deed_of(line: &Line) -> Option<Deed> {
 
 /// The same while the mapper checks it. The `button` takes the place of the word about what happens,
 /// which the mark and the colour say as well.
-pub(super) fn line(t: &Theme, line: &Line, button: Option<El>) -> El {
+pub(super) fn line(t: &Theme, line: &Line, button: Option<El>, from_map: bool) -> El {
     let deed = deed_of(line);
     let back = deed.map_or(Color::TRANSPARENT, |deed| appearance(t, deed).0);
     let sign = deed.map_or_else(|| el().size(MARK, MARK), |deed| mark(t, deed, MARK));
@@ -104,7 +104,7 @@ pub(super) fn line(t: &Theme, line: &Line, button: Option<El>) -> El {
     };
     let all = line.details.iter().map(|detail| {
         let word = text(status(detail)).font(t.font(SMALL));
-        words(t, detail, Some(word.color(t.text_secondary))).w_full()
+        words(t, detail, Some(word.color(t.text_secondary)), from_map).w_full()
     });
     let hints = line.step.as_ref().filter(|_| button.is_some());
     let hints = hints.map(review::hints).unwrap_or_default();
@@ -163,9 +163,11 @@ fn hint(t: &Theme, kind: Alert, words: String) -> El {
 /// For a whole object added or deleted, the heading carries the mark once.
 pub(super) fn group(t: &Theme, deed: Deed, all: &[Detail]) -> El {
     let (back, _, word) = appearance(t, deed);
-    let lines = all
-        .iter()
-        .map(|detail| words(t, detail, None).w_full().label(label(detail, word)));
+    let lines = all.iter().map(|detail| {
+        words(t, detail, None, false)
+            .w_full()
+            .label(label(detail, word))
+    });
     col()
         .w_full()
         .padding(EDGE)
@@ -182,7 +184,7 @@ fn label(detail: &Detail, word: &str) -> String {
     format!("{}, {word}: {values}", detail.key)
 }
 
-fn words(t: &Theme, detail: &Detail, status: Option<El>) -> El {
+fn words(t: &Theme, detail: &Detail, status: Option<El>, from_map: bool) -> El {
     let deed = detail.fate.deed();
     let title = text(detail.key.clone())
         .font(t.font(SMALL))
@@ -197,6 +199,7 @@ fn words(t: &Theme, detail: &Detail, status: Option<El>) -> El {
         .children(status);
     let (font, color) = match deed {
         Some(_) => (CHOSEN, t.text),
+        None if from_map => (BODY, t.text),
         None => (BODY, t.text_secondary),
     };
     let is_left_out = detail.fate == Fate::Stays && detail.note == Some("Left out");
@@ -212,7 +215,7 @@ fn words(t: &Theme, detail: &Detail, status: Option<El>) -> El {
         .child(top)
         .children(detail.old.as_ref().map(|old| gone(t, old)))
         .children((!detail.hours.is_empty()).then(|| {
-            let look = if deed.is_some() {
+            let look = if deed.is_some() || from_map {
                 HoursLook::Usual
             } else {
                 HoursLook::Quiet

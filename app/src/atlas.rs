@@ -197,8 +197,15 @@ impl Atlas {
                 "no server for places is known".into(),
             ));
         }
-        let (_, body) = answered(self.overpass.post(url).send(query))?;
-        Ok(body)
+        use crate::diagnostics::{Attempt, Outcome, Stage};
+        let attempt = Attempt::begin(Stage::Overpass);
+        let result = answered(self.overpass.post(url).send(query));
+        attempt.end(match &result {
+            Ok(_) => Outcome::Ok,
+            Err(Trouble::NoConnection(_)) => Outcome::Offline,
+            Err(Trouble::Refused(..)) => Outcome::Rejected,
+        });
+        result.map(|(_, body)| body)
     }
 }
 

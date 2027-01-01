@@ -3,6 +3,7 @@
 mod ai;
 mod check;
 mod choose;
+pub(crate) mod diagnostics;
 pub mod edits;
 pub mod home;
 pub mod locked;

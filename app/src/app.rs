@@ -16,7 +16,7 @@ use pinhole_core::data::{
     address::{Addresses, PinAddress, own_address},
 };
 use pinhole_core::{
-    record::{EXAMPLE, check},
+    record::{EXAMPLE, WITHOUT_PHOTO, check},
     words,
 };
 use pinhole_design::{MARGIN, TextSize, Theme};
@@ -70,6 +70,7 @@ pub enum Page {
     Home,
     /// What the phone is connected to, and what it does with everything on it.
     Settings,
+    Diagnostics,
     /// Everything that the mapper has changed on OpenStreetMap.
     Edits,
     /// One of those edits, by its number.
@@ -97,6 +98,7 @@ pub enum Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
     Lists,
+    Drafts,
     Photo,
     Edit,
 }
@@ -238,6 +240,8 @@ pub struct State {
     pub is_too_old: bool,
     /// A version of the app that is newer than this one, if there is one.
     pub newer: Option<String>,
+    pub(crate) preview: crate::screens::diagnostics::Preview,
+    pub(crate) diagnostic_handle: Option<AppHandle<State>>,
     pub pages: NavigationStackState<Page>,
     commands: Sender<Command>,
     /// Taken by the worker when the app starts.
@@ -351,6 +355,7 @@ impl State {
     pub fn new(handle: AppHandle<State>) -> Self {
         let (commands, receiver) = channel();
         Self {
+            diagnostic_handle: Some(handle.clone()),
             start: Some((receiver, handle)),
             ..Self::empty(commands)
         }
@@ -371,6 +376,8 @@ impl State {
             knows_publishing: false,
             is_too_old: false,
             newer: None,
+            preview: Default::default(),
+            diagnostic_handle: None,
             pages: NavigationStackState::new(Page::Home),
             commands,
             start: None,
@@ -464,6 +471,8 @@ impl State {
             images: old.images,
             example: old.example,
             start: old.start,
+            diagnostic_handle: old.diagnostic_handle,
+            preview: old.preview,
             is_too_old: old.is_too_old,
             newer: old.newer,
             knows_publishing: old.knows_publishing,
@@ -582,7 +591,9 @@ impl State {
 
     /// With those that have no photo.
     fn published_tickets(&self) -> impl Iterator<Item = &Ticket> {
-        self.all_tickets().chain(&self.removals)
+        self.all_tickets()
+            .chain(self.tickets(WITHOUT_PHOTO))
+            .chain(&self.removals)
     }
 
     /// Asks before something happens. The second half of a double tap is no answer to the question that
@@ -670,6 +681,16 @@ impl State {
             News::Browse(address) => return self.browse(&address, tx),
             News::TakenBack(id) => self.taken_back(&id, tx),
             News::GoOn(id) => self.go_on_with(id, tx),
+            News::Editing(id) => {
+                if *self.pages.top() == Page::Stale
+                    && let Some(place) = self.survey.chosen
+                    && self
+                        .map_edit(place)
+                        .is_some_and(|ticket| ticket.id == id && to_check(ticket))
+                {
+                    self.show_photo(WITHOUT_PHOTO.into(), id, tx);
+                }
+            }
             news => self.apply(news),
         }
         // The mapper has added it here as well.
@@ -1411,6 +1432,12 @@ impl State {
         if let Some(ticket) = self.any_ticket_mut(&ticket_id) {
             *ticket = held.before;
         }
+        if walk_id == WITHOUT_PHOTO {
+            if *self.pages.top() == Page::Stale {
+                self.show_photo(walk_id, ticket_id, tx);
+            }
+            return;
+        }
         self.tab = Tab::Inbox;
         let page = Page::Photo {
             walk_id: walk_id.clone(),
@@ -1461,8 +1488,21 @@ impl State {
     }
 
     fn left(&mut self, page: &Page) {
-        if matches!(page, Page::Photo { .. }) {
+        if *page == Page::Diagnostics {
+            self.preview.close();
+        }
+        if let Page::Photo { walk_id, ticket_id } = page {
             self.forget_inputs();
+            if walk_id == WITHOUT_PHOTO {
+                let empty = self.any_ticket(ticket_id).is_some_and(|ticket| {
+                    to_check(ticket) && ticket.changes.is_empty() && ticket.problem.is_none()
+                });
+                if empty && !self.is_saving(ticket_id) {
+                    self.put_away(ticket_id, &Act::Remove);
+                }
+                self.want_tiles();
+                self.want_stale();
+            }
         }
         if matches!(page, Page::Edits | Page::Edit(_)) {
             self.left_edits(page);
@@ -1663,6 +1703,8 @@ impl State {
             && self.draft(ticket_id).sent.is_none()
             && self.any_ticket(ticket_id).is_some_and(|ticket| {
                 to_check(ticket)
+                    && (!ticket.photos.is_empty()
+                        || review::can_send_map_edit(ticket) && !self.is_saving(ticket_id))
                     && self.current_step(ticket).is_none()
                     && review::open_steps(ticket, &self.draft(ticket_id)) == 0
             })
@@ -1734,7 +1776,12 @@ impl State {
         } else {
             self.put_away(ticket_id, &act);
         }
-        let was_open = to_check(&before);
+        let from_map =
+            matches!(self.pages.top(), Page::Photo { walk_id, .. } if walk_id == WITHOUT_PHOTO);
+        let was_open = to_check(&before) && !from_map;
+        if from_map && act == Act::Done {
+            self.survey.chosen = None;
+        }
         self.leaving.insert(ticket_id.to_owned(), before);
         if was_open {
             self.next_photo(tx);
@@ -2425,7 +2472,7 @@ impl State {
                 self.unsent = unsent;
             }
             // These need the window, see `hear`.
-            News::Browse(_) | News::TakenBack(_) | News::GoOn(_) => {}
+            News::Browse(_) | News::TakenBack(_) | News::GoOn(_) | News::Editing(_) => {}
         }
     }
 
@@ -2473,9 +2520,17 @@ impl State {
         self.notice = Some(words.into());
     }
 
-    /// The mapper signed in from this photo. Android may have closed the app in between.
+    /// The mapper signed in from this editor. Android may have closed the app in between.
     fn go_on_with(&mut self, ticket_id: String, tx: &mut Tx) {
-        if !self.is_open(&ticket_id) && *self.pages.top() == Page::Home {
+        if self.walk_of(&ticket_id).as_deref() == Some(WITHOUT_PHOTO) {
+            if *self.pages.top() == Page::Home {
+                self.open_stale(tx);
+            }
+            if *self.pages.top() == Page::Stale && self.any_ticket(&ticket_id).is_some_and(to_check)
+            {
+                self.show_photo(WITHOUT_PHOTO.into(), ticket_id, tx);
+            }
+        } else if !self.is_open(&ticket_id) && *self.pages.top() == Page::Home {
             self.open_photo(ticket_id, tx);
         }
     }
@@ -2623,6 +2678,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     "Settings",
                     settings::screen(s, &ui),
                 ),
+                Page::Diagnostics => (
+                    "diagnostics-page".into(),
+                    "Diagnostics",
+                    crate::screens::diagnostics::screen(s, &ui),
+                ),
                 Page::Edits => (
                     "edits-page".to_owned(),
                     "My changesets",
@@ -2650,7 +2710,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
                 Page::Photo { walk_id, ticket_id } => (
                     format!("photo-page-{ticket_id}"),
-                    "Photo",
+                    if walk_id == WITHOUT_PHOTO {
+                        "Edit place"
+                    } else {
+                        "Photo"
+                    },
                     photo::screen(s, &ui, walk_id, ticket_id),
                 ),
                 Page::Map { ticket_id } => (
@@ -2701,6 +2765,8 @@ pub fn start() {
         s.images = Some(images);
         if let Some((commands, handle)) = s.start.take() {
             let (files, cache) = folders();
+            #[cfg(not(target_os = "android"))]
+            crate::diagnostics::start(&files);
             let tell = Arc::new(move |news| {
                 handle.update(move |s, tx| s.hear(news, tx));
             });
@@ -2734,6 +2800,7 @@ pub fn start() {
             } else {
                 s.release();
             }
+            crate::diagnostics::record(crate::diagnostics::Event::Visibility { visible });
             s.send(Command::Visible(visible));
         })
         .run();
@@ -4784,7 +4851,8 @@ mod tests {
             rt.presented("viewer-frame").unwrap().0,
         );
         assert!(frame[1] >= viewer[1] && frame[1] + frame[3] <= viewer[1] + viewer[3]);
-        tap(&mut rt, "accept");
+        assert_eq!(rt.state.editing, ["name"]);
+        tap(&mut rt, "cancel-edit");
         settle(&mut rt);
         assert_eq!((rt.state.look, height(&rt)), (Look::Step, both));
         assert!(rt.find("done").is_some());
@@ -7628,8 +7696,88 @@ mod tests {
         }
     }
 
-    /// Opens the page about removing a place, after its card.
-    fn open_removal(rt: &mut Runtime<State>) -> Block {
+    #[test]
+    fn an_untouched_tag_opens_directly_beside_photo_suggestions() {
+        let mut rt = runtime();
+        let mut walk = checkable();
+        walk.tickets[0]
+            .place
+            .as_mut()
+            .unwrap()
+            .tags
+            .insert("addr:street".into(), "Sea Lane".into());
+        tell(&mut rt, server(walk));
+        settle(&mut rt);
+        reach(&mut rt, "ticket-t0");
+        assert!(rt.find("tick-name").is_some());
+        assert!(rt.find("tick-addr:street").is_none());
+        reach(&mut rt, "detail-addr:street");
+        assert_eq!(rt.state.edits[0].text, "Sea Lane");
+        rt.update(|s, _| s.edits[0] = TextEdit::new("Sea Road"));
+        reach(&mut rt, "save-edit");
+        assert!(matches!(&sent(&rt)[..], [Act::Decide(change)]
+            if change.key == "addr:street" && change.value.as_deref() == Some("Sea Road")));
+        assert!(rt.find("tick-name").is_some());
+    }
+
+    #[test]
+    fn editing_a_pin_stays_out_of_the_inbox_and_undo_reopens_it() {
+        use pinhole_core::record::{Reader, Record};
+        let mut rt = runtime();
+        open_pin(&mut rt);
+        reach(&mut rt, "edit-place");
+        let place = commands(&rt)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::EditPlace(place) => Some(place),
+                _ => None,
+            })
+            .unwrap();
+        let mut record = Record::map_edit("draft".into(), place, 1);
+        let mut walk = detail(WITHOUT_PHOTO, 1);
+        walk.tickets = vec![record.view(Reader::None, false)];
+        tell(&mut rt, server(walk));
+        tell(&mut rt, News::Editing("draft".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.all_tickets().count(), 0);
+        assert!(!rt.state.can_publish("draft"));
+        reach(&mut rt, "detail-name");
+        assert_eq!(rt.state.edits[0].text, "Tea");
+        rt.update(|s, _| s.edits[0] = TextEdit::new("Tea Room"));
+        reach(&mut rt, "save-edit");
+        let acts = sent(&rt);
+        let [Act::Decide(change)] = &acts[..] else {
+            panic!("{acts:?}")
+        };
+        record.decide(change, 2).unwrap();
+        tell(
+            &mut rt,
+            News::Saved(Box::new(record.view(Reader::None, false))),
+        );
+        settle(&mut rt);
+        assert!(rt.state.can_publish("draft"));
+        reach(&mut rt, "photo-back");
+        assert!(rt.find("remove-place").is_none());
+        reach(&mut rt, "drafts");
+        reach(&mut rt, "draft-draft");
+        tap(&mut rt, "done");
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        pass(&mut rt, 1.0);
+        tap(&mut rt, "stale-undo-draft");
+        assert_eq!(take_back(&mut rt), 1);
+        settle(&mut rt);
+        reach(&mut rt, "detail-name");
+        assert_eq!(rt.state.edits[0].text, "Tea Room");
+        reach(&mut rt, "cancel-edit");
+        reach(&mut rt, "photo-menu");
+        reach(&mut rt, "discard");
+        reach(&mut rt, "confirm");
+        assert_eq!(sent(&rt), [Act::Remove]);
+        assert_eq!(*rt.state.pages.top(), Page::Stale);
+        assert!(rt.find("drafts").is_none());
+    }
+
+    fn open_pin(rt: &mut Runtime<State>) -> Block {
         open_stale(rt);
         tell(rt, at(HERE));
         settle(rt);
@@ -7637,6 +7785,12 @@ mod tests {
         tell(rt, News::Surveyed(block, Ok(vec![shop(1, HERE, 900)])));
         rt.update(|s, _| s.survey.chosen = Some("node/1".parse().unwrap()));
         settle(rt);
+        block
+    }
+
+    /// Opens the page about removing a place, after its card.
+    fn open_removal(rt: &mut Runtime<State>) -> Block {
+        let block = open_pin(rt);
         reach(rt, "remove-place");
         assert_eq!(*rt.state.pages.top(), Page::Removal);
         block
