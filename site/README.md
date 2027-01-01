@@ -8,7 +8,7 @@ The screens are pictures of the real app in the light theme, 390 x 844 points at
 
 The fonts are the Latin parts of Bricolage Grotesque and Inter from Google Fonts, under the licence in `OFL.txt`.
 
-`app.html` is the page at `/app/`, where people download the app. `android.html` with the newest version comes in place of `{{android}}`. It has the header, colours and corners of `index.html`, so change them in both. Obtainium reads this page too, so it may only have one link to an APK.
+`app.html` is the page at `/app/`, where people download the app. `android.html` with the newest version comes in place of `{{android}}`. It has the header, colours and corners of `index.html`, so change them in both. Obtainium reads this page too, so it may only have one link to an APK. `/app/latest.json` has the same version for the app, which [offers updates](../docs/flow.md#a-newer-version).
 
 ## The Worker
 
