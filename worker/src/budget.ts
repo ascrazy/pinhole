@@ -1,6 +1,6 @@
 /**
  * What AI requests cost, and how much of that each phone can cause. Amounts are in millionths of a dollar, so that they
- * are whole numbers.
+ * are whole numbers. Prices are whole numbers too, because 0.07 and the like are not exact in JavaScript.
  */
 
 /** What a request is for. */
@@ -17,16 +17,16 @@ interface Price {
 	output: number;
 }
 
-/** Cloudflare adds this to every purchase of credits. */
-const FEE = 1.05;
+/** Percent of the price that we pay, because Cloudflare adds 5% to every purchase of credits. */
+const WITH_FEE = 105;
 /**
- * Dollars per million tokens, which is the same as millionths of a dollar per token: for what the model gets, and for
- * what it answers. From developers.cloudflare.com/ai/models, 2026-12-29.
+ * Dollars per billion tokens, which is the same as thousandths of a millionth of a dollar per token: for what the model
+ * gets, and for what it answers. From developers.cloudflare.com/ai/models, 2026-12-29.
  */
 const PRICES = new Map<string, Price>([
-	["meta/muse-ember-1.1", { input: 0.07, output: 0.35 }],
-	["anthropic/claude-haiku-5.5", { input: 0.1, output: 0.5 }],
-	["typesafe/jev-1.14.0", { input: 0.042, output: 0 }],
+	["meta/muse-ember-1.1", { input: 70, output: 350 }],
+	["anthropic/claude-haiku-5.5", { input: 100, output: 500 }],
+	["typesafe/jev-1.14.0", { input: 42, output: 0 }],
 ]);
 /**
  * Tokens of an ordinary request. For photos, this is the average of 48 real ones from December 2026, and for places it
@@ -47,7 +47,8 @@ function priceOf(model: string): Price {
 
 /** Rounded up, so that no request is free. */
 function cost(price: Price, tokens: { input: number; output: number }): number {
-	return Math.ceil((tokens.input * price.input + tokens.output * price.output) * FEE);
+	const exact = (tokens.input * price.input + tokens.output * price.output) * WITH_FEE;
+	return Math.ceil(exact / (1000 * 100));
 }
 
 /** Millionths of a dollar. */
