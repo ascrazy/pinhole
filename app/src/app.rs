@@ -2577,8 +2577,8 @@ pub fn start() {
             let home = Home {
                 permits: Arc::new(Permits::new(osm.clone(), credentials.clone(), &files)),
                 osm,
-                address: server::ADDRESS.into(),
-                atlas: Arc::new(Atlas::new(server::ADDRESS, &files)),
+                address: server::AI.into(),
+                atlas: Arc::new(Atlas::new(server::AI, &files)),
                 connection: Arc::default(),
                 files,
                 cache,
