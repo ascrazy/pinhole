@@ -734,6 +734,91 @@ fn an_app_that_is_ended_all_the_time_finishes_and_pays_once() {
 }
 
 #[test]
+fn identical_files_with_different_names_are_queued_once() {
+    let backend = Backend::start(1.0);
+    let phone = backend.open("phone", Credentials::memory());
+    let walk_id = new_id();
+    phone.send(Command::Add {
+        walk_id: walk_id.clone(),
+        photos: vec![
+            FileHandle::from_bytes("first.png", png(1)),
+            FileHandle::from_bytes("copy.png", png(1)),
+            FileHandle::from_bytes("other.png", png(2)),
+        ],
+    });
+    phone.hears("two different photos", |news| match news {
+        News::Everything {
+            added_to: Some(id),
+            local,
+            ..
+        } if id == walk_id => {
+            assert_eq!(local.len(), 2);
+            assert_ne!(local[0].sha256, local[1].sha256);
+            Some(())
+        }
+        _ => None,
+    });
+    phone.hears("one duplicate", |news| match news {
+        News::Notice(words) => words.contains("Skipped 1 photo added before").then_some(()),
+        _ => None,
+    });
+}
+
+#[test]
+fn picking_a_skipped_photo_again_reopens_the_same_ticket() {
+    let backend = Backend::start(1.0);
+    let credentials = Credentials::memory();
+    let phone = backend.phone_with("phone", credentials.clone());
+    phone.add(0..1);
+    let ticket = phone.until_one(TicketState::NeedsReview);
+    phone.act(&ticket, Act::Skip);
+    phone.until_one(TicketState::Skipped);
+    phone.stop();
+
+    let phone = backend.open("phone", credentials);
+    phone.until_one(TicketState::Skipped);
+    let again = phone.add(0..1);
+    phone.hears("no second copy waiting", |news| match news {
+        News::Everything {
+            added_to: Some(id),
+            local,
+            ..
+        } if id == again => {
+            assert!(local.is_empty());
+            Some(())
+        }
+        _ => None,
+    });
+    let reopened = phone.until_one(TicketState::NeedsReview);
+    assert_eq!(reopened.id, ticket.id);
+    assert_eq!(backend.world.questions(), 1);
+}
+
+#[test]
+fn picking_a_published_photo_again_leaves_it_done() {
+    let backend = Backend::start(1.0);
+    let phone = backend.phone("phone");
+    phone.add(0..1);
+    let ticket = phone.until_one(TicketState::NeedsReview);
+    let change = phone.act(&ticket, write("level", "1"));
+    phone.send(Command::Act(phone.decided(
+        &ticket,
+        Act::Done,
+        Some(&change),
+    )));
+    let sent = phone.until_one(TicketState::Sent);
+
+    phone.add(0..1);
+    phone.hears("duplicate", |news| match news {
+        News::Notice(words) => words.contains("added before").then_some(()),
+        _ => None,
+    });
+    assert_eq!(phone.until_one(TicketState::Sent).id, sent.id);
+    assert_eq!(backend.world.questions(), 1);
+    assert_eq!(backend.world.uploads(), 1);
+}
+
+#[test]
 fn a_hundred_photos_are_added_although_the_app_is_stopped() {
     let backend = Backend::start(1.0);
     let credentials = Credentials::memory();
