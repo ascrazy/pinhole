@@ -8,7 +8,7 @@ use pinhole_core::{
 use pinhole_design::{
     Age, BODY, CARD_RADIUS, CHOSEN_PIN, COMPACT_HEIGHT, DOT, LABEL, NAME, PIN, SMALL, TOOL,
     TextSize, Theme, aged_pin, alert, alert_height, half_of, icons::LOCATE, map_tool,
-    message_height, raised, small,
+    message_height, paper, raised, small,
 };
 use rune::{Color, Drag, El, GesturePhase, MagnifyEvent, Tx, col, el, row, text};
 
@@ -16,7 +16,7 @@ use super::{
     MESSAGE_GAP, countdown,
     map::{
         ABOVE_CREDIT, ABOVE_PIN, CARD, EDGE, ICONS, INSIDE, NAMES, behind_clock, below_top,
-        blue_point, card_width, credit, kind_of, label_beside, on_pin, paper, popup, squares, top,
+        blue_point, card_width, credit, kind_of, label_beside, on_pin, popup, squares, top,
         visible,
     },
     messages,

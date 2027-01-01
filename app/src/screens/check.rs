@@ -10,9 +10,9 @@ use pinhole_core::{
     words,
 };
 use pinhole_design::{
-    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INPUT, LARGE, MARGIN, NAME, PIN,
-    PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button, disabled, field,
-    filled, half, hours,
+    BODY, CARD_RADIUS, Confirmation, Effect, Hours, HoursLook, INNER_RADIUS, INPUT, LARGE, MARGIN,
+    NAME, PIN, PlaceKind, SMALL, STEP, Style, TextSize, Theme, Tick, alert, breaking, button,
+    disabled, field, filled, half, hours,
     icons::{PENCIL, PLUS},
     link_row_on, loading, locked_send_button, menu_item, place_pin, plain_button, quiet_row_on,
     send_button, shortened, small, tick,
@@ -23,7 +23,7 @@ use rune::{
 
 use super::{
     TOAST_SIDE, TOAST_TOP, choose, dots, menu, problem,
-    summary::{self, CORNER, EDGE, MARK, mark},
+    summary::{self, EDGE, MARK, mark},
 };
 use crate::{
     app::{Ask as Confirm, Look, Me, Menu, State, Ui},
@@ -219,7 +219,7 @@ pub(crate) fn block(s: &State, ui: &Ui, ticket: &Ticket, notice: Option<El>) -> 
         .child(content)
         .children(last(s, t, ticket).filter(|_| !keeps_button).map(|main| {
             // The corners of the rows above it.
-            last_row(main.radius(CORNER))
+            last_row(main.radius(INNER_RADIUS))
         }));
     let card = col()
         .key("card")
@@ -623,7 +623,7 @@ fn missing_details(t: &Theme, ticket: &Ticket) -> Option<El> {
             .px(EDGE)
             .gap(12.0)
             .items_center()
-            .radius(CORNER)
+            .radius(INNER_RADIUS)
             .press_scale(0.99)
             .child(words.grow(1.0).min_w(0.0).truncate())
             .child(plus)
@@ -642,7 +642,7 @@ fn missing_details(t: &Theme, ticket: &Ticket) -> Option<El> {
 fn outline(t: &Theme) -> El {
     el().key("missing")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(CORNER)
+        .radius(INNER_RADIUS)
         .border(2.0, t.waiting)
         .transition(Transition::opacity())
 }

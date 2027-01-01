@@ -7,7 +7,7 @@ use pinhole_design::{
     BODY, CARD_RADIUS, CHOSEN, CHOSEN_PIN, COMPACT_HEIGHT, DOT, Hours, HoursLook, LABEL, NAME, PIN,
     PlaceKind, SMALL, Style, TOOL, TextSize, Theme, button, floating, hours, hours_lines,
     icons::{BACK, EXPAND, NEW_PIN},
-    map_button, map_tool, message_height, place_pin, plain_button, raised, shortened, small,
+    map_button, map_tool, message_height, paper, place_pin, plain_button, raised, shortened, small,
     warning,
 };
 use rune::{
@@ -31,10 +31,6 @@ const LABEL_WIDTH: f32 = 88.0;
 pub const CARD: f32 = 292.0;
 /// Between the edge of a card and its words.
 pub const INSIDE: f32 = 14.0;
-/// The map's own colour, until its pieces are there.
-pub fn paper() -> Color {
-    Color::srgb_u8(0xf2, 0xef, 0xe9)
-}
 /// Between the edge of the screen and what floats on the map.
 pub const EDGE: f32 = 12.0;
 /// What marks the end of a card's words, from the point that it is about.

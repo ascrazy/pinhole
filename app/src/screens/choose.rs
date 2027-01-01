@@ -1,7 +1,7 @@
 //! The steps about the place itself: which one it is, and what kind of business.
 
 use pinhole_core::data::Ticket;
-use pinhole_design::{BODY, INPUT, NAME, Theme, field, small, soft};
+use pinhole_design::{BODY, INNER_RADIUS, INPUT, NAME, Theme, field, small, soft};
 use rune::{El, Tx, col, row, text};
 
 use super::check::{heading, inside};
@@ -44,7 +44,7 @@ fn answer(t: &Theme, key: String, words: &str, more: Option<&str>) -> El {
         .py(9.0)
         .gap(10.0)
         .items_center()
-        .radius(12.0)
+        .radius(INNER_RADIUS)
         .border(1.0, t.control_track)
         .press_scale(0.99)
         .child(lines)

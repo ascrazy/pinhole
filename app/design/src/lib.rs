@@ -23,11 +23,11 @@ pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
 pub use hours::{Hours, HoursLook, hours, hours_label, hours_lines};
 pub use menu::{menu, menu_button, menu_choice, title_menu};
 pub use places::{
-    Age, CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, aged_pin, map_button, map_tool, place_pin,
+    Age, CHOSEN_PIN, DOT, PIN, PlaceKind, TOOL, aged_pin, map_button, map_tool, paper, place_pin,
 };
 pub use sizes::{
-    BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, ICON_BUTTON, MARGIN, ROW_RADIUS,
-    ROW_SIDE, TOP_GAP,
+    BUTTON_HEIGHT, CARD_RADIUS, COMPACT_HEIGHT, DRAWER_RADIUS, ICON_BUTTON, INNER_RADIUS, MARGIN,
+    ROW_RADIUS, ROW_SIDE, TOP_GAP,
 };
 pub use text_size::{Style, TextSize};
 pub use theme::{

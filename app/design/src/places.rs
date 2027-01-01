@@ -17,6 +17,12 @@ pub const DOT: f32 = 14.0;
 /// Size of a button on the map with only an icon.
 pub const TOOL: f32 = 44.0;
 
+/// The map's own colour, where its pieces are not there yet. It is light in dark mode too.
+#[must_use]
+pub fn paper() -> Color {
+    Color::srgb_u8(0xf2, 0xef, 0xe9)
+}
+
 /// What a place is, as far as its pin tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceKind {
