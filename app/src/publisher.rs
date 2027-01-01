@@ -21,6 +21,7 @@ use pinhole_core::{
     record::{CHANGED, Record, SentBy},
     remote::RemoteError,
     send::{Journal, Outcome, REJECTED, SendError, Sender, Unfinished, Unsaved},
+    words,
 };
 
 use crate::{
@@ -268,6 +269,10 @@ impl Desk {
             }
             if error.is_final() {
                 // It would wait forever, and nothing of it is on the map.
+                if record.removes {
+                    self.stays(&record, REJECTED)?;
+                    continue;
+                }
                 self.change(&record.id, |record| record.refused(REJECTED, now_ms()))?;
                 continue;
             }
@@ -290,6 +295,17 @@ impl Desk {
 
     fn waits(&self, record: &Record, error: &SendError) -> local::Result<()> {
         self.change(&record.id, |record| record.waits(Some(code(error))))
+    }
+
+    /// A place could not be removed. The mapper entered nothing that could get lost, so they only hear of it, and can
+    /// start again from the map.
+    fn stays(&self, record: &Record, why: &str) -> local::Result<()> {
+        self.local.remove(&record.id)?;
+        if let Some(place) = &record.object {
+            (self.tell)(News::NotRemoved(place.clone(), words::why_not_removed(why)));
+        }
+        (self.nudge)();
+        Ok(())
     }
 
     fn change(&self, id: &str, step: impl FnOnce(&mut Record)) -> local::Result<()> {
@@ -372,9 +388,15 @@ fn is_there(
     url: Option<String>,
     there: Option<&Element>,
 ) -> local::Result<()> {
-    let sending = record.sending.as_ref();
-    let replaced = sending.and_then(|sending| sending.payload.replaces.as_ref());
-    local.change_areas(replaced.map(|old| old.object), there)?;
+    let payload = record.sending.as_ref().map(|sending| &sending.payload);
+    let replaced = payload.and_then(|payload| payload.replaces.as_ref());
+    let removed = payload.filter(|payload| payload.removes && there.is_none());
+    let removed = removed.and_then(|payload| payload.object);
+    local.change_areas(replaced.map(|old| old.object).or(removed), there)?;
+    if record.removes {
+        // There is no photo that it would belong to.
+        return local.remove(&record.id);
+    }
     let changed = local.change(&record.id, |record| {
         record.sent(url, now_ms());
         Ok(())
@@ -448,8 +470,8 @@ impl Journal for Page<'_> {
         let url = object.map(|object| osm::page(&self.desk.site.url, object.name()));
         let (local, photos) = (&self.desk.local, &self.desk.photos);
         is_there(local, photos, self.record, url, there.as_ref()).map_err(unsaved)?;
-        // What was there already is as old as before.
-        if upload.is_some() {
+        // What was there already is as old as before. A place that somebody else has removed is gone as well.
+        if upload.is_some() || self.record.removes {
             (self.desk.tell)(News::Published(self.changed(there.as_ref())));
         }
         (self.desk.nudge)();
@@ -458,6 +480,13 @@ impl Journal for Page<'_> {
 
     async fn back(&self, object: Option<&Object>, why: &'static str) -> Result<(), Unsaved> {
         let there = object.map(|object| self.element(object));
+        if self.record.removes {
+            let gone = self.record.object.as_ref().map(|object| object.object);
+            let gone = gone.filter(|_| there.is_none() && why == CHANGED);
+            let changed = self.desk.local.change_areas(gone, there.as_ref());
+            let told = changed.and_then(|()| self.desk.stays(self.record, why));
+            return told.map_err(unsaved);
+        }
         let written = came_back(&self.desk.local, self.record, why, there.as_ref());
         written.map_err(unsaved)?;
         (self.desk.nudge)();

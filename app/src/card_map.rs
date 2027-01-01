@@ -82,12 +82,14 @@ impl State {
     /// Fetches what is missing behind the place on the screen. Never before it is on the screen,
     /// because OpenStreetMap does not allow that.
     pub fn fetch_card_tiles(&mut self) {
-        let Page::Photo { ticket_id, .. } = self.page() else {
-            return;
+        let ticket = match self.page() {
+            // A step has the screen for itself, and may show a map of its own.
+            Page::Photo { ticket_id, .. } => self
+                .any_ticket(ticket_id)
+                .filter(|ticket| self.current_step(ticket).is_none()),
+            Page::Removal => self.removing.as_ref().map(|removing| &removing.ticket),
+            _ => return,
         };
-        let ticket = self.any_ticket(ticket_id);
-        // A step has the screen for itself, and may show a map of its own.
-        let ticket = ticket.filter(|ticket| self.current_step(ticket).is_none());
         let Some(tiles) = ticket.and_then(|ticket| self.card_tiles(ticket)) else {
             return;
         };

@@ -8,7 +8,8 @@ use std::{
 use chrono::{DateTime, Utc};
 use pinhole_core::{
     data::{Bounds, Location, ObjectId, Tags},
-    places::overpass::Dated,
+    places::{Element, overpass::Dated},
+    rules::removal::removed,
 };
 use pinhole_design::{Age, TextSize};
 use rune::{Drag, Phase, Tx};
@@ -105,6 +106,7 @@ impl Block {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stale {
     pub object: ObjectId,
+    pub version: i64,
     pub location: Location,
     pub tags: Tags,
     /// As OpenStreetMap says it.
@@ -120,6 +122,7 @@ impl Stale {
         let days = (now - changed.to_utc()).num_days();
         (days >= FRESH_DAYS).then_some(Self {
             object: place.object,
+            version: place.version,
             location: Location {
                 lat: place.lat,
                 lon: place.lon,
@@ -128,6 +131,22 @@ impl Stale {
             changed_at,
             days,
         })
+    }
+
+    /// As the map has it.
+    pub fn element(&self) -> Element {
+        Element {
+            object: self.object,
+            version: self.version,
+            lat: self.location.lat,
+            lon: self.location.lon,
+            tags: self.tags.clone(),
+        }
+    }
+
+    /// Whether this app can take it off the map.
+    pub fn can_be_removed(&self) -> bool {
+        removed(self.object, &self.tags).is_some()
     }
 
     pub fn age(&self) -> Age {
@@ -258,6 +277,13 @@ impl Survey {
                 .retain(|place| !objects.contains(&place.object));
         }
         self.chosen.take_if(|chosen| objects.contains(chosen));
+    }
+
+    /// This place is not as the phone knows it, so its surroundings have to be read again.
+    pub fn is_outdated(&mut self, object: ObjectId) {
+        let has_it = |square: &Square| square.places.iter().any(|place| place.object == object);
+        self.squares.retain(|_, square| !has_it(square));
+        self.chosen.take_if(|chosen| *chosen == object);
     }
 
     fn places(&self) -> impl Iterator<Item = &Stale> {
@@ -418,12 +444,22 @@ impl State {
         let before = std::mem::replace(&mut self.survey.chosen, found.map(|(object, _)| object));
         if let Some((_, location)) = found {
             self.survey.is_settled = true;
-            let room = room(text, &self.messages());
+            let room = self.room_for_card(text);
             self.move_map(self.map.with_room(self.map_size, location, room));
         } else if before.is_none() && clicks == 2 {
             self.survey.is_settled = true;
             self.come_closer((x, y));
         }
+    }
+
+    /// What the open place needs around it.
+    fn room_for_card(&self, text: TextSize) -> [f32; 4] {
+        let problem = self
+            .survey
+            .chosen
+            .and_then(|object| self.removal_of(object));
+        let problem = problem.and_then(|ticket| ticket.problem.as_deref());
+        room(text, &self.messages(), problem)
     }
 
     pub fn shown_stale(&self) -> Shown<'_> {

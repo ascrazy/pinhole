@@ -28,7 +28,7 @@ pub const ICONS: f64 = 17.2;
 pub const NAMES: f64 = 17.8;
 /// Width of a name on the map, and of a card, with normal text.
 const LABEL_WIDTH: f32 = 88.0;
-const CARD: f32 = 292.0;
+pub const CARD: f32 = 292.0;
 /// Between the edge of a card and its words.
 pub const INSIDE: f32 = 14.0;
 /// The map's own colour, until its pieces are there.

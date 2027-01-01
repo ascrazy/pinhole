@@ -16,7 +16,8 @@ pub use components::{
     Alert, Tick, alert, alert_height, back, breaking, button, centered, disabled, empty, field,
     filled, floating, half, half_of, icon_button, link_row, link_row_on, loading,
     locked_send_button, menu_item, message, message_height, middle, option, page_title,
-    plain_button, quiet_button, raised, send_button, shortened, small, soft, tick, warning,
+    plain_button, quiet_button, quiet_row_on, raised, send_button, shortened, small, soft, tick,
+    warning,
 };
 pub use drawer::{Confirmation, Effect, confirmation, drawer, rising};
 pub use hours::{Hours, HoursLook, hours, hours_label, hours_lines};

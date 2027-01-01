@@ -10,7 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pinhole_core::data::{AnswerPlace, Decide};
+use pinhole_core::{
+    data::{AnswerPlace, Decide},
+    places::Element,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::library;
@@ -28,6 +31,8 @@ pub enum Act {
     TakeBack,
     /// Deletes the photo from Pinhole.
     Remove,
+    /// Takes this place off the map, as the mapper saw it. There is no photo, so this also makes the ticket.
+    RemovePlace(Element),
 }
 
 /// One decision. An update of the app must still be able to read what an older one saved.
