@@ -16,6 +16,7 @@ pub mod connection;
 pub mod decisions;
 pub mod details;
 pub mod device;
+mod diagnostics;
 pub mod edits;
 pub mod example;
 pub mod facts;

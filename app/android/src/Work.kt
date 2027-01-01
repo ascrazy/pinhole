@@ -69,6 +69,8 @@ internal object Work {
     /** The same, without waiting. */
     private external fun now(): Long
 
+    private external fun jobState(publishing: Boolean, active: Boolean)
+
     /** Forgets earlier failures. */
     private external fun hope()
 
@@ -131,6 +133,7 @@ internal object Work {
         sendJob = null
         // With a rest that gets longer each time, and once there is a network.
         isSendPlanned = progress.sending > 0
+        jobState(true, false)
         running.end(isSendPlanned)
     }
 
@@ -156,6 +159,7 @@ internal object Work {
         if (!isWatching) return false
         progress = Progress(now())
         if (progress.sending == 0) return false
+        jobState(true, true)
         sendJob = started
         sendAgain()
         return true
@@ -163,6 +167,7 @@ internal object Work {
 
     /** Android stops the job, for example without a network. True to get it back later. */
     fun stopsToSend(): Boolean {
+        if (sendJob != null) jobState(true, false)
         sendJob = null
         isSendPlanned = progress.sending > 0
         return isSendPlanned
@@ -170,6 +175,7 @@ internal object Work {
 
     private fun end(running: WorkJob, again: Boolean) {
         job = null
+        jobState(false, false)
         running.end(again)
     }
 
@@ -189,6 +195,7 @@ internal object Work {
     fun starts(started: WorkJob): Boolean {
         isPlanned = false
         if (!isWatching || progress.isDone) return false
+        jobState(false, true)
         job = started
         hope()
         started.show(progress)
@@ -197,6 +204,7 @@ internal object Work {
 
     /** Android stops the job, for example without a network. True to get it back later. */
     fun stops(): Boolean {
+        if (job != null) jobState(false, false)
         job = null
         isPlanned = !progress.isDone
         return isPlanned

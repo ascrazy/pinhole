@@ -1713,6 +1713,7 @@ dependencies = [
  "chrono",
  "flate2",
  "image",
+ "jni",
  "kamadak-exif",
  "pinhole",
  "pinhole-ai",
