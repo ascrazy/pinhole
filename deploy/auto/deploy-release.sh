@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Finishes the newest release on GitHub and puts it on Cloudflare and Fly.io. A timer starts this every minute.
+# Finishes the newest release on GitHub and puts it on Cloudflare. A timer starts this every minute.
 #
-# GitHub builds a release as a draft, with an app that is not signed. This signs it, publishes the
-# release, and then deploys what was published. It only handles files: nothing in a release runs on
-# this computer. Needs FLY_APP, FLY_API_TOKEN, GH_REPO and what upload-worker.sh needs, and keeps notes in
-# STATE_DIRECTORY.
+# GitHub builds a release as a draft, with an app that is not signed. This signs it, deploys the Workers, and
+# then publishes the release. It only handles files: nothing in a release runs on this computer. Needs GH_REPO,
+# PINHOLE_URL and what upload-worker.sh needs, and keeps notes in STATE_DIRECTORY.
 # See "Releases" in README.md.
 set -euo pipefail
 
 # Whether one commit comes after another, or is the same: identical, ahead, behind or diverged.
 compare() { gh api "repos/{owner}/{repo}/compare/$1...$2" --jq .status; }
 
-finish() {
+sign() {
     local unsigned signed
     # A workflow on a branch could make a draft as well.
     case $(compare main "$(jq -r .commit "$work/release.json")") in
@@ -28,34 +27,49 @@ finish() {
             gh release upload "$tag" "$work/$signed" --clobber &&
             gh release delete-asset "$tag" "$unsigned" --yes || return 1
     fi
-    gh release edit "$tag" --draft=false >/dev/null && echo "Published $tag"
 }
 
 deploy() {
-    local commit schema volume file
+    local commit app
     gh release download "$tag" --dir "$work/release" || return 1
     commit=$(jq -er .commit "$work/release/release.json") &&
-        schema=$(jq -er .schema "$work/release/release.json") || return 1
-    # How the service runs is nothing to download with a release, so it comes from the same commit.
-    for file in pinhole.toml fly.toml; do
-        gh api -H "Accept: application/vnd.github.raw+json" \
-            "repos/{owner}/{repo}/contents/deploy/fly/$file?ref=$commit" >"$work/release/$file" || return 1
-    done
-    if [ -f "$deployed" ]; then
-        # The database only moves forward, so older code must not come back.
-        if [ "$(compare "$(jq -r .commit "$deployed")" "$commit")" != ahead ]; then
-            echo "$tag does not contain $(jq -r .version "$deployed"), which is running."
-            return 1
-        fi
-        # The service also makes a copy before it changes the schema, but on the same disk.
-        if [ "$schema" != "$(jq -r .schema "$deployed")" ]; then
-            volume=$(flyctl volumes list --app "$FLY_APP" --json | jq -er '.[0].id') &&
-                flyctl volumes snapshots create "$volume" --app "$FLY_APP" || return 1
-        fi
+        app=$(jq -er .app "$work/release/release.json") || return 1
+    # What a Worker has stored only moves forward, so older code must not come back.
+    if [ -f "$deployed" ] && [ "$(compare "$(jq -r .commit "$deployed")" "$commit")" != ahead ]; then
+        echo "$tag does not contain $(jq -r .version "$deployed"), which is running."
+        return 1
     fi
-    # Phones get the new app from Fly.io, so what it asks must be there before.
+    if [ ! -f "$work/release/pinhole-$app.apk" ]; then
+        echo "$tag has no signed app $app."
+        return 1
+    fi
     "$here/upload-worker.sh" "$work/release/worker.tar.gz" || return 1
-    "$here/upload.sh" "$FLY_APP" "$work/release"
+    # The download page offers the newest release that is published. So what the new app asks must be there before.
+    if [ "$draft" = true ]; then
+        gh release edit "$tag" --draft=false >/dev/null || return 1
+        draft=false
+        echo "Published $tag"
+    fi
+    # The pages find new releases by themselves. This is only for changes to the pages, and comes along with releases
+    # because these are how anything gets here.
+    "$here/upload-worker.sh" "$work/release/site.tar.gz" "$PINHOLE_URL" || return 1
+    offers "$app"
+}
+
+# Waits until the download page has found the app by itself, and the app can be downloaded there.
+offers() {
+    local page
+    for _ in {1..30}; do
+        page=$(curl -fsS --max-time 10 "$PINHOLE_URL/app/") || page=
+        if [[ $page == *"/pinhole-$1.apk\""* ]] &&
+            curl -fsSL --max-time 30 --range 0-99 --output /dev/null "$PINHOLE_URL/app/files/pinhole-$1.apk"; then
+            echo "$PINHOLE_URL/app/ offers $1"
+            return
+        fi
+        sleep 10
+    done
+    echo "$PINHOLE_URL/app/ does not offer $1."
+    return 1
 }
 
 # Shows on GitHub how it went. Deploying also works without that.
@@ -83,7 +97,7 @@ tell() {
         "$2 \"journalctl --user -u pinhole-deploy\" says why." || true
 }
 
-: "${FLY_APP:?is missing}" "${FLY_API_TOKEN:?is missing}" "${GH_REPO:?is missing}" "${STATE_DIRECTORY:?is missing}"
+: "${PINHOLE_URL:?is missing}" "${GH_REPO:?is missing}" "${STATE_DIRECTORY:?is missing}"
 here=$(cd "$(dirname "$0")" && pwd)
 deployed=$STATE_DIRECTORY/deployed.json
 # Before the login on this computer, gh has no access either.
@@ -97,8 +111,7 @@ newest=$(jq -r 'def number: .tag_name | ltrimstr("v") | split(".") | map(tonumbe
 read -r tag draft <<<"$newest"
 if [ -f "$deployed" ] && [ "$tag" = "v$(jq -r .version "$deployed")" ]; then exit 0; fi
 
-# Fly.io can have no room for a while, because the disk ties the service to one computer there. So this
-# waits longer after each try: 5, 15, 45 and 135 minutes.
+# Waits longer after each try: 5, 15, 45 and 135 minutes.
 tries=$STATE_DIRECTORY/tries-$tag
 count=0
 if [ -f "$tries" ]; then
@@ -112,7 +125,7 @@ trap 'rm -rf "$work"' EXIT
 
 if [ "$draft" = true ]; then
     echo "Finishing $tag"
-    if ! gh release download "$tag" --dir "$work" --pattern release.json || ! finish; then
+    if ! gh release download "$tag" --dir "$work" --pattern release.json || ! sign; then
         failed finish
     fi
 fi

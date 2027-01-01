@@ -14,7 +14,8 @@ Its first name was OSM Companion. A database from then is still called `osm-comp
 | `server/` | Backend, which is only [Pinhole AI](docs/activation.md): Rust, Axum and SQLite |
 | `protocol/` | All that the app and the backend have to agree on, and the only code that both contain |
 | `dev/world/` | [Stands in](dev/world/README.md) for everything around them, for trying things out and for tests |
-| `site/` | Landing page, which the backend serves at `/` |
+| `worker/` | [Pinhole AI for Cloudflare Workers](worker/README.md), which the published app asks: TypeScript |
+| `site/` | [Landing page and download page](site/README.md), with their own Worker in `site/worker/` |
 | `deploy/` | Scripts that install the backend, publish the app and deploy releases |
 | `experiments/` | Throwaway tests, with their results |
 
@@ -212,9 +213,9 @@ flyctl auth login
 flyctl apps create <app> --org personal
 ```
 
-Then create a deploy token on the app's page on Fly.io, under *Tokens*, and put it in `~/.config/pinhole/deploy.env`, as described under [releases](#releases). It is only good for that app. Don't put it in `mise.local.toml`: every command in this folder would then have it, and not only releases.
+Then create a deploy token on the app's page on Fly.io, under *Tokens*. It is only good for that app. Keep it in a file of its own, readable only by you, as `FLY_API_TOKEN`. Don't put it in `mise.local.toml`: every command in this folder would then have it.
 
-With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). Afterwards, [releases](#releases) do that by themselves. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
+With that token in the environment, `mise exec -- deploy/fly/deploy.sh <app>` builds the backend and the phone app on this computer, uploads them and starts the backend. It needs the tools and the signing key of [the phone app](#the-phone-app). [Releases](#releases) don't do that, so run it again for a new version. The version of the backend, such as 0.1.60, counts the commits. The script ends with an error if the new version of the app cannot be downloaded afterwards. The database is on the disk of a single machine: never start a second one. Fly copies the disk every day and keeps the copies for 14 days.
 
 To read photos, it needs the three `CLOUDFLARE_` values below as secrets (`flyctl secrets import --app <app> --stage`).
 
@@ -227,7 +228,7 @@ Copies of the database from before an update of its schema are deleted once they
 #### An address of your own
 
 1. `flyctl certs add pinhole.example.org --app <app>` shows which DNS records it needs. Add them, also `_acme-challenge` and `_fly-ownership`, with which the certificate can be renewed behind a proxy. `flyctl certs check` says when it is ready.
-2. Set `PINHOLE_URL` in `deploy.env` and the variable `PINHOLE_SERVER` on GitHub to the address, without a slash at the end. Only then merge a change to `deploy/build-app.sh`, which says why.
+2. Set `PINHOLE_URL` to the address, without a slash at the end, whenever you run `deploy/fly/deploy.sh`.
 
 The address from Fly.io keeps working, also for older versions of the app.
 
@@ -235,30 +236,28 @@ If Cloudflare proxies the address, its encryption mode has to be *Full (strict)*
 
 ### Releases
 
-1. A push to `main` starts the checks. Next to them, GitHub builds the backend, [the one for Cloudflare Workers](worker/README.md) and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
-2. A computer that has the keys looks for a new draft every minute. It signs the app, publishes the release and deploys it: first to Cloudflare, and then to Fly.io, which offers the new app. So the app never asks an older Worker.
+1. A push to `main` starts the checks. Next to them, GitHub builds the backend, both Workers and the phone app. If all of that works, it makes a release such as `v0.2.150`, as a draft, and its tag.
+2. A computer that has the keys looks for a new draft every minute. It signs the app, deploys [Pinhole AI](worker/README.md), and only then publishes the release. The [download page](site/README.md) looks for the newest release whenever somebody opens it, so publishing is what offers the new app. So the app never asks an older Worker. Last, it uploads the pages, in case they changed.
 
 The tag leads to a commit of its own, which `deploy/release-commit.sh` makes. It comes right after the commit on `main` and only writes the app's version into `app/AndroidManifest.xml`. On `main`, that file always has a placeholder, so **a pull request never changes the version**. The release's number counts all commits on `main`. The app has the number of the last change to the app, so an app that did not change keeps its version. A release that was skipped can leave a tag behind.
 
-So a release holds exactly the programs that were deployed. The settings in `deploy/fly` are not attached: the computer gets them from the repository, at the commit of the release. The settings of the Worker are in its file. GitHub has neither the signing key nor a token for Fly.io or Cloudflare, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
+So a release holds exactly the programs that were deployed, with the settings of the Workers in their files. The backend for Fly.io is attached too, but not deployed any more. `release.json` says which version the app has. GitHub has neither the signing key nor a token for Cloudflare, and cannot start anything on that computer. The computer needs no copy of this repository. It only handles files, and runs nothing from a release.
 
-If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If the schema of the database changed, it copies the disk on Fly.io first. If something fails, for example because Fly.io has no room at the moment, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
+If there are several drafts, for example because the computer was off, it takes the newest and deletes the others. If something fails, it tries again after 5, 15, 45 and 135 minutes, and then waits for the next release. It shows a notification after the second and after the last try. The repository's page on GitHub lists each try under *Deployments*.
 
-On GitHub, set the variable `PINHOLE_SERVER` to the address that the app talks to, such as `https://<app>.fly.dev` or [an address of your own](#an-address-of-your-own). If Pinhole AI is somewhere else, such as on [Cloudflare Workers](worker/README.md), set `PINHOLE_AI` to its address as well. The app then only gets its updates from `PINHOLE_SERVER`. The computer needs:
+On GitHub, set the variable `PINHOLE_SERVER` to the address of the download page, where the app gets its updates, and `PINHOLE_AI` to the address of Pinhole AI. The computer needs:
 
 - [mise](https://mise.jdx.dev), `jq`, and `gh`, logged in with write access. After a restart, nothing happens before you log in, because `gh` cannot read its login earlier.
 - The Android SDK's build tools and `android.keystore`, both from [the phone app](#the-phone-app).
-- `~/.config/pinhole/deploy.env`, readable only by you (`chmod 600`). Create a deploy token on the app's page on Fly.io, under *Tokens*. Create one for Cloudflare under [*API Tokens*](https://dash.cloudflare.com/profile/api-tokens), with the permission *Workers Scripts: Edit* for the account. Deploy the Worker once [by hand](worker/README.md#deploying) before, because its secrets are not in a release:
+- `~/.config/pinhole/deploy.env`, readable only by you (`chmod 600`). Create a token for Cloudflare under [*API Tokens*](https://dash.cloudflare.com/profile/api-tokens), with the permission *Workers Scripts: Edit* for the account. Deploy Pinhole AI once [by hand](worker/README.md#deploying) before, because its secrets are not in a release, and set up [the address of the pages](site/README.md#its-address):
 
 ```sh
-FLY_APP=<app>
-FLY_API_TOKEN="FlyV1 ..."
-PINHOLE_URL=https://pinhole.example.org   # only with an address of your own
+PINHOLE_URL=https://pinhole.example.org   # the address of the pages
 CLOUDFLARE_ACCOUNT_ID=...
 CLOUDFLARE_API_TOKEN=...
 ```
 
-Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh`, `deploy/upload-worker.sh` or `deploy/fly/upload.sh`**, because a release cannot change what runs on that computer.
+Then run `deploy/auto/install.sh`. **Run it again after changing `deploy/auto`, `deploy/sign-app.sh` or `deploy/upload-worker.sh`**, because a release cannot change what runs on that computer.
 
 ```sh
 journalctl --user -u pinhole-deploy -f                     # what it does
@@ -266,7 +265,7 @@ rm ~/.local/state/pinhole-deploy/tries-*                   # try the same releas
 systemctl --user disable --now pinhole-deploy.timer        # stop deploying
 ```
 
-To take a change back, revert it with a pull request. An older release is never deployed again, because the database only moves forward. A migration that ran cannot be reverted, only followed by another one.
+To take a change back, revert it with a pull request. An older release is never deployed again, because what Pinhole AI has stored only moves forward.
 
 ### Backup
 

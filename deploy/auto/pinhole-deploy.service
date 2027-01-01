@@ -5,7 +5,7 @@ Description=Deploy the newest release of Pinhole
 [Service]
 Type=oneshot
 WorkingDirectory=%h/.local/share/pinhole-deploy
-# FLY_APP, FLY_API_TOKEN, PINHOLE_URL, CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+# PINHOLE_URL, CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 EnvironmentFile=%h/.config/pinhole/deploy.env
 Environment=GH_REPO=ascrazy/pinhole
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
