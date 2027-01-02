@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::openai::RESOURCE;
-use crate::session::decode;
+use crate::{server::IS_TRIAL, session::decode};
 
 /// What the app wants to be allowed. The last one is the plan.
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -36,7 +36,11 @@ const NAME: &str = "Pinhole";
 /// Only the port may differ between two sign-ins.
 const CALLBACK: &str = "/auth/callback";
 /// Opens the app again. AndroidManifest.xml has it as well.
-pub const BACK: &str = "me.ascrazy.pinhole://chatgpt";
+pub const BACK: &str = if IS_TRIAL {
+    "me.ascrazy.pinhole.trial://chatgpt"
+} else {
+    "me.ascrazy.pinhole://chatgpt"
+};
 /// How long someone can stay on OpenAI's pages, for example to look for a password.
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 const STEP: Duration = Duration::from_millis(100);

@@ -22,6 +22,13 @@ pub const VERSION: Option<&str> = option_env!("PINHOLE_APP_VERSION");
 /// Whether this app is for a real server.
 pub const IS_REAL: bool = VERSION.is_some();
 
+/// Whether this is "Pinhole Trial", which can be on a phone next to the real app. `scripts/dev trial` builds it.
+pub const IS_TRIAL: bool = option_env!("PINHOLE_TRIAL").is_some();
+const _: () = assert!(
+    !(IS_TRIAL && IS_REAL),
+    "a trial is never for a real server: unset PINHOLE_TRIAL"
+);
+
 /// Where newer versions of the app are, and how others on the internet can find out what it is. Set when the app is
 /// built, for example `http://100.64.0.1:8700`.
 pub const ADDRESS: &str = match option_env!("PINHOLE_SERVER") {

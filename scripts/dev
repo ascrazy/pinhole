@@ -25,6 +25,11 @@ scripts/dev shot <out.png> [<script>] [<s>] picture of the app after s seconds (
 scripts/dev phone [full]                    start an emulator, and install and open the app on it. Its
                                             Android is small, without a status bar, notifications or a
                                             real browser. "full" has them, and needs more memory
+scripts/dev trial [remove]                  install and open "Pinhole Trial" on a phone that is connected by USB,
+                                            next to the real app and apart from its photos. It starts empty,
+                                            and uses this worktree's backend while it is connected. "remove"
+                                            deletes it with its photos. With several phones, SERIAL=<serial>
+                                            before it says which one
 scripts/dev screen <out.png>                picture of the emulator
 scripts/dev tap <x> <y>                     tap on the emulator, in points as in the app
 scripts/dev adb <arguments>                 adb for this worktree's emulator
@@ -325,6 +330,72 @@ phone() {
     echo "The app runs on $serial."
 }
 
+# connected: sets which real phone is meant.
+connected() {
+    "$adb" start-server 2>/dev/null
+    local phones
+    mapfile -t phones < <("$adb" devices | awk -F '\t' 'NR > 1 && $2 != "" && !/^emulator-/')
+    if [ -n "${SERIAL:-}" ]; then
+        serial=$SERIAL
+    else
+        [ ${#phones[@]} != 0 ] || fail "No phone is connected. Turn on USB debugging in its developer options, and connect it by USB."
+        [ ${#phones[@]} = 1 ] || fail "Several phones are connected. Put SERIAL=<serial> before it:
+$(printf '%s\n' "${phones[@]}")"
+        serial=${phones[0]%%$'\t'*}
+    fi
+    [ "$("$adb" -s "$serial" get-state 2>/dev/null)" = device ] ||
+        fail "$serial does not let this computer in. Unlock it, and allow USB debugging there."
+}
+
+# The real app stays as it is: Android keeps apps with different IDs apart.
+trial() {
+    local id=me.ascrazy.pinhole.trial
+    android
+    case "${1:-}" in
+        '') ;;
+        remove)
+            connected
+            "$adb" -s "$serial" uninstall "$id"
+            return
+            ;;
+        *) usage ;;
+    esac
+    need_world
+    connected
+    local abi folder=$state/trial
+    abi=$("$adb" -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')
+    rm -rf "$folder"
+    mkdir -p "$folder"
+    # The classes keep their names, which are in quotes as well, but always in android:name.
+    sed -e "s/package=\"me\.ascrazy\.pinhole\"/package=\"$id\"/" \
+        -e "s/android:scheme=\"me\.ascrazy\.pinhole\"/android:scheme=\"$id\"/" \
+        -e "s/android:authorities=\"me\.ascrazy\.pinhole\./android:authorities=\"$id./" \
+        -e 's/android:label="Pinhole"/android:label="Pinhole Trial"/' \
+        "$root/app/AndroidManifest.xml" >"$folder/AndroidManifest.xml"
+    cp -R "$root/app/android/res" "$folder/res"
+    # Yellow instead of green, to tell them apart.
+    sed -i '/name="icon_background"/s/#[0-9a-f]*/#ffdf80/' "$folder/res/values/colors.xml"
+    # One key for all worktrees. Otherwise, Android would not install the trial of one over that of another.
+    local key=${XDG_DATA_HOME:-$HOME/.local/share}/pinhole-dev/trial.keystore
+    if [ ! -f "$key" ]; then
+        mkdir -p "$(dirname "$key")"
+        mise -C "$root/app" exec -- keytool -genkeypair -keystore "$key" -storepass android -alias trial \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Pinhole Trial" 2>/dev/null
+    fi
+    # As fast as the real app, and small, because it may go over a slow connection.
+    echo "Building the app. The first time in a worktree takes several minutes."
+    (cd "$root/app" && mise exec -- env PINHOLE_SERVER="$server" PINHOLE_TRIAL=yes \
+        rune android build --release --strip symbols --compress-native-libs --abi "$abi" \
+        --android-manifest "$folder/AndroidManifest.xml" --res "$folder/res" \
+        --keystore "$key" --store-pass android --key-alias trial --out-dir "$folder") >"$state/trial.log" 2>&1 ||
+        fail "$(tail -30 "$state/trial.log")"
+    "$adb" -s "$serial" install --no-incremental -r "$folder/pinhole-phone-$abi.apk" >/dev/null
+    "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
+    "$adb" -s "$serial" reverse "tcp:$((port + 1))" "tcp:$((port + 1))" >/dev/null
+    "$adb" -s "$serial" shell am start -W -n "$id/me.ascrazy.pinhole.PinholeActivity" >/dev/null
+    echo "Pinhole Trial runs on $serial. Nothing that it publishes is real."
+}
+
 on_phone() {
     runs "$unit-emulator" || fail "Run scripts/dev phone first."
     android
@@ -353,7 +424,7 @@ down() {
 command=${1:-}
 shift || usage
 case "$command" in
-    up | shot | phone | tap | ai | chatgpt | osm | offline | online | list | down) "$command" "$@" ;;
+    up | shot | phone | trial | tap | ai | chatgpt | osm | offline | online | list | down) "$command" "$@" ;;
     screen)
         [ $# = 1 ] || usage
         on_phone exec-out screencap -p >"$1"
