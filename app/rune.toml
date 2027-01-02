@@ -1,3 +1,7 @@
 [android]
 sources = ["android/src"]
 res = "android/res"
+# Leaves out what the app does not use of Kotlin's library. Also in development, so that trying the app shows
+# whether something is missing.
+minify = true
+proguard_rules = ["android/keep.pro"]

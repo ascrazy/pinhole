@@ -40,11 +40,12 @@ sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$code\"/" \
 
 ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
 # Everyone may download the app, so it must not name the folders of this computer.
+# The names of its functions are left out. They stay in app/target/aarch64-linux-android/release.
 (
     cd app
     PINHOLE_APP_VERSION=$version PINHOLE_REVISION=$(git rev-parse HEAD) RUSTFLAGS="--remap-path-prefix=$HOME=/build" \
         ANDROID_NDK_LATEST_HOME=$ndk \
-        rune android build --abi arm64-v8a --release --android-manifest "$folder/AndroidManifest.xml"
+        rune android build --abi arm64-v8a --release --strip symbols --android-manifest "$folder/AndroidManifest.xml"
 ) >&2
 
 # Rune also signs it, with a key that it made up. This is its last step before.
