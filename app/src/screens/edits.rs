@@ -81,7 +81,7 @@ pub fn list(s: &State, ui: &Ui) -> El {
             .child(again.on_press(|s: &mut State| s.retry_edits()))
             .key("edits-trouble")
     } else if log.is_known {
-        empty(t, None, "What you change on OpenStreetMap appears here.").key("no-edits")
+        empty(t, "What you change on OpenStreetMap appears here.").key("no-edits")
     } else {
         let later = "Your changesets appear here once there is a connection.";
         waiting_page(s, ui, "Loading your changesets…", later).key("edits-loading")

@@ -189,7 +189,7 @@ fn waiting(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
 /// The same for a whole page.
 fn waiting_page(s: &State, ui: &Ui, doing: &str, later: &str) -> El {
     if s.offline.is_some() {
-        empty(&ui.theme, None, later)
+        empty(&ui.theme, later)
     } else {
         middle(&ui.theme).child(loading(&ui.theme, &ui.kit, doing))
     }

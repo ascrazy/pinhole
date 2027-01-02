@@ -833,19 +833,13 @@ fn pages(t: &Theme, kit: &Kit, width: f32) -> El {
             .border(1.0, t.control_track)
             .child(content)
     };
-    let words = "2 places are on the map.";
     let cells = vec![
         example(
             t,
             "loading, in the middle",
             page(middle(t).child(loading(t, kit, "Loading photos…"))),
         ),
-        example(t, "empty", page(empty(t, None, "Nothing skipped."))),
-        example(
-            t,
-            "empty, with a title",
-            page(empty(t, Some("All checked"), words)),
-        ),
+        example(t, "empty", page(empty(t, "Nothing skipped."))),
         example(
             t,
             "loading, in a part of a page",
