@@ -236,6 +236,14 @@ jobs:
         if: steps.built.outputs.cache-hit != 'true'
         working-directory: app
         run: mise exec -- ../deploy/build-app.sh
+      # The app has no names of functions. These tell where it crashed, if that was outside of Rust's own checks.
+      - name: Keep the names of functions
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ steps.app.outputs.version }}
+          path: app/target/aarch64-linux-android/release/libpinhole_phone.so
+          retention-days: 30
       - name: Collect
         run: install -D -t dist app/target/publish/*/pinhole-0.2.${{ steps.app.outputs.version }}-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

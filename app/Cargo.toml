@@ -72,6 +72,10 @@ todo = "warn"
 let_underscore_must_use = "warn"
 unwrap_used = "warn"
 
+# Makes the app a good deal smaller, and the release build takes longer.
+[profile.release]
+codegen-units = 1
+
 [profile.dev]
 debug = "line-tables-only"
 
