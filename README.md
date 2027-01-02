@@ -90,6 +90,8 @@ Each worktree has its own backend, data, ports and emulator, so several can do t
 
 The emulator has a small Android, made for tests, which needs 3 GB of memory. It has no status bar, so everything is higher up than on a phone. Use `scripts/dev phone full` for what it lacks: notifications, signing in through the browser, and the space that the bars take. That one needs 4.5 GB. Each worktree has one emulator, and asking for the other Android replaces it, with all that was on it. Nobody has to be logged in at the desktop.
 
+`scripts/dev trial` installs the app on a real phone that is connected by USB, as "Pinhole Trial" with a yellow icon. Android keeps it apart from the real app and its photos, so it also shows what someone sees who has just installed it. It asks this worktree's backend, and can reach no real service. Without the cable, it is as if there was no connection; running the command again brings it back and keeps its photos. `scripts/dev trial remove` deletes it with them, for a new start.
+
 `phone` refuses to start an emulator when there is too little memory, and stops it after four hours. It needs Linux with systemd, Intel graphics, and the tools of [the phone app](#the-phone-app) with more Android packages, `emulator`, `system-images/android-36/aosp_atd/x86_64` and, for `full`, `system-images/android-36/google_apis/x86_64`, and the Rust target `x86_64-linux-android`.
 
 ## Run it for real

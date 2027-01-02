@@ -23,8 +23,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Where people come back to.
-const BACK: &str = "me.ascrazy.pinhole://openstreetmap";
+/// Where people come back to: the app, or the trial next to it.
+const BACK: [&str; 2] = [
+    "me.ascrazy.pinhole://openstreetmap",
+    "me.ascrazy.pinhole.trial://openstreetmap",
+];
 /// What the app may ask for.
 const SCOPE: &str = "read_prefs write_api";
 
@@ -75,6 +78,7 @@ pub(crate) struct Changeset {
 
 struct Grant {
     challenge: String,
+    back: String,
     who: (i64, String),
 }
 
@@ -404,10 +408,9 @@ impl OpenStreetMap {
             .collect();
         let get = |key: &str| query[key].replace("%3A", ":").replace("%2F", "/");
         assert!(page.starts_with(&format!("{}/oauth2/authorize?", self.site)));
-        assert_eq!(
-            (get("redirect_uri"), get("response_type")),
-            (BACK.into(), "code".into())
-        );
+        let back = get("redirect_uri");
+        assert!(BACK.contains(&back.as_str()), "{back}");
+        assert_eq!(get("response_type"), "code");
         let scope = get("scope").replace("%20", " ");
         assert_eq!(
             (scope.as_str(), get("code_challenge_method")),
@@ -417,17 +420,22 @@ impl OpenStreetMap {
         let code = format!("code-{}", inner.granted);
         let grant = Grant {
             challenge: get("code_challenge"),
+            back: back.clone(),
             who: inner.who.clone(),
         };
         inner.granted += 1;
         inner.codes.insert(code.clone(), grant);
-        format!("{BACK}?code={code}&state={}", get("state"))
+        format!("{back}?code={code}&state={}", get("state"))
     }
 
     pub(crate) fn deny(page: &str) -> String {
         let state = page.split_once("state=").unwrap().1;
         let state = state.split('&').next().unwrap();
-        format!("{BACK}?error=access_denied&error_description=No&state={state}")
+        let back = page.split_once("redirect_uri=").unwrap().1;
+        let back = back.split('&').next().unwrap();
+        let back = back.replace("%3A", ":").replace("%2F", "/");
+        assert!(BACK.contains(&back.as_str()), "{back}");
+        format!("{back}?error=access_denied&error_description=No&state={state}")
     }
 
     fn tokens(&self, form: &HashMap<String, String>) -> Option<Value> {
@@ -435,7 +443,7 @@ impl OpenStreetMap {
         // A code works once.
         let grant = inner.codes.remove(form.get("code")?)?;
         let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(form.get("code_verifier")?));
-        if challenge != grant.challenge || form.get("redirect_uri")? != BACK {
+        if challenge != grant.challenge || *form.get("redirect_uri")? != grant.back {
             return None;
         }
         let (id, _) = grant.who;

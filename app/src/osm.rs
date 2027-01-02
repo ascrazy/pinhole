@@ -14,11 +14,15 @@ use pinhole_core::{
 };
 use ureq::{Agent, Body, http::Response};
 
-use crate::server::{self, IS_REAL, VERSION};
+use crate::server::{self, IS_REAL, IS_TRIAL, VERSION};
 
 /// The address that opens the app after signing in. AndroidManifest.xml has it, and so has the application at
 /// OpenStreetMap.
-pub const BACK: &str = "me.ascrazy.pinhole://openstreetmap";
+pub const BACK: &str = if IS_TRIAL {
+    "me.ascrazy.pinhole.trial://openstreetmap"
+} else {
+    "me.ascrazy.pinhole://openstreetmap"
+};
 /// Pinhole's number at OpenStreetMap, which is no secret. The README says what the application there needs.
 const CLIENT_ID: &str = "ugHFBvqABJYSV-Sj7eFpGZ4OUaJMGgLNPTq3VojmScE";
 /// The download of a large edit is some megabytes.
