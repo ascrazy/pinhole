@@ -382,9 +382,11 @@ trial() {
         mise -C "$root/app" exec -- keytool -genkeypair -keystore "$key" -storepass android -alias trial \
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Pinhole Trial" 2>/dev/null
     fi
+    # As fast as the real app, and small, because it may go over a slow connection.
     echo "Building the app. The first time in a worktree takes several minutes."
     (cd "$root/app" && mise exec -- env PINHOLE_SERVER="$server" PINHOLE_TRIAL=yes \
-        rune android build --abi "$abi" --android-manifest "$folder/AndroidManifest.xml" --res "$folder/res" \
+        rune android build --release --strip symbols --compress-native-libs --abi "$abi" \
+        --android-manifest "$folder/AndroidManifest.xml" --res "$folder/res" \
         --keystore "$key" --store-pass android --key-alias trial --out-dir "$folder") >"$state/trial.log" 2>&1 ||
         fail "$(tail -30 "$state/trial.log")"
     "$adb" -s "$serial" install --no-incremental -r "$folder/pinhole-phone-$abi.apk" >/dev/null
