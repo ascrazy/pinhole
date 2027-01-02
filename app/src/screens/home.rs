@@ -521,7 +521,7 @@ fn is_finished(s: &State) -> bool {
 fn finished(s: &State, t: &Theme) -> El {
     let title = text("All checked").font(t.font(TITLE)).color(t.text);
     let stale = (s.is_signed_in && s.has_own_photos()).then(|| {
-        let words = "See out-of-date POIs around you";
+        let words = "Find places to update";
         let button = filled(t, "inbox-stale", words, t.card, t.text)
             .px(24.0)
             .on_press(State::open_stale);

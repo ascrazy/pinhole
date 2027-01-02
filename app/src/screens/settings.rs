@@ -203,7 +203,7 @@ fn publishing(s: &State, t: &Theme) -> Vec<El> {
     let edits = "My changesets";
     let edits = link_row(t, "open-edits", edits, None, words(edits))
         .on_press(|s: &mut State, tx: &mut Tx| s.open_edits(tx));
-    let stale = "Places to update";
+    let stale = "Find places to update";
     let stale = link_row(t, "open-stale", stale, None, words(stale))
         .on_press(|s: &mut State, tx: &mut Tx| s.open_stale(tx));
     vec![head, card, edits, stale]
