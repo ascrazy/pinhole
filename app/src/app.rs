@@ -7555,6 +7555,38 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_inbox_is_in_the_middle_and_fits_or_scrolls() {
+        for size in [(360.0, 640.0), (411.0, 914.0), (1280.0, 800.0)] {
+            for scale in [1.0, 2.0] {
+                let at = format!("{size:?}, {scale}");
+                let mut rt = runtime_of(size);
+                rt.set_safe_area([32.0, 0.0, 20.0, 0.0]);
+                rt.set_system_text_scale(scale);
+                let mut walk = checkable();
+                for ticket in &mut walk.tickets {
+                    ticket.state = TicketState::Sent;
+                }
+                tell(&mut rt, server(walk));
+                settle(&mut rt);
+                let [x, _, width, _] = place_of(&rt, "inbox-stale");
+                let middle = x + width / 2.0;
+                assert!((middle - size.0 / 2.0).abs() < 1.0, "{middle} at {at}");
+                assert!(x >= 16.0, "{x} at {at}");
+                // Everyone has to be able to read whose map is behind it.
+                let [x, _, width, _] = place_of(&rt, "map-credit");
+                assert!(x + width <= place_of(&rt, "add")[0], "at {at}");
+                rt.update(|_, tx| tx.scroll_to_y("nothing", 1.0e6));
+                settle(&mut rt);
+                let (button, add) = (ends(&rt, "inbox-stale"), ends(&rt, "add"));
+                assert!(button.1 <= add.0, "{button:?} {add:?} at {at}");
+                // The other lists have no map.
+                switch(&mut rt, 2);
+                assert!(rt.find("nothing").is_some() && rt.find("town").is_none());
+            }
+        }
+    }
+
+    #[test]
     fn places_to_update_need_an_account() {
         let mut rt = runtime();
         tell(&mut rt, guest());

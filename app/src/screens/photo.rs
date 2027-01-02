@@ -187,7 +187,7 @@ fn content(
     let page = col().w_full().h_full().gap(GAP).child(top);
     let empty_height = |height: f32| height.min(EMPTY * ui.width);
     let Some(ticket) = ticket else {
-        return page.child(empty(t, None, "This photo is not on this phone."));
+        return page.child(empty(t, "This photo is not on this phone."));
     };
     let rows = facts::rows(&ticket.facts);
     let photo = |pins: Vec<Pin>, area, height| {

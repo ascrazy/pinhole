@@ -5,10 +5,10 @@ use std::{f32::consts::PI, rc::Rc};
 
 use pinhole_core::data::{Ticket, TicketState};
 use pinhole_design::{
-    BODY, HEADING, ICON_BUTTON, LABEL, MARGIN, NAME, SMALL, Style, TITLE, Theme, empty,
+    BODY, HEADING, ICON_BUTTON, LABEL, MARGIN, NAME, SMALL, Style, TITLE, Theme, centered, filled,
     icon_button,
     icons::{CAMERA, CHATGPT, DOWN, LOGO, MAP_PIN, PLUS},
-    link_row, menu_choice, quiet_button, small, title_menu,
+    link_row, menu_choice, small, title_menu,
 };
 use rune::{
     Color, El, FillRule, GrowthSpec, Icon, LineCap, ScrollSpec, Shape, SurfaceFit, Transition, Tx,
@@ -80,6 +80,11 @@ const ABOVE_STEPS: f32 = 24.0;
 const STOP: f32 = 40.0;
 const STOP_GAP: f32 = 14.0;
 const BETWEEN_STEPS: f32 = 36.0;
+/// The pin above "All checked".
+const FINISHED_PIN: f32 = 64.0;
+/// How much closer to the top the words of an empty list are than to what floats below them. The middle of what is
+/// left then is a little above the middle of the page, where it looks centred.
+const LIFT: f32 = 40.0;
 /// The side of the photo on the button for the example.
 const EXAMPLE: f32 = 56.0;
 /// A dot between two steps, and from one to the next.
@@ -145,11 +150,12 @@ pub fn screen(s: &State, ui: &Ui) -> El {
         .children(panel)
         .children(is_selecting.then(|| selecting::bar(s, ui)))
         .children(add);
+    let has_town = is_first_visit(s) || is_finished(s);
     el().w_full()
         .h_full()
-        .children(is_first_visit(s).then(|| town(ui)))
+        .children(has_town.then(|| town(ui)))
         .child(page)
-        .children(is_first_visit(s).then(|| credit(t)))
+        .children(has_town.then(|| credit(t)))
         .child(bars)
         .children(lists(s, ui))
         // Another page on top of this one asks itself.
@@ -468,21 +474,65 @@ fn nothing(s: &State, ui: &Ui) -> El {
         return welcome(s, ui);
     }
     let message = match s.tab {
-        Tab::Inbox if s.new_photos() > 0 => empty(t, None, "Your photos appear here in a moment."),
-        Tab::Inbox => empty(t, Some("All checked"), checked(s)).children(
-            (s.is_signed_in && s.has_own_photos()).then(|| {
-                quiet_button(t, "inbox-stale", "Places to update", t.action_text)
-                    .on_press(State::open_stale)
-            }),
-        ),
-        Tab::Done => empty(
+        Tab::Inbox if is_finished(s) => finished(s, t),
+        Tab::Inbox => centered(t, "Your photos appear here in a moment.", BODY),
+        Tab::Done => centered(
             t,
-            None,
             "What you finish goes to OpenStreetMap, and then appears here.",
+            BODY,
         ),
-        Tab::Skipped => empty(t, None, "Nothing skipped."),
+        Tab::Skipped => centered(t, "Nothing skipped.", BODY),
     };
-    message.key("nothing")
+    let room = room(s, ui);
+    col()
+        .key("nothing")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        // Large text can need more than a screen.
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .px(MARGIN)
+                // Both change together, so nothing moves when something floats below.
+                .pt(room - LIFT)
+                .pb(room)
+                .items_center()
+                .justify_center()
+                .child(message),
+        )
+}
+
+/// Whether the inbox is empty because everything in it is checked.
+fn is_finished(s: &State) -> bool {
+    let is_in_inbox = |ticket: &Ticket| Tab::of(ticket) == Tab::Inbox;
+    // Not before it is certain, as in `nothing`.
+    let is_known = s.knows_walks || s.offline.is_some() || s.all_tickets().next().is_some();
+    s.tab == Tab::Inbox
+        && is_known
+        && s.new_photos() == 0
+        && !s.all_tickets().any(is_in_inbox)
+        && !is_first_visit(s)
+}
+
+/// What the inbox says then, and where to go next.
+fn finished(s: &State, t: &Theme) -> El {
+    let title = text("All checked").font(t.font(TITLE)).color(t.text);
+    let stale = (s.is_signed_in && s.has_own_photos()).then(|| {
+        let words = "See out-of-date POIs around you";
+        let button = filled(t, "inbox-stale", words, t.card, t.text)
+            .px(24.0)
+            .on_press(State::open_stale);
+        el().pt(24.0).child(button)
+    });
+    col()
+        .items_center()
+        .child(icon(&MAP_PIN, FINISHED_PIN))
+        .child(el().pt(12.0).pb(6.0).child(title))
+        .child(centered(t, checked(s), BODY))
+        .children(stale)
 }
 
 /// What became of all photos, once none is left to check.
@@ -627,8 +677,9 @@ fn way(t: &Theme, length: f32) -> El {
         .children((0..dots).map(|_| dot()))
 }
 
-/// The pale map behind the first steps, with the office of the OpenStreetMap Foundation below the pin. It is also behind the clock, and fades out
-/// towards Android's own buttons, where the page ends.
+/// The pale map behind the first steps and the finished inbox. Behind the steps, the office of the OpenStreetMap
+/// Foundation is below the pin. The map is also behind the clock, and fades out towards Android's own buttons, where
+/// the page ends.
 fn town(ui: &Ui) -> El {
     let t = &ui.theme;
     let ink = t.text;

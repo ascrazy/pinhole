@@ -405,11 +405,8 @@ pub fn middle(t: &Theme) -> El {
 
 /// Says that there is nothing here, and why.
 #[must_use]
-pub fn empty(t: &Theme, title: Option<&str>, words: impl Into<String>) -> El {
-    middle(t)
-        .gap(4.0)
-        .children(title.map(|title| text(title.to_owned()).font(t.font(NAME)).color(t.text)))
-        .child(centered(t, words, BODY))
+pub fn empty(t: &Theme, words: impl Into<String>) -> El {
+    middle(t).child(centered(t, words, BODY))
 }
 
 /// Says what the app waits for. For a whole page, it goes into `middle`.
